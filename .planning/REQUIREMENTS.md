@@ -80,30 +80,28 @@
 
 ## Traceability
 
-*(Filled by roadmapper)*
-
 | REQ-ID | Phase | Status |
 |--------|-------|--------|
-| FUND-01 | — | — |
-| FUND-02 | — | — |
-| FUND-03 | — | — |
-| FUND-04 | — | — |
-| GER-01 | — | — |
-| GER-02 | — | — |
-| GER-03 | — | — |
-| GER-04 | — | — |
-| GER-05 | — | — |
-| MEDIA-01 | — | — |
-| MEDIA-02 | — | — |
-| MEDIA-03 | — | — |
-| MEDIA-04 | — | — |
-| PUB-01 | — | — |
-| PUB-02 | — | — |
-| PUB-03 | — | — |
-| PUB-04 | — | — |
-| PUB-05 | — | — |
-| ORC-01 | — | — |
-| ORC-02 | — | — |
-| AGEN-01 | — | — |
-| AGEN-02 | — | — |
-| AGEN-03 | — | — |
+| FUND-01 | Phase 1 | Pending |
+| FUND-02 | Phase 1 | Pending |
+| FUND-03 | Phase 1 | Pending |
+| FUND-04 | Phase 1 | Pending |
+| GER-01 | Phase 2 | Pending |
+| GER-02 | Phase 2 | Pending |
+| GER-03 | Phase 2 | Pending |
+| GER-04 | Phase 2 | Pending |
+| GER-05 | Phase 2 | Pending |
+| MEDIA-01 | Phase 3 | Pending |
+| MEDIA-02 | Phase 3 | Pending |
+| MEDIA-03 | Phase 3 | Pending |
+| MEDIA-04 | Phase 3 | Pending |
+| PUB-01 | Phase 4 | Pending |
+| PUB-02 | Phase 4 | Pending |
+| PUB-03 | Phase 4 | Pending |
+| PUB-04 | Phase 4 | Pending |
+| PUB-05 | Phase 4 | Pending |
+| ORC-01 | Phase 5 | Pending |
+| ORC-02 | Phase 5 | Pending |
+| AGEN-01 | Phase 6 | Pending |
+| AGEN-02 | Phase 6 | Pending |
+| AGEN-03 | Phase 6 | Pending |
