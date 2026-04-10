@@ -8,6 +8,18 @@ Plataforma SaaS que automatiza a criação e publicação de conteúdo personali
 
 Qualquer pessoa, sem conhecimento técnico, consegue ter conteúdo profissional e personalizado publicado automaticamente nas suas redes — sem apertar nenhum botão depois da configuração inicial.
 
+## Current Milestone: v1.0 Pipeline Completo de Conteúdo
+
+**Goal:** Pipeline end-to-end que gera, produz e publica os 3 formatos (imagem, carrossel, vídeo) automaticamente no Instagram com agendamento inteligente — custo zero.
+
+**Target features:**
+- Fundação: Trigger.dev + Cloudflare R2 + schema de config do cliente (inclui modo de agendamento)
+- Geração: Claude API decide formato e gera roteiro, slides, legenda e hashtags
+- Produção de mídia: image-task (Pillow), carousel-task (Pillow multi-slide), video-task (FFmpeg + Edge TTS)
+- Publicação: publish-task por formato com retry automático
+- Orquestração: pipeline-run que roteia para a task de produção correta
+- Agendamento inteligente em 3 modos: manual (horários fixos), IA sem dados (Claude sugere), IA com dados (Meta Insights API → Claude reconfigura crons via Trigger.dev API)
+
 ## Requirements
 
 ### Validated
@@ -98,5 +110,22 @@ Qualquer pessoa, sem conhecimento técnico, consegue ter conteúdo profissional 
 | MVP sem interface web | Reduz complexidade, permite validar o core (geração + publicação) antes de construir UI | — Pending |
 | Conteúdo multilingual | Produto desde o início pensado para mercado amplo, não só Brasil | — Pending |
 
+## Evolution
+
+This document evolves at phase transitions and milestone boundaries.
+
+**After each phase transition** (via `/gsd-transition`):
+1. Requirements invalidated? → Move to Out of Scope with reason
+2. Requirements validated? → Move to Validated with phase reference
+3. New requirements emerged? → Add to Active
+4. Decisions to log? → Add to Key Decisions
+5. "What This Is" still accurate? → Update if drifted
+
+**After each milestone** (via `/gsd-complete-milestone`):
+1. Full review of all sections
+2. Core Value check — still the right priority?
+3. Audit Out of Scope — reasons still valid?
+4. Update Context with current state
+
 ---
-*Last updated: 2026-04-11 after initial project questioning*
+*Last updated: 2026-04-10 — Milestone v1.0 started*
