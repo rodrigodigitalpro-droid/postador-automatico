@@ -5,10 +5,10 @@ export const ClientConfigSchema = z.object({
   clientId: z.string().min(1, "clientId é obrigatório"),
   nicho: z.string().min(1, "nicho é obrigatório"),
   tom: z.enum(["formal", "casual", "inspirador", "humoristico"], {
-    errorMap: () => ({ message: "tom deve ser: formal | casual | inspirador | humoristico" }),
+    error: "tom deve ser: formal | casual | inspirador | humoristico",
   }),
   idioma: z.enum(["pt-BR", "en-US", "es-ES"], {
-    errorMap: () => ({ message: "idioma deve ser: pt-BR | en-US | es-ES" }),
+    error: "idioma deve ser: pt-BR | en-US | es-ES",
   }),
 
   // Publicação
@@ -20,7 +20,7 @@ export const ClientConfigSchema = z.object({
 
   // Agendamento
   modoAgendamento: z.enum(["manual", "ia-sem-dados", "ia-com-dados"], {
-    errorMap: () => ({ message: "modoAgendamento deve ser: manual | ia-sem-dados | ia-com-dados" }),
+    error: "modoAgendamento deve ser: manual | ia-sem-dados | ia-com-dados",
   }),
   // Obrigatório apenas quando modoAgendamento === "manual"
   horariosFixos: z
