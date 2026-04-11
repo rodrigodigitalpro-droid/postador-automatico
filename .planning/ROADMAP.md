@@ -98,7 +98,7 @@
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Fundação | 0/? | Not started | - |
+| 1. Fundação | 1/2 | In Progress|  |
 | 2. Geração | 0/? | Not started | - |
 | 3. Produção de Mídia | 0/? | Not started | - |
 | 4. Publicação | 0/? | Not started | - |

@@ -1,3 +1,18 @@
+---
+gsd_state_version: 1.0
+milestone: v1.0
+milestone_name: milestone
+status: planning
+last_updated: "2026-04-11T12:15:09.919Z"
+last_activity: 2026-04-10 — Roadmap v1.0 created (6 phases, 23 requirements mapped)
+progress:
+  total_phases: 6
+  completed_phases: 0
+  total_plans: 2
+  completed_plans: 1
+  percent: 50
+---
+
 # GSD State
 
 ## Project Reference
@@ -11,12 +26,12 @@
 ## Current Position
 
 **Phase:** 1 — Fundação
-**Plan:** Not started
-**Status:** Roadmap created — ready for phase planning
-**Progress:** 0/6 phases complete
+**Plan:** 01 complete (1/2 plans done)
+**Status:** Phase 1 in progress — Plan 01 complete
+**Progress:** [█████░░░░░] 50%
 
 ```
-[Phase 1] [ ] Fundação
+[Phase 1] [~] Fundação (1/2 plans complete)
 [Phase 2] [ ] Geração
 [Phase 3] [ ] Produção de Mídia
 [Phase 4] [ ] Publicação
@@ -24,7 +39,7 @@
 [Phase 6] [ ] Agendamento
 ```
 
-**Last activity:** 2026-04-10 — Roadmap v1.0 created (6 phases, 23 requirements mapped)
+**Last activity:** 2026-04-11 — Phase 1 Plan 01 (Fundação scaffolding) complete — 12 tasks, 12 tests passing
 
 ---
 
@@ -49,6 +64,9 @@
 | AWS SDK v3 for R2 | R2 é S3-compatible; egress gratuito é crítico pois Meta API busca vídeo da URL |
 | FFmpeg via Trigger.dev build extension | Trigger.dev inclui FFmpeg na imagem de deploy automaticamente — sem provisionamento manual |
 | No database in MVP | 1 cliente inicial; configs como JSON + env vars evitam complexidade desnecessária |
+| Zod v4 usa parâmetro `error` (string) em vez de `errorMap` | API mudou na v4 — errorMap foi removido |
+| accessTokenEnvVar pattern: schema armazena nome da env var, nunca o token | Segurança FUND-04 — Information Disclosure prevention |
+| trigger.config.ts usa project ref real `postador-automatico-X2gr` | Instrução do usuário — valor real disponível, sem placeholder |
 
 ### Architectural Constraints
 
@@ -66,6 +84,8 @@
 
 ## Session Continuity
 
-Next action: `/gsd-plan-phase 1`
+**Stopped at:** Completed Phase 1 Plan 01 — Fundação scaffolding
+**Next action:** Execute Phase 1 Plan 02 (if exists) or proceed to Phase 2
 
-Phase 1 scope: FUND-01 (client config schema), FUND-02 (Trigger.dev TypeScript project), FUND-03 (Cloudflare R2 bucket + S3 client), FUND-04 (environment variables / secrets)
+Phase 1 Plan 01 complete: FUND-01, FUND-02, FUND-03, FUND-04 all implemented and tested.
+Smoke test manual pendente: bucket R2 precisa de acesso público configurado antes de `npx trigger.dev@latest deploy`.
