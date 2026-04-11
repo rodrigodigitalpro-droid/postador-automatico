@@ -1,0 +1,18 @@
+# Dependências
+node_modules/
+dist/
+
+# Secrets — NUNCA versionar
+.env
+.env.*
+!.env.example
+
+# Trigger.dev
+.trigger/
+
+# TypeScript
+*.tsbuildinfo
+
+# OS
+.DS_Store
+Thumbs.db
