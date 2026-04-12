@@ -4,7 +4,7 @@ import type { ClientConfig } from "../schemas/client-config.js";
 import { GeneratedContentSchema, type GeneratedContent } from "../schemas/generated-content.js";
 import { buildSystemPrompt, buildUserPrompt } from "./build-prompt.js";
 
-const MODEL = "gemini-2.0-flash-lite";
+const MODEL = "gemini-2.5-flash-lite";
 
 function getGeminiClient(): GoogleGenerativeAI {
   const apiKey = process.env.GEMINI_API_KEY;
