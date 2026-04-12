@@ -41,7 +41,9 @@
   2. O formato decidido pelo Claude varia entre execuções consecutivas (não fixa sempre o mesmo formato), refletindo lógica de diversificação
   3. A legenda gerada contém um CTA identificável e as hashtags são específicas do nicho — não tags genéricas como `#motivation`
   4. Executando a task com config em inglês, o conteúdo gerado (script, legenda, hashtags) é produzido integralmente em inglês
-**Plans**: TBD
+**Plans**: 1 plan
+Plans:
+- [ ] 02-01-PLAN.md — Install SDK + canary test, implement GeneratedContent schema/prompt builder/Claude client/generate-content task, unit tests
 **UI hint**: no
 
 ### Phase 3: Produção de Mídia
@@ -99,7 +101,7 @@
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Fundação | 1/2 | In Progress|  |
-| 2. Geração | 0/? | Not started | - |
+| 2. Geração | 0/1 | Planned | - |
 | 3. Produção de Mídia | 0/? | Not started | - |
 | 4. Publicação | 0/? | Not started | - |
 | 5. Orquestração | 0/? | Not started | - |
