@@ -1,0 +1,85 @@
+import { describe, it, expect } from "vitest";
+import { GeneratedContentSchema } from "./generated-content.js";
+
+const VALID_HASHTAGS = ["#fitness", "#gym", "#workout", "#training", "#health"];
+
+describe("GeneratedContentSchema", () => {
+  describe("image variant", () => {
+    it("accepts valid image with script/caption/hashtags(5)", () => {
+      const result = GeneratedContentSchema.safeParse({
+        format: "image",
+        script: "This is a great fitness tip. Push your limits every day. Stay consistent.",
+        caption: "Ready to transform your body? Save this for your next session.",
+        hashtags: VALID_HASHTAGS,
+      });
+      expect(result.success).toBe(true);
+    });
+
+    it("rejects image missing script", () => {
+      const result = GeneratedContentSchema.safeParse({
+        format: "image",
+        caption: "Great caption here.",
+        hashtags: VALID_HASHTAGS,
+      });
+      expect(result.success).toBe(false);
+    });
+  });
+
+  describe("carousel variant", () => {
+    it("accepts valid carousel with slides(3)/caption/hashtags(5)", () => {
+      const result = GeneratedContentSchema.safeParse({
+        format: "carousel",
+        slides: ["Slide 1: Introduction", "Slide 2: Main point", "Slide 3: Conclusion"],
+        caption: "Swipe through for the full breakdown. Follow for daily fitness tips.",
+        hashtags: VALID_HASHTAGS,
+      });
+      expect(result.success).toBe(true);
+    });
+
+    it("rejects carousel missing slides (has script instead)", () => {
+      const result = GeneratedContentSchema.safeParse({
+        format: "carousel",
+        script: "This should not be here.",
+        caption: "Caption here.",
+        hashtags: VALID_HASHTAGS,
+      });
+      expect(result.success).toBe(false);
+    });
+  });
+
+  describe("video variant", () => {
+    it("accepts valid video with script/caption/hashtags(5)", () => {
+      const result = GeneratedContentSchema.safeParse({
+        format: "video",
+        script:
+          "Hook: Are you making this mistake at the gym? Main: Here are three things to fix today. " +
+          "CTA: Follow for more gym tips and drop a comment with your biggest challenge.",
+        caption: "This one mistake is costing you gains. Drop a ❤️ if this resonates.",
+        hashtags: VALID_HASHTAGS,
+      });
+      expect(result.success).toBe(true);
+    });
+  });
+
+  describe("common validation", () => {
+    it("rejects any variant with fewer than 5 hashtags", () => {
+      const result = GeneratedContentSchema.safeParse({
+        format: "image",
+        script: "Short script here.",
+        caption: "Caption here.",
+        hashtags: ["#tag1", "#tag2", "#tag3"],
+      });
+      expect(result.success).toBe(false);
+    });
+
+    it("rejects any variant with empty caption", () => {
+      const result = GeneratedContentSchema.safeParse({
+        format: "image",
+        script: "Short script here.",
+        caption: "",
+        hashtags: VALID_HASHTAGS,
+      });
+      expect(result.success).toBe(false);
+    });
+  });
+});

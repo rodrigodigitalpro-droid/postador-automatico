@@ -1,0 +1,30 @@
+import { z } from "zod";
+
+/**
+ * Discriminated union on `format`.
+ * - image/video: has `script` (string), no `slides`
+ * - carousel:    has `slides` (string[]), no `script`
+ * Downstream tasks (Phase 3) can narrow with switch(content.format) for full type safety.
+ */
+export const GeneratedContentSchema = z.discriminatedUnion("format", [
+  z.object({
+    format: z.literal("image"),
+    script: z.string().min(1, "script é obrigatório para image"),
+    caption: z.string().min(1, "caption é obrigatório"),
+    hashtags: z.array(z.string().min(1)).min(5).max(30),
+  }),
+  z.object({
+    format: z.literal("carousel"),
+    slides: z.array(z.string().min(1)).min(2).max(10),
+    caption: z.string().min(1, "caption é obrigatório"),
+    hashtags: z.array(z.string().min(1)).min(5).max(30),
+  }),
+  z.object({
+    format: z.literal("video"),
+    script: z.string().min(1, "script é obrigatório para video"),
+    caption: z.string().min(1, "caption é obrigatório"),
+    hashtags: z.array(z.string().min(1)).min(5).max(30),
+  }),
+]);
+
+export type GeneratedContent = z.infer<typeof GeneratedContentSchema>;
