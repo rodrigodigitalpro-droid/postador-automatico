@@ -10,13 +10,14 @@
     "deploy": "npx trigger.dev@latest deploy"
   },
   "dependencies": {
-    "@trigger.dev/sdk": "^4.4.3",
     "@aws-sdk/client-s3": "^3.1028.0",
     "@aws-sdk/s3-request-presigner": "^3.1028.0",
+    "@google/generative-ai": "^0.24.1",
+    "@trigger.dev/sdk": "4.4.3",
     "zod": "^4.3.6"
   },
   "devDependencies": {
-    "@trigger.dev/build": "^4.4.3",
+    "@trigger.dev/build": "4.4.3",
     "@types/node": "^22.0.0",
     "typescript": "^6.0.2",
     "vitest": "^3.0.0"
