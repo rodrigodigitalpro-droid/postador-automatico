@@ -3,14 +3,14 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: planning
-last_updated: "2026-04-11T12:15:09.919Z"
-last_activity: 2026-04-10 — Roadmap v1.0 created (6 phases, 23 requirements mapped)
+last_updated: "2026-04-12T14:09:36.000Z"
+last_activity: 2026-04-12 — Phase 1 complete — deploy Trigger.dev + smoke tests R2 passaram (HTTP 200)
 progress:
   total_phases: 6
-  completed_phases: 0
+  completed_phases: 1
   total_plans: 2
-  completed_plans: 1
-  percent: 50
+  completed_plans: 2
+  percent: 17
 ---
 
 # GSD State
@@ -25,13 +25,13 @@ progress:
 
 ## Current Position
 
-**Phase:** 1 — Fundação
-**Plan:** 01 complete (1/2 plans done)
-**Status:** Phase 1 in progress — Plan 01 complete
-**Progress:** [█████░░░░░] 50%
+**Phase:** 2 — Geração
+**Plan:** 1/1 complete
+**Status:** Phase 2 Plan 01 concluída — Gemini content generation task deployed
+**Progress:** [████░░░░░░] 33%
 
 ```
-[Phase 1] [~] Fundação (1/2 plans complete)
+[Phase 1] [x] Fundação — COMPLETA
 [Phase 2] [ ] Geração
 [Phase 3] [ ] Produção de Mídia
 [Phase 4] [ ] Publicação
@@ -39,7 +39,7 @@ progress:
 [Phase 6] [ ] Agendamento
 ```
 
-**Last activity:** 2026-04-11 — Phase 1 Plan 01 (Fundação scaffolding) complete — 12 tasks, 12 tests passing
+**Last activity:** 2026-04-12 — Phase 1 completa — deploy Trigger.dev + smoke tests R2 passaram (HTTP 200)
 
 ---
 
@@ -58,7 +58,7 @@ progress:
 | Decision | Rationale |
 |----------|-----------|
 | Edge TTS instead of ElevenLabs | ElevenLabs free tier proíbe uso comercial — Edge TTS é gratuito sem restrições |
-| Claude 3.5 Haiku for generation | Mais barato ($0.0004/post típico), suficiente para conteúdo curto estruturado |
+| Gemini 2.0 Flash Lite replaces Claude 3.5 Haiku | Anthropic API key unavailable — Gemini free tier sufficient for MVP content generation |
 | Pillow (Python) for image/carousel | Custo zero, previsível; DALL-E/Midjourney = custo alto e imprevisível |
 | Direct Meta API calls (no SDK) | Wrapper npm abandonado há 2 anos; REST direto é mais confiável |
 | AWS SDK v3 for R2 | R2 é S3-compatible; egress gratuito é crítico pois Meta API busca vídeo da URL |
@@ -84,8 +84,8 @@ progress:
 
 ## Session Continuity
 
-**Stopped at:** Completed Phase 1 Plan 01 — Fundação scaffolding
-**Next action:** Execute Phase 1 Plan 02 (if exists) or proceed to Phase 2
+**Stopped at:** Completed Phase 2 Plan 01 — geração de conteúdo via Gemini
+**Next action:** Proceed to Phase 3 — Produção de Mídia
 
-Phase 1 Plan 01 complete: FUND-01, FUND-02, FUND-03, FUND-04 all implemented and tested.
-Smoke test manual pendente: bucket R2 precisa de acesso público configurado antes de `npx trigger.dev@latest deploy`.
+Phase 2 Plan 01 complete: GER-01 through GER-05 implemented.
+generate-content Trigger.dev task ready. Requires GEMINI_API_KEY set as Trigger.dev secret before deploy.
