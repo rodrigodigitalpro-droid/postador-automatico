@@ -509,17 +509,17 @@ export default defineConfig({
 
 ---
 
-## Open Questions
+## Open Questions (RESOLVED)
 
-1. **Fontes no container Trigger.dev**
+1. **Fontes no container Trigger.dev** *(RESOLVED)*
    - O que sabemos: Pillow precisa de uma fonte TrueType para qualidade profissional
-   - O que está incerto: Quais pacotes de fontes estão pré-instalados no container Debian base
-   - Recomendação: Incluir um arquivo `.ttf` no projeto (`src/python/fonts/Inter-Bold.ttf`) e referenciar por caminho relativo ao script. Configurar `scripts: ["./src/python/**"]` na extensão para copiar os arquivos.
+   - O que estava incerto: Quais pacotes de fontes estão pré-instalados no container Debian base
+   - Resolução: Incluir `Inter-Bold.ttf` em `src/python/fonts/` e referenciar por caminho relativo ao script. Configurar `scripts: ["./src/python/**"]` na extensão para copiar os arquivos. Fallback: `ImageFont.load_default()` se o arquivo não for encontrado. Implementado em 03-01-PLAN.md Step 6.
 
-2. **Tamanho da imagem para slides do carrossel**
+2. **Tamanho da imagem para slides do carrossel** *(RESOLVED)*
    - O que sabemos: Instagram suporta carrossel com imagens quadradas (1080×1080) ou 4:5 (1080×1350)
-   - O que está incerto: A Phase 2 não define dimensões por formato — o conteúdo gerado é apenas texto
-   - Recomendação: Usar 1080×1080 (quadrado) como padrão para carousel slides — maximiza compatibilidade
+   - O que estava incerto: A Phase 2 não define dimensões por formato — o conteúdo gerado é apenas texto
+   - Resolução: Usar 1080×1080 (quadrado) como padrão para carousel slides — maximiza compatibilidade. Definido por D-05 no CONTEXT.md e implementado em 03-01-PLAN.md Step 6.
 
 ---
 
