@@ -55,7 +55,11 @@ Plans:
   2. carousel-task recebe um array de slides e retorna um array de URLs R2, uma URL por slide, todas acessíveis
   3. video-task recebe um script de texto e retorna URL R2 de um arquivo MP4 que: tem narração em voz gerada por Edge TTS, está no formato 9:16 (1080×1920), dura entre 5 e 90 segundos e pesa menos de 100 MB
   4. O MP4 gerado pela video-task pode ser reproduzido normalmente — sem corrupção de arquivo
-**Plans**: TBD
+**Plans**: 3 plans
+Plans:
+- [ ] 03-01-PLAN.md — Infraestrutura de mídia (dependências, build extensions, script Python Pillow, helpers)
+- [ ] 03-02-PLAN.md — image-task e carousel-task (geração de imagens e carrosseis com upload R2)
+- [ ] 03-03-PLAN.md — video-task (slideshow com narração Edge TTS, música Pixabay, legendas FFmpeg)
 **UI hint**: no
 
 ### Phase 4: Publicação
@@ -102,7 +106,7 @@ Plans:
 |-------|----------------|--------|-----------|
 | 1. Fundação | 1/2 | In Progress|  |
 | 2. Geração | 0/1 | Planned | - |
-| 3. Produção de Mídia | 0/? | Not started | - |
+| 3. Produção de Mídia | 0/3 | Planned | - |
 | 4. Publicação | 0/? | Not started | - |
 | 5. Orquestração | 0/? | Not started | - |
 | 6. Agendamento | 0/? | Not started | - |
