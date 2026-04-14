@@ -1,0 +1,70 @@
+// trigger/image-task.ts
+import { task, AbortTaskRunError } from "@trigger.dev/sdk";
+import { ClientConfigSchema } from "../src/schemas/client-config.js";
+import { generateImage } from "../src/media/image-generator.js";
+import { uploadToR2 } from "../src/r2-client.js";
+import { makeR2Key } from "../src/media/r2-keys.js";
+
+/**
+ * image-task — Phase 3 Plan 2 task.
+ *
+ * Payload:
+ *   script: string — texto da imagem (gerado pelo generate-content)
+ *   clientConfig: unknown — validado via ClientConfigSchema dentro da task
+ *
+ * Returns: { url: string } — URL pública R2 da imagem PNG gerada
+ *
+ * Dimensões: 1080x1080 (formato quadrado Instagram, per D-05)
+ * Rodapé: @instagramHandle lido do ClientConfig (per D-07)
+ * Key R2: {clientId}/{YYYY-MM-DD}/{uuid32}.png (per D-16)
+ *
+ * Retry: 3 tentativas com backoff exponencial (1s–10s, randomizado)
+ * Não retriável: payload inválido (AbortTaskRunError)
+ */
+export const imageTask = task({
+  id: "image-task",
+  retry: {
+    maxAttempts: 3,
+    factor: 2,
+    minTimeoutInMs: 1000,
+    maxTimeoutInMs: 10000,
+    randomize: true,
+  },
+  run: async (payload: {
+    script: string;
+    clientConfig: unknown;
+  }) => {
+    // Validar script — payload inválido não é retriável
+    if (!payload.script || typeof payload.script !== "string") {
+      throw new AbortTaskRunError("script é obrigatório e deve ser string");
+    }
+
+    // Validar clientConfig via Zod
+    const configResult = ClientConfigSchema.safeParse(payload.clientConfig);
+    if (!configResult.success) {
+      throw new AbortTaskRunError(
+        `Invalid clientConfig: ${configResult.error.message}`
+      );
+    }
+    const config = configResult.data;
+
+    console.log(`[image-task] client=${config.clientId} gerando imagem...`);
+
+    // Gerar imagem via Pillow (1080x1080, per D-05)
+    const imageBuffer = await generateImage({
+      text: payload.script,
+      width: 1080,
+      height: 1080,
+      niche: config.nicho,
+      instagramHandle: config.instagramHandle,
+    });
+
+    // Upload para R2 (per D-16)
+    const key = makeR2Key(config.clientId, "png");
+    const url = await uploadToR2(key, imageBuffer, "image/png");
+
+    console.log(`[image-task] upload completo: ${url}`);
+
+    return { url };
+  },
+});
