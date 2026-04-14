@@ -100,7 +100,9 @@ Plans:
   1. Disparar pipeline-run com um `client_id` produz um post publicado no Instagram ao final — sem nenhuma chamada manual intermediária
   2. Quando Claude decide `format: "carousel"`, pipeline-run chama carousel-task (não image-task nem video-task); quando decide `"video"`, chama video-task — o roteamento é correto para cada um dos 3 formatos
   3. Se qualquer step do pipeline falhar (geração, produção ou publicação), o erro é capturado e reportado nos logs — o pipeline não silencia falhas
-**Plans**: TBD
+**Plans**: 1 plan
+Plans:
+- [ ] 05-01-PLAN.md — pipeline-run: orquestracao completa geracao → producao → publicacao com roteamento por formato e contratos de interface
 **UI hint**: no
 
 ### Phase 6: Agendamento
@@ -126,7 +128,7 @@ Plans:
 | 3. Produção de Mídia | 0/3 | Planned | - |
 | 4. Publicação | 1/1 | Complete | - |
 | 4.5. Correções de Interface | 0/2 | Planned | - |
-| 5. Orquestração | 0/? | Not started | - |
+| 5. Orquestração | 0/1 | Planned | - |
 | 6. Agendamento | 0/? | Not started | - |
 
 ---
