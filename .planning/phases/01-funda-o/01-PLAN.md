@@ -573,7 +573,7 @@ import { defineConfig } from "@trigger.dev/sdk";
 export default defineConfig({
   // project ref gerado no dashboard trigger.dev → Settings → Project ref
   // Substituir pelo ref real antes do primeiro deploy
-  project: "proj_postador_automatico_SUBSTITUIR",
+  project: "postador-automatico-X2gr",
   dirs: ["./trigger"],
   runtime: "node",
   retries: {
