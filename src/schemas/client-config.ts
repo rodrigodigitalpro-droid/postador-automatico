@@ -2,8 +2,15 @@ import { z } from "zod";
 
 export const ClientConfigSchema = z.object({
   // Identidade do cliente
-  clientId: z.string().min(1, "clientId é obrigatório"),
+  clientId: z
+    .string()
+    .min(1, "clientId é obrigatório")
+    .regex(
+      /^[a-zA-Z0-9_-]+$/,
+      "clientId deve conter apenas letras, números, _ ou - (sem / ou caracteres especiais)"
+    ),
   nicho: z.string().min(1, "nicho é obrigatório"),
+  instagramHandle: z.string().optional(),
   tom: z.enum(["formal", "casual", "inspirador", "humoristico"], {
     error: "tom deve ser: formal | casual | inspirador | humoristico",
   }),
