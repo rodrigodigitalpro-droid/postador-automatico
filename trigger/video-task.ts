@@ -1,0 +1,159 @@
+import { task, AbortTaskRunError } from "@trigger.dev/sdk";
+import { ClientConfigSchema } from "../src/schemas/client-config.js";
+import { generateImage } from "../src/media/image-generator.js";
+import {
+  generateNarrationSegments,
+  totalDurationMs,
+} from "../src/media/tts-generator.js";
+import { fetchBackgroundMusic } from "../src/media/music-fetcher.js";
+import { buildVideo } from "../src/media/video-builder.js";
+import { uploadToR2 } from "../src/r2-client.js";
+import { makeR2Key } from "../src/media/r2-keys.js";
+import { randomUUID } from "crypto";
+
+/**
+ * video-task — Phase 3 Plan 3 task.
+ *
+ * Payload:
+ *   slides: string[] — textos dos slides (um por slide), usados para narracao e imagens
+ *   clientConfig: unknown — validado via ClientConfigSchema dentro da task
+ *   preRenderedSlides?: string[] — base64 de slides ja gerados pelo carousel-task (per D-09)
+ *
+ * Returns: { url: string, durationMs: number }
+ *   url — URL publica R2 do video MP4
+ *   durationMs — duracao total do video em ms
+ *
+ * Formato: MP4 H.264, 1080x1920 (9:16), AAC audio (per MEDIA-04)
+ * Duracao: 5-90 segundos (per MEDIA-04)
+ * Tamanho: < 100MB (per MEDIA-04)
+ *
+ * Retry: 2 tentativas (video e caro de gerar)
+ * Nao retriavel: payload invalido, duracao fora do range (AbortTaskRunError)
+ */
+export const videoTask = task({
+  id: "video-task",
+  retry: {
+    maxAttempts: 2, // Menos retries — video e caro de gerar
+    factor: 2,
+    minTimeoutInMs: 5000,
+    maxTimeoutInMs: 30000,
+    randomize: true,
+  },
+  run: async (payload: {
+    /** Textos dos slides (um por slide) — usados para narracao E para gerar imagens */
+    slides: string[];
+    /** Config do cliente — validado via ClientConfigSchema */
+    clientConfig: unknown;
+    /** Buffers base64 de slides ja gerados pelo carousel-task (opcional, per D-09) */
+    preRenderedSlides?: string[];
+  }) => {
+    // === Validacao ===
+
+    if (!Array.isArray(payload.slides) || payload.slides.length === 0) {
+      throw new AbortTaskRunError("slides deve ser array nao-vazio");
+    }
+
+    const configResult = ClientConfigSchema.safeParse(payload.clientConfig);
+    if (!configResult.success) {
+      throw new AbortTaskRunError(
+        `Invalid clientConfig: ${configResult.error.message}`
+      );
+    }
+    const config = configResult.data;
+
+    console.log(
+      `[video-task] client=${config.clientId} slides=${payload.slides.length}`
+    );
+
+    // === Gerar narracao por slide (D-10) ===
+
+    console.log("[video-task] gerando narracao...");
+    const narrationSegments = await generateNarrationSegments(
+      payload.slides,
+      config.idioma
+    );
+
+    const totalMs = totalDurationMs(narrationSegments);
+    console.log(`[video-task] duracao total narracao: ${totalMs}ms`);
+
+    if (totalMs < 5_000) {
+      throw new AbortTaskRunError(
+        `Narracao muito curta (${totalMs}ms). Minimo 5 segundos para Reels.`
+      );
+    }
+    if (totalMs > 90_000) {
+      throw new AbortTaskRunError(
+        `Narracao muito longa (${totalMs}ms). Maximo 90 segundos para Reels.`
+      );
+    }
+
+    // === Gerar ou reusar slides (D-09) ===
+
+    let slideBuffers: Buffer[];
+
+    if (
+      payload.preRenderedSlides &&
+      payload.preRenderedSlides.length === payload.slides.length
+    ) {
+      // Reusar slides ja gerados pelo carousel-task
+      console.log("[video-task] reusando slides pre-renderizados");
+      slideBuffers = payload.preRenderedSlides.map((b64) =>
+        Buffer.from(b64, "base64")
+      );
+    } else {
+      // Gerar slides frescos em formato 1080x1920 (9:16, per D-05)
+      console.log("[video-task] gerando slides 9:16...");
+      slideBuffers = [];
+      for (let i = 0; i < payload.slides.length; i++) {
+        const buf = await generateImage({
+          text: payload.slides[i],
+          width: 1080,
+          height: 1920, // 9:16 para video
+          niche: config.nicho,
+          instagramHandle: config.instagramHandle,
+          slideNumber: i + 1,
+          totalSlides: payload.slides.length,
+        });
+        slideBuffers.push(buf);
+      }
+    }
+
+    // === Buscar musica de fundo (D-12) ===
+
+    console.log("[video-task] buscando musica de fundo...");
+    const musicBuffer = await fetchBackgroundMusic(config.nicho);
+    if (musicBuffer) {
+      console.log(
+        `[video-task] musica encontrada: ${musicBuffer.length} bytes`
+      );
+    } else {
+      console.log(
+        "[video-task] sem musica de fundo — continuando apenas com narracao"
+      );
+    }
+
+    // === Montar video (D-13, D-14, D-15) ===
+
+    console.log("[video-task] montando video...");
+    const jobId = randomUUID().replace(/-/g, "");
+    const videoBuffer = await buildVideo({
+      slideBuffers,
+      narrationSegments,
+      musicBuffer,
+      jobId,
+    });
+
+    console.log(
+      `[video-task] video gerado: ${(videoBuffer.length / 1024 / 1024).toFixed(1)}MB`
+    );
+
+    // === Upload para R2 ===
+
+    const key = makeR2Key(config.clientId, "mp4");
+    const url = await uploadToR2(key, videoBuffer, "video/mp4");
+
+    console.log(`[video-task] upload completo: ${url}`);
+
+    return { url, durationMs: totalMs };
+  },
+});
