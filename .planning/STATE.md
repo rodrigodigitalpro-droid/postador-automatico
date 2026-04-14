@@ -3,15 +3,15 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: phase_complete
-stopped_at: Completed Phase 3 — Produção de Mídia (image-task + carousel-task + video-task)
-last_updated: "2026-04-14T02:00:00.000Z"
+stopped_at: Completed Phase 4 — Publicação (publish-task Meta Graph API image/carousel/reel)
+last_updated: "2026-04-14T03:00:00.000Z"
 last_activity: 2026-04-14
 progress:
   total_phases: 6
-  completed_phases: 3
+  completed_phases: 4
   total_plans: 9
-  completed_plans: 5
-  percent: 50
+  completed_plans: 6
+  percent: 67
 ---
 
 # GSD State
@@ -20,24 +20,24 @@ progress:
 
 **Milestone:** v1.0 — Pipeline Completo de Conteúdo
 **Core value:** Qualquer pessoa, sem conhecimento técnico, consegue ter conteúdo profissional e personalizado publicado automaticamente nas suas redes — sem apertar nenhum botão depois da configuração inicial.
-**Current focus:** Phase 03 — produ-o-de-m-dia
+**Current focus:** Phase 04 — publica-o
 
 ---
 
 ## Current Position
 
-Phase: 03 (produ-o-de-m-dia) — COMPLETE
-Plan: 3 of 3
-**Phase:** 3 — Produção de Mídia
-**Plan:** 3/3 — COMPLETA
-**Status:** Phase 3 complete — ready for Phase 4
-**Progress:** [██████░░░░] 50%
+Phase: 04 (publica-o) — COMPLETE
+Plan: 1 of 1
+**Phase:** 4 — Publicação
+**Plan:** 1/1 — COMPLETA
+**Status:** Phase 4 complete — ready for Phase 5
+**Progress:** [████████░░] 67%
 
 ```
 [Phase 1] [x] Fundação — COMPLETA
 [Phase 2] [x] Geração — COMPLETA
 [Phase 3] [x] Produção de Mídia — COMPLETA
-[Phase 4] [ ] Publicação
+[Phase 4] [x] Publicação — COMPLETA
 [Phase 5] [ ] Orquestração
 [Phase 6] [ ] Agendamento
 ```
@@ -48,9 +48,9 @@ Plan: 3 of 3
 
 ## Performance Metrics
 
-- Phases complete: 3/6
+- Phases complete: 4/6
 - Requirements covered: 23/23
-- Plans complete: 5
+- Plans complete: 6
 
 ---
 
@@ -87,8 +87,9 @@ Plan: 3 of 3
 
 ## Session Continuity
 
-**Stopped at:** Completed Phase 2 Plan 01 — geração de conteúdo via Gemini
-**Next action:** Proceed to Phase 3 — Produção de Mídia
+**Stopped at:** Completed Phase 4 — Publicação (publish-task: MetaApiClient + error-classifier + publish-schemas + Trigger.dev task)
+**Next action:** Proceed to Phase 5 — Orquestração
 
-Phase 2 Plan 01 complete: GER-01 through GER-05 implemented.
-generate-content Trigger.dev task ready. Requires GEMINI_API_KEY set as Trigger.dev secret before deploy.
+Phase 4 Plan 01 complete: PUB-01 through PUB-05 implemented.
+publish-task Trigger.dev ready. Requires INSTAGRAM_ACCESS_TOKEN env var set as Trigger.dev secret before deploy.
+Meta API approval for instagram_business_content_publish required before first live run.

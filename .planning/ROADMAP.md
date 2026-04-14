@@ -74,7 +74,7 @@ Plans:
   5. Após cada tentativa de publicação (sucesso ou falha), um registro com status `publicado` / `falhou` / `tentativa` é gravado e consultável nos logs do Trigger.dev
 **Plans**: 1 plan
 Plans:
-- [ ] 04-01-PLAN.md — publish-task: Meta Graph API para imagem/carrossel/reel com retry automático e logging de status
+- [x] 04-01-PLAN.md — publish-task: Meta Graph API para imagem/carrossel/reel com retry automático e logging de status
 **UI hint**: no
 
 ### Phase 5: Orquestração
