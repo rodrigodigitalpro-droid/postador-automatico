@@ -14,6 +14,7 @@
 - [ ] **Phase 2: Geração** — Claude decide formato e gera roteiro, legenda e hashtags personalizados por nicho e idioma
 - [ ] **Phase 3: Produção de Mídia** — image-task, carousel-task e video-task produzem mídia e fazem upload para R2
 - [ ] **Phase 4: Publicação** — publish-task publica cada formato no Instagram com retry automático e rastreamento de status
+- [ ] **Phase 4.5: Correções Críticas de Interface** — fix do model string do Gemini (runtime blocker) e contratos de interface para o pipeline-run
 - [ ] **Phase 5: Orquestração** — pipeline-run coordena o fluxo completo de geração → produção → publicação
 - [ ] **Phase 6: Agendamento** — três modos de agendamento (manual, IA sem dados, IA com dados) configuram crons no Trigger.dev
 
@@ -77,6 +78,17 @@ Plans:
 - [x] 04-01-PLAN.md — publish-task: Meta Graph API para imagem/carrossel/reel com retry automático e logging de status
 **UI hint**: no
 
+### Phase 4.5: Correções Críticas de Interface
+**Goal**: Eliminar o bug de model string do Gemini que derruba Phase 2 em runtime e documentar os contratos de interface que pipeline-run deve implementar — gate de qualidade obrigatório antes da orquestração
+**Depends on**: Phase 4
+**Requirements**: nenhum novo — gap closure de MISSING-02 (INT-01) e documentação de MISSING-03, MISSING-04, MISMATCH-01
+**Gap Closure**: Fecha INT-01 (Gemini model string), documenta contratos para INT-03, INT-04, INT-05
+**Success Criteria** (what must be TRUE):
+  1. `src/generation/gemini-client.ts` usa `"gemini-2.0-flash-lite"` — o model string correto — e os testes de integração passam sem erro de modelo não encontrado
+  2. `docs/interface-contracts.md` especifica as 3 traduções obrigatórias que pipeline-run deve implementar: `"video"→"reel"`, `script:string→slides:string[]`, `url→mediaUrl / urls→mediaUrls`
+**Plans**: TBD
+**UI hint**: no
+
 ### Phase 5: Orquestração
 **Goal**: Um único pipeline-run coordena o fluxo completo — lê o config do cliente, chama geração, roteia para a task de produção correta baseada na decisão de formato, e publica — tudo sem intervenção manual
 **Depends on**: Phase 4
@@ -110,6 +122,7 @@ Plans:
 | 2. Geração | 0/1 | Planned | - |
 | 3. Produção de Mídia | 0/3 | Planned | - |
 | 4. Publicação | 0/? | Not started | - |
+| 4.5. Correções de Interface | 0/? | Not started | - |
 | 5. Orquestração | 0/? | Not started | - |
 | 6. Agendamento | 0/? | Not started | - |
 
