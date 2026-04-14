@@ -86,7 +86,10 @@ Plans:
 **Success Criteria** (what must be TRUE):
   1. `src/generation/gemini-client.ts` usa `"gemini-2.0-flash-lite"` — o model string correto — e os testes de integração passam sem erro de modelo não encontrado
   2. `docs/interface-contracts.md` especifica as 3 traduções obrigatórias que pipeline-run deve implementar: `"video"→"reel"`, `script:string→slides:string[]`, `url→mediaUrl / urls→mediaUrls`
-**Plans**: TBD
+**Plans**: 2 plans
+Plans:
+- [ ] 04.5-01-PLAN.md — Fix do model string do Gemini + smoke test Vitest
+- [ ] 04.5-02-PLAN.md — Documentação dos 4 contratos de interface para pipeline-run
 **UI hint**: no
 
 ### Phase 5: Orquestração
@@ -121,8 +124,8 @@ Plans:
 | 1. Fundação | 1/2 | In Progress|  |
 | 2. Geração | 0/1 | Planned | - |
 | 3. Produção de Mídia | 0/3 | Planned | - |
-| 4. Publicação | 0/? | Not started | - |
-| 4.5. Correções de Interface | 0/? | Not started | - |
+| 4. Publicação | 1/1 | Complete | - |
+| 4.5. Correções de Interface | 0/2 | Planned | - |
 | 5. Orquestração | 0/? | Not started | - |
 | 6. Agendamento | 0/? | Not started | - |
 
