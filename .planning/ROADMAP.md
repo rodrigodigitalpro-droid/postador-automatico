@@ -88,8 +88,8 @@ Plans:
   2. `docs/interface-contracts.md` especifica as 3 traduções obrigatórias que pipeline-run deve implementar: `"video"→"reel"`, `script:string→slides:string[]`, `url→mediaUrl / urls→mediaUrls`
 **Plans**: 2 plans
 Plans:
-- [ ] 04.5-01-PLAN.md — Fix do model string do Gemini + smoke test Vitest
-- [ ] 04.5-02-PLAN.md — Documentação dos 4 contratos de interface para pipeline-run
+- [x] 04.5-01-PLAN.md — Fix do model string do Gemini + smoke test Vitest
+- [x] 04.5-02-PLAN.md — Documentação dos 4 contratos de interface para pipeline-run
 **UI hint**: no
 
 ### Phase 5: Orquestração
