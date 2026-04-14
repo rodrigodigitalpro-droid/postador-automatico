@@ -72,7 +72,9 @@ Plans:
   3. Um Reel gerado em Phase 3 aparece publicado no Instagram como Reel (aba Reels visível)
   4. Se a chamada à Meta API retornar erro 5xx ou timeout, a task tenta novamente automaticamente — o post é publicado na tentativa seguinte sem intervenção manual
   5. Após cada tentativa de publicação (sucesso ou falha), um registro com status `publicado` / `falhou` / `tentativa` é gravado e consultável nos logs do Trigger.dev
-**Plans**: TBD
+**Plans**: 1 plan
+Plans:
+- [ ] 04-01-PLAN.md — publish-task: Meta Graph API para imagem/carrossel/reel com retry automático e logging de status
 **UI hint**: no
 
 ### Phase 5: Orquestração
