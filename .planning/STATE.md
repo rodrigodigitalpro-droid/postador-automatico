@@ -3,15 +3,15 @@ gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
 status: executing
-stopped_at: Completed 06-01-PLAN.md
-last_updated: "2026-04-15T22:35:58.284Z"
+stopped_at: Completed 06-02-PLAN.md — suggestSchedule Gemini + fetchDailyInsights Meta API + modos IA
+last_updated: "2026-04-15T22:45:00.000Z"
 last_activity: 2026-04-15
 progress:
   total_phases: 7
-  completed_phases: 5
+  completed_phases: 6
   total_plans: 12
-  completed_plans: 10
-  percent: 83
+  completed_plans: 12
+  percent: 100
 ---
 
 # GSD State
@@ -26,12 +26,12 @@ progress:
 
 ## Current Position
 
-Phase: 06 (Agendamento) — EXECUTING
-Plan: 1 of 2
-**Phase:** 5 — Orquestração
-**Plan:** 1/1 — COMPLETA
-**Status:** Executing Phase 06
-**Progress:** [████████░░] 83%
+Phase: 06 (Agendamento) — COMPLETA
+Plan: 2 of 2
+**Phase:** 6 — Agendamento
+**Plan:** 2/2 — COMPLETA
+**Status:** Phase 06 completa — milestone v1.0 COMPLETO
+**Progress:** [██████████] 100%
 
 ```
 [Phase 1] [x] Fundação — COMPLETA
@@ -39,7 +39,7 @@ Plan: 1 of 2
 [Phase 3] [x] Produção de Mídia — COMPLETA
 [Phase 4] [x] Publicação — COMPLETA
 [Phase 5] [x] Orquestração — COMPLETA
-[Phase 6] [ ] Agendamento
+[Phase 6] [x] Agendamento — COMPLETA
 ```
 
 **Last activity:** 2026-04-15
@@ -48,9 +48,9 @@ Plan: 1 of 2
 
 ## Performance Metrics
 
-- Phases complete: 5/6
+- Phases complete: 6/6
 - Requirements covered: 23/23
-- Plans complete: 7
+- Plans complete: 12
 
 ---
 
@@ -74,6 +74,8 @@ Plan: 1 of 2
 | pipeline-run retry maxAttempts=2 | Evita multiplicação exponencial de retries com subtasks (2 × subtask_retries = suficiente) |
 | Imports estáticos em testes de trigger | Vite resolve .js→.ts apenas para imports estáticos — dynamic imports falham; padrão pipeline-run.test.ts adotado |
 | Paths ../../../trigger/ em src/scheduling/__tests__ | 3 níveis necessários para chegar à raiz do projeto a partir de src/scheduling/__tests__/ |
+| Meta Insights period=day (nunca period=hour) | API não suporta granularidade horária — limitação confirmada em 3 fontes independentes |
+| ia-com-dados fallback gracioso para ia-sem-dados | UX melhor: cliente recebe horários IA mesmo sem permissão instagram_manage_insights |
 
 ### Architectural Constraints
 
@@ -92,13 +94,14 @@ Plan: 1 of 2
 
 ## Session Continuity
 
-**Stopped at:** Completed 06-01-PLAN.md — hoursToCrons + pipeline-scheduler + setup-schedule (modo manual)
-**Next action:** Execute 06-02-PLAN.md — suggestSchedule Gemini + fetchDailyInsights Meta API + modos IA
+**Stopped at:** Completed 06-02-PLAN.md — suggestSchedule Gemini + fetchDailyInsights Meta API + modos IA integrados
+**Next action:** Milestone v1.0 COMPLETO — todos os planos executados
 
 Phase 6 status:
 
 - 06-01-PLAN.md: COMPLETA — hoursToCrons helper + pipeline-scheduler task + setup-schedule (modo manual — AGEN-01)
-- 06-02-PLAN.md: PENDENTE — suggestSchedule Gemini + fetchDailyInsights Meta API + modos IA no setup-schedule (AGEN-02, AGEN-03)
+- 06-02-PLAN.md: COMPLETA — suggestSchedule (Gemini 2.0 Flash Lite) + fetchDailyInsights (Meta period=day) + modos ia-sem-dados e ia-com-dados integrados com fallback gracioso (AGEN-02, AGEN-03)
 
-Key finding: Meta Insights API não suporta dados por hora — AGEN-03 usa dados diários (já ajustado no ROADMAP).
+Key finding: Meta Insights API não suporta dados por hora — AGEN-03 usa dados diários (confirmado).
 Trigger.dev free tier: 10 schedules máximo — suficiente para MVP.
+24/24 testes passando na suite src/scheduling/__tests__/.
