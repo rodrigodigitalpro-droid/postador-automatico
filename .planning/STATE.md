@@ -2,10 +2,10 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-status: phase_complete
-stopped_at: Completed Phase 5 — Orquestração (pipeline-run task)
-last_updated: "2026-04-14T16:31:00.000Z"
-last_activity: 2026-04-14
+status: phase_planned
+stopped_at: Planned Phase 6 — Agendamento (2 plans created)
+last_updated: "2026-04-15T00:00:00.000Z"
+last_activity: 2026-04-15
 progress:
   total_phases: 6
   completed_phases: 5
@@ -20,7 +20,7 @@ progress:
 
 **Milestone:** v1.0 — Pipeline Completo de Conteúdo
 **Core value:** Qualquer pessoa, sem conhecimento técnico, consegue ter conteúdo profissional e personalizado publicado automaticamente nas suas redes — sem apertar nenhum botão depois da configuração inicial.
-**Current focus:** Phase 06 — Agendamento
+**Current focus:** Phase 06 — Agendamento (planos prontos — executar)
 
 ---
 
@@ -90,10 +90,12 @@ Plan: 1 of 1
 
 ## Session Continuity
 
-**Stopped at:** Completed Phase 5 — Orquestração (pipeline-run task: generate-content → image/carousel/video → publish-task)
-**Next action:** Proceed to Phase 6 — Agendamento
+**Stopped at:** Planned Phase 6 — Agendamento (2 plans criados + verificados)
+**Next action:** Execute Phase 6 — `/gsd-execute-phase 06`
 
-Phase 5 Plan 01 complete: ORC-01 and ORC-02 implemented.
-pipeline-run Trigger.dev task ready. Orchestrates full content pipeline automatically.
-Interface contracts 1-3 (video→reel, scriptToSlides, url→mediaUrl) all implemented and tested.
-14 unit tests pass GREEN.
+Phase 6 plans ready:
+- 06-01-PLAN.md: hoursToCrons helper + pipeline-scheduler task + setup-schedule (modo manual — AGEN-01)
+- 06-02-PLAN.md: suggestSchedule Gemini + fetchDailyInsights Meta API + modos IA no setup-schedule (AGEN-02, AGEN-03)
+
+Key finding: Meta Insights API não suporta dados por hora — AGEN-03 usa dados diários (já ajustado no ROADMAP).
+Trigger.dev free tier: 10 schedules máximo — suficiente para MVP.
