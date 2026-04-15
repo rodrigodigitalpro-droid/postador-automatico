@@ -111,10 +111,13 @@ Plans:
 **Requirements**: AGEN-01, AGEN-02, AGEN-03
 **Success Criteria** (what must be TRUE):
   1. Com modo `manual` no config do cliente, o Trigger.dev cria crons nos horários exatos definidos e o pipeline dispara automaticamente nesses horários
-  2. Com modo `ia-sem-dados`, Claude retorna uma sugestão de horários com justificativa baseada no nicho — e esses horários são usados para configurar os crons
-  3. Com modo `ia-com-dados`, o sistema busca dados de engajamento por hora via Meta Insights API, passa para Claude analisar, e reconfigura os crons via Trigger.dev API com os novos horários — sem intervenção manual
+  2. Com modo `ia-sem-dados`, Gemini retorna uma sugestão de horários com justificativa baseada no nicho — e esses horários são usados para configurar os crons
+  3. Com modo `ia-com-dados`, o sistema busca dados diários de engajamento (reach/interactions dos últimos 30 dias) via Meta Insights API, passa para Gemini analisar, e reconfigura os crons via Trigger.dev Management API com os novos horários — sem intervenção manual
   4. Após configuração completa do agendamento, o pipeline roda de ponta a ponta (geração → produção → publicação) sem nenhuma ação manual — zero intervenção
-**Plans**: TBD
+**Plans**: 2 plans
+Plans:
+- [ ] 06-01-PLAN.md — Infraestrutura de agendamento + modo manual (hoursToCrons, pipeline-scheduler, setup-schedule)
+- [ ] 06-02-PLAN.md — Modos IA (suggestSchedule Gemini + fetchDailyInsights Meta + integracao no setup-schedule)
 **UI hint**: no
 
 ---
@@ -129,7 +132,7 @@ Plans:
 | 4. Publicação | 1/1 | Complete | - |
 | 4.5. Correções de Interface | 0/2 | Planned | - |
 | 5. Orquestração | 0/1 | Planned | - |
-| 6. Agendamento | 0/? | Not started | - |
+| 6. Agendamento | 0/2 | Planned | - |
 
 ---
 
@@ -158,7 +161,7 @@ Plans:
 | ORC-01 | Phase 5 | pipeline-run orquestra fluxo completo |
 | ORC-02 | Phase 5 | pipeline-run roteia para task de produção correta |
 | AGEN-01 | Phase 6 | Modo manual — horários fixos via cron |
-| AGEN-02 | Phase 6 | Modo IA sem dados — Claude sugere horários |
+| AGEN-02 | Phase 6 | Modo IA sem dados — Gemini sugere horários |
 | AGEN-03 | Phase 6 | Modo IA com dados — Meta Insights + reconfigura crons |
 
 ---
