@@ -2,6 +2,8 @@ import { task, AbortTaskRunError, logger, schedules } from "@trigger.dev/sdk";
 import { ClientConfigSchema } from "../src/schemas/client-config.js";
 import { hoursToCrons } from "../src/scheduling/hours-to-crons.js";
 import { pipelineSchedulerTask } from "./pipeline-scheduler.js";
+import { suggestSchedule } from "../src/scheduling/build-schedule-prompt.js";
+import { fetchDailyInsights } from "../src/scheduling/meta-insights.js";
 
 export const setupScheduleTask = task({
   id: "setup-schedule",
@@ -33,14 +35,53 @@ export const setupScheduleTask = task({
         cronExpressions = hoursToCrons(config.horariosFixos);
         break;
       }
-      case "ia-sem-dados":
+      case "ia-sem-dados": {
+        const suggestion = await suggestSchedule(config);
+        cronExpressions = hoursToCrons(suggestion.suggested_times);
+        logger.info("setup-schedule: horarios sugeridos por IA (sem dados)", {
+          clientId: config.clientId,
+          times: suggestion.suggested_times,
+          justification: suggestion.justification,
+        });
+        break;
+      }
       case "ia-com-dados": {
-        // Modos IA implementados no Plan 02 (suggestSchedule + fetchDailyInsights)
-        // Por ora, placeholder que sera substituido — nao eh "v1 simplificado",
-        // eh que o Plan 02 adiciona as funcoes e completa este switch.
-        throw new AbortTaskRunError(
-          `Modo ${config.modoAgendamento} sera implementado no Plan 02`
-        );
+        const token = process.env[config.instagram.accessTokenEnvVar];
+        if (!token) {
+          // Fallback gracioso: se token nao disponivel, usar ia-sem-dados
+          logger.info("setup-schedule: token nao encontrado, fallback para ia-sem-dados", {
+            clientId: config.clientId,
+            envVar: config.instagram.accessTokenEnvVar,
+          });
+          const suggestion = await suggestSchedule(config);
+          cronExpressions = hoursToCrons(suggestion.suggested_times);
+          break;
+        }
+
+        let insights;
+        try {
+          insights = await fetchDailyInsights(config.instagram.pageId, token);
+        } catch (err) {
+          // Fallback gracioso: se Meta API falha (ex: permissao negada), usar ia-sem-dados
+          logger.info("setup-schedule: Meta Insights falhou, fallback para ia-sem-dados", {
+            clientId: config.clientId,
+            error: err instanceof Error ? err.message : String(err),
+          });
+          const suggestion = await suggestSchedule(config);
+          cronExpressions = hoursToCrons(suggestion.suggested_times);
+          break;
+        }
+
+        // Combinar dados reais com analise Gemini
+        const suggestion = await suggestSchedule(config, insights);
+        cronExpressions = hoursToCrons(suggestion.suggested_times);
+        logger.info("setup-schedule: horarios otimizados por IA (com dados reais)", {
+          clientId: config.clientId,
+          times: suggestion.suggested_times,
+          justification: suggestion.justification,
+          insightDays: insights.length,
+        });
+        break;
       }
     }
 
