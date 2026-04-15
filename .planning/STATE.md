@@ -2,15 +2,15 @@
 gsd_state_version: 1.0
 milestone: v1.0
 milestone_name: milestone
-status: phase_planned
-stopped_at: Planned Phase 6 — Agendamento (2 plans created)
-last_updated: "2026-04-15T00:00:00.000Z"
+status: executing
+stopped_at: Completed 06-01-PLAN.md
+last_updated: "2026-04-15T22:35:58.284Z"
 last_activity: 2026-04-15
 progress:
-  total_phases: 6
+  total_phases: 7
   completed_phases: 5
-  total_plans: 9
-  completed_plans: 7
+  total_plans: 12
+  completed_plans: 10
   percent: 83
 ---
 
@@ -20,18 +20,18 @@ progress:
 
 **Milestone:** v1.0 — Pipeline Completo de Conteúdo
 **Core value:** Qualquer pessoa, sem conhecimento técnico, consegue ter conteúdo profissional e personalizado publicado automaticamente nas suas redes — sem apertar nenhum botão depois da configuração inicial.
-**Current focus:** Phase 06 — Agendamento (planos prontos — executar)
+**Current focus:** Phase 06 — Agendamento
 
 ---
 
 ## Current Position
 
-Phase: 05 (orquestra-o) — COMPLETE
-Plan: 1 of 1
+Phase: 06 (Agendamento) — EXECUTING
+Plan: 1 of 2
 **Phase:** 5 — Orquestração
 **Plan:** 1/1 — COMPLETA
-**Status:** Phase 5 complete — ready for Phase 6
-**Progress:** [█████████░] 83%
+**Status:** Executing Phase 06
+**Progress:** [████████░░] 83%
 
 ```
 [Phase 1] [x] Fundação — COMPLETA
@@ -42,7 +42,7 @@ Plan: 1 of 1
 [Phase 6] [ ] Agendamento
 ```
 
-**Last activity:** 2026-04-14
+**Last activity:** 2026-04-15
 
 ---
 
@@ -72,6 +72,8 @@ Plan: 1 of 1
 | trigger.config.ts usa project ref real `postador-automatico-X2gr` | Instrução do usuário — valor real disponível, sem placeholder |
 | scriptToSlides ownership in pipeline-run | video-task recebe slides[] já processado — mantém video-task genérica e reutilizável |
 | pipeline-run retry maxAttempts=2 | Evita multiplicação exponencial de retries com subtasks (2 × subtask_retries = suficiente) |
+| Imports estáticos em testes de trigger | Vite resolve .js→.ts apenas para imports estáticos — dynamic imports falham; padrão pipeline-run.test.ts adotado |
+| Paths ../../../trigger/ em src/scheduling/__tests__ | 3 níveis necessários para chegar à raiz do projeto a partir de src/scheduling/__tests__/ |
 
 ### Architectural Constraints
 
@@ -90,12 +92,13 @@ Plan: 1 of 1
 
 ## Session Continuity
 
-**Stopped at:** Planned Phase 6 — Agendamento (2 plans criados + verificados)
-**Next action:** Execute Phase 6 — `/gsd-execute-phase 06`
+**Stopped at:** Completed 06-01-PLAN.md — hoursToCrons + pipeline-scheduler + setup-schedule (modo manual)
+**Next action:** Execute 06-02-PLAN.md — suggestSchedule Gemini + fetchDailyInsights Meta API + modos IA
 
-Phase 6 plans ready:
-- 06-01-PLAN.md: hoursToCrons helper + pipeline-scheduler task + setup-schedule (modo manual — AGEN-01)
-- 06-02-PLAN.md: suggestSchedule Gemini + fetchDailyInsights Meta API + modos IA no setup-schedule (AGEN-02, AGEN-03)
+Phase 6 status:
+
+- 06-01-PLAN.md: COMPLETA — hoursToCrons helper + pipeline-scheduler task + setup-schedule (modo manual — AGEN-01)
+- 06-02-PLAN.md: PENDENTE — suggestSchedule Gemini + fetchDailyInsights Meta API + modos IA no setup-schedule (AGEN-02, AGEN-03)
 
 Key finding: Meta Insights API não suporta dados por hora — AGEN-03 usa dados diários (já ajustado no ROADMAP).
 Trigger.dev free tier: 10 schedules máximo — suficiente para MVP.
