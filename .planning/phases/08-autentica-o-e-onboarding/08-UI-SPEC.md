@@ -1,7 +1,8 @@
 ---
 phase: 8
 slug: autenticacao-e-onboarding
-status: draft
+status: approved
+reviewed_at: 2026-04-18
 shadcn_initialized: true
 preset: base-nova / neutral
 created: 2026-04-18
@@ -54,17 +55,20 @@ Exceptions:
 
 All values derived from the existing skeleton pages (`text-2xl font-bold`, `text-3xl font-bold`, `text-sm`, `text-muted-foreground`) and Tailwind v4 default type scale.
 
+Exactly 2 weights are declared: 400 (normal) and 700 (bold).
+
 | Role | Tailwind Class | px Equiv | Weight | Line Height | Usage |
 |------|---------------|----------|--------|-------------|-------|
-| Body | `text-sm` | 14px | 400 (normal) | 1.5 | Form labels, helper text, links |
-| Label | `text-sm font-medium` | 14px | 500 (medium) | 1.5 | Input field labels, step labels |
-| Heading | `text-2xl font-bold` | 24px | 700 (bold) | 1.2 | Auth page titles ("Login", "Criar Conta") |
-| Display | `text-3xl font-bold` | 30px | 700 (bold) | 1.2 | Onboarding welcome heading only |
+| Body | `text-sm` | 14px | 400 (`font-normal`) | 1.5 | Form helper text, links, secondary copy |
+| Label | `text-sm text-muted-foreground` | 14px | 400 (`font-normal`) | 1.5 | Input field labels, step labels — distinguished from body via `text-muted-foreground` color, NOT weight |
+| Heading | `text-2xl font-bold` | 24px | 700 (`font-bold`) | 1.2 | Auth page titles ("Login", "Criar Conta") |
+| Display | `text-3xl font-bold` | 30px | 700 (`font-bold`) | 1.2 | Onboarding welcome heading only |
 
 Rules:
 - Muted / secondary text: always `text-muted-foreground` (OKLCH `0.556 0 0` light / `0.708 0 0` dark).
+- Label role uses `text-muted-foreground` to distinguish from body copy — do NOT use `font-medium` or any 500-weight utility for labels.
 - Error messages: `text-sm text-destructive` — no bold.
-- Max 2 weights per screen: 400 body + 700 headings (500 for labels is a Tailwind utility, not a separate design weight).
+- Exactly 2 weights per screen: 400 body/label + 700 headings. `font-medium` (500) is not used anywhere in this phase.
 - No italic in auth/onboarding screens.
 
 ---
@@ -114,6 +118,10 @@ Layout contract (extends existing skeleton at `web/app/(auth)/login/page.tsx`):
 - Form zone: `space-y-4`
 - Footer zone: `space-y-2 text-center text-sm`
 
+**Primary visual anchor — Login page:** the "Entrar na conta" button (`variant="default" size="lg" w-full`) at the bottom of the form zone. It is the only `bg-primary` element on screen.
+
+**Primary visual anchor — Register page:** the "Criar conta" button (`variant="default" size="lg" w-full`) at the bottom of the form zone.
+
 Input field states:
 | State | Visual |
 |-------|--------|
@@ -121,7 +129,7 @@ Input field states:
 | Focus | `border-ring ring-3 ring-ring/50` (via existing `outline-ring/50` base layer) |
 | Error | `aria-invalid` attribute → `border-destructive ring-destructive/20` (Button component already handles this; apply same pattern to Input) |
 | Disabled | `opacity-50 pointer-events-none` |
-| Password reveal toggle | `variant="ghost" size="icon"` Button, eye/eye-off Lucide icon, positioned `absolute right-2 top-1/2 -translate-y-1/2` |
+| Password reveal toggle | `variant="ghost" size="icon"` Button, eye/eye-off Lucide icon, positioned `absolute right-2 top-1/2 -translate-y-1/2`, `aria-label="Mostrar senha"` (when hidden) / `aria-label="Ocultar senha"` (when visible) |
 
 Button sizing on auth pages:
 - Primary CTA: `variant="default" size="lg"` — full width (`w-full`)
@@ -135,6 +143,8 @@ Divider between email form and Google OAuth:
 
 Shown as a full-page state replacing the register page after form submit. Not a separate route — renders inside the same `max-w-sm` card shell.
 
+**Primary visual anchor:** the `MailCheck` icon at center, reinforcing the single action required of the user (check email).
+
 | Element | Value |
 |---------|-------|
 | Icon | Lucide `MailCheck` size-12, `text-muted-foreground` |
@@ -147,6 +157,8 @@ Shown as a full-page state replacing the register page after form submit. Not a 
 Route: `/onboarding` — separate from auth pages, requires authenticated session.
 
 Layout: centered column, `max-w-lg`, `space-y-8`, NOT using dashboard sidebar layout.
+
+**Primary visual anchor — each onboarding step:** the Next/Finish button (`variant="default" size="lg"`) at the bottom of the step content zone.
 
 Step indicator:
 - Linear dots row: `flex items-center justify-center gap-2`
@@ -190,7 +202,7 @@ All copy in Brazilian Portuguese.
 | Login page subtitle | "Acesse o Postador Automático" |
 | Register page heading | "Criar Conta" |
 | Register page subtitle | "Comece a publicar automaticamente" |
-| Primary CTA — Login | "Entrar" |
+| Primary CTA — Login | "Entrar na conta" |
 | Primary CTA — Register | "Criar conta" |
 | Google OAuth button | "Continuar com Google" |
 | Email field label | "Email" |
@@ -255,7 +267,7 @@ Already installed:
 Lucide icons used in this phase:
 - `Mail` — email field prefix icon (optional)
 - `Lock` — password field prefix icon (optional)
-- `Eye` / `EyeOff` — password reveal toggle
+- `Eye` / `EyeOff` — password reveal toggle (`aria-label="Mostrar senha"` / `aria-label="Ocultar senha"`)
 - `MailCheck` — email verification state
 - `Chrome` or custom Google SVG — Google OAuth button
 - `Instagram` — Instagram connect step
