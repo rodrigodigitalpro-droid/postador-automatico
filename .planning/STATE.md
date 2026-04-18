@@ -1,62 +1,60 @@
 ---
 gsd_state_version: 1.0
-milestone: v1.0
-milestone_name: milestone
-status: executing
-stopped_at: Completed 06-02-PLAN.md — suggestSchedule Gemini + fetchDailyInsights Meta API + modos IA
-last_updated: "2026-04-15T22:45:00.000Z"
-last_activity: 2026-04-15
+milestone: v2.0
+milestone_name: SaaS Dashboard
+status: milestone_planned
+stopped_at: Milestone v1.0 arquivado — iniciando v2.0 SaaS Dashboard
+last_updated: "2026-04-18T00:00:00.000Z"
+last_activity: 2026-04-18
 progress:
   total_phases: 7
-  completed_phases: 6
-  total_plans: 12
-  completed_plans: 12
-  percent: 100
+  completed_phases: 0
+  total_plans: 0
+  completed_plans: 0
+  percent: 0
 ---
 
 # GSD State
 
 ## Project Reference
 
-**Milestone:** v1.0 — Pipeline Completo de Conteúdo
-**Core value:** Qualquer pessoa, sem conhecimento técnico, consegue ter conteúdo profissional e personalizado publicado automaticamente nas suas redes — sem apertar nenhum botão depois da configuração inicial.
-**Current focus:** Phase 06 — Agendamento
+**Milestone:** v2.0 — SaaS Dashboard
+**Core value:** Qualquer pessoa, sem conhecimento técnico, consegue usar o motor de publicação automática através de um dashboard web com login, conexão de contas e agendamento visual.
+**Current focus:** Planejamento das fases do dashboard SaaS
 
 ---
 
 ## Current Position
 
-Phase: 06 (Agendamento) — COMPLETA
-Plan: 2 of 2
-**Phase:** 6 — Agendamento
-**Plan:** 2/2 — COMPLETA
-**Status:** Phase 06 completa — milestone v1.0 COMPLETO
-**Progress:** [██████████] 100%
+**Milestone v1.0:** ARQUIVADO → `.planning/milestones/v1.0-ROADMAP.md`
+**Milestone v2.0:** INICIANDO
 
 ```
-[Phase 1] [x] Fundação — COMPLETA
-[Phase 2] [x] Geração — COMPLETA
-[Phase 3] [x] Produção de Mídia — COMPLETA
-[Phase 4] [x] Publicação — COMPLETA
-[Phase 5] [x] Orquestração — COMPLETA
-[Phase 6] [x] Agendamento — COMPLETA
+[Fase 7.1] [ ] Fundação web (Next.js 15, Neon Postgres, Drizzle)
+[Fase 7.2] [ ] Autenticação + Onboarding
+[Fase 7.3] [ ] Fila de Conteúdo + Aprovação
+[Fase 7.4] [ ] Calendário Visual
+[Fase 7.5] [ ] Billing (Stripe)
+[Fase 7.6] [ ] Histórico + Notificações
+[Fase 7.7] [ ] Landing Page + Deploy Vercel
 ```
 
-**Last activity:** 2026-04-15
+**Last activity:** 2026-04-18
 
 ---
 
-## Performance Metrics
+## Performance Metrics (v1.0 — SHIPPED)
 
-- Phases complete: 6/6
+- Phases complete: 7/7 (incluindo 4.5)
 - Requirements covered: 23/23
-- Plans complete: 12
+- Plans complete: 12/12
+- Tests: 154 passando, 0 falhas
 
 ---
 
 ## Accumulated Context
 
-### Key Decisions
+### Key Decisions (herdadas do v1.0)
 
 | Decision | Rationale |
 |----------|-----------|
@@ -65,43 +63,32 @@ Plan: 2 of 2
 | Pillow (Python) for image/carousel | Custo zero, previsível; DALL-E/Midjourney = custo alto e imprevisível |
 | Direct Meta API calls (no SDK) | Wrapper npm abandonado há 2 anos; REST direto é mais confiável |
 | AWS SDK v3 for R2 | R2 é S3-compatible; egress gratuito é crítico pois Meta API busca vídeo da URL |
-| FFmpeg via Trigger.dev build extension | Trigger.dev inclui FFmpeg na imagem de deploy automaticamente — sem provisionamento manual |
-| No database in MVP | 1 cliente inicial; configs como JSON + env vars evitam complexidade desnecessária |
-| Zod v4 usa parâmetro `error` (string) em vez de `errorMap` | API mudou na v4 — errorMap foi removido |
+| FFmpeg via Trigger.dev build extension | Trigger.dev inclui FFmpeg na imagem de deploy automaticamente |
 | accessTokenEnvVar pattern: schema armazena nome da env var, nunca o token | Segurança FUND-04 — Information Disclosure prevention |
-| trigger.config.ts usa project ref real `postador-automatico-X2gr` | Instrução do usuário — valor real disponível, sem placeholder |
-| scriptToSlides ownership in pipeline-run | video-task recebe slides[] já processado — mantém video-task genérica e reutilizável |
-| pipeline-run retry maxAttempts=2 | Evita multiplicação exponencial de retries com subtasks (2 × subtask_retries = suficiente) |
-| Imports estáticos em testes de trigger | Vite resolve .js→.ts apenas para imports estáticos — dynamic imports falham; padrão pipeline-run.test.ts adotado |
-| Paths ../../../trigger/ em src/scheduling/__tests__ | 3 níveis necessários para chegar à raiz do projeto a partir de src/scheduling/__tests__/ |
-| Meta Insights period=day (nunca period=hour) | API não suporta granularidade horária — limitação confirmada em 3 fontes independentes |
-| ia-com-dados fallback gracioso para ia-sem-dados | UX melhor: cliente recebe horários IA mesmo sem permissão instagram_manage_insights |
+| Meta Insights period=day (nunca period=hour) | API não suporta granularidade horária — limitação confirmada |
+| Next.js 15 para dashboard | Frontend + API unificados, deploy Vercel simples |
+| Better Auth em vez de Clerk | Sem custo por usuário, open source |
+| Neon Postgres + Drizzle ORM | Gratuito para começar, escala bem, TypeScript nativo |
+
+### Planos de Preços (v2.0)
+
+| Plano | Mensal | Anual | Contas | Formatos |
+|-------|--------|-------|--------|---------|
+| Starter | R$ 97 | R$ 77/mês | 1–2 | Imagens |
+| Pro | R$ 197 | R$ 157/mês | 3–5 | Imagens + Carrosséis |
+| Agência | R$ 397 | R$ 317/mês | 10–15 | Imagens + Carrosséis + Reels |
+| Trial | 7 dias grátis sem cartão | — | recursos Starter |
 
 ### Architectural Constraints
 
-- Trigger.dev free tier: 10 schedules (~10 clientes máximo no MVP)
-- R2 free tier: 10 GB/mês — cleanup após publicação confirmada é necessário
-- Meta API: Meta API approval para permissões de publicação pode bloquear Phase 4 — aplicar antecipadamente
-- Node.js 20 LTS: requerido por `@trigger.dev/sdk` e `@anthropic-ai/sdk`
-
-### Blockers / Risks
-
-- Meta API approval: aplicar para `instagram_business_content_publish` em paralelo com o desenvolvimento das fases iniciais
-- Pillow em Node.js: imagens geradas por Python precisam ser chamadas via child process — testar integração na Phase 3
-- Pre-existing TypeScript errors in src/publish/meta-client.test.ts and error-classifier.ts — deferred, not blocking pipeline-run
+- Motor backend (Trigger.dev) permanece inalterado — dashboard chama tasks via Trigger.dev SDK
+- Banco de dados necessário agora: usuários, planos, histórico de publicações, tokens OAuth
+- Deploy inicial: local para validação → Vercel (frontend) + Railway (se necessário) para produção
+- Trigger.dev free tier: 10 schedules — migrar para plano pago ao escalar
 
 ---
 
 ## Session Continuity
 
-**Stopped at:** Completed 06-02-PLAN.md — suggestSchedule Gemini + fetchDailyInsights Meta API + modos IA integrados
-**Next action:** Milestone v1.0 COMPLETO — todos os planos executados
-
-Phase 6 status:
-
-- 06-01-PLAN.md: COMPLETA — hoursToCrons helper + pipeline-scheduler task + setup-schedule (modo manual — AGEN-01)
-- 06-02-PLAN.md: COMPLETA — suggestSchedule (Gemini 2.0 Flash Lite) + fetchDailyInsights (Meta period=day) + modos ia-sem-dados e ia-com-dados integrados com fallback gracioso (AGEN-02, AGEN-03)
-
-Key finding: Meta Insights API não suporta dados por hora — AGEN-03 usa dados diários (confirmado).
-Trigger.dev free tier: 10 schedules máximo — suficiente para MVP.
-24/24 testes passando na suite src/scheduling/__tests__/.
+**Stopped at:** Milestone v1.0 arquivado — v2.0 pronto para iniciar
+**Next action:** `/gsd-new-milestone` para definir requirements do v2.0, ou iniciar direto com `/gsd-plan-phase 07`
