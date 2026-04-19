@@ -3,17 +3,10 @@ import { redirect } from 'next/navigation';
 import { auth } from '@/lib/auth';
 
 export default async function DashboardPage() {
-  const session = await auth.api.getSession({ headers: await headers() });
-
-  if (!session?.user) {
-    redirect('/login');
-  }
-
-  // Redirecionar para onboarding se ainda não concluído
-  // onboardingCompleted é um additionalField do Better Auth — tipado via cast
-  const onboardingCompleted =
-    (session.user as typeof session.user & { onboardingCompleted?: boolean })
-      .onboardingCompleted ?? false;
+  // Layout já valida sessão — relê apenas para verificar onboardingCompleted
+  const session = (await auth.api.getSession({ headers: await headers() }))!;
+  const user = session.user as typeof session.user & { onboardingCompleted?: boolean };
+  const onboardingCompleted = user.onboardingCompleted ?? false;
 
   if (!onboardingCompleted) {
     redirect('/onboarding');
@@ -24,7 +17,7 @@ export default async function DashboardPage() {
       <div>
         <h1 className="text-3xl font-bold">Dashboard</h1>
         <p className="text-muted-foreground">
-          Bem-vindo, {session.user.name || session.user.email}
+          Bem-vindo, {user.name || user.email}
         </p>
       </div>
       <div className="rounded-lg border p-6">

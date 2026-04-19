@@ -41,6 +41,7 @@ export default function RegisterPage() {
   const [showConfirm, setShowConfirm] = useState(false);
   const [emailSent, setEmailSent] = useState(false);
   const [submittedEmail, setSubmittedEmail] = useState('');
+  const [resendStatus, setResendStatus] = useState<'idle' | 'sending' | 'sent' | 'error'>('idle');
 
   const form = useForm<RegisterValues>({
     resolver: zodResolver(registerSchema),
@@ -81,10 +82,12 @@ export default function RegisterPage() {
   };
 
   const handleResend = async () => {
+    setResendStatus('sending');
     try {
       await authClient.sendVerificationEmail({ email: submittedEmail });
+      setResendStatus('sent');
     } catch {
-      // catch silencioso — sem feedback adicional necessário
+      setResendStatus('error');
     }
   };
 
@@ -114,9 +117,19 @@ export default function RegisterPage() {
               Enviamos um link de verificação para {submittedEmail}. Clique no
               link para ativar sua conta.
             </p>
-            <Button variant="link" onClick={handleResend}>
-              Reenviar email
+            <Button
+              variant="link"
+              onClick={handleResend}
+              disabled={resendStatus === 'sending' || resendStatus === 'sent'}
+            >
+              {resendStatus === 'sending' ? 'Enviando...' : 'Reenviar email'}
             </Button>
+            {resendStatus === 'sent' && (
+              <p className="text-sm text-green-600">Email reenviado!</p>
+            )}
+            {resendStatus === 'error' && (
+              <p className="text-sm text-destructive">Falha ao reenviar. Tente novamente.</p>
+            )}
           </div>
         </div>
       </div>

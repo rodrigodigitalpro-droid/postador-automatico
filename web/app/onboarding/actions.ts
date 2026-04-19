@@ -2,25 +2,44 @@
 
 import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
+import { z } from 'zod';
 import { auth } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { users, socialAccounts } from '@/db/schema';
 import { eq } from 'drizzle-orm';
 
-export interface OnboardingData {
-  nicho: string;
-  tom: string;
-  idioma: string;
-  frequencia: number;
-}
+const VALID_NICHOS = [
+  'saude_bem_estar', 'fitness', 'alimentacao', 'estetica', 'moda',
+  'empreendedorismo', 'marketing_digital', 'financas', 'educacao',
+  'tecnologia', 'fotografia', 'culinaria', 'pets', 'viagens', 'outro',
+] as const;
 
-export async function completeOnboarding(data: OnboardingData) {
+const VALID_TOMS = [
+  'profissional', 'descontraido', 'motivacional', 'educativo', 'divertido', 'emocional',
+] as const;
+
+const VALID_IDIOMAS = ['pt-BR', 'en', 'es'] as const;
+
+const onboardingSchema = z.object({
+  nicho: z.enum(VALID_NICHOS),
+  tom: z.enum(VALID_TOMS),
+  idioma: z.enum(VALID_IDIOMAS),
+  frequencia: z.number().int().min(1).max(7),
+});
+
+export async function completeOnboarding(rawData: unknown) {
   const session = await auth.api.getSession({ headers: await headers() });
 
   if (!session?.user?.id) {
     redirect('/login');
   }
 
+  const parsed = onboardingSchema.safeParse(rawData);
+  if (!parsed.success) {
+    throw new Error('Dados de onboarding inválidos');
+  }
+
+  const data = parsed.data;
   const userId = session.user.id;
 
   // Atualizar social_accounts com as preferências do usuário (se existir conta conectada)
@@ -41,15 +60,7 @@ export async function completeOnboarding(data: OnboardingData) {
       .where(eq(socialAccounts.userId, userId));
   }
 
-  // Marcar onboarding como concluído via Better Auth (invalida cookieCache de 5 min)
-  // additionalField onboardingCompleted não está nos tipos gerados — cast necessário
-  await auth.api.updateUser({
-    headers: await headers(),
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    body: { onboardingCompleted: true } as any,
-  });
-
-  // Marcar diretamente no banco também (para leitura server-side sem sessão)
+  // Única fonte de verdade — apenas o banco. DashboardPage relê na próxima request.
   await db
     .update(users)
     .set({ onboardingCompleted: true })

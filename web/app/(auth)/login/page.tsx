@@ -19,6 +19,7 @@ import {
 } from '@/components/ui/form';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { authClient } from '@/lib/auth-client';
+import { safePath } from '@/lib/safe-redirect';
 
 const loginSchema = z.object({
   email: z.string().email('Digite um email válido'),
@@ -50,7 +51,7 @@ export default function LoginPage() {
       const result = await authClient.signIn.email({
         email: values.email,
         password: values.password,
-        callbackURL: searchParams.get('redirect') ?? '/dashboard',
+        callbackURL: safePath(searchParams.get('redirect')),
       });
       if (result.error) {
         if (result.error.code === 'EMAIL_NOT_VERIFIED') {
@@ -70,7 +71,7 @@ export default function LoginPage() {
       setError(null);
       await authClient.signIn.social({
         provider: 'google',
-        callbackURL: searchParams.get('redirect') ?? '/dashboard',
+        callbackURL: safePath(searchParams.get('redirect')),
       });
     } catch {
       setError('Não foi possível autenticar com o Google. Tente novamente.');
@@ -157,14 +158,11 @@ export default function LoginPage() {
               )}
             />
 
-            {/* Forgot password link */}
+            {/* Forgot password link — TODO(fase-futura): implementar fluxo de recuperação */}
             <div className="text-right">
-              <a
-                href="#"
-                className="text-sm text-primary underline-offset-4 hover:underline"
-              >
-                Esqueceu a senha?
-              </a>
+              <span className="text-sm text-muted-foreground">
+                Esqueceu a senha? Em breve.
+              </span>
             </div>
 
             {/* Primary CTA */}

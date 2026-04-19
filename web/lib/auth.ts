@@ -3,7 +3,11 @@ import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { db } from "@/lib/db";
 import { Resend } from "resend";
 
-const resend = new Resend(process.env.RESEND_API_KEY!);
+const resendApiKey = process.env.RESEND_API_KEY;
+if (!resendApiKey) {
+  throw new Error('RESEND_API_KEY environment variable is not set');
+}
+const resend = new Resend(resendApiKey);
 
 export const auth = betterAuth({
   database: drizzleAdapter(db, { provider: "pg" }),
@@ -19,6 +23,8 @@ export const auth = betterAuth({
         to: user.email,
         subject: "Verifique seu email",
         html: `<p>Clique <a href="${url}">aqui</a> para ativar sua conta.</p>`,
+      }).catch((err) => {
+        console.error('[auth] Failed to send verification email to', user.email, err);
       });
     },
     sendOnSignUp: true,

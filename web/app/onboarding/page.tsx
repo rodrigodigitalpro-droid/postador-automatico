@@ -24,7 +24,7 @@ const NICHO_OPTIONS = [
   { value: 'moda', label: 'Moda e Lifestyle' },
   { value: 'empreendedorismo', label: 'Empreendedorismo' },
   { value: 'marketing_digital', label: 'Marketing Digital' },
-  { value: 'finanças', label: 'Finanças Pessoais' },
+  { value: 'financas', label: 'Finanças Pessoais' },
   { value: 'educacao', label: 'Educação e Cursos' },
   { value: 'tecnologia', label: 'Tecnologia' },
   { value: 'fotografia', label: 'Fotografia' },
@@ -104,17 +104,9 @@ function StepIndicator({
 // ──────────────────────────────────────────────────
 
 function StepInstagram({ onSkip }: { onSkip: () => void }) {
-  const [isConnecting, setIsConnecting] = useState(false);
-
-  const handleConnect = async () => {
-    setIsConnecting(true);
-    // Instagram OAuth — abre popup/redirect Meta OAuth
-    // Implementação completa em fase de integração Meta API (Fase 09+)
-    // Por ora, exibe estado de loading e avança para próximo passo
-    await new Promise((r) => setTimeout(r, 800));
-    setIsConnecting(false);
-    onSkip(); // avança como se tivesse pulado
-  };
+  // TODO(fase-09): implementar OAuth real via Meta API — por ora apenas avança
+  const handleConnect = () => onSkip();
+  const isConnecting = false;
 
   return (
     <div className="space-y-4">
@@ -122,6 +114,9 @@ function StepInstagram({ onSkip }: { onSkip: () => void }) {
         <h2 className="text-2xl font-bold">Conectar Instagram</h2>
         <p className="text-sm text-muted-foreground">
           Conecte sua conta do Instagram para começar a publicar automaticamente.
+        </p>
+        <p className="text-xs text-muted-foreground">
+          (Integração Meta API disponível em breve)
         </p>
       </div>
       <div className="space-y-3 pt-2">
@@ -133,12 +128,8 @@ function StepInstagram({ onSkip }: { onSkip: () => void }) {
           onClick={handleConnect}
           disabled={isConnecting}
         >
-          {isConnecting ? (
-            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-          ) : (
-            <Share2 className="mr-2 h-4 w-4 text-muted-foreground" />
-          )}
-          Conectar Instagram
+          <Share2 className="mr-2 h-4 w-4 text-muted-foreground" />
+          Conectar Instagram (em breve)
         </Button>
         <div className="text-center">
           <button
@@ -326,20 +317,20 @@ export default function OnboardingPage() {
         <div className="space-y-6">
           {step === 1 && <StepInstagram onSkip={handleInstagramSkip} />}
           {step === 2 && (
-            <StepNicho value={nicho} onChange={(v) => { if (v !== null) setNicho(v); }} />
+            <StepNicho value={nicho} onChange={(v) => { if (v) setNicho(v); }} />
           )}
           {step === 3 && (
             <StepTom
               tom={tom}
               idioma={idioma}
-              onTomChange={(v) => { if (v !== null) setTom(v); }}
-              onIdiomaChange={(v) => { if (v !== null) setIdioma(v); }}
+              onTomChange={(v) => { if (v) setTom(v); }}
+              onIdiomaChange={(v) => { if (v) setIdioma(v); }}
             />
           )}
           {step === 4 && (
             <StepFrequencia
               value={frequencia}
-              onChange={(v) => { if (v !== null) setFrequencia(v); }}
+              onChange={(v) => { if (v) setFrequencia(v); }}
             />
           )}
         </div>
