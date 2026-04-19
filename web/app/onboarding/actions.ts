@@ -41,12 +41,12 @@ export async function completeOnboarding(data: OnboardingData) {
       .where(eq(socialAccounts.userId, userId));
   }
 
-  // Marcar onboarding como concluído via Better Auth
-  // onboardingCompleted é um additionalField — cast necessário pois o tipo gerado
-  // não inclui campos adicionais dinamicamente no corpo do updateUser
+  // Marcar onboarding como concluído via Better Auth (invalida cookieCache de 5 min)
+  // additionalField onboardingCompleted não está nos tipos gerados — cast necessário
   await auth.api.updateUser({
     headers: await headers(),
-    body: { onboardingCompleted: true } as Parameters<typeof auth.api.updateUser>[0]['body'],
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    body: { onboardingCompleted: true } as any,
   });
 
   // Marcar diretamente no banco também (para leitura server-side sem sessão)

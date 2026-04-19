@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useTransition } from 'react';
-import { Instagram, ChevronLeft, ChevronRight, Loader2 } from 'lucide-react';
+import { Share2, ChevronLeft, ChevronRight, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
   Select,
@@ -136,7 +136,7 @@ function StepInstagram({ onSkip }: { onSkip: () => void }) {
           {isConnecting ? (
             <Loader2 className="mr-2 h-4 w-4 animate-spin" />
           ) : (
-            <Instagram className="mr-2 h-4 w-4 text-muted-foreground" />
+            <Share2 className="mr-2 h-4 w-4 text-muted-foreground" />
           )}
           Conectar Instagram
         </Button>
@@ -159,7 +159,7 @@ function StepNicho({
   onChange,
 }: {
   value: string;
-  onChange: (v: string) => void;
+  onChange: (v: string | null) => void;
 }) {
   return (
     <div className="space-y-4">
@@ -194,8 +194,8 @@ function StepTom({
 }: {
   tom: string;
   idioma: string;
-  onTomChange: (v: string) => void;
-  onIdiomaChange: (v: string) => void;
+  onTomChange: (v: string | null) => void;
+  onIdiomaChange: (v: string | null) => void;
 }) {
   return (
     <div className="space-y-4">
@@ -246,7 +246,7 @@ function StepFrequencia({
   onChange,
 }: {
   value: string;
-  onChange: (v: string) => void;
+  onChange: (v: string | null) => void;
 }) {
   return (
     <div className="space-y-4">
@@ -326,20 +326,20 @@ export default function OnboardingPage() {
         <div className="space-y-6">
           {step === 1 && <StepInstagram onSkip={handleInstagramSkip} />}
           {step === 2 && (
-            <StepNicho value={nicho} onChange={setNicho} />
+            <StepNicho value={nicho} onChange={(v) => { if (v !== null) setNicho(v); }} />
           )}
           {step === 3 && (
             <StepTom
               tom={tom}
               idioma={idioma}
-              onTomChange={setTom}
-              onIdiomaChange={setIdioma}
+              onTomChange={(v) => { if (v !== null) setTom(v); }}
+              onIdiomaChange={(v) => { if (v !== null) setIdioma(v); }}
             />
           )}
           {step === 4 && (
             <StepFrequencia
               value={frequencia}
-              onChange={setFrequencia}
+              onChange={(v) => { if (v !== null) setFrequencia(v); }}
             />
           )}
         </div>
