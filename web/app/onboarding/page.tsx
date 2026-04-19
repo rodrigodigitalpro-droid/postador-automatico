@@ -1,0 +1,388 @@
+'use client';
+
+import { useState, useTransition } from 'react';
+import { Instagram, ChevronLeft, ChevronRight, Loader2 } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { completeOnboarding } from './actions';
+
+// ──────────────────────────────────────────────────
+// Dados estáticos dos selects
+// ──────────────────────────────────────────────────
+
+const NICHO_OPTIONS = [
+  { value: 'saude_bem_estar', label: 'Saúde e Bem-Estar' },
+  { value: 'fitness', label: 'Fitness e Musculação' },
+  { value: 'alimentacao', label: 'Alimentação e Nutrição' },
+  { value: 'estetica', label: 'Estética e Beleza' },
+  { value: 'moda', label: 'Moda e Lifestyle' },
+  { value: 'empreendedorismo', label: 'Empreendedorismo' },
+  { value: 'marketing_digital', label: 'Marketing Digital' },
+  { value: 'finanças', label: 'Finanças Pessoais' },
+  { value: 'educacao', label: 'Educação e Cursos' },
+  { value: 'tecnologia', label: 'Tecnologia' },
+  { value: 'fotografia', label: 'Fotografia' },
+  { value: 'culinaria', label: 'Culinária' },
+  { value: 'pets', label: 'Pets e Animais' },
+  { value: 'viagens', label: 'Viagens' },
+  { value: 'outro', label: 'Outro' },
+] as const;
+
+const TOM_OPTIONS = [
+  { value: 'profissional', label: 'Profissional e Formal' },
+  { value: 'descontraido', label: 'Descontraído e Amigável' },
+  { value: 'motivacional', label: 'Motivacional e Inspirador' },
+  { value: 'educativo', label: 'Educativo e Informativo' },
+  { value: 'divertido', label: 'Divertido e Bem-Humorado' },
+  { value: 'emocional', label: 'Emocional e Pessoal' },
+] as const;
+
+const IDIOMA_OPTIONS = [
+  { value: 'pt-BR', label: 'Português (Brasil)' },
+  { value: 'en', label: 'English' },
+  { value: 'es', label: 'Español' },
+] as const;
+
+const FREQUENCIA_OPTIONS = [
+  { value: '1', label: '1 vez por semana' },
+  { value: '2', label: '2 vezes por semana' },
+  { value: '3', label: '3 vezes por semana' },
+  { value: '5', label: '5 vezes por semana' },
+  { value: '7', label: 'Todos os dias' },
+] as const;
+
+const TOTAL_STEPS = 4;
+
+// ──────────────────────────────────────────────────
+// Step Indicator
+// ──────────────────────────────────────────────────
+
+function StepIndicator({
+  currentStep,
+  totalSteps,
+}: {
+  currentStep: number;
+  totalSteps: number;
+}) {
+  return (
+    <div className="space-y-2">
+      <p className="text-sm text-muted-foreground text-center">
+        Passo {currentStep} de {totalSteps}
+      </p>
+      <div className="flex items-center justify-center gap-2">
+        {Array.from({ length: totalSteps }, (_, i) => {
+          const step = i + 1;
+          const isActive = step === currentStep;
+          const isCompleted = step < currentStep;
+          return (
+            <span
+              key={step}
+              className={[
+                'size-2 rounded-full',
+                isActive
+                  ? 'bg-primary'
+                  : isCompleted
+                  ? 'bg-primary/40'
+                  : 'bg-muted',
+              ].join(' ')}
+            />
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+// ──────────────────────────────────────────────────
+// Step components
+// ──────────────────────────────────────────────────
+
+function StepInstagram({ onSkip }: { onSkip: () => void }) {
+  const [isConnecting, setIsConnecting] = useState(false);
+
+  const handleConnect = async () => {
+    setIsConnecting(true);
+    // Instagram OAuth — abre popup/redirect Meta OAuth
+    // Implementação completa em fase de integração Meta API (Fase 09+)
+    // Por ora, exibe estado de loading e avança para próximo passo
+    await new Promise((r) => setTimeout(r, 800));
+    setIsConnecting(false);
+    onSkip(); // avança como se tivesse pulado
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="space-y-2 text-center">
+        <h2 className="text-2xl font-bold">Conectar Instagram</h2>
+        <p className="text-sm text-muted-foreground">
+          Conecte sua conta do Instagram para começar a publicar automaticamente.
+        </p>
+      </div>
+      <div className="space-y-3 pt-2">
+        <Button
+          type="button"
+          variant="outline"
+          size="lg"
+          className="w-full"
+          onClick={handleConnect}
+          disabled={isConnecting}
+        >
+          {isConnecting ? (
+            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+          ) : (
+            <Instagram className="mr-2 h-4 w-4 text-muted-foreground" />
+          )}
+          Conectar Instagram
+        </Button>
+        <div className="text-center">
+          <button
+            type="button"
+            onClick={onSkip}
+            className="text-sm text-primary underline-offset-4 hover:underline"
+          >
+            Conectar depois
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function StepNicho({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+}) {
+  return (
+    <div className="space-y-4">
+      <div className="space-y-2 text-center">
+        <h2 className="text-2xl font-bold">Qual é o seu nicho?</h2>
+        <p className="text-sm text-muted-foreground">
+          Selecione o tema principal do seu perfil. Isso personaliza o conteúdo
+          gerado.
+        </p>
+      </div>
+      <Select value={value} onValueChange={onChange}>
+        <SelectTrigger className="w-full h-10">
+          <SelectValue placeholder="Selecione seu nicho" />
+        </SelectTrigger>
+        <SelectContent>
+          {NICHO_OPTIONS.map((opt) => (
+            <SelectItem key={opt.value} value={opt.value}>
+              {opt.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  );
+}
+
+function StepTom({
+  tom,
+  idioma,
+  onTomChange,
+  onIdiomaChange,
+}: {
+  tom: string;
+  idioma: string;
+  onTomChange: (v: string) => void;
+  onIdiomaChange: (v: string) => void;
+}) {
+  return (
+    <div className="space-y-4">
+      <div className="space-y-2 text-center">
+        <h2 className="text-2xl font-bold">Tom de voz e idioma</h2>
+        <p className="text-sm text-muted-foreground">
+          Como você quer que o seu conteúdo soe para o público?
+        </p>
+      </div>
+      <div className="space-y-3">
+        <div className="space-y-1.5">
+          <label className="text-sm text-muted-foreground">Tom de voz</label>
+          <Select value={tom} onValueChange={onTomChange}>
+            <SelectTrigger className="w-full h-10">
+              <SelectValue placeholder="Selecione o tom de voz" />
+            </SelectTrigger>
+            <SelectContent>
+              {TOM_OPTIONS.map((opt) => (
+                <SelectItem key={opt.value} value={opt.value}>
+                  {opt.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="space-y-1.5">
+          <label className="text-sm text-muted-foreground">Idioma</label>
+          <Select value={idioma} onValueChange={onIdiomaChange}>
+            <SelectTrigger className="w-full h-10">
+              <SelectValue placeholder="Selecione o idioma" />
+            </SelectTrigger>
+            <SelectContent>
+              {IDIOMA_OPTIONS.map((opt) => (
+                <SelectItem key={opt.value} value={opt.value}>
+                  {opt.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function StepFrequencia({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+}) {
+  return (
+    <div className="space-y-4">
+      <div className="space-y-2 text-center">
+        <h2 className="text-2xl font-bold">Frequência de publicação</h2>
+        <p className="text-sm text-muted-foreground">
+          Quantas vezes por semana você quer publicar?
+        </p>
+      </div>
+      <Select value={value} onValueChange={onChange}>
+        <SelectTrigger className="w-full h-10">
+          <SelectValue placeholder="Selecione a frequência" />
+        </SelectTrigger>
+        <SelectContent>
+          {FREQUENCIA_OPTIONS.map((opt) => (
+            <SelectItem key={opt.value} value={opt.value}>
+              {opt.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  );
+}
+
+// ──────────────────────────────────────────────────
+// Main Onboarding Page
+// ──────────────────────────────────────────────────
+
+export default function OnboardingPage() {
+  const [step, setStep] = useState(1);
+  const [isPending, startTransition] = useTransition();
+
+  // Form state
+  const [nicho, setNicho] = useState('');
+  const [tom, setTom] = useState('');
+  const [idioma, setIdioma] = useState('pt-BR');
+  const [frequencia, setFrequencia] = useState('3');
+
+  const isNextDisabled = () => {
+    if (step === 2 && !nicho) return true;
+    if (step === 3 && (!tom || !idioma)) return true;
+    if (step === 4 && !frequencia) return true;
+    return false;
+  };
+
+  const handleNext = () => {
+    if (step < TOTAL_STEPS) {
+      setStep((s) => s + 1);
+    } else {
+      // Step 4: submit
+      startTransition(async () => {
+        await completeOnboarding({
+          nicho,
+          tom,
+          idioma,
+          frequencia: parseInt(frequencia, 10),
+        });
+      });
+    }
+  };
+
+  const handleBack = () => {
+    if (step > 1) setStep((s) => s - 1);
+  };
+
+  // Step 1: Instagram — skip advances to step 2
+  const handleInstagramSkip = () => setStep(2);
+
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-background px-4">
+      <div className="w-full max-w-lg space-y-8">
+        {/* Step indicator */}
+        <StepIndicator currentStep={step} totalSteps={TOTAL_STEPS} />
+
+        {/* Step content */}
+        <div className="space-y-6">
+          {step === 1 && <StepInstagram onSkip={handleInstagramSkip} />}
+          {step === 2 && (
+            <StepNicho value={nicho} onChange={setNicho} />
+          )}
+          {step === 3 && (
+            <StepTom
+              tom={tom}
+              idioma={idioma}
+              onTomChange={setTom}
+              onIdiomaChange={setIdioma}
+            />
+          )}
+          {step === 4 && (
+            <StepFrequencia
+              value={frequencia}
+              onChange={setFrequencia}
+            />
+          )}
+        </div>
+
+        {/* Navigation buttons */}
+        {step > 1 && (
+          <div className="flex flex-col-reverse gap-3 md:flex-row md:justify-between">
+            <Button
+              type="button"
+              variant="outline"
+              size="lg"
+              className="w-full md:w-auto"
+              onClick={handleBack}
+              disabled={isPending}
+            >
+              <ChevronLeft className="mr-1 h-4 w-4" />
+              Voltar
+            </Button>
+            <Button
+              type="button"
+              variant="default"
+              size="lg"
+              className="w-full md:w-auto"
+              onClick={handleNext}
+              disabled={isNextDisabled() || isPending}
+            >
+              {isPending ? (
+                <>
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  Salvando...
+                </>
+              ) : step === TOTAL_STEPS ? (
+                'Ir para o Dashboard'
+              ) : (
+                <>
+                  Próximo
+                  <ChevronRight className="ml-1 h-4 w-4" />
+                </>
+              )}
+            </Button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
