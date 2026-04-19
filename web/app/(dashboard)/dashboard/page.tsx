@@ -1,10 +1,30 @@
-export default function DashboardPage() {
+import { headers } from 'next/headers';
+import { redirect } from 'next/navigation';
+import { auth } from '@/lib/auth';
+
+export default async function DashboardPage() {
+  const session = await auth.api.getSession({ headers: await headers() });
+
+  if (!session?.user) {
+    redirect('/login');
+  }
+
+  // Redirecionar para onboarding se ainda não concluído
+  // onboardingCompleted é um additionalField do Better Auth — tipado via cast
+  const onboardingCompleted =
+    (session.user as typeof session.user & { onboardingCompleted?: boolean })
+      .onboardingCompleted ?? false;
+
+  if (!onboardingCompleted) {
+    redirect('/onboarding');
+  }
+
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-3xl font-bold">Dashboard</h1>
         <p className="text-muted-foreground">
-          Bem-vindo ao Postador Automático
+          Bem-vindo, {session.user.name || session.user.email}
         </p>
       </div>
       <div className="rounded-lg border p-6">
