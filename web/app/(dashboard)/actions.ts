@@ -173,7 +173,8 @@ export async function requestRegeneration(publicationId: string): Promise<Reques
         and(
           eq(socialAccounts.id, pub.socialAccountId),
           eq(socialAccounts.userId, userId),
-          lt(socialAccounts.regenerationsUsedThisMonth, limit)
+          // Infinity means unlimited — omit lt() guard to avoid PG integer overflow
+          limit === Infinity ? undefined : lt(socialAccounts.regenerationsUsedThisMonth, limit)
         )
       )
       .returning({ regenerationsUsedThisMonth: socialAccounts.regenerationsUsedThisMonth });

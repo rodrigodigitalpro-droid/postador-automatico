@@ -136,7 +136,6 @@ export function PublicationCard({ publication, regenerationsUsed, regenerationLi
       updateOptimistic({ status: 'approved', caption: optimistic.caption });
       const result = await approvePublication(publication.id);
       if (!result.success) {
-        updateOptimistic({ status: optimistic.status, caption: optimistic.caption });
         setActionError(result.error);
       }
     });
