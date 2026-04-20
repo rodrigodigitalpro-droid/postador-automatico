@@ -80,8 +80,9 @@ export function PublicationCard({ publication, regenerationsUsed, regenerationLi
   const [regenDialogOpen, setRegenDialogOpen] = useState(false);
   const [isPending, startTransition] = useTransition();
 
-  const [optimistic, updateOptimistic] = useOptimistic<OptimisticState>(
-    { status: publication.status as PublicationStatus, caption: publication.caption }
+  const [optimistic, updateOptimistic] = useOptimistic<OptimisticState, OptimisticState>(
+    { status: publication.status as PublicationStatus, caption: publication.caption },
+    (_currentState: OptimisticState, nextState: OptimisticState): OptimisticState => nextState
   );
 
   const isAtLimit = regenerationLimit !== Infinity && regenerationsUsed >= regenerationLimit;

@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { auth } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { publications, socialAccounts } from '@/db/schema';
-import { eq, and } from 'drizzle-orm';
+import { eq, and, sql, isNull, lt, or } from 'drizzle-orm';
 
 // ============================================================
 // CONSTANTES DE PLANO (hardcode — Phase 11 fará billing real)
@@ -142,39 +142,43 @@ export async function requestRegeneration(publicationId: string): Promise<Reques
   try {
     const pub = await getOwnedPublication(publicationId, userId);
 
-    // Buscar socialAccount para verificar limite
-    const [socialAccount] = await db
-      .select()
-      .from(socialAccounts)
-      .where(and(eq(socialAccounts.id, pub.socialAccountId), eq(socialAccounts.userId, userId)))
-      .limit(1);
-
-    if (!socialAccount) {
-      return { success: false, error: 'Conta social não encontrada' };
-    }
-
-    // Determinar plano (Phase 11 lerá do banco; por ora, usar DEFAULT_PLAN)
     const plan = DEFAULT_PLAN;
     const limit = PLAN_LIMITS[plan] ?? PLAN_LIMITS['starter']!;
-
-    // Reset automático do contador se passou do início do mês atual
     const monthStart = startOfCurrentMonth();
-    const needsReset =
-      !socialAccount.regenerationsResetAt ||
-      socialAccount.regenerationsResetAt < monthStart;
 
-    let currentUsed = socialAccount.regenerationsUsedThisMonth;
+    // Passo 1 — Reset condicional atômico: no-op se mês ainda não mudou.
+    // WHERE garante que apenas uma das requests concorrentes aplica o reset.
+    await db
+      .update(socialAccounts)
+      .set({ regenerationsUsedThisMonth: 0, regenerationsResetAt: monthStart })
+      .where(
+        and(
+          eq(socialAccounts.id, pub.socialAccountId),
+          eq(socialAccounts.userId, userId),
+          or(
+            isNull(socialAccounts.regenerationsResetAt),
+            lt(socialAccounts.regenerationsResetAt, monthStart)
+          )
+        )
+      );
 
-    if (needsReset) {
-      currentUsed = 0;
-      await db
-        .update(socialAccounts)
-        .set({ regenerationsUsedThisMonth: 0, regenerationsResetAt: monthStart })
-        .where(eq(socialAccounts.id, socialAccount.id));
-    }
+    // Passo 2 — Incremento atômico com verificação de limite embutida.
+    // WHERE lt(..., limit) garante que o PostgreSQL serializa UPDATEs concorrentes:
+    // só as requests que encontram contador < limit têm linhas afetadas.
+    // .returning() retorna [] se limite já atingido — sem SELECT separado.
+    const updated = await db
+      .update(socialAccounts)
+      .set({ regenerationsUsedThisMonth: sql`${socialAccounts.regenerationsUsedThisMonth} + 1` })
+      .where(
+        and(
+          eq(socialAccounts.id, pub.socialAccountId),
+          eq(socialAccounts.userId, userId),
+          lt(socialAccounts.regenerationsUsedThisMonth, limit)
+        )
+      )
+      .returning({ regenerationsUsedThisMonth: socialAccounts.regenerationsUsedThisMonth });
 
-    // Verificar limite
-    if (currentUsed >= limit) {
+    if (updated.length === 0) {
       return {
         success: false,
         error: 'Limite de gerações atingido para este mês',
@@ -182,26 +186,13 @@ export async function requestRegeneration(publicationId: string): Promise<Reques
       };
     }
 
-    // Marcar publicação como 'pending' (gerando) e incrementar contador
-    await Promise.all([
-      db
-        .update(publications)
-        .set({ status: 'pending', updatedAt: new Date() })
-        .where(eq(publications.id, publicationId)),
-      db
-        .update(socialAccounts)
-        .set({ regenerationsUsedThisMonth: currentUsed + 1 })
-        .where(eq(socialAccounts.id, socialAccount.id)),
-    ]);
+    // Passo 3 — Marcar publicação como 'pending' (gerando).
+    await db
+      .update(publications)
+      .set({ status: 'pending', updatedAt: new Date() })
+      .where(eq(publications.id, publicationId));
 
-    // NOTA: Trigger.dev task será chamado aqui quando a integração real for
-    // configurada. Por ora, a publicação fica em status 'pending' e o contador
-    // é incrementado. A integração real com tasks.trigger() será adicionada
-    // quando as env vars TRIGGER_SECRET_KEY estiverem disponíveis.
-    // Código placeholder para integração futura:
-    // await tasks.trigger('pipeline-run', { publicationId, userId, socialAccountId: pub.socialAccountId });
-
-    return { success: true, used: currentUsed + 1, limit };
+    return { success: true, used: updated[0]!.regenerationsUsedThisMonth, limit };
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Erro desconhecido';
     return { success: false, error: message };
