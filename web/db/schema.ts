@@ -104,6 +104,8 @@ export const socialAccounts = pgTable(
     frequencia: integer('frequencia').default(3),
     modoAgendamento: text('modo_agendamento').default('manual'),
     isActive: boolean('is_active').default(true).notNull(),
+    regenerationsUsedThisMonth: integer('regenerations_used_this_month').default(0).notNull(),
+    regenerationsResetAt: timestamp('regenerations_reset_at'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at')
       .defaultNow()
@@ -160,3 +162,4 @@ export type SocialAccount = typeof socialAccounts.$inferSelect;
 export type NewSocialAccount = typeof socialAccounts.$inferInsert;
 export type Publication = typeof publications.$inferSelect;
 export type NewPublication = typeof publications.$inferInsert;
+export type PublicationStatus = 'draft' | 'pending' | 'approved' | 'published' | 'failed';
