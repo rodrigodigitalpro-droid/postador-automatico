@@ -1,0 +1,108 @@
+'use client';
+
+import React, { useState } from 'react';
+import { Inbox } from 'lucide-react';
+import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
+import { PublicationCard } from '@/components/publication-card';
+import type { Publication, PublicationStatus } from '@/db/schema';
+
+interface ContentQueueProps {
+  publications: Publication[];
+  regenerationsUsed: number;
+  regenerationLimit: number;
+  hasNoSocialAccount: boolean;
+}
+
+const PENDING_STATUSES: PublicationStatus[] = ['draft', 'pending'];
+const APPROVED_STATUSES: PublicationStatus[] = ['approved'];
+
+function EmptyState({ message, submessage }: { message: string; submessage: string }) {
+  return (
+    <div className="flex flex-col items-center py-16">
+      <Inbox className="size-12 text-muted-foreground" />
+      <h3 className="text-lg font-bold text-center mt-4">{message}</h3>
+      <p className="text-sm text-muted-foreground text-center mt-2 max-w-sm">{submessage}</p>
+    </div>
+  );
+}
+
+export function ContentQueue({
+  publications,
+  regenerationsUsed,
+  regenerationLimit,
+  hasNoSocialAccount,
+}: ContentQueueProps) {
+  const [activeTab, setActiveTab] = useState<'pending' | 'approved' | 'all'>('pending');
+
+  if (hasNoSocialAccount) {
+    return (
+      <EmptyState
+        message="Nenhum conteúdo na fila"
+        submessage="Conecte sua conta do Instagram para começar a gerar conteúdo."
+      />
+    );
+  }
+
+  const pendingPubs = publications.filter((p) =>
+    PENDING_STATUSES.includes(p.status as PublicationStatus)
+  );
+  const approvedPubs = publications.filter((p) =>
+    APPROVED_STATUSES.includes(p.status as PublicationStatus)
+  );
+
+  function renderList(list: Publication[], emptyMsg: string, emptySubmsg: string) {
+    if (list.length === 0) {
+      return <EmptyState message={emptyMsg} submessage={emptySubmsg} />;
+    }
+    return (
+      <div className="space-y-4">
+        {list.map((pub) => (
+          <PublicationCard
+            key={pub.id}
+            publication={pub}
+            regenerationsUsed={regenerationsUsed}
+            regenerationLimit={regenerationLimit}
+          />
+        ))}
+      </div>
+    );
+  }
+
+  return (
+    <Tabs
+      defaultValue="pending"
+      value={activeTab}
+      onValueChange={(v) => setActiveTab(v as typeof activeTab)}
+    >
+      <TabsList>
+        <TabsTrigger value="pending">Pendentes</TabsTrigger>
+        <TabsTrigger value="approved">Aprovados</TabsTrigger>
+        <TabsTrigger value="all">Todos</TabsTrigger>
+      </TabsList>
+
+      <TabsContent value="pending">
+        {renderList(
+          pendingPubs,
+          'Nenhum conteúdo na fila',
+          'O conteúdo gerado automaticamente aparecerá aqui para você revisar antes de publicar.'
+        )}
+      </TabsContent>
+
+      <TabsContent value="approved">
+        {renderList(
+          approvedPubs,
+          'Nenhum conteúdo aprovado ainda',
+          'Aprove publicações da aba Pendentes.'
+        )}
+      </TabsContent>
+
+      <TabsContent value="all">
+        {renderList(
+          publications,
+          'Nenhum conteúdo na fila',
+          'O conteúdo gerado automaticamente aparecerá aqui para você revisar antes de publicar.'
+        )}
+      </TabsContent>
+    </Tabs>
+  );
+}
