@@ -47,6 +47,10 @@ Plans:
 **Goal**: Usuário consegue criar conta, fazer login e conectar sua primeira conta do Instagram — com email/senha e Google OAuth, fluxo de onboarding guiado, e persistência de sessão segura
 **Depends on**: Phase 07
 **Requirements**: AUTH-01, AUTH-02, AUTH-03, AUTH-04, AUTH-05
+**Plans:** 2 plans
+Plans:
+- [ ] 08-01-PLAN.md — Fundação de autenticação (Better Auth + schema push + middleware + formulários login/register)
+- [ ] 08-02-PLAN.md — Onboarding multi-step + Instagram OAuth + proteção autoritativa do dashboard
 **Success Criteria** (what must be TRUE):
   1. Usuário cria conta com email/senha e recebe email de verificação
   2. Usuário faz login com Google (OAuth) e é redirecionado ao dashboard
@@ -58,6 +62,10 @@ Plans:
 **Goal**: Usuário vê o conteúdo gerado antes de publicar — com preview de imagem/legenda, opção de editar, solicitar nova geração ou aprovar para publicação automática
 **Depends on**: Phase 08
 **Requirements**: CONT-01, CONT-02, CONT-03, CONT-04
+**Plans:** 2 plans
+Plans:
+- [ ] 09-01-PLAN.md — Schema migration (regenerationsUsedThisMonth) + drizzle-kit push + Server Actions (updateCaption, approvePublication, requestRegeneration) + rota de seed
+- [ ] 09-02-PLAN.md — Componentes shadcn (tabs, textarea, alert-dialog, tooltip, skeleton) + PublicationCard + ContentQueue + dashboard page integration
 **Success Criteria** (what must be TRUE):
   1. Dashboard exibe fila de conteúdo pendente com preview da imagem e legenda gerada
   2. Usuário edita legenda inline e salva sem recarregar a página
