@@ -163,7 +163,9 @@ function StepNicho({
       </div>
       <Select value={value} onValueChange={onChange}>
         <SelectTrigger className="w-full h-10">
-          <SelectValue placeholder="Selecione seu nicho" />
+          <SelectValue placeholder="Selecione seu nicho">
+            {value ? (NICHO_OPTIONS.find((o) => o.value === value)?.label ?? value) : undefined}
+          </SelectValue>
         </SelectTrigger>
         <SelectContent>
           {NICHO_OPTIONS.map((opt) => (
@@ -201,7 +203,9 @@ function StepTom({
           <label className="text-sm text-muted-foreground">Tom de voz</label>
           <Select value={tom} onValueChange={onTomChange}>
             <SelectTrigger className="w-full h-10">
-              <SelectValue placeholder="Selecione o tom de voz" />
+              <SelectValue placeholder="Selecione o tom de voz">
+                {tom ? (TOM_OPTIONS.find((o) => o.value === tom)?.label ?? tom) : undefined}
+              </SelectValue>
             </SelectTrigger>
             <SelectContent>
               {TOM_OPTIONS.map((opt) => (
@@ -216,7 +220,9 @@ function StepTom({
           <label className="text-sm text-muted-foreground">Idioma</label>
           <Select value={idioma} onValueChange={onIdiomaChange}>
             <SelectTrigger className="w-full h-10">
-              <SelectValue placeholder="Selecione o idioma" />
+              <SelectValue placeholder="Selecione o idioma">
+                {idioma ? (IDIOMA_OPTIONS.find((o) => o.value === idioma)?.label ?? idioma) : undefined}
+              </SelectValue>
             </SelectTrigger>
             <SelectContent>
               {IDIOMA_OPTIONS.map((opt) => (
@@ -249,7 +255,9 @@ function StepFrequencia({
       </div>
       <Select value={value} onValueChange={onChange}>
         <SelectTrigger className="w-full h-10">
-          <SelectValue placeholder="Selecione a frequência" />
+          <SelectValue placeholder="Selecione a frequência">
+            {value ? (FREQUENCIA_OPTIONS.find((o) => o.value === value)?.label ?? value) : undefined}
+          </SelectValue>
         </SelectTrigger>
         <SelectContent>
           {FREQUENCIA_OPTIONS.map((opt) => (

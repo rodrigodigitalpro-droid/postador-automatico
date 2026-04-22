@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useTransition, useOptimistic } from 'react';
+import { useRouter } from 'next/navigation';
 import {
   Pencil, RefreshCw, Check, CheckCircle, AlertCircle,
   ImageOff, Calendar, Loader2,
@@ -73,6 +74,7 @@ interface OptimisticState {
 // ============================================================
 
 export function PublicationCard({ publication, regenerationsUsed, regenerationLimit }: PublicationCardProps) {
+  const router = useRouter();
   const [mode, setMode] = useState<CardMode>('view');
   const [editCaption, setEditCaption] = useState(publication.caption ?? '');
   const [editError, setEditError] = useState<string | null>(null);
@@ -137,6 +139,8 @@ export function PublicationCard({ publication, regenerationsUsed, regenerationLi
       const result = await approvePublication(publication.id);
       if (!result.success) {
         setActionError(result.error);
+      } else {
+        router.refresh();
       }
     });
   }
@@ -153,10 +157,9 @@ export function PublicationCard({ publication, regenerationsUsed, regenerationLi
         setMode('view');
         setActionError(result.error);
       } else {
-        // Permanece em 'regenerating' — status foi marcado como 'pending' no servidor
-        // A UI mostra skeleton ate uma nova busca de dados atualizar o componente
         updateOptimistic({ status: 'pending', caption: optimistic.caption });
         setMode('view');
+        router.refresh();
       }
     });
   }

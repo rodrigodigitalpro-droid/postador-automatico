@@ -66,7 +66,8 @@ export default function RegisterPage() {
       if (result.error) {
         if (
           result.error.code === 'USER_ALREADY_EXISTS' ||
-          result.error.code === 'EMAIL_ALREADY_EXISTS'
+          result.error.code === 'EMAIL_ALREADY_EXISTS' ||
+          result.error.status === 422
         ) {
           setError('Este email já está em uso. Tente fazer login.');
         } else {
