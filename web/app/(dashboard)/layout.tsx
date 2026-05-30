@@ -39,6 +39,12 @@ export default async function DashboardLayout({
             Calendário
           </Link>
           <Link
+            href="/history"
+            className="block rounded-md px-3 py-2 hover:bg-muted"
+          >
+            Histórico
+          </Link>
+          <Link
             href="/billing"
             className="block rounded-md px-3 py-2 hover:bg-muted"
           >

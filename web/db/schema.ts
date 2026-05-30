@@ -139,6 +139,9 @@ export const publications = pgTable(
     scheduledFor: timestamp('scheduled_for'),
     failureReason: text('failure_reason'),
     triggerRunId: text('trigger_run_id'),
+    // Fase 12 (NOTIF-01) — marca quando o email de falha foi enviado.
+    // Idempotência: o envio só ocorre se for null, e é setado após enviar.
+    notificationSentAt: timestamp('notification_sent_at'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at')
       .defaultNow()
@@ -171,6 +174,9 @@ export const subscriptions = pgTable(
     stripeSubscriptionId: text('stripe_subscription_id'),
     currentPeriodEnd: timestamp('current_period_end'),
     trialEndsAt: timestamp('trial_ends_at'),
+    // Fase 12 (NOTIF-02) — marca quando o lembrete de fim de trial foi enviado.
+    // Idempotência: impede reenvio do email "trial expirando".
+    trialReminderSentAt: timestamp('trial_reminder_sent_at'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at')
       .defaultNow()
