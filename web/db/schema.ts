@@ -5,6 +5,7 @@ import {
   boolean,
   timestamp,
   index,
+  uniqueIndex,
 } from 'drizzle-orm/pg-core';
 
 // ============================================================
@@ -152,6 +153,33 @@ export const publications = pgTable(
   ],
 );
 
+// ============================================================
+// TABELA DE BILLING (subscriptions) — Fase 11
+// Um usuário tem uma subscription (índice unique em userId).
+// ============================================================
+
+export const subscriptions = pgTable(
+  'subscriptions',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    plan: text('plan').notNull().default('trial'),
+    status: text('status').notNull().default('trialing'),
+    stripeCustomerId: text('stripe_customer_id'),
+    stripeSubscriptionId: text('stripe_subscription_id'),
+    currentPeriodEnd: timestamp('current_period_end'),
+    trialEndsAt: timestamp('trial_ends_at'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at')
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (t) => [uniqueIndex('subscriptions_user_id_idx').on(t.userId)],
+);
+
 // Tipos inferidos
 export type User = typeof users.$inferSelect;
 export type NewUser = typeof users.$inferInsert;
@@ -163,3 +191,5 @@ export type NewSocialAccount = typeof socialAccounts.$inferInsert;
 export type Publication = typeof publications.$inferSelect;
 export type NewPublication = typeof publications.$inferInsert;
 export type PublicationStatus = 'draft' | 'pending' | 'approved' | 'published' | 'failed';
+export type Subscription = typeof subscriptions.$inferSelect;
+export type NewSubscription = typeof subscriptions.$inferInsert;

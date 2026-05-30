@@ -38,6 +38,12 @@ export default async function DashboardLayout({
           >
             Calendário
           </Link>
+          <Link
+            href="/billing"
+            className="block rounded-md px-3 py-2 hover:bg-muted"
+          >
+            Planos
+          </Link>
         </nav>
         <div className="mt-auto space-y-3 pt-4">
           <p className="truncate text-xs text-muted-foreground px-3">

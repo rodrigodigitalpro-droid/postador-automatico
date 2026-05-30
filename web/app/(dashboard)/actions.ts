@@ -7,16 +7,8 @@ import { auth } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { publications, socialAccounts } from '@/db/schema';
 import { eq, and, sql, isNull, lt, or } from 'drizzle-orm';
-
-// ============================================================
-// CONSTANTES DE PLANO (hardcode — Phase 11 fará billing real)
-// ============================================================
-const PLAN_LIMITS: Record<string, number> = {
-  starter: 3,
-  pro: 10,
-  agency: Infinity,
-};
-const DEFAULT_PLAN = 'starter';
+import { getOrCreateSubscription } from '@/lib/stripe';
+import { regenerationLimit, toPlan } from '@/lib/plans';
 
 // ============================================================
 // HELPERS
@@ -142,8 +134,8 @@ export async function requestRegeneration(publicationId: string): Promise<Reques
   try {
     const pub = await getOwnedPublication(publicationId, userId);
 
-    const plan = DEFAULT_PLAN;
-    const limit = PLAN_LIMITS[plan] ?? PLAN_LIMITS['starter']!;
+    const subscription = await getOrCreateSubscription(userId);
+    const limit = regenerationLimit(toPlan(subscription.plan));
     const monthStart = startOfCurrentMonth();
 
     // Passo 1 — Reset condicional atômico: no-op se mês ainda não mudou.

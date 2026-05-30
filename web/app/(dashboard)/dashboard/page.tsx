@@ -5,14 +5,8 @@ import { db } from '@/lib/db';
 import { publications, socialAccounts } from '@/db/schema';
 import { eq, desc } from 'drizzle-orm';
 import { ContentQueue } from '@/components/content-queue';
-
-// Limite de regenerações por plano (hardcode — Phase 11 fará billing real)
-const PLAN_LIMITS: Record<string, number> = {
-  starter: 3,
-  pro: 10,
-  agency: Infinity,
-};
-const DEFAULT_PLAN = 'starter';
+import { getOrCreateSubscription } from '@/lib/stripe';
+import { regenerationLimit, toPlan } from '@/lib/plans';
 
 export default async function DashboardPage() {
   // Layout já valida sessão — relê apenas para verificar onboardingCompleted
@@ -25,6 +19,11 @@ export default async function DashboardPage() {
   }
 
   const userId = session.user.id;
+
+  // BILL-01 — garante que o usuário tenha uma subscription 'trial' (7 dias, sem cartão).
+  // Criada no primeiro acesso ao dashboard se ainda não existir.
+  const subscription = await getOrCreateSubscription(userId);
+  const plan = toPlan(subscription.plan);
 
   // Buscar contas sociais do usuário
   const userSocialAccounts = await db
@@ -46,7 +45,7 @@ export default async function DashboardPage() {
   // Calcular uso de regenerações (usar primeira conta social ativa)
   const primaryAccount = userSocialAccounts.find((a) => a.isActive) ?? userSocialAccounts[0];
   const regenerationsUsed = primaryAccount?.regenerationsUsedThisMonth ?? 0;
-  const regenerationLimit = PLAN_LIMITS[DEFAULT_PLAN] ?? 3;
+  const regenLimit = regenerationLimit(plan);
 
   return (
     <div className="space-y-6">
@@ -64,7 +63,7 @@ export default async function DashboardPage() {
       <ContentQueue
         publications={userPublications}
         regenerationsUsed={regenerationsUsed}
-        regenerationLimit={regenerationLimit}
+        regenerationLimit={regenLimit}
         hasNoSocialAccount={hasNoSocialAccount}
       />
     </div>
