@@ -20,5 +20,8 @@ export const config = {
     "/dashboard/:path*",
     "/onboarding/:path*",
     "/settings/:path*",
+    "/calendar/:path*",
+    "/billing/:path*",
+    "/history/:path*",
   ],
 };
