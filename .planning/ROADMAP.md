@@ -17,13 +17,13 @@
 
 ## Phases
 
-- [ ] **Phase 07: Fundação Web** — Next.js 15 + Neon Postgres + Drizzle ORM + estrutura base do dashboard
-- [ ] **Phase 08: Autenticação e Onboarding** — Email/senha + Google OAuth + fluxo de onboarding + conexão de contas sociais
-- [ ] **Phase 09: Fila de Conteúdo** — Aprovação, preview visual, edição de legenda, regeneração com limites por plano
-- [ ] **Phase 10: Calendário Visual** — Agendamento drag-and-drop, integração com os 3 modos do motor, até 21 pub/mês
-- [ ] **Phase 11: Billing** — Stripe, 3 planos + trial 7 dias sem cartão + créditos avulsos
-- [ ] **Phase 12: Histórico e Notificações** — Histórico de publicações, métricas básicas, emails transacionais (falha, token expirado, trial expirando)
-- [ ] **Phase 13: Landing Page e Deploy** — Landing page com vídeo institucional + deploy Vercel em produção
+- [x] **Phase 07: Fundação Web** — Next.js 15 + Neon Postgres + Drizzle ORM + estrutura base do dashboard
+- [x] **Phase 08: Autenticação e Onboarding** — Email/senha + Google OAuth + fluxo de onboarding + conexão de contas sociais
+- [x] **Phase 09: Fila de Conteúdo** — Aprovação, preview visual, edição de legenda, regeneração com limites por plano
+- [x] **Phase 10: Calendário Visual** — Agendamento drag-and-drop, integração com os 3 modos do motor, até 21 pub/mês
+- [x] **Phase 11: Billing** — Stripe, 3 planos + trial 7 dias sem cartão + créditos avulsos
+- [x] **Phase 12: Histórico e Notificações** — Histórico de publicações, métricas básicas, emails transacionais (falha, token expirado, trial expirando)
+- [x] **Phase 13: Landing Page e Deploy** — Landing page com vídeo institucional + deploy Vercel em produção (código pronto; deploy é ação manual — ver web/DEPLOY.md)
 
 ---
 

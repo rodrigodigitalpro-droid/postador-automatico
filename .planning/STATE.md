@@ -2,16 +2,16 @@
 gsd_state_version: 1.0
 milestone: v2.0
 milestone_name: — SaaS Dashboard
-status: Phase 09 COMPLETA — Phase 10 próxima
-stopped_at: Fase 09 UAT completo (16/16 verificados). Fase 08 bugs corrigidos (auth schema, email verification dev, select label, router.refresh). Feature request aberto para preview modal de publicação.
-last_updated: "2026-04-22T00:00:00.000Z"
-last_activity: 2026-04-22
+status: Fases 10–13 COMPLETAS — código v2.0 completo, falta deploy manual na Vercel
+stopped_at: Fases 10 (Calendário), 11 (Billing/Stripe), 12 (Histórico/Notificações) e 13 (Landing/Deploy) implementadas e comitadas. Build de produção verde (13 rotas), 154 testes do motor passando, smoke test runtime OK (DB Neon conectado, rotas protegidas, webhook/cron exigem secret). Pendente: configurar Stripe (conta + 3 prices + webhook), domínio/env vars na Vercel e deploy — ver web/DEPLOY.md.
+last_updated: "2026-05-30T21:10:00.000Z"
+last_activity: 2026-05-30
 progress:
   total_phases: 7
-  completed_phases: 2
+  completed_phases: 7
   total_plans: 6
-  completed_plans: 3
-  percent: 28
+  completed_plans: 6
+  percent: 100
 ---
 
 # GSD State
@@ -32,16 +32,16 @@ Plan: 2 of 2 — COMPLETO
 **Milestone v2.0:** EM PROGRESSO
 
 ```
-[Fase 7.1] [ ] Fundação web (Next.js 15, Neon Postgres, Drizzle)
-[Fase 7.2] [ ] Autenticação + Onboarding
-[Fase 7.3] [ ] Fila de Conteúdo + Aprovação
-[Fase 7.4] [ ] Calendário Visual
-[Fase 7.5] [ ] Billing (Stripe)
-[Fase 7.6] [ ] Histórico + Notificações
-[Fase 7.7] [ ] Landing Page + Deploy Vercel
+[Fase 07] [x] Fundação web (Next.js 15, Neon Postgres, Drizzle)
+[Fase 08] [x] Autenticação + Onboarding
+[Fase 09] [x] Fila de Conteúdo + Aprovação
+[Fase 10] [x] Calendário Visual (drag-and-drop + 3 modos + limites)
+[Fase 11] [x] Billing (Stripe: trial, checkout, gating, webhook)
+[Fase 12] [x] Histórico + Notificações (email via Resend + cron)
+[Fase 13] [x] Landing Page + preparação de Deploy Vercel
 ```
 
-**Last activity:** 2026-04-18
+**Last activity:** 2026-05-30
 
 ---
 
