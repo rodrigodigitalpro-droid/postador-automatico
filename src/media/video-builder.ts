@@ -150,9 +150,9 @@ export async function buildVideo(params: VideoBuilderParams): Promise<Buffer> {
     }
 
     // === Fase 5: Montar video final ===
-    // Per D-14: legendas via drawtext
+    // Per D-14: legendas animadas palavra-a-palavra (estilo karaoke) via drawtext
 
-    // Construir filtro de legendas (drawtext por slide)
+    // Construir filtro de legendas animadas (varios drawtext por segmento)
     const drawtextFilters = buildSubtitleFilters(narrationSegments);
 
     await runFfmpeg((cmd) => {
@@ -204,41 +204,86 @@ export async function buildVideo(params: VideoBuilderParams): Promise<Buffer> {
   }
 }
 
+/** Numero maximo de palavras por chunk de legenda (estilo reels palavra-a-palavra). */
+const WORDS_PER_CHUNK = 3;
+
 /**
- * Constroi filtros drawtext do FFmpeg para legendas sincronizadas.
- * Per D-14: texto branco, contorno escuro, centralizado na parte inferior.
+ * Escapa texto para o filtro drawtext do FFmpeg.
+ * IMPORTANTE: virgulas DEVEM ser escapadas — sem isso, textos em portugues com virgulas
+ * quebram o filtro -vf inteiro em tempo de execucao (o FFmpeg interpreta como separador de filtro).
+ * Tambem escapamos barras, aspas simples e dois pontos; quebras de linha viram espaco.
+ */
+function escapeDrawtext(text: string): string {
+  return text
+    .replace(/\\/g, "\\\\\\\\")
+    .replace(/'/g, "\\'")
+    .replace(/:/g, "\\:")
+    .replace(/,/g, "\\,")
+    .replace(/\n/g, " ");
+}
+
+/**
+ * Divide um texto em chunks curtos (2-4 palavras) para animacao palavra-a-palavra.
+ */
+function chunkText(text: string, wordsPerChunk = WORDS_PER_CHUNK): string[] {
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [];
+
+  const chunks: string[] = [];
+  for (let i = 0; i < words.length; i += wordsPerChunk) {
+    chunks.push(words.slice(i, i + wordsPerChunk).join(" "));
+  }
+  return chunks;
+}
+
+/**
+ * Constroi filtros drawtext do FFmpeg para legendas animadas estilo "karaoke".
  *
- * Cada segmento aparece durante seu intervalo de tempo.
+ * Cada NarrationSegment e quebrado em chunks curtos (2-4 palavras). O tempo do segmento
+ * e distribuido proporcionalmente ao numero de palavras de cada chunk, de modo que os
+ * chunks trocam no ritmo aproximado da narracao.
+ *
+ * Visual premium (Per D-14): fonte grande e bold, centralizada na faixa central-inferior
+ * segura (~68% da altura), com caixa de fundo semi-transparente + contorno para legibilidade
+ * total sobre qualquer fundo. Sem truncamento — o chunking resolve o comprimento.
  */
 export function buildSubtitleFilters(segments: NarrationSegment[]): string {
   let currentTimeMs = 0;
   const filters: string[] = [];
 
   for (const seg of segments) {
-    const startSec = currentTimeMs / 1000;
-    const endSec = (currentTimeMs + seg.durationMs) / 1000;
+    const segStartMs = currentTimeMs;
+    const segDurationMs = seg.durationMs;
+    currentTimeMs += segDurationMs;
 
-    // Escapar texto para FFmpeg drawtext (aspas simples, dois pontos, barras, virgulas)
-    // IMPORTANTE: virgulas DEVEM ser escapadas — sem isso, textos em portugues com virgulas
-    // quebram o filtro -vf inteiro em tempo de execucao (o FFmpeg interpreta como separador de filtro).
-    const escapedText = seg.text
-      .replace(/\\/g, "\\\\\\\\")
-      .replace(/'/g, "\\'")
-      .replace(/:/g, "\\:")
-      .replace(/,/g, "\\,")
-      .replace(/\n/g, " ");
+    const chunks = chunkText(seg.text);
+    if (chunks.length === 0) continue;
 
-    // Truncar texto longo para caber na tela (max ~60 chars)
-    const displayText =
-      escapedText.length > 60
-        ? escapedText.substring(0, 57) + "..."
-        : escapedText;
-
-    filters.push(
-      `drawtext=text='${displayText}':fontsize=42:fontcolor=white:borderw=3:bordercolor=black:x=(w-text_w)/2:y=h-150:enable='between(t\\,${startSec}\\,${endSec})'`
+    // Distribuir o tempo do segmento proporcionalmente ao numero de palavras de cada chunk.
+    const chunkWordCounts = chunks.map(
+      (c) => c.split(/\s+/).filter(Boolean).length
     );
+    const totalWords = chunkWordCounts.reduce((a, b) => a + b, 0) || 1;
 
-    currentTimeMs += seg.durationMs;
+    let chunkStartMs = segStartMs;
+    for (let i = 0; i < chunks.length; i++) {
+      const share = chunkWordCounts[i] / totalWords;
+      const chunkDurationMs = segDurationMs * share;
+      const startSec = chunkStartMs / 1000;
+      // Ultimo chunk termina exatamente no fim do segmento (evita drift de arredondamento).
+      const endSec =
+        i === chunks.length - 1
+          ? (segStartMs + segDurationMs) / 1000
+          : (chunkStartMs + chunkDurationMs) / 1000;
+      chunkStartMs += chunkDurationMs;
+
+      const escapedText = escapeDrawtext(chunks[i]);
+
+      // fonte grande bold + caixa de fundo semi-transparente + contorno; y a ~68% da altura.
+      filters.push(
+        `drawtext=text='${escapedText}':fontsize=68:fontcolor=white:borderw=6:bordercolor=black@0.9:box=1:boxcolor=black@0.6:boxborderw=20:x=(w-text_w)/2:y=h*0.68:enable='between(t\\,${startSec}\\,${endSec})'`
+      );
+    }
   }
 
   return filters.join(",");

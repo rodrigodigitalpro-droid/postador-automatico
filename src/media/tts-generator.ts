@@ -1,10 +1,48 @@
 import { EdgeTTS, Constants } from "@andresaya/edge-tts";
+import ffmpegLib from "fluent-ffmpeg";
+import fs from "fs/promises";
+import path from "path";
+import os from "os";
+import { randomUUID } from "crypto";
 
-const VOICE_MAP: Record<string, string> = {
-  "pt-BR": "pt-BR-FranciscaNeural",
-  "en-US": "en-US-AriaNeural",
-  "es-ES": "es-ES-ElviraNeural",
+// Configurar FFPROBE_PATH se disponivel (injetado pela extension em prod) — usado para
+// medir duracao de MP3 gerado pela ElevenLabs.
+if (process.env.FFPROBE_PATH) {
+  ffmpegLib.setFfprobePath(process.env.FFPROBE_PATH);
+}
+
+/**
+ * Vozes Edge neurais premium por idioma.
+ * Preferimos vozes "Multilingual" (mais naturais e expressivas). Override por env:
+ *   TTS_VOICE_PT_BR, TTS_VOICE_EN_US, TTS_VOICE_ES_ES.
+ */
+const DEFAULT_VOICE_MAP: Record<string, string> = {
+  "pt-BR": "pt-BR-ThalitaMultilingualNeural",
+  "en-US": "en-US-AvaMultilingualNeural",
+  "es-ES": "es-ES-XimenaMultilingualNeural",
 };
+
+const VOICE_ENV_MAP: Record<string, string> = {
+  "pt-BR": "TTS_VOICE_PT_BR",
+  "en-US": "TTS_VOICE_EN_US",
+  "es-ES": "TTS_VOICE_ES_ES",
+};
+
+/** Prosodia levemente mais dinamica (em %), sem distorcer o calculo de durationMs. */
+const PROSODY_RATE = 3; // +3% — ritmo um pouco mais animado
+const PROSODY_PITCH = 2; // +2% — tom levemente mais expressivo
+
+/** Estimativa de fala (palavras por minuto) usada como fallback de durationMs. */
+const WORDS_PER_MINUTE = 150;
+
+function resolveVoice(language: string): string {
+  const envVar = VOICE_ENV_MAP[language];
+  const override = envVar ? process.env[envVar] : undefined;
+  if (override && override.trim().length > 0) {
+    return override.trim();
+  }
+  return DEFAULT_VOICE_MAP[language] || DEFAULT_VOICE_MAP["pt-BR"];
+}
 
 export interface NarrationSegment {
   text: string;
@@ -15,28 +53,154 @@ export interface NarrationSegment {
 /**
  * Gera narracao por slide. Retorna um segmento de audio para CADA texto.
  * Per D-10: duracao por slide sincronizada com o audio.
+ *
+ * Provider default: Edge TTS (vozes neurais premium, custo zero).
+ * Provider opcional: ElevenLabs (TTS_PROVIDER=elevenlabs + ELEVENLABS_API_KEY).
+ * QUALQUER falha no caminho ElevenLabs faz fallback gracioso para Edge TTS.
  */
 export async function generateNarrationSegments(
   texts: string[],
   language: string
 ): Promise<NarrationSegment[]> {
-  const voice = VOICE_MAP[language] || VOICE_MAP["pt-BR"];
+  const useElevenLabs =
+    process.env.TTS_PROVIDER === "elevenlabs" &&
+    !!process.env.ELEVENLABS_API_KEY;
+
   const segments: NarrationSegment[] = [];
 
   for (const text of texts) {
-    const tts = new EdgeTTS();
-    await tts.synthesize(text, voice, {
-      outputFormat: Constants.OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3,
-    });
+    if (useElevenLabs) {
+      try {
+        segments.push(await synthesizeElevenLabs(text));
+        continue;
+      } catch (error) {
+        console.warn(
+          `[tts-generator] ElevenLabs falhou, fallback para Edge TTS: ${error}`
+        );
+      }
+    }
 
-    segments.push({
-      text,
-      audioBuffer: tts.toBuffer(),
-      durationMs: tts.getDuration(),
-    });
+    segments.push(await synthesizeEdge(text, language));
   }
 
   return segments;
+}
+
+/**
+ * Sintetiza um texto via Edge TTS com voz premium e prosodia dinamica.
+ */
+async function synthesizeEdge(
+  text: string,
+  language: string
+): Promise<NarrationSegment> {
+  const voice = resolveVoice(language);
+  const tts = new EdgeTTS();
+  await tts.synthesize(text, voice, {
+    outputFormat: Constants.OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3,
+    rate: PROSODY_RATE,
+    pitch: PROSODY_PITCH,
+  });
+
+  return {
+    text,
+    audioBuffer: tts.toBuffer(),
+    durationMs: tts.getDuration(),
+  };
+}
+
+/**
+ * Sintetiza um texto via API REST da ElevenLabs (modelo multilingue, saida MP3).
+ * Mede durationMs com ffprobe sobre o MP3; se ffprobe falhar, estima por taxa de fala.
+ * Usa fetch nativo (Node 18+) — sem SDK.
+ *
+ * Lanca em qualquer erro (env ausente, rede, quota) para o caller fazer fallback.
+ */
+async function synthesizeElevenLabs(text: string): Promise<NarrationSegment> {
+  const apiKey = process.env.ELEVENLABS_API_KEY;
+  if (!apiKey) {
+    throw new Error("ELEVENLABS_API_KEY ausente");
+  }
+
+  // Voz default: "Rachel" (voz publica padrao da ElevenLabs). Override por env.
+  const voiceId = process.env.ELEVENLABS_VOICE_ID || "21m00Tcm4TlvDq8ikWAM";
+  const modelId = process.env.ELEVENLABS_MODEL_ID || "eleven_multilingual_v2";
+
+  const response = await fetch(
+    `https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}?output_format=mp3_44100_128`,
+    {
+      method: "POST",
+      headers: {
+        "xi-api-key": apiKey,
+        "Content-Type": "application/json",
+        Accept: "audio/mpeg",
+      },
+      body: JSON.stringify({
+        text,
+        model_id: modelId,
+        voice_settings: {
+          stability: 0.5,
+          similarity_boost: 0.75,
+          style: 0.3,
+          use_speaker_boost: true,
+        },
+      }),
+    }
+  );
+
+  if (!response.ok) {
+    throw new Error(`ElevenLabs HTTP ${response.status}`);
+  }
+
+  const arrayBuffer = await response.arrayBuffer();
+  const audioBuffer = Buffer.from(arrayBuffer);
+
+  let durationMs: number;
+  try {
+    durationMs = await probeDurationMs(audioBuffer);
+  } catch (error) {
+    console.warn(
+      `[tts-generator] ffprobe falhou, estimando duracao por taxa de fala: ${error}`
+    );
+    durationMs = estimateDurationMs(text);
+  }
+
+  return { text, audioBuffer, durationMs };
+}
+
+/**
+ * Mede a duracao (ms) de um buffer MP3 gravando em arquivo temp e usando ffprobe.
+ */
+async function probeDurationMs(audioBuffer: Buffer): Promise<number> {
+  const tmpPath = path.join(os.tmpdir(), `el-probe-${randomUUID()}.mp3`);
+  try {
+    await fs.writeFile(tmpPath, audioBuffer);
+    const seconds = await new Promise<number>((resolve, reject) => {
+      ffmpegLib.ffprobe(tmpPath, (err, data) => {
+        if (err) {
+          reject(err);
+          return;
+        }
+        const dur = data?.format?.duration;
+        if (typeof dur !== "number" || !isFinite(dur) || dur <= 0) {
+          reject(new Error("ffprobe nao retornou duracao valida"));
+          return;
+        }
+        resolve(dur);
+      });
+    });
+    return Math.round(seconds * 1000);
+  } finally {
+    await fs.unlink(tmpPath).catch(() => {});
+  }
+}
+
+/**
+ * Estima durationMs por taxa de fala (~150 wpm) como fallback.
+ */
+function estimateDurationMs(text: string): number {
+  const words = text.trim().split(/\s+/).filter(Boolean).length;
+  const ms = (words / WORDS_PER_MINUTE) * 60_000;
+  return Math.max(1000, Math.round(ms));
 }
 
 /**
