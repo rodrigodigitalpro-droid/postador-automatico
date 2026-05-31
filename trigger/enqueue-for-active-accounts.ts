@@ -1,0 +1,114 @@
+// trigger/enqueue-for-active-accounts.ts
+import { schedules, logger } from "@trigger.dev/sdk";
+import { eq, desc } from "drizzle-orm";
+import { db } from "../src/db/client.js";
+import { publications, socialAccounts } from "../src/db/schema.js";
+import { ClientConfigSchema } from "../src/schemas/client-config.js";
+import { accountToClientConfig } from "../src/orchestration/account-to-config.js";
+import { enqueueContentTask } from "./enqueue-content.js";
+
+/** Quantos formatos recentes buscar por conta para diversificar a geração. */
+const RECENT_FORMATS_LIMIT = 5;
+
+/**
+ * enqueue-for-active-accounts — Orquestração MULTIUSUÁRIO (autopilot).
+ *
+ * Agendada (diariamente às 09:00 UTC). Também disparável manualmente
+ * (enqueueForActiveAccountsTask.trigger()).
+ *
+ * Lê todas as contas sociais com isActive=true, mapeia cada uma para um
+ * ClientConfig (via accountToClientConfig — função pura), valida com
+ * ClientConfigSchema e dispara enqueue-content por conta. Erros são isolados
+ * POR CONTA: uma conta inválida ou que falhe ao disparar não aborta o lote.
+ *
+ * scheduledFor: deliberadamente AUSENTE. A publicação 'approved' sem
+ * scheduledFor é publicada no próximo ciclo de publish-approved (a cada 10 min),
+ * o que é o comportamento desejado para o MVP. A distribuição fina de horários
+ * (src/scheduling) fica como TODO — ver relatório.
+ *
+ * Segurança: o accessToken NUNCA é lido nem logado aqui; o bloco instagram do
+ * ClientConfig é sintético (ver account-to-config.ts).
+ *
+ * Returns: { accountsProcessed, enqueued, skipped }
+ */
+export const enqueueForActiveAccountsTask = schedules.task({
+  id: "enqueue-for-active-accounts",
+  cron: "0 9 * * *",
+  run: async () => {
+    const accounts = await db
+      .select()
+      .from(socialAccounts)
+      .where(eq(socialAccounts.isActive, true));
+
+    logger.info("enqueue-for-active-accounts: contas ativas selecionadas", {
+      accountsProcessed: accounts.length,
+    });
+
+    let enqueued = 0;
+    let skipped = 0;
+
+    for (const account of accounts) {
+      try {
+        const { config, skipReason } = accountToClientConfig(account);
+
+        if (!config) {
+          skipped++;
+          logger.warn("enqueue-for-active-accounts: conta pulada", {
+            socialAccountId: account.id,
+            reason: skipReason,
+          });
+          continue;
+        }
+
+        // Validação final do contrato antes de disparar.
+        const parsed = ClientConfigSchema.safeParse(config);
+        if (!parsed.success) {
+          skipped++;
+          logger.warn(
+            "enqueue-for-active-accounts: ClientConfig inválido, conta pulada",
+            {
+              socialAccountId: account.id,
+              error: parsed.error.message,
+            }
+          );
+          continue;
+        }
+
+        // recentFormats: hint de diversificação (últimas publicações da conta).
+        const recent = await db
+          .select({ format: publications.format })
+          .from(publications)
+          .where(eq(publications.socialAccountId, account.id))
+          .orderBy(desc(publications.createdAt))
+          .limit(RECENT_FORMATS_LIMIT);
+        const recentFormats = recent.map((r) => r.format);
+
+        await enqueueContentTask.trigger({
+          clientConfig: parsed.data,
+          recentFormats,
+        });
+
+        enqueued++;
+        logger.info("enqueue-for-active-accounts: conteúdo enfileirado", {
+          socialAccountId: account.id,
+          clientId: parsed.data.clientId,
+          userId: parsed.data.userId,
+        });
+      } catch (error) {
+        skipped++;
+        logger.error("enqueue-for-active-accounts: falha ao processar conta", {
+          socialAccountId: account.id,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+
+    const result = {
+      accountsProcessed: accounts.length,
+      enqueued,
+      skipped,
+    };
+    logger.info("enqueue-for-active-accounts: concluído", result);
+    return result;
+  },
+});
