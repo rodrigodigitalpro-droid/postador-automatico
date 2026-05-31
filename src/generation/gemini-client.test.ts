@@ -1,16 +1,17 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { ClientConfig } from "../schemas/client-config.js";
 
-// Mock GoogleGenerativeAI antes do import
+const VALID_IMAGE_JSON = JSON.stringify({
+  format: "image",
+  script: "Test script content.",
+  caption: "Test caption with CTA",
+  hashtags: ["#test1", "#test2", "#test3", "#test4", "#test5"],
+});
+
+// Mock GoogleGenerativeAI antes do import. Por padrão retorna JSON válido
+// (usado tanto no rascunho quanto no passe de refino).
 const mockGenerateContent = vi.fn().mockResolvedValue({
-  response: {
-    text: () => JSON.stringify({
-      format: "image",
-      script: "Test script content.",
-      caption: "Test caption with CTA",
-      hashtags: ["#test1", "#test2", "#test3", "#test4", "#test5"],
-    }),
-  },
+  response: { text: () => VALID_IMAGE_JSON },
 });
 
 const mockGetGenerativeModel = vi.fn().mockReturnValue({
@@ -39,18 +40,55 @@ const fakeConfig: ClientConfig = {
 describe("gemini-client", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockGenerateContent.mockResolvedValue({
+      response: { text: () => VALID_IMAGE_JSON },
+    });
     process.env.GEMINI_API_KEY = "test-key-for-smoke";
   });
 
-  it('passes model "gemini-2.0-flash-lite" to getGenerativeModel', async () => {
+  it('passes model "gemini-2.5-flash" to getGenerativeModel', async () => {
     const { generateContent } = await import("./gemini-client.js");
     await generateContent(fakeConfig);
 
     expect(mockGetGenerativeModel).toHaveBeenCalledWith(
       expect.objectContaining({
-        model: "gemini-2.0-flash-lite",
+        model: "gemini-2.5-flash",
       })
     );
+  });
+
+  it("passes a temperature in the generationConfig", async () => {
+    const { generateContent } = await import("./gemini-client.js");
+    await generateContent(fakeConfig);
+
+    expect(mockGetGenerativeModel).toHaveBeenCalledWith(
+      expect.objectContaining({
+        generationConfig: expect.objectContaining({
+          temperature: expect.any(Number),
+        }),
+      })
+    );
+  });
+
+  it("runs a self-critique refine pass (calls the model twice by default)", async () => {
+    const { generateContent } = await import("./gemini-client.js");
+    await generateContent(fakeConfig);
+
+    // 1 chamada para o rascunho + 1 para o refino
+    expect(mockGenerateContent).toHaveBeenCalledTimes(2);
+  });
+
+  it("falls back to the draft when the refine pass returns invalid JSON", async () => {
+    mockGenerateContent
+      .mockResolvedValueOnce({ response: { text: () => VALID_IMAGE_JSON } })
+      .mockResolvedValueOnce({ response: { text: () => "not valid json {" } });
+
+    const { generateContent } = await import("./gemini-client.js");
+    const result = await generateContent(fakeConfig);
+
+    // Mesmo com o refino falhando, retorna o rascunho válido sem lançar erro.
+    expect(result.format).toBe("image");
+    expect(result.caption).toBe("Test caption with CTA");
   });
 
   it("does not call any real network endpoint", async () => {
@@ -58,6 +96,6 @@ describe("gemini-client", () => {
     await generateContent(fakeConfig);
 
     // Se chegou aqui sem timeout/network error, nao houve chamada real
-    expect(mockGenerateContent).toHaveBeenCalledTimes(1);
+    expect(mockGenerateContent).toHaveBeenCalled();
   });
 });
