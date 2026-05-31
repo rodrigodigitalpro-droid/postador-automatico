@@ -1,5 +1,6 @@
 import ffmpegLib from "fluent-ffmpeg";
 import fs from "fs/promises";
+import { existsSync } from "fs";
 import path from "path";
 import os from "os";
 import { randomUUID } from "crypto";
@@ -155,15 +156,21 @@ export async function buildVideo(params: VideoBuilderParams): Promise<Buffer> {
     // Construir filtro de legendas animadas (varios drawtext por segmento)
     const drawtextFilters = buildSubtitleFilters(narrationSegments);
 
+    // Filtro de vídeo: scale + pad para 1080x1920 + legendas animadas.
+    // IMPORTANTE: passar via .videoFilters() e NÃO embutir "-vf <valor>" em
+    // outputOptions — o fluent-ffmpeg quebra strings de outputOptions em espaços,
+    // e o texto das legendas contém espaços, corrompendo a lista de argumentos.
+    const videoFilter = `scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black,${drawtextFilters}`;
+
     await runFfmpeg((cmd) => {
       const c = cmd
         .input(concatPath)
         .inputOptions(["-f concat", "-safe 0"])
         .input(mixedAudioPath)
         .videoCodec("libx264")
+        .videoFilters(videoFilter)
         .outputOptions([
           "-pix_fmt yuv420p",
-          `-vf scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black,${drawtextFilters}`,
           "-b:v 4000k",
           "-movflags +faststart",
           "-shortest",
@@ -208,6 +215,29 @@ export async function buildVideo(params: VideoBuilderParams): Promise<Buffer> {
 const WORDS_PER_CHUNK = 3;
 
 /**
+ * Resolve a fonte bold das legendas e retorna o trecho `fontfile=...:` para o drawtext
+ * (ou "" se a fonte nao existir — drawtext cai na fonte default do FFmpeg).
+ * Override por env CAPTION_FONT_FILE; default: Inter-Bold.ttf empacotada no projeto.
+ * O caminho e escapado para o filtergraph: barras invertidas viram "/" e ":" vira "\:"
+ * (espacos sao preservados pois o filtro inteiro vai como UM argumento via .videoFilters()).
+ */
+function captionFontClause(): string {
+  const fontPath =
+    process.env.CAPTION_FONT_FILE ||
+    path.join(process.cwd(), "src", "python", "fonts", "Inter-Bold.ttf");
+
+  if (!existsSync(fontPath)) {
+    return "";
+  }
+
+  // Aspas simples + colon escapado: forma que o filtergraph do FFmpeg aceita tanto
+  // em caminhos Windows (C\:/...) quanto Linux (/app/...). Sem aspas, o ":" do drive
+  // no Windows quebra o parser ("No option name near ...").
+  const escaped = fontPath.replace(/\\/g, "/").replace(/:/g, "\\:");
+  return `fontfile='${escaped}':`;
+}
+
+/**
  * Escapa texto para o filtro drawtext do FFmpeg.
  * IMPORTANTE: virgulas DEVEM ser escapadas — sem isso, textos em portugues com virgulas
  * quebram o filtro -vf inteiro em tempo de execucao (o FFmpeg interpreta como separador de filtro).
@@ -250,6 +280,7 @@ function chunkText(text: string, wordsPerChunk = WORDS_PER_CHUNK): string[] {
 export function buildSubtitleFilters(segments: NarrationSegment[]): string {
   let currentTimeMs = 0;
   const filters: string[] = [];
+  const fontClause = captionFontClause();
 
   for (const seg of segments) {
     const segStartMs = currentTimeMs;
@@ -281,7 +312,7 @@ export function buildSubtitleFilters(segments: NarrationSegment[]): string {
 
       // fonte grande bold + caixa de fundo semi-transparente + contorno; y a ~68% da altura.
       filters.push(
-        `drawtext=text='${escapedText}':fontsize=68:fontcolor=white:borderw=6:bordercolor=black@0.9:box=1:boxcolor=black@0.6:boxborderw=20:x=(w-text_w)/2:y=h*0.68:enable='between(t\\,${startSec}\\,${endSec})'`
+        `drawtext=${fontClause}text='${escapedText}':fontsize=68:fontcolor=white:borderw=6:bordercolor=black@0.9:box=1:boxcolor=black@0.6:boxborderw=20:x=(w-text_w)/2:y=h*0.68:enable='between(t\\,${startSec}\\,${endSec})'`
       );
     }
   }

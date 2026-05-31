@@ -101,11 +101,22 @@ async function synthesizeEdge(
     pitch: PROSODY_PITCH,
   });
 
-  return {
-    text,
-    audioBuffer: tts.toBuffer(),
-    durationMs: tts.getDuration(),
-  };
+  const audioBuffer = tts.toBuffer();
+
+  // NÃO usar tts.getDuration(): a lib estima por tamanho de buffer assumindo PCM cru
+  // (bufferSize / (24000*3)), o que é grosseiramente errado para MP3 comprimido e
+  // retorna ~0 — quebrando a validação de duração do vídeo. Medimos com ffprobe.
+  let durationMs: number;
+  try {
+    durationMs = await probeDurationMs(audioBuffer);
+  } catch (error) {
+    console.warn(
+      `[tts-generator] ffprobe falhou no Edge TTS, estimando por taxa de fala: ${error}`
+    );
+    durationMs = estimateDurationMs(text);
+  }
+
+  return { text, audioBuffer, durationMs };
 }
 
 /**

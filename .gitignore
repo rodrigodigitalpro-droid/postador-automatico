@@ -20,3 +20,6 @@ Thumbs.db
 # Next.js
 web/.next/
 web/out/
+
+# Artefatos de amostra (local)
+samples/
