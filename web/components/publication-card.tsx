@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useTransition, useOptimistic } from 'react';
+import React, { useState, useTransition, useOptimistic, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   Pencil, RefreshCw, Check, CheckCircle, AlertCircle,
@@ -18,7 +18,21 @@ import {
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
 import { updateCaption, approvePublication, requestRegeneration } from '@/app/(dashboard)/actions';
+import { CarouselPreview } from '@/components/carousel-preview';
 import type { Publication, PublicationStatus } from '@/db/schema';
+
+// Faz o parse seguro do JSON de slides (coluna text). Retorna [] em caso de
+// null/JSON inválido/forma inesperada — fallback gracioso, nunca quebra o card.
+function parseSlides(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((s): s is string => typeof s === 'string' && s.trim().length > 0);
+  } catch {
+    return [];
+  }
+}
 
 // ============================================================
 // HELPERS DE MAPEAMENTO (conforme UI-SPEC copywriting contract)
@@ -86,6 +100,14 @@ export function PublicationCard({ publication, regenerationsUsed, regenerationLi
     { status: publication.status as PublicationStatus, caption: publication.caption },
     (_currentState: OptimisticState, nextState: OptimisticState): OptimisticState => nextState
   );
+
+  // Carrossel: parse seguro dos slides; só mostra o preview interativo se houver
+  // ao menos 1 slide válido. Demais formatos mantêm a imagem estática.
+  const carouselSlides = useMemo(
+    () => (publication.format === 'carousel' ? parseSlides(publication.slides) : []),
+    [publication.format, publication.slides],
+  );
+  const showCarouselPreview = carouselSlides.length > 0;
 
   const isAtLimit = regenerationLimit !== Infinity && regenerationsUsed >= regenerationLimit;
   const remaining = regenerationLimit === Infinity ? Infinity : regenerationLimit - regenerationsUsed;
@@ -172,23 +194,34 @@ export function PublicationCard({ publication, regenerationsUsed, regenerationLi
     <TooltipProvider>
       <div className="rounded-lg border bg-card p-4 flex flex-col md:flex-row gap-4">
 
-        {/* ---- ZONA DE IMAGEM ---- */}
-        <div className="w-full h-[160px] md:w-[120px] md:h-[120px] flex-shrink-0 rounded-md overflow-hidden bg-muted flex items-center justify-center flex-col gap-1">
-          {mode === 'regenerating' ? (
-            <Skeleton className="w-full h-full" />
-          ) : publication.mediaUrl ? (
-            <img
-              src={publication.mediaUrl}
-              className="w-full h-full object-cover"
-              alt="Preview do conteúdo"
+        {/* ---- ZONA DE MÍDIA / PREVIEW ---- */}
+        {mode !== 'regenerating' && showCarouselPreview ? (
+          // Carrossel premium: preview interativo (WYSIWYG com o motor).
+          <div className="w-full md:w-auto flex-shrink-0 flex justify-center">
+            <CarouselPreview
+              slides={carouselSlides}
+              kicker={FORMAT_LABEL[publication.format] ?? undefined}
+              className="md:max-w-[160px]"
             />
-          ) : (
-            <>
-              <ImageOff className="size-8 text-muted-foreground" />
-              <span className="text-xs text-muted-foreground text-center">Sem imagem</span>
-            </>
-          )}
-        </div>
+          </div>
+        ) : (
+          <div className="w-full h-[160px] md:w-[120px] md:h-[120px] flex-shrink-0 rounded-md overflow-hidden bg-muted flex items-center justify-center flex-col gap-1">
+            {mode === 'regenerating' ? (
+              <Skeleton className="w-full h-full" />
+            ) : publication.mediaUrl ? (
+              <img
+                src={publication.mediaUrl}
+                className="w-full h-full object-cover"
+                alt="Preview do conteúdo"
+              />
+            ) : (
+              <>
+                <ImageOff className="size-8 text-muted-foreground" />
+                <span className="text-xs text-muted-foreground text-center">Sem imagem</span>
+              </>
+            )}
+          </div>
+        )}
 
         {/* ---- ZONA DE CONTEÚDO ---- */}
         <div className="flex-1 min-w-0 flex flex-col gap-2">

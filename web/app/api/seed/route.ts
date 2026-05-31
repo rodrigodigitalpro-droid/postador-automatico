@@ -87,9 +87,19 @@ export async function GET(_request: NextRequest) {
       socialAccountId,
       format: 'carousel',
       caption:
-        'Os 5 pilares do bem-estar que ninguém te contou. Deslize para descobrir qual você ainda está negligenciando →',
-      hashtags: '#pilares #bemestar #saude #autocuidado #carrossel',
+        '5 erros que sabotam o seu emagrecimento (e como corrigir hoje). Deslize para descobrir qual deles você ainda comete →',
+      hashtags: '#emagrecimento #dieta #saude #habitos #carrossel',
       mediaUrl: null,
+      // Textos dos slides do carrossel (JSON array de strings): capa com hook,
+      // 4 slides de conteúdo, 1 CTA. Demonstra o preview interativo.
+      slides: JSON.stringify([
+        '5 erros que sabotam o seu emagrecimento',
+        'Pular o café da manhã: você chega faminto ao almoço e come o dobro.',
+        'Cortar carboidratos totalmente: gera compulsão e te faz desistir na primeira semana.',
+        'Beber pouca água: a sede é confundida com fome o dia inteiro.',
+        'Dormir mal: noites curtas aumentam o hormônio da fome no dia seguinte.',
+        'Salve este post e comece corrigindo UM erro hoje.',
+      ]),
       status: 'draft' as const,
       scheduledFor: null,
       failureReason: null,
