@@ -1,0 +1,86 @@
+/**
+ * publication-row — Mapeia GeneratedContent + mídia produzida em uma linha da
+ * tabela `publications` (status 'pending') do dashboard.
+ *
+ * Espelha o formato gravado por web/app/api/seed/route.ts:
+ *   - hashtags: string única, tokens prefixados com '#', separados por espaço
+ *     (ex.: "#saude #habitos").
+ *   - slides: JSON.stringify de array de strings (textos dos slides), só carousel.
+ *   - mediaUrl: single (image/reel). mediaUrls: JSON array de URLs (carousel).
+ *
+ * Função pura e testável — o INSERT real fica na task enqueue-content.
+ */
+import type { GeneratedContent } from "../schemas/generated-content.js";
+import type { ProducedMedia } from "./produce-media.js";
+import type { NewPublication } from "../db/schema.js";
+
+/**
+ * Formata hashtags no MESMO formato do seed: string única com tokens prefixados
+ * por '#' separados por espaço. Idempotente quanto ao '#' (não duplica).
+ */
+export function formatHashtags(hashtags: string[]): string {
+  return hashtags
+    .map((h) => (h.startsWith("#") ? h : `#${h}`))
+    .join(" ");
+}
+
+export interface BuildPublicationRowInput {
+  id: string;
+  userId: string;
+  socialAccountId: string;
+  generatedContent: GeneratedContent;
+  produced: ProducedMedia;
+  scheduledFor?: Date | null;
+  triggerRunId?: string | null;
+  now?: Date;
+}
+
+/**
+ * Constrói a linha de publicação (status='pending') a partir do conteúdo gerado
+ * e da mídia produzida. Não toca no banco.
+ */
+export function buildPublicationRow(
+  input: BuildPublicationRowInput
+): NewPublication {
+  const {
+    id,
+    userId,
+    socialAccountId,
+    generatedContent,
+    produced,
+    scheduledFor = null,
+    triggerRunId = null,
+    now = new Date(),
+  } = input;
+
+  const row: NewPublication = {
+    id,
+    userId,
+    socialAccountId,
+    format: produced.format, // 'image' | 'carousel' | 'reel'
+    caption: generatedContent.caption,
+    hashtags: formatHashtags(generatedContent.hashtags),
+    mediaUrl: null,
+    mediaUrls: null,
+    slides: null,
+    status: "pending",
+    scheduledFor,
+    triggerRunId,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  // Convenção: image/reel → mediaUrl (single); carousel → mediaUrls (JSON array).
+  switch (produced.format) {
+    case "image":
+    case "reel":
+      row.mediaUrl = produced.mediaUrl;
+      break;
+    case "carousel":
+      row.mediaUrls = JSON.stringify(produced.mediaUrls);
+      row.slides = JSON.stringify(produced.slides);
+      break;
+  }
+
+  return row;
+}

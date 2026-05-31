@@ -3,7 +3,7 @@ import { task, logger, AbortTaskRunError } from "@trigger.dev/sdk";
 import { ClientConfigSchema } from "../src/schemas/client-config.js";
 import type { GeneratedContent } from "../src/schemas/generated-content.js";
 import type { PublishPayload, PublishResult } from "../src/publish/publish-schemas.js";
-import { scriptToSlides } from "../src/orchestration/script-to-slides.js";
+import { produceMedia } from "../src/orchestration/produce-media.js";
 import { generateContentTask } from "./generate-content.js";
 import { imageTask } from "./image-task.js";
 import { carouselTask } from "./carousel-task.js";
@@ -89,113 +89,49 @@ export const pipelineRunTask = task({
       format: generatedContent.format,
     });
 
-    // === Step 2: Producao de midia (roteamento por formato) ===
+    // === Step 2: Producao de midia (via helper reutilizavel — Parte 4) ===
+    const produced = await produceMedia(
+      generatedContent,
+      clientConfig,
+      payload.clientConfig,
+      {
+        imageTask: (p) => imageTask.triggerAndWait(p),
+        carouselTask: (p) => carouselTask.triggerAndWait(p),
+        videoTask: (p) => videoTask.triggerAndWait(p),
+      },
+      logger
+    );
+
+    // Montar publish payload a partir da midia produzida (mesmos contratos).
     let publishPayload: PublishPayload;
-
-    switch (generatedContent.format) {
-      case "image": {
-        logger.info("pipeline-run: roteando para image-task", {
-          clientId: clientConfig.clientId,
-        });
-
-        const imageResult = await imageTask.triggerAndWait({
-          script: generatedContent.script,
-          clientConfig: payload.clientConfig,
-        });
-
-        if (!imageResult.ok) {
-          logger.error("pipeline-run: image-task falhou", {
-            clientId: clientConfig.clientId,
-            error: imageResult.error,
-          });
-          throw new Error(
-            `image-task falhou: ${JSON.stringify(imageResult.error)}`
-          );
-        }
-
-        const imageOutput = imageResult.output as { url: string };
-
-        // Contract 3: url → mediaUrl
+    switch (produced.format) {
+      case "image":
         publishPayload = {
           format: "image" as const,
-          mediaUrl: imageOutput.url,
+          mediaUrl: produced.mediaUrl,
           caption: generatedContent.caption,
           hashtags: generatedContent.hashtags,
           clientConfig: payload.clientConfig,
         };
         break;
-      }
-
-      case "carousel": {
-        logger.info("pipeline-run: roteando para carousel-task", {
-          clientId: clientConfig.clientId,
-          slideCount: generatedContent.slides.length,
-        });
-
-        const carouselResult = await carouselTask.triggerAndWait({
-          slides: generatedContent.slides,
-          clientConfig: payload.clientConfig,
-        });
-
-        if (!carouselResult.ok) {
-          logger.error("pipeline-run: carousel-task falhou", {
-            clientId: clientConfig.clientId,
-            error: carouselResult.error,
-          });
-          throw new Error(
-            `carousel-task falhou: ${JSON.stringify(carouselResult.error)}`
-          );
-        }
-
-        const carouselOutput = carouselResult.output as { urls: string[] };
-
-        // Contract 3: urls → mediaUrls
+      case "carousel":
         publishPayload = {
           format: "carousel" as const,
-          mediaUrls: carouselOutput.urls,
+          mediaUrls: produced.mediaUrls,
           caption: generatedContent.caption,
           hashtags: generatedContent.hashtags,
           clientConfig: payload.clientConfig,
         };
         break;
-      }
-
-      case "video": {
-        // Contract 2: script:string → slides:string[] via scriptToSlides()
-        const slides = scriptToSlides(generatedContent.script);
-
-        logger.info("pipeline-run: roteando para video-task", {
-          clientId: clientConfig.clientId,
-          slideCount: slides.length,
-        });
-
-        const videoResult = await videoTask.triggerAndWait({
-          slides,
-          clientConfig: payload.clientConfig,
-        });
-
-        if (!videoResult.ok) {
-          logger.error("pipeline-run: video-task falhou", {
-            clientId: clientConfig.clientId,
-            error: videoResult.error,
-          });
-          throw new Error(
-            `video-task falhou: ${JSON.stringify(videoResult.error)}`
-          );
-        }
-
-        const videoOutput = videoResult.output as { url: string; durationMs: number };
-
-        // Contract 1: "video" → "reel" + Contract 3: url → mediaUrl
+      case "reel":
         publishPayload = {
           format: "reel" as const,
-          mediaUrl: videoOutput.url,
+          mediaUrl: produced.mediaUrl,
           caption: generatedContent.caption,
           hashtags: generatedContent.hashtags,
           clientConfig: payload.clientConfig,
         };
         break;
-      }
     }
 
     // === Step 3: Publicacao ===

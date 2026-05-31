@@ -1,0 +1,89 @@
+// Espelha web/db/schema.ts — manter em sincronia; fonte canônica é o web.
+//
+// Define APENAS as tabelas necessárias para o motor enfileirar e publicar:
+// publications e social_accounts. Os nomes de tabela/coluna são idênticos aos
+// do web (pgTable 'publications' e 'social_accounts'). users/sessions/etc. não
+// são replicados aqui (o motor não os consulta).
+import {
+  pgTable,
+  text,
+  integer,
+  boolean,
+  timestamp,
+  index,
+} from "drizzle-orm/pg-core";
+
+export const socialAccounts = pgTable(
+  "social_accounts",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id").notNull(),
+    platform: text("platform").notNull(),
+    platformAccountId: text("platform_account_id").notNull(),
+    platformUsername: text("platform_username"),
+    accessToken: text("access_token").notNull(),
+    refreshToken: text("refresh_token"),
+    tokenExpiresAt: timestamp("token_expires_at"),
+    nicho: text("nicho"),
+    tom: text("tom"),
+    idioma: text("idioma").default("pt-BR"),
+    frequencia: integer("frequencia").default(3),
+    modoAgendamento: text("modo_agendamento").default("manual"),
+    isActive: boolean("is_active").default(true).notNull(),
+    regenerationsUsedThisMonth: integer("regenerations_used_this_month")
+      .default(0)
+      .notNull(),
+    regenerationsResetAt: timestamp("regenerations_reset_at"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at")
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (t) => [
+    index("social_accounts_user_id_idx").on(t.userId),
+    index("social_accounts_platform_idx").on(t.platform),
+  ]
+);
+
+export const publications = pgTable(
+  "publications",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id").notNull(),
+    socialAccountId: text("social_account_id").notNull(),
+    format: text("format").notNull(),
+    caption: text("caption"),
+    hashtags: text("hashtags"),
+    mediaUrl: text("media_url"),
+    // URLs das mídias produzidas (JSON array de strings). Carousel usa esta
+    // coluna para guardar as URLs de cada imagem. image/reel usam mediaUrl.
+    mediaUrls: text("media_urls"),
+    // Textos dos slides do carrossel (JSON array de strings). Só em carousel.
+    slides: text("slides"),
+    status: text("status").notNull().default("draft"),
+    platformMediaId: text("platform_media_id"),
+    publishedAt: timestamp("published_at"),
+    scheduledFor: timestamp("scheduled_for"),
+    failureReason: text("failure_reason"),
+    triggerRunId: text("trigger_run_id"),
+    notificationSentAt: timestamp("notification_sent_at"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at")
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (t) => [
+    index("publications_user_id_idx").on(t.userId),
+    index("publications_social_account_id_idx").on(t.socialAccountId),
+    index("publications_status_idx").on(t.status),
+    index("publications_scheduled_for_idx").on(t.scheduledFor),
+  ]
+);
+
+// Tipos inferidos
+export type SocialAccount = typeof socialAccounts.$inferSelect;
+export type NewSocialAccount = typeof socialAccounts.$inferInsert;
+export type Publication = typeof publications.$inferSelect;
+export type NewPublication = typeof publications.$inferInsert;

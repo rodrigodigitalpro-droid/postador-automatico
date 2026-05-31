@@ -36,6 +36,23 @@ describe("ClientConfigSchema", () => {
       };
       expect(() => ClientConfigSchema.parse(configSemHorarios)).not.toThrow();
     });
+
+    it("valida config com userId e socialAccountId (fluxo SaaS)", () => {
+      const config = {
+        ...validConfig,
+        userId: "user-123",
+        socialAccountId: "sa-456",
+      };
+      const parsed = ClientConfigSchema.parse(config);
+      expect(parsed.userId).toBe("user-123");
+      expect(parsed.socialAccountId).toBe("sa-456");
+    });
+
+    it("valida config sem userId/socialAccountId (campos opcionais, caminho legado)", () => {
+      const parsed = ClientConfigSchema.parse(validConfig);
+      expect(parsed.userId).toBeUndefined();
+      expect(parsed.socialAccountId).toBeUndefined();
+    });
   });
 
   describe("rejeita objetos inválidos", () => {

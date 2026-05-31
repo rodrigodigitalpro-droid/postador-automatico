@@ -133,6 +133,10 @@ export const publications = pgTable(
     caption: text('caption'),
     hashtags: text('hashtags'),
     mediaUrl: text('media_url'),
+    // URLs das mídias produzidas, serializadas como JSON array de strings.
+    // Nullable: só populado quando format === 'carousel' (precisamos das URLs
+    // de cada imagem do carrossel para publicar). image/reel usam mediaUrl (single).
+    mediaUrls: text('media_urls'),
     // Textos dos slides do carrossel, serializados como JSON array de strings.
     // Nullable: só populado quando format === 'carousel'.
     slides: text('slides'),

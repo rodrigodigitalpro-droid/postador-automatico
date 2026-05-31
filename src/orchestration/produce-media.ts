@@ -1,0 +1,154 @@
+/**
+ * produceMedia — Helper de produção de mídia por formato.
+ *
+ * Extraído de pipeline-run (Parte 4 do fluxo SaaS) para ser reutilizado por
+ * pipeline-run (auto-publish single-client) e enqueue-content (fila do dashboard).
+ *
+ * Recebe o GeneratedContent + ClientConfig + os invocadores das tasks de
+ * produção (image/carousel/video) e retorna a mídia produzida normalizada:
+ *   { format: 'image'|'carousel'|'reel', mediaUrl?, mediaUrls?, slides?, durationMs? }
+ *
+ * Contratos de interface (docs/interface-contracts.md), preservados de pipeline-run:
+ *   Contract 1: "video" → "reel" (tradução de formato)
+ *   Contract 2: script:string → slides:string[] via scriptToSlides()
+ *   Contract 3: url → mediaUrl, urls → mediaUrls (rename de campo)
+ *
+ * As tasks são injetadas como dependências (invokers) para manter o helper
+ * testável sem o runtime do Trigger.dev.
+ */
+import type { GeneratedContent } from "../schemas/generated-content.js";
+import type { ClientConfig } from "../schemas/client-config.js";
+import { scriptToSlides } from "./script-to-slides.js";
+
+/** Resultado de uma task que retorna ok/output (espelha o triggerAndWait do Trigger.dev). */
+export type TaskInvocationResult<T> =
+  | { ok: true; output: T }
+  | { ok: false; error: unknown };
+
+/** Invocadores das tasks de produção (ex.: imageTask.triggerAndWait). */
+export interface ProduceMediaTasks {
+  imageTask: (payload: {
+    script: string;
+    clientConfig: unknown;
+  }) => Promise<TaskInvocationResult<{ url: string }>>;
+  carouselTask: (payload: {
+    slides: string[];
+    clientConfig: unknown;
+  }) => Promise<TaskInvocationResult<{ urls: string[] }>>;
+  videoTask: (payload: {
+    slides: string[];
+    clientConfig: unknown;
+  }) => Promise<TaskInvocationResult<{ url: string; durationMs: number }>>;
+}
+
+/** Mídia produzida, normalizada por formato. */
+export type ProducedMedia =
+  | { format: "image"; mediaUrl: string }
+  | { format: "carousel"; mediaUrls: string[]; slides: string[] }
+  | { format: "reel"; mediaUrl: string; durationMs: number };
+
+/** Logger mínimo opcional (compatível com logger do Trigger.dev). */
+export interface ProduceMediaLogger {
+  info: (message: string, meta?: Record<string, unknown>) => void;
+  error: (message: string, meta?: Record<string, unknown>) => void;
+}
+
+/**
+ * Produz a mídia para o conteúdo gerado, roteando por formato.
+ * O clientConfig já validado é passado como `rawClientConfig` para as tasks
+ * (elas revalidam internamente via ClientConfigSchema).
+ */
+export async function produceMedia(
+  generatedContent: GeneratedContent,
+  clientConfig: ClientConfig,
+  rawClientConfig: unknown,
+  tasks: ProduceMediaTasks,
+  logger?: ProduceMediaLogger
+): Promise<ProducedMedia> {
+  switch (generatedContent.format) {
+    case "image": {
+      logger?.info("produce-media: roteando para image-task", {
+        clientId: clientConfig.clientId,
+      });
+
+      const imageResult = await tasks.imageTask({
+        script: generatedContent.script,
+        clientConfig: rawClientConfig,
+      });
+
+      if (!imageResult.ok) {
+        logger?.error("produce-media: image-task falhou", {
+          clientId: clientConfig.clientId,
+          error: imageResult.error,
+        });
+        throw new Error(
+          `image-task falhou: ${JSON.stringify(imageResult.error)}`
+        );
+      }
+
+      // Contract 3: url → mediaUrl
+      return { format: "image", mediaUrl: imageResult.output.url };
+    }
+
+    case "carousel": {
+      logger?.info("produce-media: roteando para carousel-task", {
+        clientId: clientConfig.clientId,
+        slideCount: generatedContent.slides.length,
+      });
+
+      const carouselResult = await tasks.carouselTask({
+        slides: generatedContent.slides,
+        clientConfig: rawClientConfig,
+      });
+
+      if (!carouselResult.ok) {
+        logger?.error("produce-media: carousel-task falhou", {
+          clientId: clientConfig.clientId,
+          error: carouselResult.error,
+        });
+        throw new Error(
+          `carousel-task falhou: ${JSON.stringify(carouselResult.error)}`
+        );
+      }
+
+      // Contract 3: urls → mediaUrls. slides guarda os textos (preview/db).
+      return {
+        format: "carousel",
+        mediaUrls: carouselResult.output.urls,
+        slides: generatedContent.slides,
+      };
+    }
+
+    case "video": {
+      // Contract 2: script:string → slides:string[] via scriptToSlides()
+      const slides = scriptToSlides(generatedContent.script);
+
+      logger?.info("produce-media: roteando para video-task", {
+        clientId: clientConfig.clientId,
+        slideCount: slides.length,
+      });
+
+      const videoResult = await tasks.videoTask({
+        slides,
+        clientConfig: rawClientConfig,
+      });
+
+      if (!videoResult.ok) {
+        logger?.error("produce-media: video-task falhou", {
+          clientId: clientConfig.clientId,
+          error: videoResult.error,
+        });
+        throw new Error(
+          `video-task falhou: ${JSON.stringify(videoResult.error)}`
+        );
+      }
+
+      // Contract 1: "video" → "reel" + Contract 3: url → mediaUrl
+      return {
+        format: "reel",
+        mediaUrl: videoResult.output.url,
+        durationMs: videoResult.output.durationMs,
+      };
+    }
+  }
+}
