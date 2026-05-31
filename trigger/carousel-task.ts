@@ -4,6 +4,48 @@ import { ClientConfigSchema } from "../src/schemas/client-config.js";
 import { generateImage } from "../src/media/image-generator.js";
 import { uploadToR2 } from "../src/r2-client.js";
 import { makeR2Key } from "../src/media/r2-keys.js";
+import { carouselSpecFromSlides } from "../src/media/carousel-html.js";
+import { renderCarouselSlidesToPng } from "../src/media/carousel-renderer.js";
+
+/**
+ * Caminho PREMIUM OPCIONAL: rasteriza os slides como HTML -> PNG via navegador
+ * headless (Playwright). Gated por CAROUSEL_RENDERER === "html". Em QUALQUER
+ * erro (Playwright ausente, timeout, etc.) retorna null para fallback gracioso
+ * ao caminho Pillow.
+ *
+ * Formato 1:1 (1080x1080) para manter o contrato de saída da task (per D-05).
+ */
+async function tryRenderSlidesHtml(
+  slides: string[],
+  config: { nicho: string; instagramHandle?: string }
+): Promise<Buffer[] | null> {
+  if (process.env.CAROUSEL_RENDERER !== "html") {
+    return null;
+  }
+  try {
+    const spec = carouselSpecFromSlides(slides, {
+      kicker: config.nicho,
+      handle: config.instagramHandle,
+      format: "1:1",
+    });
+    const buffers = await renderCarouselSlidesToPng(spec);
+    // O nº de documentos = nº total de slides (capa + conteúdo + CTA), que
+    // corresponde a slides.length quando há ≥2 slides.
+    if (buffers.length !== slides.length) {
+      throw new Error(
+        `render HTML produziu ${buffers.length} slides, esperado ${slides.length}`
+      );
+    }
+    return buffers;
+  } catch (err) {
+    console.warn(
+      `[carousel-task] render HTML falhou, usando fallback Pillow: ${
+        err instanceof Error ? err.message : String(err)
+      }`
+    );
+    return null;
+  }
+}
 
 /**
  * carousel-task — Phase 3 Plan 2 task.
@@ -65,17 +107,27 @@ export const carouselTask = task({
     const urls: string[] = [];
     const buffers: Buffer[] = [];
 
+    // Caminho PREMIUM OPCIONAL (gated por CAROUSEL_RENDERER === "html"):
+    // rasteriza os slides via HTML -> PNG. Em qualquer falha, htmlSlides é null
+    // e caímos no caminho Pillow inalterado.
+    const htmlSlides = await tryRenderSlidesHtml(payload.slides, {
+      nicho: config.nicho,
+      instagramHandle: config.instagramHandle,
+    });
+
     // Gerar cada slide sequencialmente (evitar sobrecarga de memória, per threat model)
     for (let i = 0; i < payload.slides.length; i++) {
-      const slideBuffer = await generateImage({
-        text: payload.slides[i],
-        width: 1080,
-        height: 1080,
-        niche: config.nicho,
-        instagramHandle: config.instagramHandle,
-        slideNumber: i + 1,
-        totalSlides: payload.slides.length,
-      });
+      const slideBuffer = htmlSlides
+        ? htmlSlides[i]!
+        : await generateImage({
+            text: payload.slides[i],
+            width: 1080,
+            height: 1080,
+            niche: config.nicho,
+            instagramHandle: config.instagramHandle,
+            slideNumber: i + 1,
+            totalSlides: payload.slides.length,
+          });
 
       // ContentType hardcoded "image/png" — nunca derivado de input (threat model: XSS)
       const key = makeR2Key(config.clientId, "png");
