@@ -33,6 +33,13 @@ export interface BuildPublicationRowInput {
   scheduledFor?: Date | null;
   triggerRunId?: string | null;
   now?: Date;
+  /** Fase 3 — atribuição editorial (pilar/etapa/intenção). */
+  pillar?: string | null;
+  funnelStage?: string | null;
+  intent?: string | null;
+  /** Fase 4 — link rastreável (short code + URL de destino com UTMs). */
+  shortCode?: string | null;
+  trackedUrl?: string | null;
 }
 
 /**
@@ -51,6 +58,11 @@ export function buildPublicationRow(
     scheduledFor = null,
     triggerRunId = null,
     now = new Date(),
+    pillar = null,
+    funnelStage = null,
+    intent = null,
+    shortCode = null,
+    trackedUrl = null,
   } = input;
 
   const row: NewPublication = {
@@ -66,6 +78,13 @@ export function buildPublicationRow(
     status: "pending",
     scheduledFor,
     triggerRunId,
+    // Fase 3 — atribuição editorial.
+    pillar,
+    funnelStage,
+    intent,
+    // Fase 4 — link rastreável.
+    shortCode,
+    trackedUrl,
     createdAt: now,
     updatedAt: now,
   };
