@@ -14,6 +14,8 @@ export type Strategy = {
   positioning: string;
   objective: string;
   metric: string;
+  /** Fase 4 — URL de destino da oferta para links rastreáveis (opcional). */
+  destinationUrl?: string;
   offer: { what: string; monetization: string; ticket?: string };
   icp: { who: string; pains: string; desires: string; transformation: string };
   pillars: { name: string; description: string }[];
@@ -42,6 +44,12 @@ export interface PickEditorialOptions {
   rng?: () => number;
   /** Se possível, evita repetir este pilar (continuidade/variedade). */
   avoidPillar?: string;
+  /**
+   * Fase 3 — pesos relativos por pilar (do performance-analyzer). Pilares com
+   * peso maior são escolhidos com mais frequência. Pilares ausentes do mapa
+   * recebem peso neutro 1.0. Quando omitido, a escolha é uniforme.
+   */
+  pillarWeights?: Record<string, number>;
 }
 
 /**
@@ -65,13 +73,16 @@ function pickStage(mix: Strategy["funnelMix"], r: number): FunnelStage {
 }
 
 /**
- * Escolhe um pilar aleatório. Quando `avoidPillar` é informado e há ao menos
- * uma alternativa, evita repetir esse pilar.
+ * Escolhe um pilar. Quando `avoidPillar` é informado e há ao menos uma
+ * alternativa, evita repetir esse pilar. Quando `pillarWeights` é informado, a
+ * escolha é PONDERADA (privilegia pilares que performam melhor); caso contrário,
+ * é uniforme.
  */
 function pickPillar(
   pillars: Strategy["pillars"],
   r: number,
-  avoidPillar?: string
+  avoidPillar?: string,
+  pillarWeights?: Record<string, number>
 ): string {
   const names = pillars.map((p) => p.name);
 
@@ -82,6 +93,23 @@ function pickPillar(
     avoidPillar && names.some((n) => n !== avoidPillar)
       ? names.filter((n) => n !== avoidPillar)
       : names;
+
+  // Escolha ponderada quando há pesos com sinal útil.
+  if (pillarWeights) {
+    const weights = candidates.map((n) =>
+      Math.max(0, pillarWeights[n] ?? 1.0)
+    );
+    const total = weights.reduce((s, w) => s + w, 0);
+    if (total > 0) {
+      const point = r * total;
+      let acc = 0;
+      for (let i = 0; i < candidates.length; i++) {
+        acc += weights[i];
+        if (point < acc) return candidates[i];
+      }
+      return candidates[candidates.length - 1];
+    }
+  }
 
   const idx = Math.min(candidates.length - 1, Math.floor(r * candidates.length));
   return candidates[idx];
@@ -103,7 +131,12 @@ export function pickEditorial(
   const rng = opts.rng ?? Math.random;
 
   const stage = pickStage(strategy.funnelMix, rng());
-  const pillar = pickPillar(strategy.pillars, rng(), opts.avoidPillar);
+  const pillar = pickPillar(
+    strategy.pillars,
+    rng(),
+    opts.avoidPillar,
+    opts.pillarWeights
+  );
   const intent = STAGE_INTENT[stage];
 
   return { pillar, stage, intent };

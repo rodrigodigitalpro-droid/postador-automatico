@@ -16,6 +16,11 @@ export const strategySchema = z.object({
     monetization: z.string().min(1),
     ticket: z.string().optional(),
   }),
+  // Fase 4 — URL de destino da oferta (página de vendas, lead magnet, WhatsApp,
+  // link na bio). Opcional: quando presente, posts de fundo recebem um link
+  // rastreável (/r/<code>) com UTMs para medir conversão. Compat. retroativa:
+  // estratégias antigas sem este campo continuam válidas.
+  destinationUrl: z.string().url().optional().catch(undefined),
   icp: z.object({
     who: z.string().min(1),
     pains: z.string().min(1),
@@ -85,6 +90,7 @@ Responda APENAS com um objeto JSON válido (sem markdown, sem comentários) segu
   "objective": "objetivo principal do negócio/perfil",
   "metric": "meta concreta e mensurável",
   "offer": { "what": "o que é vendido/entregue", "monetization": "como gera receita", "ticket": "faixa de ticket (opcional)" },
+  "destinationUrl": "URL de destino da oferta SE o usuário informou um link (página de vendas, WhatsApp, lead magnet); omita o campo se não houver link claro",
   "icp": { "who": "quem é o cliente ideal", "pains": "principais dores", "desires": "principais desejos", "transformation": "transformação prometida" },
   "pillars": [ { "name": "nome do pilar de conteúdo", "description": "do que trata" } ],
   "funnelMix": { "topo": 70, "meio": 20, "fundo": 10 },

@@ -106,6 +106,53 @@ describe("pickEditorial — escolha de pilar", () => {
   });
 });
 
+describe("pickEditorial — pesos de pilar (Fase 3)", () => {
+  it("privilegia o pilar de maior peso ao longo de muitas amostras", () => {
+    const counts: Record<string, number> = {
+      Estratégia: 0,
+      Bastidores: 0,
+      Oferta: 0,
+    };
+    const n = 3000;
+    // Pesos: Oferta domina (2.0) vs 0.5 dos demais.
+    const pillarWeights = { Estratégia: 0.5, Bastidores: 0.5, Oferta: 2.0 };
+    for (let i = 0; i < n; i++) {
+      const r = i / n;
+      // 1º rng (etapa) fixo; 2º rng (pilar) varre [0,1).
+      const pick = pickEditorial(baseStrategy, {
+        rng: seqRng([0, r]),
+        pillarWeights,
+      });
+      counts[pick.pillar]++;
+    }
+    // Oferta (peso 2.0 de um total 3.0) ≈ 66%.
+    expect(counts.Oferta / n).toBeGreaterThan(0.6);
+    expect(counts.Estratégia / n).toBeLessThan(0.25);
+  });
+
+  it("seleção uniforme quando pillarWeights ausente", () => {
+    // rng=0 → primeiro candidato (uniforme).
+    const pick = pickEditorial(baseStrategy, { rng: seqRng([0, 0]) });
+    expect(pick.pillar).toBe("Estratégia");
+  });
+
+  it("peso 0 exclui o pilar da escolha ponderada", () => {
+    const pick = pickEditorial(baseStrategy, {
+      rng: seqRng([0, 0]),
+      pillarWeights: { Estratégia: 0, Bastidores: 1, Oferta: 1 },
+    });
+    expect(pick.pillar).not.toBe("Estratégia");
+  });
+
+  it("cai em uniforme quando todos os pesos somam 0", () => {
+    const pick = pickEditorial(baseStrategy, {
+      rng: seqRng([0, 0]),
+      pillarWeights: { Estratégia: 0, Bastidores: 0, Oferta: 0 },
+    });
+    expect(baseStrategy.pillars.map((p) => p.name)).toContain(pick.pillar);
+  });
+});
+
 describe("pickEditorial — intenção coerente com a etapa", () => {
   it("topo → autoridade/valor educacional", () => {
     const pick = pickEditorial(baseStrategy, { rng: seqRng([0.1, 0]) });

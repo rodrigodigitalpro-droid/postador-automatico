@@ -2,6 +2,7 @@ import {
   pgTable,
   text,
   integer,
+  real,
   boolean,
   timestamp,
   index,
@@ -149,6 +150,28 @@ export const publications = pgTable(
     // Fase 12 (NOTIF-01) — marca quando o email de falha foi enviado.
     // Idempotência: o envio só ocorre se for null, e é setado após enviar.
     notificationSentAt: timestamp('notification_sent_at'),
+    // ── Fase 3 (Estrategista v3): atribuição editorial ──
+    // Qual pilar / etapa de funil / intenção este post serviu (vindo do
+    // editorial-planner). Nullable para publicações legadas / sem estratégia.
+    pillar: text('pillar'),
+    funnelStage: text('funnel_stage'),
+    intent: text('intent'),
+    // ── Fase 3: métricas de performance coletadas do Instagram ──
+    // Populadas pela task collect-insights a partir de platformMediaId.
+    reach: integer('reach'),
+    impressions: integer('impressions'),
+    likes: integer('likes'),
+    comments: integer('comments'),
+    saves: integer('saves'),
+    shares: integer('shares'),
+    // engagementRate = (likes+comments+saves+shares) / max(reach,1).
+    engagementRate: real('engagement_rate'),
+    metricsCollectedAt: timestamp('metrics_collected_at'),
+    // ── Fase 4 (instrumentação de conversão) ──
+    // Short code do link rastreável (/r/<code>) e URL final com UTMs.
+    // Populados apenas quando há destinationUrl na estratégia (ex.: fundo).
+    shortCode: text('short_code'),
+    trackedUrl: text('tracked_url'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at')
       .defaultNow()
@@ -160,6 +183,7 @@ export const publications = pgTable(
     index('publications_social_account_id_idx').on(t.socialAccountId),
     index('publications_status_idx').on(t.status),
     index('publications_scheduled_for_idx').on(t.scheduledFor),
+    index('publications_short_code_idx').on(t.shortCode),
   ],
 );
 
@@ -221,6 +245,55 @@ export const brandStrategies = pgTable(
   (t) => [uniqueIndex('brand_strategies_user_id_idx').on(t.userId)],
 );
 
+// ============================================================
+// TABELA DE INTELIGÊNCIA DE MERCADO (market_intel) — Fase 2
+// Cache diário de "pulso de mercado" por nicho: ângulos/tendências
+// oportunas geradas pela IA, reaproveitadas por todas as contas do
+// mesmo nicho no mesmo dia (1 chamada de IA por nicho/dia).
+// brief é string JSON (MarketBrief — ver src/intelligence/market-intel.ts).
+// ============================================================
+
+export const marketIntel = pgTable(
+  'market_intel',
+  {
+    id: text('id').primaryKey(),
+    niche: text('niche').notNull(),
+    // Data do brief no formato YYYY-MM-DD (UTC).
+    briefDate: text('brief_date').notNull(),
+    // JSON string do MarketBrief sintetizado pela IA.
+    brief: text('brief').notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex('market_intel_niche_date_idx').on(t.niche, t.briefDate)],
+);
+
+// ============================================================
+// TABELA DE CLIQUES (link_clicks) — Fase 4 (conversão/funil)
+// Registra cada acesso ao redirecionador /r/<code>. Permite atribuir
+// cliques a uma publicação/pilar/etapa e medir o funil pós-post.
+// Sem PII: ipHash é um hash, não o IP cru.
+// ============================================================
+
+export const linkClicks = pgTable(
+  'link_clicks',
+  {
+    id: text('id').primaryKey(),
+    shortCode: text('short_code').notNull(),
+    publicationId: text('publication_id'),
+    userId: text('user_id'),
+    socialAccountId: text('social_account_id'),
+    referrer: text('referrer'),
+    userAgent: text('user_agent'),
+    ipHash: text('ip_hash'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => [
+    index('link_clicks_short_code_idx').on(t.shortCode),
+    index('link_clicks_publication_id_idx').on(t.publicationId),
+    index('link_clicks_user_id_idx').on(t.userId),
+  ],
+);
+
 // Tipos inferidos
 export type User = typeof users.$inferSelect;
 export type NewUser = typeof users.$inferInsert;
@@ -237,3 +310,7 @@ export type NewSubscription = typeof subscriptions.$inferInsert;
 export type BrandStrategy = typeof brandStrategies.$inferSelect;
 export type NewBrandStrategy = typeof brandStrategies.$inferInsert;
 export type BrandStrategyStatus = 'draft' | 'active';
+export type MarketIntel = typeof marketIntel.$inferSelect;
+export type NewMarketIntel = typeof marketIntel.$inferInsert;
+export type LinkClick = typeof linkClicks.$inferSelect;
+export type NewLinkClick = typeof linkClicks.$inferInsert;

@@ -8,9 +8,11 @@ import {
   pgTable,
   text,
   integer,
+  real,
   boolean,
   timestamp,
   index,
+  uniqueIndex,
 } from "drizzle-orm/pg-core";
 
 export const socialAccounts = pgTable(
@@ -68,6 +70,22 @@ export const publications = pgTable(
     failureReason: text("failure_reason"),
     triggerRunId: text("trigger_run_id"),
     notificationSentAt: timestamp("notification_sent_at"),
+    // Fase 3 — atribuição editorial (espelha web/db/schema.ts).
+    pillar: text("pillar"),
+    funnelStage: text("funnel_stage"),
+    intent: text("intent"),
+    // Fase 3 — métricas de performance coletadas do Instagram.
+    reach: integer("reach"),
+    impressions: integer("impressions"),
+    likes: integer("likes"),
+    comments: integer("comments"),
+    saves: integer("saves"),
+    shares: integer("shares"),
+    engagementRate: real("engagement_rate"),
+    metricsCollectedAt: timestamp("metrics_collected_at"),
+    // Fase 4 — instrumentação de conversão.
+    shortCode: text("short_code"),
+    trackedUrl: text("tracked_url"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at")
       .defaultNow()
@@ -79,6 +97,7 @@ export const publications = pgTable(
     index("publications_social_account_id_idx").on(t.socialAccountId),
     index("publications_status_idx").on(t.status),
     index("publications_scheduled_for_idx").on(t.scheduledFor),
+    index("publications_short_code_idx").on(t.shortCode),
   ]
 );
 
@@ -102,7 +121,43 @@ export const brandStrategies = pgTable(
       .$onUpdate(() => new Date())
       .notNull(),
   },
-  (t) => [index("brand_strategies_user_id_idx").on(t.userId)]
+  (t) => [uniqueIndex("brand_strategies_user_id_idx").on(t.userId)]
+);
+
+// Fase 2 — cache diário de inteligência de mercado por nicho.
+// O motor LÊ e ESCREVE aqui (getOrCreateDailyBrief). Espelha web/db/schema.ts.
+export const marketIntel = pgTable(
+  "market_intel",
+  {
+    id: text("id").primaryKey(),
+    niche: text("niche").notNull(),
+    briefDate: text("brief_date").notNull(),
+    brief: text("brief").notNull(),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex("market_intel_niche_date_idx").on(t.niche, t.briefDate)]
+);
+
+// Fase 4 — cliques no redirecionador (escrito pela web; motor não usa, mas
+// espelhamos para manter o schema sincronizado). Read-only no motor.
+export const linkClicks = pgTable(
+  "link_clicks",
+  {
+    id: text("id").primaryKey(),
+    shortCode: text("short_code").notNull(),
+    publicationId: text("publication_id"),
+    userId: text("user_id"),
+    socialAccountId: text("social_account_id"),
+    referrer: text("referrer"),
+    userAgent: text("user_agent"),
+    ipHash: text("ip_hash"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (t) => [
+    index("link_clicks_short_code_idx").on(t.shortCode),
+    index("link_clicks_publication_id_idx").on(t.publicationId),
+    index("link_clicks_user_id_idx").on(t.userId),
+  ]
 );
 
 // Tipos inferidos
@@ -112,3 +167,7 @@ export type Publication = typeof publications.$inferSelect;
 export type NewPublication = typeof publications.$inferInsert;
 export type BrandStrategy = typeof brandStrategies.$inferSelect;
 export type NewBrandStrategy = typeof brandStrategies.$inferInsert;
+export type MarketIntel = typeof marketIntel.$inferSelect;
+export type NewMarketIntel = typeof marketIntel.$inferInsert;
+export type LinkClick = typeof linkClicks.$inferSelect;
+export type NewLinkClick = typeof linkClicks.$inferInsert;
