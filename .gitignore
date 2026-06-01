@@ -23,3 +23,7 @@ web/out/
 
 # Artefatos de amostra (local)
 samples/
+web/samples/
+
+# Frames temporários da geração da mídia do hero (recriáveis via scripts/build-hero.mjs)
+web/scripts/.hero-frames/

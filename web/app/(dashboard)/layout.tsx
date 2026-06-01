@@ -33,6 +33,12 @@ export default async function DashboardLayout({
             Dashboard
           </Link>
           <Link
+            href="/strategy"
+            className="block rounded-md px-3 py-2 hover:bg-muted"
+          >
+            Estratégia
+          </Link>
+          <Link
             href="/calendar"
             className="block rounded-md px-3 py-2 hover:bg-muted"
           >

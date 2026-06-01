@@ -193,6 +193,34 @@ export const subscriptions = pgTable(
   (t) => [uniqueIndex('subscriptions_user_id_idx').on(t.userId)],
 );
 
+// ============================================================
+// TABELA DE ESTRATÉGIA (brand_strategies) — Fase 1A "Estrategista Digital"
+// Um usuário tem UMA estratégia de marca (índice unique em userId no MVP).
+// briefing e strategy são strings JSON (respostas cruas / estratégia sintetizada).
+// ============================================================
+
+export const brandStrategies = pgTable(
+  'brand_strategies',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    // JSON string das respostas do briefing (7 blocos de texto livre).
+    briefing: text('briefing'),
+    // JSON string da estratégia sintetizada pela IA. Nullable até gerar.
+    strategy: text('strategy'),
+    // 'draft' | 'active'
+    status: text('status').notNull().default('draft'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at')
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (t) => [uniqueIndex('brand_strategies_user_id_idx').on(t.userId)],
+);
+
 // Tipos inferidos
 export type User = typeof users.$inferSelect;
 export type NewUser = typeof users.$inferInsert;
@@ -206,3 +234,6 @@ export type NewPublication = typeof publications.$inferInsert;
 export type PublicationStatus = 'draft' | 'pending' | 'approved' | 'published' | 'failed';
 export type Subscription = typeof subscriptions.$inferSelect;
 export type NewSubscription = typeof subscriptions.$inferInsert;
+export type BrandStrategy = typeof brandStrategies.$inferSelect;
+export type NewBrandStrategy = typeof brandStrategies.$inferInsert;
+export type BrandStrategyStatus = 'draft' | 'active';
