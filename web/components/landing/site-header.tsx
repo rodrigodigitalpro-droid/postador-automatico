@@ -30,6 +30,11 @@ export function SiteHeader() {
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
+  // No topo (sobre o hero cinematográfico escuro), o header usa
+  // tratamento claro (light-on-dark) para legibilidade; ao rolar,
+  // assume o painel translúcido com tokens semânticos normais.
+  const onHero = !scrolled;
+
   return (
     <header
       className={cn(
@@ -42,7 +47,10 @@ export function SiteHeader() {
       <div className="mx-auto flex h-16 w-full max-w-6xl items-center justify-between px-4 sm:px-6">
         <Link
           href="/"
-          className="group flex items-center gap-2 font-heading text-base font-semibold tracking-tight"
+          className={cn(
+            'group flex items-center gap-2 font-heading text-base font-semibold tracking-tight transition-colors',
+            onHero && 'text-[oklch(0.98_0.01_150)]',
+          )}
         >
           <span className="relative flex size-8 items-center justify-center rounded-xl bg-gradient-to-tr from-brand to-iris text-brand-foreground shadow-sm shadow-brand/30 transition-transform group-hover:scale-105">
             <Sparkles className="size-4" />
@@ -57,7 +65,12 @@ export function SiteHeader() {
             <a
               key={item.href}
               href={item.href}
-              className="rounded-lg px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              className={cn(
+                'rounded-lg px-3 py-1.5 text-sm font-medium transition-colors',
+                onHero
+                  ? 'text-[oklch(0.92_0.015_160)] hover:bg-[oklch(0.98_0.01_150)]/10 hover:text-[oklch(0.98_0.01_150)]'
+                  : 'text-muted-foreground hover:bg-muted hover:text-foreground',
+              )}
             >
               {item.label}
             </a>
@@ -66,7 +79,15 @@ export function SiteHeader() {
 
         <div className="flex items-center gap-1.5 sm:gap-2">
           <ThemeToggle />
-          <Button render={<Link href="/login" />} variant="ghost" size="sm" className="hidden sm:inline-flex">
+          <Button
+            render={<Link href="/login" />}
+            variant="ghost"
+            size="sm"
+            className={cn(
+              'hidden sm:inline-flex',
+              onHero && 'text-[oklch(0.94_0.015_160)] hover:bg-[oklch(0.98_0.01_150)]/10 hover:text-[oklch(0.98_0.01_150)]',
+            )}
+          >
             Entrar
           </Button>
           <Button

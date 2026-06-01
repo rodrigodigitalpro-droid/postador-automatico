@@ -1,0 +1,401 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<title>hero-frame</title>
+<style>
+  html, body { margin: 0; padding: 0; background: #0a1411; overflow: hidden; }
+  #stage { display: block; }
+</style>
+</head>
+<body>
+<canvas id="stage" width="1920" height="1080"></canvas>
+<script>
+// ============================================================
+// hero-frame.html — renderizador determinístico de UM frame da
+// mídia cinematográfica do hero do "Postador Automático".
+//
+// Uso: abrir com ?f=N&total=T (ex.: ?f=42&total=200). Desenha o
+// frame N de uma timeline de T frames num <canvas> 1920x1080.
+// O script build-hero.mjs tira um screenshot por frame e codifica
+// em MP4 (H.264) + poster via FFmpeg.
+//
+// Cena: estúdio noturno com aurora esmeralda/mint fluindo; uma
+// malha de "rede" pulsando; partículas de conteúdo que se
+// condensam em cards e são despachados para nós da rede (metáfora
+// de "conteúdo gerado e publicado sozinho"). 100% original, sem
+// assets de terceiros. Paleta coerente com a landing (oklch mint
+// ~#7ee0a8 + íris violeta).
+// ============================================================
+
+const params = new URLSearchParams(location.search);
+const FRAME = parseInt(params.get('f') || '0', 10);
+const TOTAL = parseInt(params.get('total') || '200', 10);
+
+const W = 1920, H = 1080;
+const canvas = document.getElementById('stage');
+const ctx = canvas.getContext('2d');
+
+// progresso normalizado da timeline [0,1]
+const p = TOTAL > 1 ? FRAME / (TOTAL - 1) : 0;
+// tempo "cíclico" suave (loop perfeito): a animação volta ao início
+const t = p * Math.PI * 2;
+
+// ---- Paleta (sRGB aproximando os tokens oklch da marca) ----
+const MINT = [126, 224, 168];   // ~#7ee0a8 brand
+const MINT_HI = [173, 245, 200]; // mint claro
+const IRIS = [150, 130, 245];   // íris violeta
+const BG0 = [8, 16, 13];        // fundo escuro esmeralda
+const BG1 = [12, 26, 21];
+
+function rgba(c, a) { return `rgba(${c[0]},${c[1]},${c[2]},${a})`; }
+function lerp(a, b, k) { return a + (b - a) * k; }
+function mix(c1, c2, k) { return [lerp(c1[0],c2[0],k), lerp(c1[1],c2[1],k), lerp(c1[2],c2[2],k)]; }
+function ease(x) { return x < 0.5 ? 2*x*x : 1 - Math.pow(-2*x+2, 2)/2; }
+
+// PRNG determinístico (mulberry32) — partículas estáveis entre frames
+function mulberry32(seed) {
+  return function () {
+    seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
+    let r = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    r = (r + Math.imul(r ^ (r >>> 7), 61 | r)) ^ r;
+    return ((r ^ (r >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// ============================================================
+// 1) FUNDO — gradiente vertical profundo + vinheta
+// ============================================================
+function drawBackground() {
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, rgba(BG1, 1));
+  g.addColorStop(0.55, rgba(BG0, 1));
+  g.addColorStop(1, 'rgb(5,11,9)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+}
+
+// ============================================================
+// 2) AURORA — orbes de gradiente radial que respiram e fluem
+// ============================================================
+function drawAurora() {
+  ctx.globalCompositeOperation = 'lighter';
+
+  const orbs = [
+    { baseX: 0.28, baseY: 0.26, r: 0.70, col: MINT, amp: 0.06, ph: 0.0, op: 0.52 },
+    { baseX: 0.78, baseY: 0.36, r: 0.56, col: IRIS, amp: 0.05, ph: 2.1, op: 0.38 },
+    { baseX: 0.50, baseY: 0.70, r: 0.62, col: MINT_HI, amp: 0.07, ph: 4.0, op: 0.34 },
+    { baseX: 0.88, baseY: 0.80, r: 0.44, col: MINT, amp: 0.05, ph: 1.2, op: 0.28 },
+  ];
+
+  for (const o of orbs) {
+    const cx = (o.baseX + Math.cos(t + o.ph) * o.amp) * W;
+    const cy = (o.baseY + Math.sin(t * 0.8 + o.ph) * o.amp) * H;
+    const breathe = 1 + 0.10 * Math.sin(t * 1.3 + o.ph);
+    const rad = o.r * H * breathe;
+    const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, rad);
+    g.addColorStop(0, rgba(o.col, o.op));
+    g.addColorStop(0.45, rgba(o.col, o.op * 0.35));
+    g.addColorStop(1, rgba(o.col, 0));
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+  }
+  ctx.globalCompositeOperation = 'source-over';
+}
+
+// ============================================================
+// 3) MALHA DE REDE — nós distribuídos conectados por linhas que
+//    pulsam; representa "multi-rede". Energia percorre as arestas.
+// ============================================================
+const NODES = (() => {
+  const rnd = mulberry32(20260601);
+  const arr = [];
+  const N = 26;
+  for (let i = 0; i < N; i++) {
+    arr.push({
+      x: rnd(), y: rnd(),
+      sz: 1.6 + rnd() * 3.2,
+      ph: rnd() * Math.PI * 2,
+    });
+  }
+  return arr;
+})();
+
+const EDGES = (() => {
+  const e = [];
+  for (let i = 0; i < NODES.length; i++) {
+    for (let j = i + 1; j < NODES.length; j++) {
+      const dx = NODES[i].x - NODES[j].x;
+      const dy = NODES[i].y - NODES[j].y;
+      const d = Math.hypot(dx, dy);
+      if (d < 0.22) e.push([i, j, d]);
+    }
+  }
+  return e;
+})();
+
+function drawNetwork() {
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+
+  // arestas
+  for (const [i, j, d] of EDGES) {
+    const a = NODES[i], b = NODES[j];
+    const ax = a.x * W, ay = a.y * H, bx = b.x * W, by = b.y * H;
+    const fade = 1 - d / 0.22;
+    const baseA = 0.05 + fade * 0.07;
+    ctx.strokeStyle = rgba(MINT, baseA);
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(ax, ay);
+    ctx.lineTo(bx, by);
+    ctx.stroke();
+
+    // pulso de energia percorrendo a aresta (loop)
+    const pulse = (p * 1.5 + (i + j) * 0.07) % 1;
+    const px = lerp(ax, bx, pulse);
+    const py = lerp(ay, by, pulse);
+    const pr = 3 + 2 * Math.sin(t * 2 + i);
+    const pg = ctx.createRadialGradient(px, py, 0, px, py, pr * 3);
+    pg.addColorStop(0, rgba(MINT_HI, 0.5 * fade));
+    pg.addColorStop(1, rgba(MINT_HI, 0));
+    ctx.fillStyle = pg;
+    ctx.beginPath();
+    ctx.arc(px, py, pr * 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // nós
+  for (let i = 0; i < NODES.length; i++) {
+    const n = NODES[i];
+    const x = n.x * W, y = n.y * H;
+    const tw = 0.5 + 0.5 * Math.sin(t * 1.4 + n.ph);
+    const r = n.sz * (1 + 0.3 * tw);
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r * 6);
+    g.addColorStop(0, rgba(MINT_HI, 0.7 * (0.4 + tw * 0.6)));
+    g.addColorStop(1, rgba(MINT_HI, 0));
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(x, y, r * 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = rgba(MINT_HI, 0.9);
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+// ============================================================
+// 4) FLUXO DE PARTÍCULAS — fluem da esquerda para a direita em
+//    correntes suaves: a "matéria-prima" do conteúdo em movimento.
+// ============================================================
+const PARTICLES = (() => {
+  const rnd = mulberry32(77123);
+  const arr = [];
+  const N = 150;
+  for (let i = 0; i < N; i++) {
+    arr.push({
+      y0: rnd(),
+      speed: 0.25 + rnd() * 0.7,
+      offset: rnd(),
+      sz: 0.6 + rnd() * 2.0,
+      wob: 0.01 + rnd() * 0.03,
+      wph: rnd() * Math.PI * 2,
+      iris: rnd() < 0.22,
+    });
+  }
+  return arr;
+})();
+
+function drawParticles() {
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for (const pt of PARTICLES) {
+    const prog = (p * pt.speed + pt.offset) % 1;
+    const x = prog * (W + 200) - 100;
+    const y = pt.y0 * H + Math.sin(t * 1.1 + pt.wph) * (pt.wob * H);
+    // fade nas bordas
+    let a = 0.5;
+    if (prog < 0.06) a *= prog / 0.06;
+    if (prog > 0.94) a *= (1 - prog) / 0.06;
+    const col = pt.iris ? IRIS : MINT_HI;
+    const r = pt.sz;
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r * 5);
+    g.addColorStop(0, rgba(col, a));
+    g.addColorStop(1, rgba(col, 0));
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(x, y, r * 5, 0, Math.PI * 2);
+    ctx.fill();
+    // núcleo
+    ctx.fillStyle = rgba(col, a * 0.9);
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+// ============================================================
+// 5) CARDS DE CONTEÚDO — três "posts" abstratos que sobem,
+//    materializam (fade/scale/blur de borda) e são despachados.
+//    Ritmo escalonado ao longo da timeline.
+// ============================================================
+function roundRect(x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+function drawCard(cx, cy, w, h, local, accent) {
+  // local [0,1]: 0 = invisível/baixo, 1 = totalmente formado
+  const appear = ease(Math.min(1, local / 0.55));
+  if (appear <= 0.001) return;
+  const scale = lerp(0.86, 1, appear);
+  const rise = lerp(40, 0, appear);
+  const alpha = appear;
+
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.translate(cx, cy - rise);
+  ctx.scale(scale, scale);
+  ctx.translate(-w / 2, -h / 2);
+
+  // sombra/glow
+  ctx.shadowColor = rgba(accent, 0.45);
+  ctx.shadowBlur = 60;
+  ctx.shadowOffsetY = 24;
+
+  // corpo (vidro escuro)
+  const bg = ctx.createLinearGradient(0, 0, 0, h);
+  bg.addColorStop(0, 'rgba(22,42,34,0.92)');
+  bg.addColorStop(1, 'rgba(13,28,22,0.92)');
+  ctx.fillStyle = bg;
+  roundRect(0, 0, w, h, 22);
+  ctx.fill();
+  ctx.shadowBlur = 0; ctx.shadowOffsetY = 0;
+
+  // borda em gradiente
+  ctx.lineWidth = 1.5;
+  const bd = ctx.createLinearGradient(0, 0, w, h);
+  bd.addColorStop(0, rgba(accent, 0.7));
+  bd.addColorStop(0.5, rgba(accent, 0.12));
+  bd.addColorStop(1, rgba(IRIS, 0.4));
+  ctx.strokeStyle = bd;
+  roundRect(0.75, 0.75, w - 1.5, h - 1.5, 21);
+  ctx.stroke();
+
+  // "thumb" superior — gradiente de marca
+  const th = h * 0.46;
+  const tg = ctx.createLinearGradient(0, 0, w, th);
+  tg.addColorStop(0, rgba(accent, 0.5));
+  tg.addColorStop(1, rgba(IRIS, 0.32));
+  ctx.fillStyle = tg;
+  roundRect(14, 14, w - 28, th - 8, 14);
+  ctx.fill();
+
+  // selo "IA"
+  ctx.fillStyle = rgba(accent, 0.96);
+  roundRect(22, 22, 74, 28, 9);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(8,18,14,0.96)';
+  ctx.font = '800 17px system-ui, -apple-system, sans-serif';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('IA', 36, 37);
+  ctx.textBaseline = 'alphabetic';
+
+  // linhas de "texto" (skeleton) que se preenchem conforme aparece
+  const fill = ease(Math.min(1, Math.max(0, (local - 0.4) / 0.5)));
+  const lineY = th + 26;
+  const lines = [0.84, 0.66, 0.46];
+  for (let i = 0; i < lines.length; i++) {
+    const ly = lineY + i * 22;
+    ctx.fillStyle = 'rgba(255,255,255,0.09)';
+    roundRect(22, ly, (w - 44) * lines[i], 10, 5);
+    ctx.fill();
+    ctx.fillStyle = rgba(accent, 0.6);
+    roundRect(22, ly, (w - 44) * lines[i] * fill, 10, 5);
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
+function drawCards() {
+  // três cards com janelas de aparição escalonadas ao longo do loop
+  const defs = [
+    { x: 0.31, y: 0.54, w: 270, h: 320, start: 0.05, accent: MINT },
+    { x: 0.52, y: 0.46, w: 288, h: 338, start: 0.30, accent: MINT_HI },
+    { x: 0.71, y: 0.55, w: 270, h: 320, start: 0.55, accent: MINT },
+  ];
+  for (const d of defs) {
+    // ciclo de vida de 0.55 da timeline; permanece formado e some no fim
+    let local = (p - d.start);
+    if (local < 0) local += 1;
+    // janela ativa: forma em 0..0.55, mantém, dissolve no final do ciclo
+    let vis;
+    if (local < 0.62) vis = Math.min(1, local / 0.30);          // formando/mantendo
+    else if (local < 0.78) vis = 1 - (local - 0.62) / 0.16;     // despacha (fade up)
+    else vis = 0;
+    if (vis <= 0) continue;
+    // micro flutuação
+    const fy = Math.sin(t * 1.2 + d.start * 10) * 6;
+    drawCard(d.x * W, d.y * H + fy, d.w, d.h, vis, d.accent);
+  }
+}
+
+// ============================================================
+// 6) GRÃO + VINHETA — textura cinematográfica final
+// ============================================================
+function drawVignette() {
+  const g = ctx.createRadialGradient(W/2, H*0.45, H*0.2, W/2, H*0.5, H*0.95);
+  g.addColorStop(0, 'rgba(0,0,0,0)');
+  g.addColorStop(1, 'rgba(0,0,0,0.55)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+}
+
+function drawGrain() {
+  // grão sutil determinístico (mesmo padrão por frame para evitar flicker)
+  const rnd = mulberry32(1234 + FRAME);
+  ctx.save();
+  ctx.globalAlpha = 0.035;
+  ctx.globalCompositeOperation = 'overlay';
+  const step = 3;
+  for (let y = 0; y < H; y += step) {
+    for (let x = 0; x < W; x += step) {
+      const v = rnd();
+      if (v > 0.78) {
+        const s = Math.floor(v * 90 + 80);
+        ctx.fillStyle = `rgb(${s},${s},${s})`;
+        ctx.fillRect(x, y, step, step);
+      }
+    }
+  }
+  ctx.restore();
+}
+
+// ============================================================
+// RENDER
+// ============================================================
+function render() {
+  drawBackground();
+  drawAurora();
+  drawNetwork();
+  drawParticles();
+  drawCards();
+  drawVignette();
+  drawGrain();
+  // marca pronta para screenshot
+  document.body.setAttribute('data-ready', '1');
+}
+
+render();
+</script>
+</body>
+</html>

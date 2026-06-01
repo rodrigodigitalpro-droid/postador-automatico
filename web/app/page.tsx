@@ -20,7 +20,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Reveal } from '@/components/landing/reveal';
 import { SiteHeader } from '@/components/landing/site-header';
-import { ProductMock } from '@/components/landing/product-mock';
+import { Hero } from '@/components/landing/hero';
 import {
   PLANS,
   PURCHASABLE_PLANS,
@@ -190,98 +190,8 @@ export default function LandingPage() {
       <SiteHeader />
 
       <main className="flex-1">
-        {/* ===================== HERO (palco aurora) ===================== */}
-        <section className="relative overflow-hidden">
-          {/* Camadas de atmosfera: aurora, linha-grade, grão e brilho */}
-          <div
-            aria-hidden
-            className="animate-aurora pointer-events-none absolute -top-40 left-1/2 size-[44rem] -translate-x-1/2 rounded-full bg-[radial-gradient(circle_at_center,var(--brand),transparent_62%)] opacity-25 blur-2xl"
-          />
-          <div
-            aria-hidden
-            className="animate-aurora-slow pointer-events-none absolute -top-20 right-[6%] size-[26rem] rounded-full bg-[radial-gradient(circle_at_center,var(--iris),transparent_60%)] opacity-20 blur-3xl"
-          />
-          <div
-            aria-hidden
-            className="pointer-events-none absolute inset-0 bg-line-grid opacity-[0.6] [mask-image:radial-gradient(80%_55%_at_50%_0%,black,transparent)]"
-          />
-          <div
-            aria-hidden
-            className="pointer-events-none absolute inset-0 bg-grain opacity-[0.18] mix-blend-overlay dark:opacity-[0.07]"
-          />
-
-          <div className="relative mx-auto w-full max-w-6xl px-4 pt-20 pb-12 sm:px-6 sm:pt-28 sm:pb-16">
-            <div className="mx-auto max-w-3xl text-center">
-              <Reveal>
-                <Badge
-                  variant="outline"
-                  className="mb-6 gap-1.5 border-brand/30 bg-brand/10 text-brand shadow-sm shadow-brand/10 backdrop-blur"
-                >
-                  <span className="relative flex size-1.5">
-                    <span className="absolute inline-flex size-full animate-ping rounded-full bg-brand opacity-75" />
-                    <span className="relative inline-flex size-1.5 rounded-full bg-brand" />
-                  </span>
-                  Conteúdo no piloto automático
-                </Badge>
-              </Reveal>
-
-              <Reveal delay={60}>
-                <h1 className="font-heading text-[clamp(1.6rem,7.4vw,2.1rem)] font-semibold leading-[1.08] tracking-[-0.02em] text-balance sm:text-6xl sm:leading-[1.02] md:text-7xl">
-                  Sua marca postando todos os dias.{' '}
-                  <span className="text-gradient-brand">Sem você apertar nenhum botão.</span>
-                </h1>
-              </Reveal>
-
-              <Reveal delay={120}>
-                <p className="mx-auto mt-6 max-w-2xl text-base text-muted-foreground text-pretty sm:text-lg">
-                  A IA cria e publica seu conteúdo sozinha: roteiros, narração, legendas, hashtags,
-                  carrosséis e reels — pelo seu nicho e sua voz. Construa autoridade postando todo
-                  dia, sem gravar nada.
-                </p>
-              </Reveal>
-
-              <Reveal delay={180}>
-                <div className="mt-9 flex flex-col items-center justify-center gap-3 sm:flex-row">
-                  <Button
-                    render={<Link href="/register" />}
-                    size="lg"
-                    className="shimmer-cta group h-12 w-full bg-brand px-7 text-base font-semibold text-brand-foreground shadow-lg shadow-brand/30 transition-all hover:bg-brand/90 hover:shadow-xl hover:shadow-brand/40 sm:w-auto"
-                  >
-                    Começar grátis — {TRIAL_DURATION_DAYS} dias sem cartão
-                    <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" />
-                  </Button>
-                  <Button
-                    render={<a href="#planos" />}
-                    variant="outline"
-                    size="lg"
-                    className="h-12 w-full px-7 text-base backdrop-blur sm:w-auto"
-                  >
-                    Ver planos
-                  </Button>
-                </div>
-              </Reveal>
-
-              <Reveal delay={240}>
-                <div className="mt-6 flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-xs text-muted-foreground">
-                  <span className="inline-flex items-center gap-1.5">
-                    <Check className="size-3.5 text-brand" /> Sem cartão de crédito
-                  </span>
-                  <span className="inline-flex items-center gap-1.5">
-                    <Check className="size-3.5 text-brand" /> Cancele quando quiser
-                  </span>
-                  <span className="inline-flex items-center gap-1.5">
-                    <Check className="size-3.5 text-brand" /> Publica em {REDES.length} redes
-                  </span>
-                </div>
-              </Reveal>
-            </div>
-
-            {/* Visual de produto */}
-            <Reveal delay={120} className="mx-auto mt-16 max-w-4xl sm:mt-24">
-              <ProductMock />
-            </Reveal>
-          </div>
-        </section>
+        {/* ===================== HERO (cinematográfico, vídeo + scroll) ===================== */}
+        <Hero />
 
         {/* ===================== FAIXA DE REDES (marquee) ===================== */}
         <section aria-label="Redes sociais suportadas" className="border-y border-border/60 bg-muted/30 py-6">
