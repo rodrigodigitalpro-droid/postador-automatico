@@ -64,7 +64,7 @@ export function Hero() {
           </span>
 
           {/* headline SERIFADA editorial em tinta escura */}
-          <h1 className="mt-6 font-heading text-[clamp(2.2rem,6vw,4.5rem)] font-medium leading-[1.0] tracking-[-0.025em] text-balance text-foreground">
+          <h1 className="mt-6 font-heading text-[clamp(2.2rem,6vw,4.5rem)] font-medium leading-[1.02] tracking-[-0.03em] text-balance text-foreground">
             Sua marca postando{' '}
             <span className="relative inline-block italic text-brand">
               todos os dias.
@@ -77,13 +77,14 @@ export function Hero() {
                 <path d="M2 8 C 80 2, 220 2, 298 7" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
               </svg>
             </span>{' '}
-            Sem você apertar um botão.
+            Sem gravar vídeo. Sem criar post.
           </h1>
 
-          {/* subheadline */}
+          {/* subheadline — promessa específica (information gain: o ângulo único) */}
           <p className="mt-7 max-w-xl text-base leading-relaxed text-pretty text-muted-foreground sm:text-lg">
-            A IA cria e publica seu conteúdo sozinha — roteiros, narração, legendas,
-            carrosséis e reels pelo seu nicho e sua voz. No melhor horário de cada rede.
+            A IA cria <strong className="font-medium text-foreground">e publica</strong> seu
+            conteúdo sozinha — roteiro, narração, legenda, carrossel e reels no seu nicho e na
+            sua voz. Você configura uma vez; ela aparece por você todo dia, no melhor horário.
           </p>
 
           {/* CTAs */}

@@ -229,11 +229,11 @@ export default function LandingPage() {
               Antes & depois
             </Badge>
             <h2 className="font-heading text-3xl font-semibold tracking-tight text-balance sm:text-4xl">
-              O problema nunca foi falta de talento. Foi o tempo.
+              O problema nunca foi talento. Foi o tempo de produzir.
             </h2>
             <p className="mt-4 text-muted-foreground text-pretty">
-              Postar todo dia, sozinho, é insustentável. Veja o que muda quando a IA assume o
-              trabalho repetitivo.
+              Gravar, editar, legendar e postar todo dia é insustentável sozinho. Veja o que
+              muda quando a IA assume o trabalho repetitivo por você.
             </p>
           </Reveal>
 
@@ -292,7 +292,7 @@ export default function LandingPage() {
                 Recursos
               </Badge>
               <h2 className="font-heading text-3xl font-semibold tracking-tight text-balance sm:text-4xl">
-                Tudo para crescer no automático
+                6 recursos para crescer no automático
               </h2>
               <p className="mt-4 text-muted-foreground text-pretty">
                 Da ideia à publicação, sem trabalho manual. A IA cuida do conteúdo enquanto você
@@ -329,6 +329,10 @@ export default function LandingPage() {
             <h2 className="font-heading text-3xl font-semibold tracking-tight text-balance sm:text-4xl">
               Em 3 passos. Depois é só deixar rodar.
             </h2>
+            <p className="mt-4 text-muted-foreground text-pretty">
+              A configuração leva alguns minutos — uma única vez. Daí em diante, a IA gera,
+              agenda e publica sem você tocar em nada.
+            </p>
           </Reveal>
 
           <div className="relative mt-16 grid gap-6 md:grid-cols-3 md:gap-5">
@@ -439,7 +443,10 @@ export default function LandingPage() {
                     +14h
                   </p>
                   <p className="relative text-sm text-muted-foreground">
-                    economizadas por semana, em média
+                    de produção que saem da sua semana
+                  </p>
+                  <p className="relative mt-1 text-[0.7rem] text-muted-foreground/70">
+                    Estimativa ilustrativa
                   </p>
                 </div>
               </Reveal>
@@ -555,8 +562,11 @@ export default function LandingPage() {
               Quem usa, recomenda
             </Badge>
             <h2 className="font-heading text-3xl font-semibold tracking-tight text-balance sm:text-4xl">
-              Criadores e agências que pararam de postar na mão
+              Para criadores e agências que pararam de postar na mão
             </h2>
+            <p className="mt-4 text-sm text-muted-foreground text-pretty">
+              Cenários ilustrativos de uso — em breve, histórias reais de quem usa.
+            </p>
           </Reveal>
 
           <div className="mt-14 grid gap-5 md:grid-cols-3">
