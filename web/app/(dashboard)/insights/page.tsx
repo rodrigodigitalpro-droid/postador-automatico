@@ -1,0 +1,321 @@
+import { headers } from 'next/headers';
+import { auth } from '@/lib/auth';
+import { db } from '@/lib/db';
+import { publications, linkClicks } from '@/db/schema';
+import { and, eq, sql } from 'drizzle-orm';
+import { BarChart3 } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
+
+// ============================================================
+// /insights (v3.0 Fase 3/4) — "O que está funcionando"
+// Server Component: agrega a performance das publicações publicadas do
+// usuário (engajamento por pilar e por formato) e o funil de conversão
+// (cliques nos links rastreáveis). Read-only — os dados são alimentados
+// pelas tasks collect-insights (métricas) e pelo redirecionador /r/<code>.
+// ============================================================
+
+const FORMAT_LABEL: Record<string, string> = {
+  image: 'Imagem',
+  carousel: 'Carrossel',
+  reel: 'Reel',
+};
+
+const STAGE_LABEL: Record<string, string> = {
+  topo: 'Topo',
+  meio: 'Meio',
+  fundo: 'Fundo',
+};
+
+type Row = {
+  id: string;
+  format: string;
+  pillar: string | null;
+  funnelStage: string | null;
+  caption: string | null;
+  reach: number | null;
+  likes: number | null;
+  comments: number | null;
+  saves: number | null;
+  shares: number | null;
+  engagementRate: number | null;
+  metricsCollectedAt: Date | null;
+};
+
+function interactions(r: Row): number {
+  return (r.likes ?? 0) + (r.comments ?? 0) + (r.saves ?? 0) + (r.shares ?? 0);
+}
+
+function rateOf(r: Row): number | null {
+  if (r.engagementRate != null) return r.engagementRate;
+  const inter = interactions(r);
+  if (r.reach && r.reach > 0) return inter / r.reach;
+  return null;
+}
+
+function pct(rate: number | null): string {
+  if (rate == null) return '—';
+  return `${(rate * 100).toFixed(1)}%`;
+}
+
+function num(n: number | null | undefined): string {
+  if (n == null) return '—';
+  return n.toLocaleString('pt-BR');
+}
+
+type Segment = {
+  key: string;
+  posts: number;
+  avgRate: number | null;
+  totalReach: number;
+  totalInteractions: number;
+};
+
+function aggregate(rows: Row[], keyOf: (r: Row) => string | null): Segment[] {
+  const groups = new Map<string, Row[]>();
+  for (const r of rows) {
+    const k = keyOf(r);
+    if (!k) continue;
+    const arr = groups.get(k) ?? [];
+    arr.push(r);
+    groups.set(k, arr);
+  }
+  const out: Segment[] = [];
+  for (const [key, arr] of groups) {
+    const rates = arr.map(rateOf).filter((x): x is number => x != null);
+    out.push({
+      key,
+      posts: arr.length,
+      avgRate: rates.length ? rates.reduce((s, x) => s + x, 0) / rates.length : null,
+      totalReach: arr.reduce((s, r) => s + (r.reach ?? 0), 0),
+      totalInteractions: arr.reduce((s, r) => s + interactions(r), 0),
+    });
+  }
+  out.sort((a, b) => (b.avgRate ?? -1) - (a.avgRate ?? -1));
+  return out;
+}
+
+export default async function InsightsPage() {
+  const session = (await auth.api.getSession({ headers: await headers() }))!;
+  const userId = session.user.id;
+
+  const rows: Row[] = await db
+    .select({
+      id: publications.id,
+      format: publications.format,
+      pillar: publications.pillar,
+      funnelStage: publications.funnelStage,
+      caption: publications.caption,
+      reach: publications.reach,
+      likes: publications.likes,
+      comments: publications.comments,
+      saves: publications.saves,
+      shares: publications.shares,
+      engagementRate: publications.engagementRate,
+      metricsCollectedAt: publications.metricsCollectedAt,
+    })
+    .from(publications)
+    .where(and(eq(publications.userId, userId), eq(publications.status, 'published')));
+
+  // Cliques por publicação (funil de conversão — Fase 4).
+  const clickRows = await db
+    .select({
+      publicationId: linkClicks.publicationId,
+      count: sql<number>`count(*)::int`,
+    })
+    .from(linkClicks)
+    .where(eq(linkClicks.userId, userId))
+    .groupBy(linkClicks.publicationId);
+
+  const clicksByPub = new Map<string, number>();
+  let totalClicks = 0;
+  for (const c of clickRows) {
+    totalClicks += c.count;
+    if (c.publicationId) clicksByPub.set(c.publicationId, c.count);
+  }
+
+  const withMetrics = rows.filter((r) => r.metricsCollectedAt != null);
+  const allRates = withMetrics.map(rateOf).filter((x): x is number => x != null);
+  const avgRate = allRates.length
+    ? allRates.reduce((s, x) => s + x, 0) / allRates.length
+    : null;
+  const totalReach = withMetrics.reduce((s, r) => s + (r.reach ?? 0), 0);
+
+  const byPillar = aggregate(withMetrics, (r) => r.pillar);
+  const byFormat = aggregate(withMetrics, (r) => r.format);
+
+  const topPosts = [...withMetrics]
+    .filter((r) => rateOf(r) != null)
+    .sort((a, b) => (rateOf(b) ?? 0) - (rateOf(a) ?? 0))
+    .slice(0, 5);
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-bold">Desempenho</h1>
+        <p className="text-sm text-muted-foreground">
+          O que está funcionando: engajamento por pilar e formato, e o funil de
+          conversão dos seus links. O estrategista usa esses sinais para
+          priorizar os pilares que mais engajam.
+        </p>
+      </div>
+
+      {rows.length === 0 ? (
+        <div className="flex flex-col items-center py-16">
+          <BarChart3 className="size-12 text-muted-foreground" />
+          <h3 className="mt-4 text-center text-lg font-bold">Sem dados ainda</h3>
+          <p className="mt-2 max-w-sm text-center text-sm text-muted-foreground">
+            Quando suas publicações forem ao ar e as métricas forem coletadas,
+            o desempenho aparecerá aqui.
+          </p>
+        </div>
+      ) : (
+        <>
+          {/* Cards de topo */}
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <StatCard label="Posts publicados" value={num(rows.length)} />
+            <StatCard
+              label="Engajamento médio"
+              value={pct(avgRate)}
+              hint={withMetrics.length === 0 ? 'Métricas ainda não coletadas' : `${withMetrics.length} com métricas`}
+            />
+            <StatCard label="Alcance total" value={num(totalReach)} />
+            <StatCard label="Cliques no link" value={num(totalClicks)} />
+          </div>
+
+          {withMetrics.length === 0 && (
+            <div className="rounded-lg border bg-muted/30 p-4 text-sm text-muted-foreground">
+              As métricas são coletadas automaticamente algumas horas após a
+              publicação. Volte em breve para ver o engajamento por pilar.
+            </div>
+          )}
+
+          {/* Por pilar */}
+          {byPillar.length > 0 && (
+            <SegmentTable
+              title="Por pilar de conteúdo"
+              description="Pilares ordenados pelo engajamento médio. Os melhores são priorizados na geração."
+              labelHeader="Pilar"
+              segments={byPillar}
+              renderLabel={(k) => k}
+            />
+          )}
+
+          {/* Por formato */}
+          {byFormat.length > 0 && (
+            <SegmentTable
+              title="Por formato"
+              description="Qual formato gera mais engajamento para a sua audiência."
+              labelHeader="Formato"
+              segments={byFormat}
+              renderLabel={(k) => FORMAT_LABEL[k] ?? k}
+            />
+          )}
+
+          {/* Top posts */}
+          {topPosts.length > 0 && (
+            <div className="overflow-hidden rounded-lg border bg-card">
+              <div className="border-b bg-muted/40 px-4 py-3">
+                <h2 className="text-base font-semibold">Top publicações</h2>
+                <p className="text-xs text-muted-foreground">
+                  As 5 de maior engajamento.
+                </p>
+              </div>
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b text-left text-xs text-muted-foreground">
+                    <th className="px-4 py-2 font-medium">Publicação</th>
+                    <th className="px-4 py-2 font-medium">Pilar</th>
+                    <th className="px-4 py-2 font-medium">Etapa</th>
+                    <th className="px-4 py-2 text-right font-medium">Alcance</th>
+                    <th className="px-4 py-2 text-right font-medium">Engajamento</th>
+                    <th className="px-4 py-2 text-right font-medium">Cliques</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {topPosts.map((r) => (
+                    <tr key={r.id} className="border-b last:border-0">
+                      <td className="max-w-[240px] truncate px-4 py-3">
+                        {r.caption?.split('\n')[0] || FORMAT_LABEL[r.format] || r.format}
+                      </td>
+                      <td className="px-4 py-3">{r.pillar ?? '—'}</td>
+                      <td className="px-4 py-3">
+                        {r.funnelStage ? STAGE_LABEL[r.funnelStage] ?? r.funnelStage : '—'}
+                      </td>
+                      <td className="px-4 py-3 text-right">{num(r.reach)}</td>
+                      <td className="px-4 py-3 text-right font-medium">{pct(rateOf(r))}</td>
+                      <td className="px-4 py-3 text-right">{num(clicksByPub.get(r.id) ?? 0)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+function StatCard({ label, value, hint }: { label: string; value: string; hint?: string }) {
+  return (
+    <div className="rounded-lg border bg-card p-4">
+      <p className="text-sm text-muted-foreground">{label}</p>
+      <p className="mt-1 text-3xl font-bold">{value}</p>
+      {hint && <p className="mt-1 text-xs text-muted-foreground">{hint}</p>}
+    </div>
+  );
+}
+
+function SegmentTable({
+  title,
+  description,
+  labelHeader,
+  segments,
+  renderLabel,
+}: {
+  title: string;
+  description: string;
+  labelHeader: string;
+  segments: Segment[];
+  renderLabel: (key: string) => string;
+}) {
+  const maxRate = Math.max(...segments.map((s) => s.avgRate ?? 0), 0.0001);
+  return (
+    <div className="overflow-hidden rounded-lg border bg-card">
+      <div className="border-b bg-muted/40 px-4 py-3">
+        <h2 className="text-base font-semibold">{title}</h2>
+        <p className="text-xs text-muted-foreground">{description}</p>
+      </div>
+      <table className="w-full text-sm">
+        <thead>
+          <tr className="border-b text-left text-xs text-muted-foreground">
+            <th className="px-4 py-2 font-medium">{labelHeader}</th>
+            <th className="px-4 py-2 text-right font-medium">Posts</th>
+            <th className="px-4 py-2 text-right font-medium">Alcance</th>
+            <th className="px-4 py-2 font-medium">Engajamento médio</th>
+          </tr>
+        </thead>
+        <tbody>
+          {segments.map((seg) => (
+            <tr key={seg.key} className="border-b last:border-0">
+              <td className="px-4 py-3 font-medium">{renderLabel(seg.key)}</td>
+              <td className="px-4 py-3 text-right">{num(seg.posts)}</td>
+              <td className="px-4 py-3 text-right">{num(seg.totalReach)}</td>
+              <td className="px-4 py-3">
+                <div className="flex items-center gap-2">
+                  <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
+                    <div
+                      className="h-full rounded-full bg-primary"
+                      style={{ width: `${((seg.avgRate ?? 0) / maxRate) * 100}%` }}
+                    />
+                  </div>
+                  <span className="w-14 text-right font-medium">{pct(seg.avgRate)}</span>
+                </div>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
