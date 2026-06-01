@@ -611,34 +611,31 @@ export default function LandingPage() {
           </div>
         </section>
 
-        {/* ===================== CTA FINAL (palco escuro) ===================== */}
+        {/* ===================== CTA FINAL (palco lima sobre pergaminho) ===================== */}
         <section className="mx-auto w-full max-w-6xl px-4 py-20 sm:px-6 sm:py-24">
           <Reveal>
-            <div className="relative overflow-hidden rounded-[2.25rem] bg-[oklch(0.18_0.03_168)] px-6 py-16 text-center ring-1 ring-foreground/10 sm:px-12 sm:py-24">
-              {/* aurora dentro do palco */}
+            <div className="border-gradient relative overflow-hidden rounded-[2.25rem] bg-card px-6 py-16 text-center ring-1 ring-foreground/5 sm:px-12 sm:py-24">
+              {/* halos lima/iris suaves sobre a superfície clara */}
               <div
                 aria-hidden
-                className="animate-aurora pointer-events-none absolute -top-24 left-1/2 size-[34rem] -translate-x-1/2 rounded-full bg-[radial-gradient(circle_at_center,oklch(0.85_0.16_162),transparent_62%)] opacity-30 blur-2xl"
+                className="animate-aurora pointer-events-none absolute -top-24 left-1/2 size-[34rem] -translate-x-1/2 rounded-full bg-[radial-gradient(circle_at_center,color-mix(in_oklch,var(--brand)_70%,transparent),transparent_62%)] opacity-25 blur-2xl"
               />
               <div
                 aria-hidden
-                className="animate-aurora-slow pointer-events-none absolute bottom-0 right-[8%] size-72 rounded-full bg-[radial-gradient(circle_at_center,oklch(0.68_0.16_282),transparent_60%)] opacity-25 blur-3xl"
+                className="animate-aurora-slow pointer-events-none absolute bottom-0 right-[8%] size-72 rounded-full bg-[radial-gradient(circle_at_center,color-mix(in_oklch,var(--iris)_70%,transparent),transparent_60%)] opacity-20 blur-3xl"
               />
-              <div aria-hidden className="pointer-events-none absolute inset-0 bg-line-grid opacity-[0.5] [mask-image:radial-gradient(70%_70%_at_50%_50%,black,transparent)]" />
-              <div aria-hidden className="pointer-events-none absolute inset-0 bg-grain opacity-[0.12] mix-blend-overlay" />
+              <div aria-hidden className="pointer-events-none absolute inset-0 bg-line-grid opacity-[0.4] [mask-image:radial-gradient(70%_70%_at_50%_50%,black,transparent)]" />
 
               <div className="relative mx-auto max-w-2xl">
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-[oklch(0.85_0.16_162)]/30 bg-[oklch(0.85_0.16_162)]/10 px-3 py-1 text-xs font-medium text-[oklch(0.88_0.14_162)]">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-brand/30 bg-brand/10 px-3 py-1 text-xs font-medium text-brand">
                   <Clock3 className="size-3.5" />
                   Configure uma vez. Esqueça o resto.
                 </span>
-                <h2 className="mt-5 font-heading text-3xl font-semibold tracking-tight text-balance text-[oklch(0.98_0.01_150)] sm:text-4xl md:text-5xl">
+                <h2 className="mt-5 font-heading text-3xl font-semibold tracking-tight text-balance text-foreground sm:text-4xl md:text-5xl">
                   Pare de postar manualmente.{' '}
-                  <span className="bg-[linear-gradient(100deg,oklch(0.88_0.16_162),oklch(0.72_0.15_282))] bg-clip-text text-transparent">
-                    Comece hoje.
-                  </span>
+                  <span className="italic text-brand">Comece hoje.</span>
                 </h2>
-                <p className="mx-auto mt-4 max-w-xl text-pretty text-[oklch(0.85_0.02_160)]">
+                <p className="mx-auto mt-4 max-w-xl text-pretty text-muted-foreground">
                   Deixe a IA construir sua autoridade todos os dias. {TRIAL_DURATION_DAYS} dias
                   grátis, sem cartão de crédito.
                 </p>
@@ -646,7 +643,7 @@ export default function LandingPage() {
                   <Button
                     render={<Link href="/register" />}
                     size="lg"
-                    className="shimmer-cta group h-12 w-full bg-[oklch(0.85_0.16_162)] px-7 text-base font-semibold text-[oklch(0.18_0.05_168)] shadow-lg shadow-[oklch(0.85_0.16_162)]/30 hover:opacity-95 sm:w-auto"
+                    className="shimmer-cta group h-12 w-full bg-brand px-7 text-base font-semibold text-brand-foreground shadow-lg shadow-brand/25 hover:bg-brand/90 sm:w-auto"
                   >
                     Começar grátis agora
                     <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" />
@@ -655,7 +652,7 @@ export default function LandingPage() {
                     render={<Link href="/login" />}
                     variant="outline"
                     size="lg"
-                    className="h-12 w-full border-[oklch(0.98_0.01_150)]/20 bg-transparent px-7 text-base text-[oklch(0.95_0.01_150)] hover:bg-[oklch(0.98_0.01_150)]/10 hover:text-[oklch(0.98_0.01_150)] sm:w-auto"
+                    className="h-12 w-full border-border bg-transparent px-7 text-base text-foreground hover:bg-muted hover:text-foreground sm:w-auto"
                   >
                     Já tenho conta
                   </Button>
@@ -670,7 +667,7 @@ export default function LandingPage() {
       <footer className="border-t border-border/60">
         <div className="mx-auto flex w-full max-w-6xl flex-col items-center justify-between gap-5 px-4 py-10 text-sm text-muted-foreground sm:flex-row sm:px-6">
           <div className="flex items-center gap-2">
-            <span className="flex size-7 items-center justify-center rounded-lg bg-gradient-to-tr from-brand to-iris text-brand-foreground">
+            <span className="flex size-7 items-center justify-center rounded-lg bg-brand text-brand-foreground">
               <Sparkles className="size-3.5" />
             </span>
             <span className="font-heading font-semibold text-foreground">Postador Automático</span>

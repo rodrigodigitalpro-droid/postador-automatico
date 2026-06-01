@@ -30,11 +30,8 @@ export function SiteHeader() {
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
-  // No topo (sobre o hero cinematográfico escuro), o header usa
-  // tratamento claro (light-on-dark) para legibilidade; ao rolar,
-  // assume o painel translúcido com tokens semânticos normais.
-  const onHero = !scrolled;
-
+  // Hero agora é claro (pergaminho): o header usa tokens semânticos sempre.
+  // Ao rolar ganha painel translúcido com blur e borda; no topo fica limpo.
   return (
     <header
       className={cn(
@@ -47,12 +44,9 @@ export function SiteHeader() {
       <div className="mx-auto flex h-16 w-full max-w-6xl items-center justify-between px-4 sm:px-6">
         <Link
           href="/"
-          className={cn(
-            'group flex items-center gap-2 font-heading text-base font-semibold tracking-tight transition-colors',
-            onHero && 'text-[oklch(0.98_0.01_150)]',
-          )}
+          className="group flex items-center gap-2 font-heading text-base font-semibold tracking-tight text-foreground transition-colors"
         >
-          <span className="relative flex size-8 items-center justify-center rounded-xl bg-gradient-to-tr from-brand to-iris text-brand-foreground shadow-sm shadow-brand/30 transition-transform group-hover:scale-105">
+          <span className="relative flex size-8 items-center justify-center rounded-xl bg-brand text-brand-foreground shadow-sm shadow-brand/30 transition-transform group-hover:scale-105">
             <Sparkles className="size-4" />
           </span>
           <span>
@@ -65,12 +59,7 @@ export function SiteHeader() {
             <a
               key={item.href}
               href={item.href}
-              className={cn(
-                'rounded-lg px-3 py-1.5 text-sm font-medium transition-colors',
-                onHero
-                  ? 'text-[oklch(0.92_0.015_160)] hover:bg-[oklch(0.98_0.01_150)]/10 hover:text-[oklch(0.98_0.01_150)]'
-                  : 'text-muted-foreground hover:bg-muted hover:text-foreground',
-              )}
+              className="rounded-lg px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             >
               {item.label}
             </a>
@@ -83,17 +72,14 @@ export function SiteHeader() {
             render={<Link href="/login" />}
             variant="ghost"
             size="sm"
-            className={cn(
-              'hidden sm:inline-flex',
-              onHero && 'text-[oklch(0.94_0.015_160)] hover:bg-[oklch(0.98_0.01_150)]/10 hover:text-[oklch(0.98_0.01_150)]',
-            )}
+            className="hidden sm:inline-flex"
           >
             Entrar
           </Button>
           <Button
             render={<Link href="/register" />}
             size="sm"
-            className="bg-brand font-semibold text-brand-foreground shadow-sm shadow-brand/25 hover:bg-brand/90"
+            className="rounded-full bg-brand font-semibold text-brand-foreground shadow-sm shadow-brand/25 hover:bg-brand/90"
           >
             Começar grátis
           </Button>

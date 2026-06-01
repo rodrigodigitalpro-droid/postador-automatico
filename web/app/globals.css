@@ -52,33 +52,35 @@
 }
 
 :root {
-    /* CLARO — off-white quente levemente esverdeado (não branco puro),
-       tinta de tinta escura verde-petróleo para o texto. Superfícies em
-       degraus claros para hierarquia (background < muted < card).
-       Contrastes verificados p/ WCAG AA. */
-    --background: oklch(0.985 0.006 150);
-    --foreground: oklch(0.21 0.018 168);
-    --card: oklch(0.998 0.003 150);
-    --card-foreground: oklch(0.21 0.018 168);
-    --popover: oklch(0.998 0.003 150);
-    --popover-foreground: oklch(0.21 0.018 168);
-    --primary: oklch(0.27 0.045 166);
-    --primary-foreground: oklch(0.985 0.01 150);
-    --secondary: oklch(0.955 0.012 162);
-    --secondary-foreground: oklch(0.27 0.045 166);
-    --muted: oklch(0.955 0.011 160);
-    --muted-foreground: oklch(0.46 0.022 166);
-    --accent: oklch(0.93 0.035 161);
-    --accent-foreground: oklch(0.27 0.045 166);
+    /* CLARO — "lime spark on warm parchment". Fundo pergaminho quente / creme
+       (off-white quente de baixa croma, matiz quente ~88). Tinta verde-petróleo
+       bem escura, quase-preta quente (alto contraste AA sobre o creme).
+       Superfícies em degraus quentes (background < muted < card limpo).
+       Accent: verde limão-esmeralda vibrante (o "lime spark"). */
+    --background: oklch(0.967 0.018 92);
+    --foreground: oklch(0.215 0.028 152);
+    --card: oklch(0.992 0.011 95);
+    --card-foreground: oklch(0.215 0.028 152);
+    --popover: oklch(0.992 0.011 95);
+    --popover-foreground: oklch(0.215 0.028 152);
+    --primary: oklch(0.27 0.045 158);
+    --primary-foreground: oklch(0.98 0.014 95);
+    --secondary: oklch(0.945 0.018 90);
+    --secondary-foreground: oklch(0.27 0.045 158);
+    --muted: oklch(0.94 0.019 90);
+    --muted-foreground: oklch(0.46 0.025 142);
+    --accent: oklch(0.915 0.05 122);
+    --accent-foreground: oklch(0.27 0.045 158);
     --destructive: oklch(0.577 0.245 27.325);
-    --border: oklch(0.885 0.014 161);
-    --input: oklch(0.885 0.014 161);
-    --ring: oklch(0.7 0.14 162);
-    /* Brand — esmeralda/mint vibrante (~#7ee0a8) + secundário íris para profundidade */
-    --brand: oklch(0.72 0.16 163);
-    --brand-foreground: oklch(0.2 0.05 166);
-    --brand-muted: oklch(0.88 0.07 162);
-    --iris: oklch(0.59 0.18 281);
+    --border: oklch(0.875 0.022 92);
+    --input: oklch(0.875 0.022 92);
+    --ring: oklch(0.78 0.19 138);
+    /* Brand — verde limão-esmeralda vibrante (lime spark). Mais vivo e mais
+       quente em matiz que o mint anterior; usado em CTAs, eyebrows, sublinhados. */
+    --brand: oklch(0.81 0.205 135);
+    --brand-foreground: oklch(0.24 0.06 150);
+    --brand-muted: oklch(0.9 0.1 128);
+    --iris: oklch(0.62 0.16 168);
     --chart-1: oklch(0.87 0 0);
     --chart-2: oklch(0.556 0 0);
     --chart-3: oklch(0.439 0 0);
@@ -96,32 +98,33 @@
 }
 
 .dark {
-    /* ESCURO — verde-petróleo profundo (não preto puro), off-white quente
-       no texto. Degraus de superfície: background < muted < card < secondary.
-       Bordas em branco-mint translúcido para coesão. */
-    --background: oklch(0.155 0.014 170);
-    --foreground: oklch(0.96 0.01 150);
-    --card: oklch(0.205 0.016 170);
-    --card-foreground: oklch(0.96 0.01 150);
-    --popover: oklch(0.205 0.016 170);
-    --popover-foreground: oklch(0.96 0.01 150);
-    --primary: oklch(0.84 0.16 163);
-    --primary-foreground: oklch(0.17 0.05 170);
-    --secondary: oklch(0.27 0.02 170);
-    --secondary-foreground: oklch(0.96 0.01 150);
-    --muted: oklch(0.245 0.017 170);
-    --muted-foreground: oklch(0.74 0.022 160);
-    --accent: oklch(0.3 0.032 167);
-    --accent-foreground: oklch(0.96 0.01 150);
+    /* ESCURO — verde-petróleo profundo e quente (não preto puro), creme quente
+       no texto. Secundário ao tema claro, mantido coeso e legível. Degraus de
+       superfície: background < muted < card < secondary. O lime spark aparece
+       luminoso para glow sobre o fundo escuro. */
+    --background: oklch(0.165 0.018 158);
+    --foreground: oklch(0.96 0.012 96);
+    --card: oklch(0.21 0.02 158);
+    --card-foreground: oklch(0.96 0.012 96);
+    --popover: oklch(0.21 0.02 158);
+    --popover-foreground: oklch(0.96 0.012 96);
+    --primary: oklch(0.85 0.2 135);
+    --primary-foreground: oklch(0.18 0.05 150);
+    --secondary: oklch(0.275 0.024 156);
+    --secondary-foreground: oklch(0.96 0.012 96);
+    --muted: oklch(0.25 0.02 156);
+    --muted-foreground: oklch(0.75 0.026 110);
+    --accent: oklch(0.31 0.04 150);
+    --accent-foreground: oklch(0.96 0.012 96);
     --destructive: oklch(0.704 0.191 22.216);
-    --border: oklch(0.92 0.03 160 / 11%);
-    --input: oklch(0.92 0.03 160 / 16%);
-    --ring: oklch(0.84 0.16 163);
-    /* Brand — mint luminoso para glow sobre fundo escuro */
-    --brand: oklch(0.86 0.16 163);
-    --brand-foreground: oklch(0.17 0.05 170);
-    --brand-muted: oklch(0.5 0.1 164);
-    --iris: oklch(0.7 0.16 282);
+    --border: oklch(0.92 0.05 120 / 12%);
+    --input: oklch(0.92 0.05 120 / 17%);
+    --ring: oklch(0.85 0.2 135);
+    /* Brand — lime luminoso para glow sobre fundo escuro */
+    --brand: oklch(0.86 0.2 135);
+    --brand-foreground: oklch(0.18 0.05 150);
+    --brand-muted: oklch(0.52 0.12 132);
+    --iris: oklch(0.72 0.15 168);
     --chart-1: oklch(0.87 0 0);
     --chart-2: oklch(0.556 0 0);
     --chart-3: oklch(0.439 0 0);
@@ -407,6 +410,42 @@
   animation: landing-float 6s ease-in-out infinite 1.2s;
 }
 
+/* ============================================================
+   HERO — moldura do vídeo sobre o pergaminho (estilo editorial)
+   ============================================================ */
+
+/* Janela emoldurada: borda quente sutil + sombra suave em camadas para
+   dar profundidade sobre o creme, sem véus escuros. O vídeo aparece nítido. */
+.hero-frame {
+  box-shadow:
+    0 1px 2px oklch(0.3 0.04 150 / 0.06),
+    0 18px 40px -18px oklch(0.3 0.05 150 / 0.28),
+    0 40px 80px -40px oklch(0.3 0.05 150 / 0.22);
+}
+
+/* Halo de lime atrás do frame — o "spark" que ilumina o pergaminho. */
+@keyframes hero-halo {
+  0%,
+  100% {
+    opacity: 0.5;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    opacity: 0.75;
+    transform: translate3d(1.5%, -2%, 0) scale(1.06);
+  }
+}
+.hero-halo {
+  animation: hero-halo 14s ease-in-out infinite;
+}
+
+/* Pergaminho com textura sutil de papel (vinheta quente radial). */
+.bg-parchment {
+  background:
+    radial-gradient(120% 120% at 85% 0%, color-mix(in oklch, var(--brand) 9%, transparent), transparent 55%),
+    radial-gradient(100% 100% at 0% 100%, color-mix(in oklch, var(--iris) 8%, transparent), transparent 50%);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-marquee,
   .animate-pulse-glow,
@@ -416,6 +455,7 @@
   .animate-trace,
   .animate-float,
   .animate-float-delayed,
+  .hero-halo,
   .eyebrow-dot::before {
     animation: none;
   }
