@@ -2,24 +2,47 @@
 import { task, AbortTaskRunError } from "@trigger.dev/sdk";
 import { ClientConfigSchema } from "../src/schemas/client-config.js";
 import { generateContent } from "../src/generation/gemini-client.js";
+import type { GeneratedContent } from "../src/schemas/generated-content.js";
 import { loadActiveStrategy } from "../src/orchestration/strategy-loader.js";
 import { pickEditorial } from "../src/orchestration/editorial-planner.js";
+import { loadPerformanceProfile } from "../src/orchestration/performance-loader.js";
+import {
+  getOrCreateDailyBrief,
+  formatMarketBriefForPrompt,
+} from "../src/intelligence/market-intel.js";
 
 /**
- * generate-content — Phase 2 core task.
+ * Atribuição editorial + destino de oferta anexados ao conteúdo gerado, para a
+ * task enqueue-content persistir na linha de publicação (Fases 3 e 4).
+ */
+export type EditorialMeta = {
+  pillar: string;
+  stage: string;
+  intent: string;
+  /** URL de destino da oferta (Fase 4) — só para construir link rastreável. */
+  destinationUrl?: string;
+};
+
+/** Conteúdo gerado + metadados editoriais opcionais (Fases 1B/3/4). */
+export type GenerateContentResult = GeneratedContent & {
+  editorial?: EditorialMeta;
+};
+
+/**
+ * generate-content — geração de conteúdo (núcleo do pipeline).
  *
- * Payload:
- *   clientConfig: unknown — validated via ClientConfigSchema inside the task
- *   recentFormats?: string[] — optional ["image","carousel",...] for diversification hint
+ * Condiciona a geração, quando disponível, por:
+ *   - Fase 1B/3: estratégia de marca ATIVA → pilar/etapa/intenção, com os
+ *     pilares PONDERADOS pelo histórico de performance da conta (o que engaja
+ *     mais é escolhido com mais frequência).
+ *   - Fase 2: "pulso de mercado" do dia para o nicho (ângulos oportunos).
  *
- * Returns: GeneratedContent (validated discriminatedUnion)
- *   - format: "image" | "carousel" | "video"
- *   - script (image/video) or slides (carousel)
- *   - caption with CTA
- *   - hashtags (niche-specific, 5–30)
+ * Todos os condicionamentos degradam graciosamente: sem estratégia, sem
+ * performance ou sem pulso, gera como antes.
  *
- * Retry: 3 attempts with exponential backoff (1s–10s, randomized)
- * Non-retriable: invalid clientConfig payload (throws AbortTaskRunError)
+ * Returns: GenerateContentResult (GeneratedContent + editorial opcional)
+ *
+ * Retry: 3 attempts com backoff exponencial. clientConfig inválido = fatal.
  */
 export const generateContentTask = task({
   id: "generate-content",
@@ -33,7 +56,7 @@ export const generateContentTask = task({
   run: async (payload: {
     clientConfig: unknown;
     recentFormats?: string[];
-  }) => {
+  }): Promise<GenerateContentResult> => {
     // Validate client config — bad input is NOT retriable
     const configResult = ClientConfigSchema.safeParse(payload.clientConfig);
     if (!configResult.success) {
@@ -47,15 +70,35 @@ export const generateContentTask = task({
       `[generate-content] client=${client.clientId} niche=${client.nicho} lang=${client.idioma}`
     );
 
-    // Fase 1B: se houver estratégia de marca ATIVA para o userId, condiciona a
-    // geração a um pilar + etapa de funil + intenção. Sem estratégia ativa (ou
-    // parse inválido / sem userId), gera como antes (fallback gracioso).
+    // ── Fase 1B/3: estratégia ativa → pilar/etapa/intenção (pilares ponderados
+    // pela performance histórica da conta). Fallback gracioso sem estratégia. ──
     let strategyContext;
+    let editorial: EditorialMeta | undefined;
     if (client.userId) {
       const strategy = await loadActiveStrategy(client.userId);
       if (strategy) {
-        const pick = pickEditorial(strategy);
+        // Fase 3: pesos de pilar a partir do histórico (se houver sinal).
+        let pillarWeights: Record<string, number> | undefined;
+        if (client.socialAccountId) {
+          const profile = await loadPerformanceProfile(client.socialAccountId);
+          if (profile && Object.keys(profile.pillarWeights).length > 0) {
+            pillarWeights = profile.pillarWeights;
+            console.log(
+              `[generate-content] performance: top pillars=${profile.topPillars
+                .slice(0, 3)
+                .join(", ")}`
+            );
+          }
+        }
+
+        const pick = pickEditorial(strategy, { pillarWeights });
         strategyContext = { strategy, pick };
+        editorial = {
+          pillar: pick.pillar,
+          stage: pick.stage,
+          intent: pick.intent,
+          destinationUrl: strategy.destinationUrl,
+        };
         console.log(
           `[generate-content] strategy=active pillar="${pick.pillar}" stage=${pick.stage} intent="${pick.intent}"`
         );
@@ -64,17 +107,36 @@ export const generateContentTask = task({
       }
     }
 
+    // ── Fase 2: pulso de mercado do dia para o nicho (cacheado por nicho/dia). ──
+    let marketPulse: string | undefined;
+    try {
+      const brief = await getOrCreateDailyBrief(
+        client.nicho,
+        undefined,
+        strategyContext?.strategy.positioning
+      );
+      if (brief) {
+        marketPulse = formatMarketBriefForPrompt(brief);
+        console.log(
+          `[generate-content] market_pulse=on angles=${brief.angles.length}`
+        );
+      }
+    } catch {
+      // pulso é best-effort — nunca derruba a geração
+    }
+
     // generateContent handles JSON parsing and Zod validation internally
     const content = await generateContent(
       client,
       payload.recentFormats,
-      strategyContext
+      strategyContext,
+      marketPulse
     );
 
     console.log(
       `[generate-content] format=${content.format} hashtags=${content.hashtags.length}`
     );
 
-    return content;
+    return { ...content, editorial };
   },
 });

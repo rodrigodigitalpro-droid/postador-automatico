@@ -2,12 +2,15 @@
 import { task, logger, AbortTaskRunError } from "@trigger.dev/sdk";
 import { randomUUID } from "crypto";
 import { ClientConfigSchema } from "../src/schemas/client-config.js";
-import type { GeneratedContent } from "../src/schemas/generated-content.js";
 import { produceMedia } from "../src/orchestration/produce-media.js";
 import { buildPublicationRow } from "../src/orchestration/publication-row.js";
+import { buildTrackedLink } from "../src/intelligence/utm.js";
 import { db } from "../src/db/client.js";
 import { publications } from "../src/db/schema.js";
-import { generateContentTask } from "./generate-content.js";
+import {
+  generateContentTask,
+  type GenerateContentResult,
+} from "./generate-content.js";
 import { imageTask } from "./image-task.js";
 import { carouselTask } from "./carousel-task.js";
 import { videoTask } from "./video-task.js";
@@ -83,7 +86,8 @@ export const enqueueContentTask = task({
       );
     }
 
-    const generatedContent = generateResult.output as GeneratedContent;
+    const generatedContent = generateResult.output as GenerateContentResult;
+    const editorial = generatedContent.editorial;
 
     // === Step 2: Produção de mídia (helper reutilizável — Parte 4) ===
     const produced = await produceMedia(
@@ -103,14 +107,43 @@ export const enqueueContentTask = task({
       ? new Date(payload.scheduledFor)
       : null;
 
+    const publicationId = randomUUID();
+
+    // Fase 4: se a estratégia tem URL de destino, gera link rastreável (UTMs +
+    // short code) para medir conversão. best-effort — nunca derruba o enqueue.
+    let shortCode: string | null = null;
+    let trackedUrl: string | null = null;
+    if (editorial?.destinationUrl) {
+      const appUrl =
+        process.env.APP_URL ??
+        process.env.NEXT_PUBLIC_APP_URL ??
+        "http://localhost:3000";
+      const link = buildTrackedLink({
+        destinationUrl: editorial.destinationUrl,
+        publicationId,
+        appUrl,
+        pillar: editorial.pillar,
+        stage: editorial.stage,
+      });
+      if (link) {
+        shortCode = link.shortCode;
+        trackedUrl = link.trackedUrl;
+      }
+    }
+
     const row = buildPublicationRow({
-      id: randomUUID(),
+      id: publicationId,
       userId: clientConfig.userId,
       socialAccountId: clientConfig.socialAccountId,
       generatedContent,
       produced,
       scheduledFor,
       triggerRunId: ctx.run.id,
+      pillar: editorial?.pillar ?? null,
+      funnelStage: editorial?.stage ?? null,
+      intent: editorial?.intent ?? null,
+      shortCode,
+      trackedUrl,
     });
 
     await db.insert(publications).values(row);
