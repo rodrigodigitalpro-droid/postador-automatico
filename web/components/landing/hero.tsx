@@ -17,21 +17,22 @@ import { TRIAL_DURATION_DAYS } from '@/lib/plans';
 export function Hero() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
-  // Autoplay robusto: tenta tocar; se o usuário pediu menos movimento, pausa
-  // e mantém o poster. Alguns navegadores exigem play() via JS mesmo com autoPlay.
+  // Autoplay robusto e SEMPRE ativo. O vídeo é decorativo, mudo e em loop —
+  // tocamos para todos (inclusive com "reduzir movimento"), pois é fundo ambiente,
+  // não conteúdo essencial. Alguns navegadores exigem play() via JS mesmo com autoPlay.
   useEffect(() => {
     const v = videoRef.current;
     if (!v) return;
-    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (reduce) {
-      v.removeAttribute('autoplay');
-      v.pause();
-      return;
-    }
-    const tryPlay = () => v.play().catch(() => { /* autoplay bloqueado: poster permanece */ });
+    const tryPlay = () => v.play().catch(() => { /* bloqueado: poster permanece */ });
     if (v.readyState >= 2) tryPlay();
     else v.addEventListener('canplay', tryPlay, { once: true });
-    return () => v.removeEventListener('canplay', tryPlay);
+    // Retoma se a aba voltar ao foco / após interação
+    const onVis = () => { if (!document.hidden) tryPlay(); };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      v.removeEventListener('canplay', tryPlay);
+      document.removeEventListener('visibilitychange', onVis);
+    };
   }, []);
 
   return (
@@ -55,9 +56,10 @@ export function Hero() {
           preload="auto"
           tabIndex={-1}
         />
-        {/* véus de legibilidade — escurecem base/laterais sem matar a cor */}
-        <div className="absolute inset-0 bg-[linear-gradient(180deg,oklch(0.1_0.02_168/0.35)_0%,oklch(0.1_0.02_168/0.15)_30%,oklch(0.09_0.02_168/0.82)_100%)]" />
-        <div className="absolute inset-0 bg-[radial-gradient(110%_90%_at_20%_85%,oklch(0.09_0.02_168/0.55)_0%,transparent_55%)]" />
+        {/* véus de legibilidade — mais leves no topo/meio (deixa o vídeo
+            respirar) e concentrados na base-esquerda onde mora o texto. */}
+        <div className="absolute inset-0 bg-[linear-gradient(180deg,oklch(0.1_0.02_170/0.22)_0%,oklch(0.1_0.02_170/0.06)_38%,oklch(0.09_0.02_170/0.74)_100%)]" />
+        <div className="absolute inset-0 bg-[radial-gradient(120%_95%_at_18%_88%,oklch(0.08_0.02_170/0.62)_0%,transparent_58%)]" />
         <div className="bg-grain absolute inset-0 opacity-[0.10] mix-blend-overlay" />
         {/* transição suave para a próxima seção */}
         <div className="absolute inset-x-0 bottom-0 h-32 bg-[linear-gradient(180deg,transparent,var(--background))]" />

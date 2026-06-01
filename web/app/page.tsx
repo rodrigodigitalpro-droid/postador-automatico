@@ -198,15 +198,25 @@ export default function LandingPage() {
           <p className="mb-4 text-center text-xs font-medium uppercase tracking-[0.2em] text-muted-foreground">
             Publica automaticamente em
           </p>
-          <div className="marquee-mask relative flex overflow-hidden">
-            <div className="animate-marquee flex shrink-0 items-center gap-12 pr-12">
-              {[...REDES, ...REDES, ...REDES, ...REDES].map((rede, i) => (
-                <span
-                  key={`${rede}-${i}`}
-                  className="font-heading text-lg font-semibold text-foreground/45 transition-colors hover:text-foreground/70"
+          <div className="marquee-track marquee-mask relative flex overflow-hidden">
+            {/* Conteúdo duplicado (2x) → translateX(-50%) faz o loop sem emenda.
+                aria-hidden na 2ª cópia para não duplicar p/ leitores de tela. */}
+            <div className="animate-marquee flex w-max shrink-0 items-center">
+              {[0, 1].map((copy) => (
+                <ul
+                  key={copy}
+                  aria-hidden={copy === 1}
+                  className="flex shrink-0 items-center gap-10 pr-10 sm:gap-14 sm:pr-14"
                 >
-                  {rede}
-                </span>
+                  {REDES.map((rede) => (
+                    <li
+                      key={`${copy}-${rede}`}
+                      className="font-heading text-lg font-semibold text-foreground/40 transition-colors duration-300 hover:text-brand sm:text-xl"
+                    >
+                      {rede}
+                    </li>
+                  ))}
+                </ul>
               ))}
             </div>
           </div>
@@ -215,7 +225,7 @@ export default function LandingPage() {
         {/* ===================== DOR → SOLUÇÃO ===================== */}
         <section className="mx-auto w-full max-w-6xl px-4 py-20 sm:px-6 sm:py-28">
           <Reveal className="mx-auto max-w-2xl text-center">
-            <Badge variant="outline" className="mb-4">
+            <Badge variant="outline" className="eyebrow-dot mb-4">
               Antes & depois
             </Badge>
             <h2 className="font-heading text-3xl font-semibold tracking-tight text-balance sm:text-4xl">
@@ -278,7 +288,7 @@ export default function LandingPage() {
         <section id="recursos" className="border-y border-border/60 bg-muted/20">
           <div className="mx-auto w-full max-w-6xl px-4 py-20 sm:px-6 sm:py-28">
             <Reveal className="mx-auto max-w-2xl text-center">
-              <Badge variant="outline" className="mb-4">
+              <Badge variant="outline" className="eyebrow-dot mb-4">
                 Recursos
               </Badge>
               <h2 className="font-heading text-3xl font-semibold tracking-tight text-balance sm:text-4xl">
@@ -313,7 +323,7 @@ export default function LandingPage() {
         {/* ===================== COMO FUNCIONA ===================== */}
         <section id="como-funciona" className="mx-auto w-full max-w-6xl px-4 py-20 sm:px-6 sm:py-28">
           <Reveal className="mx-auto max-w-2xl text-center">
-            <Badge variant="outline" className="mb-4">
+            <Badge variant="outline" className="eyebrow-dot mb-4">
               Como funciona
             </Badge>
             <h2 className="font-heading text-3xl font-semibold tracking-tight text-balance sm:text-4xl">
@@ -357,7 +367,7 @@ export default function LandingPage() {
           />
           <div className="relative mx-auto w-full max-w-6xl px-4 py-20 sm:px-6 sm:py-28">
             <Reveal className="mx-auto max-w-2xl text-center">
-              <Badge variant="outline" className="mb-4">
+              <Badge variant="outline" className="eyebrow-dot mb-4">
                 Por dentro
               </Badge>
               <h2 className="font-heading text-3xl font-semibold tracking-tight text-balance sm:text-4xl">
@@ -441,7 +451,7 @@ export default function LandingPage() {
         <section id="planos" className="border-y border-border/60 bg-muted/20">
           <div className="mx-auto w-full max-w-6xl px-4 py-20 sm:px-6 sm:py-28">
             <Reveal className="mx-auto max-w-2xl text-center">
-              <Badge variant="outline" className="mb-4">
+              <Badge variant="outline" className="eyebrow-dot mb-4">
                 Planos
               </Badge>
               <h2 className="font-heading text-3xl font-semibold tracking-tight text-balance sm:text-4xl">
@@ -541,7 +551,7 @@ export default function LandingPage() {
         {/* ===================== PROVA SOCIAL ===================== */}
         <section className="mx-auto w-full max-w-6xl px-4 py-20 sm:px-6 sm:py-28">
           <Reveal className="mx-auto max-w-2xl text-center">
-            <Badge variant="outline" className="mb-4">
+            <Badge variant="outline" className="eyebrow-dot mb-4">
               Quem usa, recomenda
             </Badge>
             <h2 className="font-heading text-3xl font-semibold tracking-tight text-balance sm:text-4xl">
@@ -575,7 +585,7 @@ export default function LandingPage() {
         <section id="faq" className="border-t border-border/60 bg-muted/20">
           <div className="mx-auto w-full max-w-3xl px-4 py-20 sm:px-6 sm:py-28">
             <Reveal className="text-center">
-              <Badge variant="outline" className="mb-4">
+              <Badge variant="outline" className="eyebrow-dot mb-4">
                 Perguntas frequentes
               </Badge>
               <h2 className="font-heading text-3xl font-semibold tracking-tight text-balance sm:text-4xl">

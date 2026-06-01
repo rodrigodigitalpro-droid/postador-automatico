@@ -52,29 +52,33 @@
 }
 
 :root {
-    --background: oklch(0.99 0.004 150);
-    --foreground: oklch(0.18 0.012 165);
-    --card: oklch(1 0 0);
-    --card-foreground: oklch(0.18 0.012 165);
-    --popover: oklch(1 0 0);
-    --popover-foreground: oklch(0.18 0.012 165);
-    --primary: oklch(0.27 0.04 165);
+    /* CLARO — off-white quente levemente esverdeado (não branco puro),
+       tinta de tinta escura verde-petróleo para o texto. Superfícies em
+       degraus claros para hierarquia (background < muted < card).
+       Contrastes verificados p/ WCAG AA. */
+    --background: oklch(0.985 0.006 150);
+    --foreground: oklch(0.21 0.018 168);
+    --card: oklch(0.998 0.003 150);
+    --card-foreground: oklch(0.21 0.018 168);
+    --popover: oklch(0.998 0.003 150);
+    --popover-foreground: oklch(0.21 0.018 168);
+    --primary: oklch(0.27 0.045 166);
     --primary-foreground: oklch(0.985 0.01 150);
-    --secondary: oklch(0.96 0.01 160);
-    --secondary-foreground: oklch(0.27 0.04 165);
-    --muted: oklch(0.965 0.008 160);
-    --muted-foreground: oklch(0.5 0.02 165);
-    --accent: oklch(0.95 0.03 160);
-    --accent-foreground: oklch(0.27 0.04 165);
+    --secondary: oklch(0.955 0.012 162);
+    --secondary-foreground: oklch(0.27 0.045 166);
+    --muted: oklch(0.955 0.011 160);
+    --muted-foreground: oklch(0.46 0.022 166);
+    --accent: oklch(0.93 0.035 161);
+    --accent-foreground: oklch(0.27 0.045 166);
     --destructive: oklch(0.577 0.245 27.325);
-    --border: oklch(0.9 0.012 160);
-    --input: oklch(0.9 0.012 160);
-    --ring: oklch(0.72 0.13 162);
+    --border: oklch(0.885 0.014 161);
+    --input: oklch(0.885 0.014 161);
+    --ring: oklch(0.7 0.14 162);
     /* Brand — esmeralda/mint vibrante (~#7ee0a8) + secundário íris para profundidade */
-    --brand: oklch(0.74 0.15 162);
-    --brand-foreground: oklch(0.22 0.05 165);
+    --brand: oklch(0.72 0.16 163);
+    --brand-foreground: oklch(0.2 0.05 166);
     --brand-muted: oklch(0.88 0.07 162);
-    --iris: oklch(0.62 0.17 280);
+    --iris: oklch(0.59 0.18 281);
     --chart-1: oklch(0.87 0 0);
     --chart-2: oklch(0.556 0 0);
     --chart-3: oklch(0.439 0 0);
@@ -92,29 +96,32 @@
 }
 
 .dark {
-    --background: oklch(0.16 0.012 168);
-    --foreground: oklch(0.97 0.008 150);
-    --card: oklch(0.205 0.014 168);
-    --card-foreground: oklch(0.97 0.008 150);
-    --popover: oklch(0.205 0.014 168);
-    --popover-foreground: oklch(0.97 0.008 150);
-    --primary: oklch(0.82 0.16 162);
-    --primary-foreground: oklch(0.18 0.05 168);
-    --secondary: oklch(0.27 0.018 168);
-    --secondary-foreground: oklch(0.97 0.008 150);
-    --muted: oklch(0.26 0.016 168);
-    --muted-foreground: oklch(0.72 0.02 160);
-    --accent: oklch(0.3 0.03 165);
-    --accent-foreground: oklch(0.97 0.008 150);
+    /* ESCURO — verde-petróleo profundo (não preto puro), off-white quente
+       no texto. Degraus de superfície: background < muted < card < secondary.
+       Bordas em branco-mint translúcido para coesão. */
+    --background: oklch(0.155 0.014 170);
+    --foreground: oklch(0.96 0.01 150);
+    --card: oklch(0.205 0.016 170);
+    --card-foreground: oklch(0.96 0.01 150);
+    --popover: oklch(0.205 0.016 170);
+    --popover-foreground: oklch(0.96 0.01 150);
+    --primary: oklch(0.84 0.16 163);
+    --primary-foreground: oklch(0.17 0.05 170);
+    --secondary: oklch(0.27 0.02 170);
+    --secondary-foreground: oklch(0.96 0.01 150);
+    --muted: oklch(0.245 0.017 170);
+    --muted-foreground: oklch(0.74 0.022 160);
+    --accent: oklch(0.3 0.032 167);
+    --accent-foreground: oklch(0.96 0.01 150);
     --destructive: oklch(0.704 0.191 22.216);
-    --border: oklch(0.97 0.02 160 / 10%);
-    --input: oklch(0.97 0.02 160 / 15%);
-    --ring: oklch(0.82 0.16 162);
+    --border: oklch(0.92 0.03 160 / 11%);
+    --input: oklch(0.92 0.03 160 / 16%);
+    --ring: oklch(0.84 0.16 163);
     /* Brand — mint luminoso para glow sobre fundo escuro */
-    --brand: oklch(0.85 0.16 162);
-    --brand-foreground: oklch(0.18 0.05 168);
+    --brand: oklch(0.86 0.16 163);
+    --brand-foreground: oklch(0.17 0.05 170);
     --brand-muted: oklch(0.5 0.1 164);
-    --iris: oklch(0.68 0.16 282);
+    --iris: oklch(0.7 0.16 282);
     --chart-1: oklch(0.87 0 0);
     --chart-2: oklch(0.556 0 0);
     --chart-3: oklch(0.439 0 0);
@@ -149,18 +156,25 @@
    LANDING — utilitários premium (sem libs extras)
    ============================================================ */
 
-/* Reveal on scroll: estado inicial; .is-visible (setado por IntersectionObserver) anima */
+/* ------------------------------------------------------------
+   Reveal on scroll — à prova de falha.
+   PRINCÍPIO: por padrão o conteúdo está SEMPRE visível (opacity:1,
+   sem transform). O estado oculto só é aplicado quando o JS marca o
+   elemento com .reveal-ready (em <Reveal>, via useEffect) E o usuário
+   NÃO pede menos movimento. Assim: sem JS → visível; reduced-motion →
+   visível; com JS → anima ao entrar na viewport. Nunca fica em branco.
+   ------------------------------------------------------------ */
 @media (prefers-reduced-motion: no-preference) {
-  [data-reveal] {
+  [data-reveal].reveal-ready {
     opacity: 0;
-    transform: translateY(24px);
+    transform: translateY(22px);
     transition:
       opacity 0.7s cubic-bezier(0.16, 1, 0.3, 1),
       transform 0.7s cubic-bezier(0.16, 1, 0.3, 1);
     transition-delay: var(--reveal-delay, 0ms);
     will-change: opacity, transform;
   }
-  [data-reveal].is-visible {
+  [data-reveal].reveal-ready.is-visible {
     opacity: 1;
     transform: none;
   }
@@ -175,17 +189,25 @@
   background-size: 22px 22px;
 }
 
-/* Marquee infinito para a faixa de redes sociais */
+/* Marquee infinito para a faixa de redes sociais.
+   A faixa contém o conteúdo duplicado (2 cópias); deslocar -50% leva a
+   2ª cópia exatamente à posição da 1ª → loop sem emenda. */
 @keyframes landing-marquee {
   from {
-    transform: translateX(0);
+    transform: translate3d(0, 0, 0);
   }
   to {
-    transform: translateX(-50%);
+    transform: translate3d(-50%, 0, 0);
   }
 }
 .animate-marquee {
-  animation: landing-marquee 32s linear infinite;
+  animation: landing-marquee 38s linear infinite;
+  will-change: transform;
+}
+/* Pausa no hover (e ao focar com teclado em algum item interno). */
+.marquee-track:hover .animate-marquee,
+.marquee-track:focus-within .animate-marquee {
+  animation-play-state: paused;
 }
 .marquee-mask {
   -webkit-mask-image: linear-gradient(
@@ -218,6 +240,30 @@
 }
 .animate-pulse-glow {
   animation: landing-pulse-glow 6s ease-in-out infinite;
+}
+
+/* Eyebrow com ponto de accent pulsante — usado nos badges de seção.
+   Reforça a presença do mint com intenção, sem poluir. */
+.eyebrow-dot::before {
+  content: "";
+  display: inline-block;
+  width: 0.4rem;
+  height: 0.4rem;
+  margin-right: 0.5rem;
+  border-radius: 9999px;
+  background: var(--brand);
+  box-shadow: 0 0 0 0 color-mix(in oklch, var(--brand) 60%, transparent);
+  animation: landing-eyebrow-pulse 2.8s ease-in-out infinite;
+  vertical-align: middle;
+}
+@keyframes landing-eyebrow-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in oklch, var(--brand) 55%, transparent);
+  }
+  50% {
+    box-shadow: 0 0 0 0.32rem color-mix(in oklch, var(--brand) 0%, transparent);
+  }
 }
 
 /* Texto com gradiente de marca reutilizável */
@@ -369,7 +415,8 @@
   .animate-spin-slow,
   .animate-trace,
   .animate-float,
-  .animate-float-delayed {
+  .animate-float-delayed,
+  .eyebrow-dot::before {
     animation: none;
   }
   .shimmer-cta::after {

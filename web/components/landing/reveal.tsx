@@ -25,11 +25,19 @@ export function Reveal({ children, className, delay = 0, as: Tag = 'div' }: Reve
     const node = ref.current;
     if (!node) return;
 
-    // Se o usuário prefere menos movimento, mostra imediatamente.
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      node.classList.add('is-visible');
+    // Reduced-motion (ou ausência de IntersectionObserver): não escondemos
+    // nada. O CSS só oculta elementos com .reveal-ready — que não adicionamos
+    // aqui —, então o conteúdo permanece imediatamente visível.
+    if (
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches ||
+      typeof IntersectionObserver === 'undefined'
+    ) {
       return;
     }
+
+    // A partir daqui o JS assume: marcamos como "pronto para animar" (o que
+    // ativa o estado oculto via CSS) e revelamos ao entrar na viewport.
+    node.classList.add('reveal-ready');
 
     const observer = new IntersectionObserver(
       (entries) => {
