@@ -1,0 +1,152 @@
+/**
+ * post-insights — Coleta de métricas por publicação no Instagram (Fase 3).
+ *
+ * Busca métricas de uma mídia publicada (platformMediaId) via Graph API e as
+ * normaliza num `PostMetrics`. As funções de parse são PURAS e testáveis; a
+ * chamada de rede (`fetchMediaInsights`) é isolada.
+ *
+ * Robustez: a disponibilidade de métricas varia por tipo de mídia e versão da
+ * API (uma métrica inválida derruba a chamada de /insights). Por isso fazemos
+ * DUAS chamadas independentes — campos da mídia (like_count/comments_count,
+ * sempre disponíveis) e /insights (reach/saved/shares/...) — e mesclamos o que
+ * vier, tolerando falha de qualquer uma delas.
+ *
+ * O accessToken NUNCA é logado.
+ */
+
+const META_API_BASE = "https://graph.facebook.com/v22.0";
+
+/** Métricas normalizadas de uma publicação. `null` = indisponível. */
+export interface PostMetrics {
+  reach: number | null;
+  impressions: number | null;
+  likes: number | null;
+  comments: number | null;
+  saves: number | null;
+  shares: number | null;
+}
+
+/** Métricas pedidas a /insights (as sempre-disponíveis vêm dos campos da mídia). */
+const INSIGHT_METRICS = ["reach", "saved", "shares", "total_interactions"];
+
+interface MetaInsightsResponse {
+  data?: Array<{ name: string; values?: Array<{ value: number }> }>;
+}
+
+interface MetaMediaFieldsResponse {
+  like_count?: number;
+  comments_count?: number;
+}
+
+/** Lê o primeiro valor de uma métrica nomeada da resposta de /insights. */
+function readMetric(
+  raw: MetaInsightsResponse,
+  name: string
+): number | null {
+  const metric = raw.data?.find((m) => m.name === name);
+  const value = metric?.values?.[0]?.value;
+  return typeof value === "number" ? value : null;
+}
+
+/** Parse PURO da resposta de /insights → métricas parciais. */
+export function parseInsightsResponse(
+  raw: MetaInsightsResponse
+): Pick<PostMetrics, "reach" | "saves" | "shares"> {
+  return {
+    reach: readMetric(raw, "reach"),
+    saves: readMetric(raw, "saved"),
+    shares: readMetric(raw, "shares"),
+  };
+}
+
+/** Parse PURO dos campos da mídia → likes/comments. */
+export function parseMediaFields(raw: MetaMediaFieldsResponse): {
+  likes: number | null;
+  comments: number | null;
+} {
+  return {
+    likes: typeof raw.like_count === "number" ? raw.like_count : null,
+    comments: typeof raw.comments_count === "number" ? raw.comments_count : null,
+  };
+}
+
+/**
+ * Taxa de engajamento = (likes + comments + saves + shares) / max(reach, 1).
+ * PURA. Retorna null se não houver nenhuma interação nem reach conhecidos.
+ */
+export function computeEngagementRate(m: PostMetrics): number | null {
+  const interactions =
+    (m.likes ?? 0) + (m.comments ?? 0) + (m.saves ?? 0) + (m.shares ?? 0);
+  const allUnknown =
+    m.likes == null &&
+    m.comments == null &&
+    m.saves == null &&
+    m.shares == null &&
+    m.reach == null;
+  if (allUnknown) return null;
+  const denom = m.reach && m.reach > 0 ? m.reach : Math.max(interactions, 1);
+  return interactions / denom;
+}
+
+/**
+ * Busca e normaliza as métricas de uma mídia publicada.
+ * Faz duas chamadas tolerantes a falha (campos + insights) e mescla.
+ * Lança apenas se AMBAS falharem (sinal de token/permissão inválidos).
+ */
+export async function fetchMediaInsights(
+  mediaId: string,
+  accessToken: string
+): Promise<PostMetrics> {
+  const metrics: PostMetrics = {
+    reach: null,
+    impressions: null,
+    likes: null,
+    comments: null,
+    saves: null,
+    shares: null,
+  };
+
+  let fieldsOk = false;
+  let insightsOk = false;
+
+  // 1) Campos da mídia (like_count, comments_count) — quase sempre disponíveis.
+  try {
+    const fieldsUrl =
+      `${META_API_BASE}/${mediaId}` +
+      `?fields=like_count,comments_count&access_token=${accessToken}`;
+    const res = await fetch(fieldsUrl);
+    if (res.ok) {
+      const data = (await res.json()) as MetaMediaFieldsResponse;
+      const parsed = parseMediaFields(data);
+      metrics.likes = parsed.likes;
+      metrics.comments = parsed.comments;
+      fieldsOk = true;
+    }
+  } catch {
+    // ignora — tenta insights mesmo assim
+  }
+
+  // 2) /insights (reach, saved, shares).
+  try {
+    const insightsUrl =
+      `${META_API_BASE}/${mediaId}/insights` +
+      `?metric=${INSIGHT_METRICS.join(",")}&access_token=${accessToken}`;
+    const res = await fetch(insightsUrl);
+    if (res.ok) {
+      const data = (await res.json()) as MetaInsightsResponse;
+      const parsed = parseInsightsResponse(data);
+      metrics.reach = parsed.reach;
+      metrics.saves = parsed.saves;
+      metrics.shares = parsed.shares;
+      insightsOk = true;
+    }
+  } catch {
+    // ignora
+  }
+
+  if (!fieldsOk && !insightsOk) {
+    throw new Error(`post-insights: falha ao buscar métricas da mídia ${mediaId}`);
+  }
+
+  return metrics;
+}
