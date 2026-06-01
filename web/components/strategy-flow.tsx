@@ -354,6 +354,22 @@ function StrategyView({
             onChange={(v) => setDraft((d) => ({ ...d, offer: { ...d.offer, monetization: v } }))} />
           <Field label="Ticket" editing={editing} value={s.offer.ticket ?? ''}
             onChange={(v) => setDraft((d) => ({ ...d, offer: { ...d.offer, ticket: v } }))} />
+          <div className="sm:col-span-2">
+            <Field
+              label="Link de destino (oferta)"
+              editing={editing}
+              value={s.destinationUrl ?? ''}
+              onChange={(v) => setDraft((d) => ({ ...d, destinationUrl: v.trim() || undefined }))}
+              placeholder="https://… (página de vendas, WhatsApp, link na bio)"
+              hint={
+                editing
+                  ? 'Opcional. Posts de fundo de funil ganham um link rastreável (UTMs) para este destino, medindo cliques e conversão.'
+                  : s.destinationUrl
+                    ? 'Posts de fundo de funil recebem um link rastreável para este destino.'
+                    : undefined
+              }
+            />
+          </div>
         </CardContent>
       </Card>
 
@@ -447,22 +463,24 @@ function StrategyView({
 }
 
 function Field({
-  label, value, editing, onChange, textarea,
+  label, value, editing, onChange, textarea, placeholder, hint,
 }: {
-  label: string; value: string; editing: boolean; onChange: (v: string) => void; textarea?: boolean;
+  label: string; value: string; editing: boolean; onChange: (v: string) => void;
+  textarea?: boolean; placeholder?: string; hint?: string;
 }) {
   return (
     <div className="space-y-1.5">
       <Label className="text-xs uppercase tracking-wide text-muted-foreground">{label}</Label>
       {editing ? (
         textarea ? (
-          <Textarea value={value} rows={2} onChange={(e) => onChange(e.target.value)} />
+          <Textarea value={value} rows={2} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} />
         ) : (
-          <Input value={value} onChange={(e) => onChange(e.target.value)} />
+          <Input value={value} placeholder={placeholder} onChange={(e) => onChange(e.target.value)} />
         )
       ) : (
         <p className="text-sm leading-relaxed">{value || <span className="text-muted-foreground">—</span>}</p>
       )}
+      {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
     </div>
   );
 }
