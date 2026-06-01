@@ -1,6 +1,10 @@
 // src/generation/gemini-client.ts
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import type { ClientConfig } from "../schemas/client-config.js";
+import type {
+  Strategy,
+  EditorialPick,
+} from "../orchestration/editorial-planner.js";
 import { GeneratedContentSchema, type GeneratedContent } from "../schemas/generated-content.js";
 import {
   buildSystemPrompt,
@@ -21,6 +25,12 @@ const TEMPERATURE = Number(process.env.GEMINI_TEMPERATURE ?? "0.95");
 const REFINE_ENABLED = !["0", "false", "off"].includes(
   (process.env.CONTENT_REFINE ?? "on").toLowerCase()
 );
+
+/**
+ * Contexto opcional de estratégia de marca: quando presente, condiciona a
+ * geração (e o refino) ao pilar/etapa/intenção e à voz da marca.
+ */
+export type StrategyContext = { strategy: Strategy; pick: EditorialPick };
 
 function getGeminiClient(): GoogleGenerativeAI {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -71,12 +81,20 @@ function parseGeneratedContent(text: string): GeneratedContent {
 async function refineContent(
   genAI: GoogleGenerativeAI,
   clientConfig: ClientConfig,
-  draft: GeneratedContent
+  draft: GeneratedContent,
+  strategyContext?: StrategyContext
 ): Promise<GeneratedContent> {
   try {
     const model = genAI.getGenerativeModel({
       model: MODEL,
-      systemInstruction: buildRefineSystemPrompt(clientConfig) + "\n\n" + JSON_INSTRUCTION,
+      systemInstruction:
+        buildRefineSystemPrompt(
+          clientConfig,
+          strategyContext?.strategy,
+          strategyContext?.pick
+        ) +
+        "\n\n" +
+        JSON_INSTRUCTION,
       generationConfig: {
         responseMimeType: "application/json",
         temperature: 0.7, // refino é mais cirúrgico que a criação
@@ -105,14 +123,21 @@ async function refineContent(
  *
  * @param clientConfig - Validated ClientConfig object
  * @param recentFormats - Optional list of recent format decisions for diversification
+ * @param strategyContext - Optional active brand strategy + editorial pick. When
+ *   present, both the draft and the refine pass are conditioned by the strategy.
  * @returns Validated GeneratedContent object
  */
 export async function generateContent(
   clientConfig: ClientConfig,
-  recentFormats?: string[]
+  recentFormats?: string[],
+  strategyContext?: StrategyContext
 ): Promise<GeneratedContent> {
   const genAI = getGeminiClient();
-  const systemPrompt = buildSystemPrompt(clientConfig);
+  const systemPrompt = buildSystemPrompt(
+    clientConfig,
+    strategyContext?.strategy,
+    strategyContext?.pick
+  );
   const userPrompt = buildUserPrompt(recentFormats);
 
   const model = genAI.getGenerativeModel({
@@ -131,5 +156,5 @@ export async function generateContent(
     return draft;
   }
 
-  return refineContent(genAI, clientConfig, draft);
+  return refineContent(genAI, clientConfig, draft, strategyContext);
 }

@@ -82,8 +82,33 @@ export const publications = pgTable(
   ]
 );
 
+// Espelha web/db/schema.ts (Fase 1A) — read-only no motor. A tabela já existe
+// no banco (criada pela web); o motor apenas LÊ a estratégia ativa do usuário.
+// NÃO dar drizzle-kit push a partir do motor.
+export const brandStrategies = pgTable(
+  "brand_strategies",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id").notNull(),
+    // JSON string das respostas do briefing (7 blocos de texto livre).
+    briefing: text("briefing"),
+    // JSON string da estratégia sintetizada pela IA. Nullable até gerar.
+    strategy: text("strategy"),
+    // 'draft' | 'active'
+    status: text("status").notNull().default("draft"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at")
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (t) => [index("brand_strategies_user_id_idx").on(t.userId)]
+);
+
 // Tipos inferidos
 export type SocialAccount = typeof socialAccounts.$inferSelect;
 export type NewSocialAccount = typeof socialAccounts.$inferInsert;
 export type Publication = typeof publications.$inferSelect;
 export type NewPublication = typeof publications.$inferInsert;
+export type BrandStrategy = typeof brandStrategies.$inferSelect;
+export type NewBrandStrategy = typeof brandStrategies.$inferInsert;

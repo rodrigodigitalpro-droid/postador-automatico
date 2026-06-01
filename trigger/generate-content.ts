@@ -2,6 +2,8 @@
 import { task, AbortTaskRunError } from "@trigger.dev/sdk";
 import { ClientConfigSchema } from "../src/schemas/client-config.js";
 import { generateContent } from "../src/generation/gemini-client.js";
+import { loadActiveStrategy } from "../src/orchestration/strategy-loader.js";
+import { pickEditorial } from "../src/orchestration/editorial-planner.js";
 
 /**
  * generate-content — Phase 2 core task.
@@ -45,8 +47,29 @@ export const generateContentTask = task({
       `[generate-content] client=${client.clientId} niche=${client.nicho} lang=${client.idioma}`
     );
 
+    // Fase 1B: se houver estratégia de marca ATIVA para o userId, condiciona a
+    // geração a um pilar + etapa de funil + intenção. Sem estratégia ativa (ou
+    // parse inválido / sem userId), gera como antes (fallback gracioso).
+    let strategyContext;
+    if (client.userId) {
+      const strategy = await loadActiveStrategy(client.userId);
+      if (strategy) {
+        const pick = pickEditorial(strategy);
+        strategyContext = { strategy, pick };
+        console.log(
+          `[generate-content] strategy=active pillar="${pick.pillar}" stage=${pick.stage} intent="${pick.intent}"`
+        );
+      } else {
+        console.log("[generate-content] strategy=none (fallback)");
+      }
+    }
+
     // generateContent handles JSON parsing and Zod validation internally
-    const content = await generateContent(client, payload.recentFormats);
+    const content = await generateContent(
+      client,
+      payload.recentFormats,
+      strategyContext
+    );
 
     console.log(
       `[generate-content] format=${content.format} hashtags=${content.hashtags.length}`

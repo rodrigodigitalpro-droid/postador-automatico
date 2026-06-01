@@ -1,4 +1,8 @@
 import type { ClientConfig } from "../schemas/client-config.js";
+import type {
+  Strategy,
+  EditorialPick,
+} from "../orchestration/editorial-planner.js";
 
 const LANGUAGE_MAP: Record<ClientConfig["idioma"], string> = {
   "pt-BR": "Brazilian Portuguese",
@@ -13,11 +17,70 @@ const TONE_MAP: Record<ClientConfig["tom"], string> = {
   humoristico: "humorous and light-hearted",
 };
 
-export function buildSystemPrompt(client: ClientConfig): string {
+/**
+ * Bloco <brand_strategy>: injeta posicionamento, ICP, oferta e a VOZ da marca.
+ * Instrui a IA a manter TODO o conteúdo coerente com a estratégia ativa.
+ */
+function buildStrategyBlock(strategy: Strategy): string {
+  const dos = strategy.voice.dos.map((d) => `- ${d}`).join("\n");
+  const donts = strategy.voice.donts.map((d) => `- ${d}`).join("\n");
+  const ticket = strategy.offer.ticket ? ` (ticket: ${strategy.offer.ticket})` : "";
+
+  return `<brand_strategy>
+This account follows an active brand strategy. Everything you write MUST stay coherent with it.
+
+POSITIONING: ${strategy.positioning}
+OBJECTIVE: ${strategy.objective}
+
+ICP (ideal client):
+- Who: ${strategy.icp.who}
+- Pains: ${strategy.icp.pains}
+- Desires: ${strategy.icp.desires}
+- Transformation promised: ${strategy.icp.transformation}
+
+OFFER: ${strategy.offer.what} — ${strategy.offer.monetization}${ticket}
+
+BRAND VOICE:
+- Tone: ${strategy.voice.tone}
+- DO:
+${dos}
+- DON'T:
+${donts}
+
+Speak directly to this ICP, in this voice. Never contradict the positioning or the brand voice rules above.
+</brand_strategy>`;
+}
+
+/**
+ * Bloco <post_assignment>: amarra ESTE post a um pilar + etapa de funil +
+ * intenção, servindo ao objetivo da marca. Para 'fundo', exige CTA à oferta.
+ */
+function buildAssignmentBlock(strategy: Strategy, pick: EditorialPick): string {
+  const fundoNote =
+    pick.stage === "fundo"
+      ? `\nBecause this is a FUNDO (bottom-of-funnel) post, the caption MUST include a direct CTA toward the offer: "${strategy.offer.what}".`
+      : "";
+
+  return `<post_assignment>
+This post belongs to the content pillar '${pick.pillar}', funnel stage '${pick.stage}', with intent: ${pick.intent}. Serve the brand objective: ${strategy.objective}.${fundoNote}
+</post_assignment>`;
+}
+
+export function buildSystemPrompt(
+  client: ClientConfig,
+  strategy?: Strategy,
+  pick?: EditorialPick
+): string {
   const language = LANGUAGE_MAP[client.idioma];
   const tone = TONE_MAP[client.tom];
 
-  return `<role>
+  const strategyBlocks =
+    strategy && pick
+      ? `\n\n${buildStrategyBlock(strategy)}\n\n${buildAssignmentBlock(strategy, pick)}`
+      : "";
+
+  return (
+    `<role>
 You are a world-class direct-response social media copywriter and viral content strategist. You have grown multiple Instagram accounts past 1M followers. You write content that stops the scroll, earns saves and shares, and drives comments — never generic, never obviously AI-generated.
 </role>
 
@@ -90,7 +153,8 @@ Generate 15–25 hashtags. Rules:
 WEAK (never do this): "Health is important. Eat well and exercise to feel better. Follow for more tips!" — generic, no hook, no specificity, no emotion.
 STRONG (aim for this): "I ate 'healthy' for 2 years and still felt exhausted. The fix wasn't more salad — it was 3 swaps I made at breakfast. Here's exactly what changed 👇" — specific, curiosity gap, concrete, human voice, earns the read.
 Every piece you produce must clear the STRONG bar.
-</quality_bar>`.trim();
+</quality_bar>` + strategyBlocks
+  ).trim();
 }
 
 export function buildUserPrompt(recentFormats?: string[]): string {
@@ -106,10 +170,20 @@ export function buildUserPrompt(recentFormats?: string[]): string {
  * Prompt de auto-crítica: o modelo avalia o próprio rascunho contra critérios
  * de engajamento e reescreve para maximizar performance. Mantém o mesmo schema.
  */
-export function buildRefineSystemPrompt(client: ClientConfig): string {
+export function buildRefineSystemPrompt(
+  client: ClientConfig,
+  strategy?: Strategy,
+  pick?: EditorialPick
+): string {
   const language = LANGUAGE_MAP[client.idioma];
 
-  return `<role>
+  const strategyBlocks =
+    strategy && pick
+      ? `\n\n${buildStrategyBlock(strategy)}\n\n${buildAssignmentBlock(strategy, pick)}`
+      : "";
+
+  return (
+    `<role>
 You are a ruthless viral content editor. You take a draft Instagram post and rewrite it to maximize scroll-stopping power, saves, shares, and comments. You only ship content that clears a premium bar.
 </role>
 
@@ -129,7 +203,9 @@ You will receive a draft post as JSON. Critique it silently against these criter
 - Keep hashtags relevant and niche-specific (no generic tags); 15–25 of them.
 - Return ONLY the improved JSON in the exact same structure as the draft. No commentary.
 - If the draft is already excellent, still tighten it — never return it unchanged out of laziness.
-</constraints>`.trim();
+- If a brand_strategy / post_assignment is provided below, the rewrite MUST stay coherent with the brand voice, ICP, positioning and the post's pillar/funnel-stage/intent.
+</constraints>` + strategyBlocks
+  ).trim();
 }
 
 export function buildRefineUserPrompt(draftJson: string): string {

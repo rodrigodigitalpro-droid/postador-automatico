@@ -1,6 +1,10 @@
 import { describe, it, expect } from "vitest";
 import { buildSystemPrompt, buildUserPrompt } from "./build-prompt.js";
 import type { ClientConfig } from "../schemas/client-config.js";
+import type {
+  Strategy,
+  EditorialPick,
+} from "../orchestration/editorial-planner.js";
 
 const baseConfig: ClientConfig = {
   clientId: "client-001",
@@ -59,5 +63,68 @@ describe("buildUserPrompt", () => {
   it("contains recent format hints when recentFormats provided", () => {
     const prompt = buildUserPrompt(["image", "image"]);
     expect(prompt).toContain("image");
+  });
+});
+
+const fakeStrategy: Strategy = {
+  positioning: "A marca que destrava resultados",
+  objective: "Vender a mentoria de 12 semanas",
+  metric: "30 vendas/mês",
+  offer: { what: "Mentoria 12 semanas", monetization: "ticket alto" },
+  icp: {
+    who: "Empreendedor iniciante",
+    pains: "Sem clareza",
+    desires: "Faturamento previsível",
+    transformation: "De caos a sistema",
+  },
+  pillars: [{ name: "Estratégia", description: "Frameworks" }],
+  funnelMix: { topo: 70, meio: 20, fundo: 10 },
+  voice: { tone: "direto e sem rodeios", dos: ["ser específico"], donts: ["clichês"] },
+  kpis: ["alcance", "vendas"],
+};
+
+describe("buildSystemPrompt — condicionado pela estratégia (Fase 1B)", () => {
+  it("não injeta blocos de estratégia quando chamado com 1 arg (compat)", () => {
+    const prompt = buildSystemPrompt(baseConfig);
+    expect(prompt).not.toContain("<brand_strategy>");
+    expect(prompt).not.toContain("<post_assignment>");
+    // âncoras premium existentes preservadas
+    expect(prompt).toContain("no generic tags");
+    expect(prompt).toContain("do not pick the same format every time");
+  });
+
+  it("injeta <brand_strategy> e <post_assignment> preservando as âncoras premium", () => {
+    const pick: EditorialPick = {
+      pillar: "Estratégia",
+      stage: "topo",
+      intent: "autoridade/valor educacional",
+    };
+    const prompt = buildSystemPrompt(baseConfig, fakeStrategy, pick);
+
+    expect(prompt).toContain("<brand_strategy>");
+    expect(prompt).toContain("<post_assignment>");
+    expect(prompt).toContain("A marca que destrava resultados");
+    expect(prompt).toContain("Empreendedor iniciante");
+    expect(prompt).toContain("direto e sem rodeios");
+    expect(prompt).toContain("Estratégia");
+    expect(prompt).toContain("topo");
+    expect(prompt).toContain("autoridade/valor educacional");
+    expect(prompt).toContain("Vender a mentoria de 12 semanas");
+
+    // âncoras premium ainda presentes
+    expect(prompt).toContain("no generic tags");
+    expect(prompt).toContain("do not pick the same format every time");
+    expect(prompt).toContain("CTA");
+  });
+
+  it("para 'fundo' instrui CTA direto para a oferta", () => {
+    const pick: EditorialPick = {
+      pillar: "Oferta",
+      stage: "fundo",
+      intent: "oferta com CTA direto",
+    };
+    const prompt = buildSystemPrompt(baseConfig, fakeStrategy, pick);
+    expect(prompt).toContain("direct CTA");
+    expect(prompt).toContain("Mentoria 12 semanas");
   });
 });
