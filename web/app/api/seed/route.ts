@@ -4,6 +4,7 @@ import { auth } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { publications, socialAccounts } from '@/db/schema';
 import { eq } from 'drizzle-orm';
+import { encryptToken } from '@/lib/token-crypto';
 
 // Rota somente para desenvolvimento — seed de dados de teste
 export async function GET(_request: NextRequest) {
@@ -33,6 +34,14 @@ export async function GET(_request: NextRequest) {
   }
 
   const socialAccountId = socialAccount.id;
+
+  // Grava um accessToken de teste CIFRADO em repouso (AES-256-GCM) para manter
+  // o pipeline consistente com dados criptografados. O publish-approved decifra
+  // com decryptToken antes de usar. NUNCA logar o token.
+  await db
+    .update(socialAccounts)
+    .set({ accessToken: encryptToken('SEED_TEST_TOKEN') })
+    .where(eq(socialAccounts.id, socialAccountId));
 
   // Verificar se já existem publicações de seed para não duplicar
   const existing = await db

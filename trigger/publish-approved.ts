@@ -5,6 +5,7 @@ import { db } from "../src/db/client.js";
 import { publications, socialAccounts } from "../src/db/schema.js";
 import { MetaApiClient } from "../src/publish/meta-client.js";
 import { publishApprovedPublication } from "../src/orchestration/publish-approved-core.js";
+import { decryptToken } from "../src/crypto/token-crypto.js";
 
 const BATCH_LIMIT = 20;
 
@@ -68,11 +69,10 @@ export const publishApprovedTask = schedules.task({
           );
         }
 
-        // Token do banco — NÃO logar.
-        const client = new MetaApiClient(
-          account.platformAccountId,
-          account.accessToken
-        );
+        // Token do banco — cifrado em repouso. Decifra antes de usar
+        // (tolerante a texto puro p/ migração). NÃO logar o token.
+        const token = decryptToken(account.accessToken);
+        const client = new MetaApiClient(account.platformAccountId, token);
 
         const mediaId = await publishApprovedPublication(pub, client);
 
