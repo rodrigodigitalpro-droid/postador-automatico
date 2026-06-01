@@ -229,6 +229,68 @@
   );
 }
 
+/* ------------------------------------------------------------
+   Faixa "redes suportadas" — palco escuro sobre vídeo.
+   Marquee infinito de LOGOS oficiais (2 cópias → -50% = loop sem emenda).
+   Loop contínuo → easing `linear`, lento e suave. Só anima `transform`.
+   ------------------------------------------------------------ */
+@keyframes net-marquee {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+.net-marquee {
+  animation: net-marquee 32s linear infinite;
+  will-change: transform;
+}
+/* Pausa no hover / foco por teclado dentro do trilho. */
+.net-band:hover .net-marquee,
+.net-band:focus-within .net-marquee {
+  animation-play-state: paused;
+}
+/* Máscara nas bordas para o loop "entrar/sair" sem corte duro. */
+.net-marquee-mask {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent,
+    black 10%,
+    black 90%,
+    transparent
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent,
+    black 10%,
+    black 90%,
+    transparent
+  );
+}
+
+/* Entrada das logos: fade + translateY + blur→0, ease-out, stagger ~40ms.
+   À prova de falha: só escondemos quando o JS adiciona .logos-ready
+   (em <SupportedNetworks>) E sem reduced-motion. Caso contrário, visível. */
+@media (prefers-reduced-motion: no-preference) {
+  .net-band.logos-ready .net-logo {
+    opacity: 0;
+    transform: translateY(14px);
+    filter: blur(6px);
+    transition:
+      opacity 0.6s cubic-bezier(0.16, 1, 0.3, 1),
+      transform 0.6s cubic-bezier(0.16, 1, 0.3, 1),
+      filter 0.6s cubic-bezier(0.16, 1, 0.3, 1);
+    transition-delay: var(--logo-delay, 0ms);
+    will-change: opacity, transform, filter;
+  }
+  .net-band.logos-ready.logos-in .net-logo {
+    opacity: 1;
+    transform: none;
+    filter: blur(0);
+  }
+}
+
 /* Glow pulsante lento para o orbe de accent do produto */
 @keyframes landing-pulse-glow {
   0%,
@@ -448,6 +510,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .animate-marquee,
+  .net-marquee,
   .animate-pulse-glow,
   .animate-aurora,
   .animate-aurora-slow,

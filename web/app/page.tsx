@@ -21,6 +21,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Reveal } from '@/components/landing/reveal';
 import { SiteHeader } from '@/components/landing/site-header';
 import { Hero } from '@/components/landing/hero';
+import { SupportedNetworks } from '@/components/landing/supported-networks';
 import {
   PLANS,
   PURCHASABLE_PLANS,
@@ -193,34 +194,8 @@ export default function LandingPage() {
         {/* ===================== HERO (cinematográfico, vídeo + scroll) ===================== */}
         <Hero />
 
-        {/* ===================== FAIXA DE REDES (marquee) ===================== */}
-        <section aria-label="Redes sociais suportadas" className="border-y border-border/60 bg-muted/30 py-6">
-          <p className="mb-4 text-center text-xs font-medium uppercase tracking-[0.2em] text-muted-foreground">
-            Publica automaticamente em
-          </p>
-          <div className="marquee-track marquee-mask relative flex overflow-hidden">
-            {/* Conteúdo duplicado (2x) → translateX(-50%) faz o loop sem emenda.
-                aria-hidden na 2ª cópia para não duplicar p/ leitores de tela. */}
-            <div className="animate-marquee flex w-max shrink-0 items-center">
-              {[0, 1].map((copy) => (
-                <ul
-                  key={copy}
-                  aria-hidden={copy === 1}
-                  className="flex shrink-0 items-center gap-10 pr-10 sm:gap-14 sm:pr-14"
-                >
-                  {REDES.map((rede) => (
-                    <li
-                      key={`${copy}-${rede}`}
-                      className="font-heading text-lg font-semibold text-foreground/40 transition-colors duration-300 hover:text-brand sm:text-xl"
-                    >
-                      {rede}
-                    </li>
-                  ))}
-                </ul>
-              ))}
-            </div>
-          </div>
-        </section>
+        {/* ===================== FAIXA DE REDES (logos oficiais sobre vídeo) ===================== */}
+        <SupportedNetworks />
 
         {/* ===================== DOR → SOLUÇÃO ===================== */}
         <section className="mx-auto w-full max-w-6xl px-4 py-20 sm:px-6 sm:py-28">
