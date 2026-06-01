@@ -1,0 +1,240 @@
+/**
+ * market-intel — Inteligência de mercado diária (Fase 2 "Estrategista Digital").
+ *
+ * Produz um "pulso de mercado" por NICHO: uma lista curta de ângulos/ganchos
+ * OPORTUNOS (timely) que tornam o conteúdo do dia mais relevante e atual.
+ * O brief é cacheado por (nicho, dia) na tabela `market_intel` — uma única
+ * chamada de IA serve todas as contas do mesmo nicho no mesmo dia.
+ *
+ * Degradação graciosa: qualquer falha (sem GEMINI_API_KEY, erro de rede, JSON
+ * inválido, erro de banco) resulta em `null` — a geração de conteúdo segue
+ * normalmente, apenas sem o bloco de pulso de mercado.
+ *
+ * NOTA DE HONESTIDADE: sem uma News API contratada, os ângulos vêm do
+ * conhecimento do modelo condicionado pela DATA (sazonalidade, datas
+ * comemorativas, ciclos recorrentes do nicho), não de manchetes ao vivo.
+ * A função `parseMarketBrief` é PURA e testável; a parte de IA/banco é isolada.
+ */
+import { GoogleGenerativeAI } from "@google/generative-ai";
+import { z } from "zod";
+import { randomUUID } from "crypto";
+import { and, eq } from "drizzle-orm";
+import { marketIntel } from "../db/schema.js";
+
+// NOTA: o client do banco (../db/client.js) lança se DATABASE_URL estiver
+// ausente JÁ NA IMPORTAÇÃO. Para manter as funções PURAS deste módulo
+// testáveis sem banco, ele é importado DINAMICAMENTE só nas funções que tocam
+// o banco (getOrCreateDailyBrief / readCachedBrief).
+
+const MODEL = process.env.GEMINI_MODEL ?? "gemini-2.5-flash";
+
+/** Liga/desliga o pulso de mercado (1 chamada de IA por nicho/dia). */
+export const MARKET_INTEL_ENABLED = !["0", "false", "off"].includes(
+  (process.env.MARKET_INTEL ?? "on").toLowerCase()
+);
+
+export const MarketAngleSchema = z.object({
+  /** Gancho pronto para abrir um post (curto, específico). */
+  hook: z.string().min(1),
+  /** Por que é oportuno agora (ângulo/contexto). */
+  angle: z.string().min(1),
+  /** Tipo: 'sazonal' | 'tendência' | 'debate' | 'recorrente' | 'evento' etc. */
+  type: z.string().min(1),
+});
+
+export const MarketBriefSchema = z.object({
+  niche: z.string().min(1),
+  date: z.string().min(1),
+  angles: z.array(MarketAngleSchema).min(1).max(6),
+  note: z.string().optional(),
+});
+
+export type MarketAngle = z.infer<typeof MarketAngleSchema>;
+export type MarketBrief = z.infer<typeof MarketBriefSchema>;
+
+/** Data UTC no formato YYYY-MM-DD (chave de cache do brief). */
+export function todayUTC(now: Date = new Date()): string {
+  return now.toISOString().slice(0, 10);
+}
+
+/**
+ * Monta o prompt do pulso de mercado. PURA e testável.
+ * `positioning` (opcional) deixa os ângulos coerentes com a marca.
+ */
+export function buildMarketIntelPrompt(
+  niche: string,
+  dateISO: string,
+  positioning?: string
+): string {
+  const brandLine = positioning
+    ? `\nThe brand positioning is: "${positioning}". Keep angles coherent with it.`
+    : "";
+
+  return `You are a sharp social-media trend strategist for the "${niche}" niche.
+Today's date is ${dateISO}. Produce 4 TIMELY content angles a creator could post about RIGHT NOW to feel current and relevant.${brandLine}
+
+Base your angles on what is genuinely time-sensitive for this date: seasonality, recurring calendar moments (holidays, season changes, back-to-school, new-year cycles, monthly/quarterly habits), and well-known recurring debates or shifts in the "${niche}" world. Do NOT invent fake breaking news, fake statistics, or fake product launches.
+
+Each angle must be SPECIFIC to "${niche}" — never generic. Avoid AI cliché openers.
+
+Respond with ONLY valid JSON (no markdown, no commentary) in this exact shape:
+{"angles":[{"hook":"<a scroll-stopping opening line>","angle":"<why it's timely right now, 1 sentence>","type":"<sazonal|tendência|debate|recorrente|evento>"}]}
+Return between 3 and 5 angles. JSON only.`;
+}
+
+/**
+ * Parse + validação LENIENTE da resposta da IA para um MarketBrief.
+ * PURA e testável. Preenche `niche`/`date` (a IA só devolve `angles`).
+ * Retorna null em qualquer falha de parse/validação.
+ */
+export function parseMarketBrief(
+  raw: string | null | undefined,
+  niche: string,
+  dateISO: string
+): MarketBrief | null {
+  if (!raw) return null;
+
+  const cleaned = raw
+    .trim()
+    .replace(/^```(?:json)?\n?/, "")
+    .replace(/\n?```$/, "");
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(cleaned);
+  } catch {
+    return null;
+  }
+
+  if (typeof parsed !== "object" || parsed === null) return null;
+  const obj = parsed as Record<string, unknown>;
+
+  const candidate = {
+    niche,
+    date: dateISO,
+    angles: obj.angles,
+    note: typeof obj.note === "string" ? obj.note : undefined,
+  };
+
+  const validation = MarketBriefSchema.safeParse(candidate);
+  return validation.success ? validation.data : null;
+}
+
+/**
+ * Formata o brief como um bloco <market_pulse> para o prompt de geração.
+ * PURA. Instrui o modelo a usar NO MÁXIMO um ângulo e nunca forçar.
+ */
+export function formatMarketBriefForPrompt(brief: MarketBrief): string {
+  const lines = brief.angles
+    .map((a) => `- [${a.type}] ${a.hook} — ${a.angle}`)
+    .join("\n");
+  const note = brief.note ? `\n${brief.note}` : "";
+
+  return `<market_pulse>
+Today is ${brief.date}. These are current, timely angles for the "${brief.niche}" niche.
+Weave in AT MOST ONE of them if it genuinely strengthens today's post — never force it, and never sacrifice the core idea or the brand strategy just to sound topical.
+${lines}${note}
+</market_pulse>`;
+}
+
+/**
+ * Chama o Gemini e devolve um MarketBrief validado. LANÇA em falha (sem chave,
+ * erro de rede, JSON inválido). Use `getOrCreateDailyBrief` para o caminho seguro.
+ */
+export async function synthesizeMarketBrief(
+  niche: string,
+  dateISO: string,
+  positioning?: string
+): Promise<MarketBrief> {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    throw new Error("GEMINI_API_KEY env var is not set");
+  }
+
+  const genAI = new GoogleGenerativeAI(apiKey);
+  const model = genAI.getGenerativeModel({
+    model: MODEL,
+    generationConfig: {
+      responseMimeType: "application/json",
+      temperature: 0.8,
+    },
+  });
+
+  const result = await model.generateContent(
+    buildMarketIntelPrompt(niche, dateISO, positioning)
+  );
+  const brief = parseMarketBrief(result.response.text(), niche, dateISO);
+  if (!brief) {
+    throw new Error("market-intel: resposta da IA inválida");
+  }
+  return brief;
+}
+
+/**
+ * Retorna o brief do dia para o nicho, criando-o (e cacheando) se necessário.
+ * NUNCA lança: qualquer erro resulta em `null` (fallback gracioso).
+ *
+ * Concorrência: várias contas do mesmo nicho podem disparar em paralelo. O
+ * INSERT usa onConflictDoNothing no índice único (niche, briefDate); em corrida,
+ * relê o registro vencedor.
+ */
+export async function getOrCreateDailyBrief(
+  niche: string,
+  dateISO: string = todayUTC(),
+  positioning?: string
+): Promise<MarketBrief | null> {
+  if (!MARKET_INTEL_ENABLED) return null;
+  const normalizedNiche = niche.trim();
+  if (!normalizedNiche) return null;
+
+  try {
+    // 1) Cache hit?
+    const cached = await readCachedBrief(normalizedNiche, dateISO);
+    if (cached) return cached;
+
+    // 2) Sintetiza e persiste.
+    const brief = await synthesizeMarketBrief(
+      normalizedNiche,
+      dateISO,
+      positioning
+    );
+
+    const { db } = await import("../db/client.js");
+    await db
+      .insert(marketIntel)
+      .values({
+        id: randomUUID(),
+        niche: normalizedNiche,
+        briefDate: dateISO,
+        brief: JSON.stringify(brief),
+      })
+      .onConflictDoNothing({
+        target: [marketIntel.niche, marketIntel.briefDate],
+      });
+
+    return brief;
+  } catch {
+    // Em corrida (outra conta inseriu primeiro) ou falha transitória, tenta
+    // reler o cache uma última vez antes de desistir.
+    try {
+      return await readCachedBrief(normalizedNiche, dateISO);
+    } catch {
+      return null;
+    }
+  }
+}
+
+/** Lê e parseia o brief cacheado (ou null). */
+async function readCachedBrief(
+  niche: string,
+  dateISO: string
+): Promise<MarketBrief | null> {
+  const { db } = await import("../db/client.js");
+  const rows = await db
+    .select({ brief: marketIntel.brief })
+    .from(marketIntel)
+    .where(and(eq(marketIntel.niche, niche), eq(marketIntel.briefDate, dateISO)))
+    .limit(1);
+
+  return parseMarketBrief(rows[0]?.brief ?? null, niche, dateISO);
+}

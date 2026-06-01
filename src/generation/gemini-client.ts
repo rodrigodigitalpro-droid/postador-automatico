@@ -125,18 +125,22 @@ async function refineContent(
  * @param recentFormats - Optional list of recent format decisions for diversification
  * @param strategyContext - Optional active brand strategy + editorial pick. When
  *   present, both the draft and the refine pass are conditioned by the strategy.
+ * @param marketPulse - Optional preformatted <market_pulse> block (Fase 2). When
+ *   present, conditions the DRAFT with timely angles for the niche.
  * @returns Validated GeneratedContent object
  */
 export async function generateContent(
   clientConfig: ClientConfig,
   recentFormats?: string[],
-  strategyContext?: StrategyContext
+  strategyContext?: StrategyContext,
+  marketPulse?: string
 ): Promise<GeneratedContent> {
   const genAI = getGeminiClient();
   const systemPrompt = buildSystemPrompt(
     clientConfig,
     strategyContext?.strategy,
-    strategyContext?.pick
+    strategyContext?.pick,
+    marketPulse
   );
   const userPrompt = buildUserPrompt(recentFormats);
 
