@@ -4,11 +4,19 @@ import { auth } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { publications, socialAccounts } from '@/db/schema';
 import { eq, desc } from 'drizzle-orm';
+import { CheckCircle2 } from 'lucide-react';
 import { ContentQueue } from '@/components/content-queue';
+import { ConnectInstagramButton } from '@/components/connect-instagram-button';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { getOrCreateSubscription } from '@/lib/stripe';
 import { regenerationLimit, toPlan } from '@/lib/plans';
 
-export default async function DashboardPage() {
+export default async function DashboardPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ ig?: string }>;
+}) {
+  const igStatus = (await searchParams).ig ?? null;
   // Layout já valida sessão — relê apenas para verificar onboardingCompleted
   const session = (await auth.api.getSession({ headers: await headers() }))!;
   const user = session.user as typeof session.user & { onboardingCompleted?: boolean };
@@ -58,6 +66,23 @@ export default async function DashboardPage() {
           </p>
         </div>
       </div>
+
+      {/* Aviso de conexão do Instagram (?ig=connected após o callback) */}
+      {igStatus === 'connected' && (
+        <Alert>
+          <CheckCircle2 className="h-4 w-4" />
+          <AlertDescription>
+            Conta do Instagram conectada com sucesso!
+          </AlertDescription>
+        </Alert>
+      )}
+
+      {/* Botão de conectar quando ainda não há conta vinculada */}
+      {hasNoSocialAccount && (
+        <div className="flex justify-center">
+          <ConnectInstagramButton />
+        </div>
+      )}
 
       {/* Fila de conteúdo */}
       <ContentQueue

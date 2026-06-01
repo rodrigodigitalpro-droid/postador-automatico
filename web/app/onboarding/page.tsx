@@ -1,8 +1,10 @@
 'use client';
 
-import { useState, useTransition } from 'react';
-import { Share2, ChevronLeft, ChevronRight, Loader2 } from 'lucide-react';
+import { useEffect, useState, useTransition } from 'react';
+import { CheckCircle2, ChevronLeft, ChevronRight, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { ConnectInstagramButton } from '@/components/connect-instagram-button';
 import {
   Select,
   SelectContent,
@@ -11,6 +13,18 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { completeOnboarding } from './actions';
+
+// Mensagens exibidas conforme o resultado do fluxo OAuth (?ig=...).
+const IG_MESSAGES: Record<string, { variant: 'default' | 'destructive'; text: string }> = {
+  connected: { variant: 'default', text: 'Conta do Instagram conectada com sucesso!' },
+  denied: { variant: 'destructive', text: 'Conexão cancelada. Você pode tentar novamente quando quiser.' },
+  no_business_account: {
+    variant: 'destructive',
+    text: 'Nenhuma conta Instagram Business/Creator vinculada à sua página do Facebook foi encontrada.',
+  },
+  invalid_state: { variant: 'destructive', text: 'Sessão de conexão inválida ou expirada. Tente novamente.' },
+  error: { variant: 'destructive', text: 'Não foi possível conectar sua conta. Tente novamente.' },
+};
 
 // ──────────────────────────────────────────────────
 // Dados estáticos dos selects
@@ -103,43 +117,59 @@ function StepIndicator({
 // Step components
 // ──────────────────────────────────────────────────
 
-function StepInstagram({ onSkip }: { onSkip: () => void }) {
-  // TODO(fase-09): implementar OAuth real via Meta API — por ora apenas avança
-  const handleConnect = () => onSkip();
-  const isConnecting = false;
+function StepInstagram({
+  onSkip,
+  igStatus,
+}: {
+  onSkip: () => void;
+  igStatus: string | null;
+}) {
+  const message = igStatus ? IG_MESSAGES[igStatus] : undefined;
+  const isConnected = igStatus === 'connected';
 
   return (
     <div className="space-y-4">
       <div className="space-y-2 text-center">
         <h2 className="text-2xl font-bold">Conectar Instagram</h2>
         <p className="text-sm text-muted-foreground">
-          Conecte sua conta do Instagram para começar a publicar automaticamente.
-        </p>
-        <p className="text-xs text-muted-foreground">
-          (Integração Meta API disponível em breve)
+          Conecte sua conta do Instagram (Business ou Creator) para começar a
+          publicar automaticamente.
         </p>
       </div>
+
+      {message && (
+        <Alert variant={message.variant}>
+          {isConnected && <CheckCircle2 className="h-4 w-4" />}
+          <AlertDescription>{message.text}</AlertDescription>
+        </Alert>
+      )}
+
       <div className="space-y-3 pt-2">
-        <Button
-          type="button"
-          variant="outline"
-          size="lg"
-          className="w-full"
-          onClick={handleConnect}
-          disabled={isConnecting}
-        >
-          <Share2 className="mr-2 h-4 w-4 text-muted-foreground" />
-          Conectar Instagram (em breve)
-        </Button>
-        <div className="text-center">
-          <button
+        {isConnected ? (
+          <Button
             type="button"
+            variant="default"
+            size="lg"
+            className="w-full"
             onClick={onSkip}
-            className="text-sm text-primary underline-offset-4 hover:underline"
           >
-            Conectar depois
-          </button>
-        </div>
+            Continuar
+            <ChevronRight className="ml-1 h-4 w-4" />
+          </Button>
+        ) : (
+          <ConnectInstagramButton variant="outline" className="w-full" />
+        )}
+        {!isConnected && (
+          <div className="text-center">
+            <button
+              type="button"
+              onClick={onSkip}
+              className="text-sm text-primary underline-offset-4 hover:underline"
+            >
+              Conectar depois
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -278,6 +308,18 @@ function StepFrequencia({
 export default function OnboardingPage() {
   const [step, setStep] = useState(1);
   const [isPending, startTransition] = useTransition();
+  const [igStatus, setIgStatus] = useState<string | null>(null);
+
+  // Lê o resultado do fluxo OAuth (?ig=...) após o redirect do callback.
+  // Usa window.location para evitar a obrigatoriedade de <Suspense> do
+  // useSearchParams em páginas client estáticas.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const ig = params.get('ig');
+    if (ig && ig in IG_MESSAGES) {
+      setIgStatus(ig);
+    }
+  }, []);
 
   // Form state
   const [nicho, setNicho] = useState('');
@@ -323,7 +365,9 @@ export default function OnboardingPage() {
 
         {/* Step content */}
         <div className="space-y-6">
-          {step === 1 && <StepInstagram onSkip={handleInstagramSkip} />}
+          {step === 1 && (
+            <StepInstagram onSkip={handleInstagramSkip} igStatus={igStatus} />
+          )}
           {step === 2 && (
             <StepNicho value={nicho} onChange={(v) => { if (v) setNicho(v); }} />
           )}

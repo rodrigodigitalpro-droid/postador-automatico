@@ -1,0 +1,120 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { headers, cookies } from 'next/headers';
+import { randomUUID } from 'node:crypto';
+import { and, eq } from 'drizzle-orm';
+import { auth } from '@/lib/auth';
+import { db } from '@/lib/db';
+import { socialAccounts } from '@/db/schema';
+import { encryptToken } from '@/lib/token-crypto';
+import { exchangeCodeForAccount } from '@/lib/instagram-oauth';
+
+// Callback do fluxo OAuth do Instagram. Valida sessão + state, troca o code
+// pelo token de longa duração, descobre a conta IG business e faz upsert em
+// social_accounts (token cifrado em repouso). NUNCA loga o token.
+
+const OAUTH_STATE_COOKIE = 'ig_oauth_state';
+
+function getRedirectUri(): string {
+  const override = process.env.INSTAGRAM_REDIRECT_URI;
+  if (override) return override;
+  const base = process.env.NEXT_PUBLIC_APP_URL ?? 'http://localhost:3000';
+  return `${base.replace(/\/$/, '')}/api/auth/instagram/callback`;
+}
+
+function redirectTo(request: NextRequest, ig: string): NextResponse {
+  return NextResponse.redirect(new URL(`/onboarding?ig=${ig}`, request.url));
+}
+
+export async function GET(request: NextRequest) {
+  const session = await auth.api.getSession({ headers: await headers() });
+  if (!session?.user?.id) {
+    return NextResponse.redirect(new URL('/login', request.url));
+  }
+  const userId = session.user.id;
+
+  const { searchParams } = new URL(request.url);
+  const cookieStore = await cookies();
+  const expectedState = cookieStore.get(OAUTH_STATE_COOKIE)?.value;
+  // Limpa o cookie de state independentemente do resultado.
+  cookieStore.delete(OAUTH_STATE_COOKIE);
+
+  // Usuário negou / erro do diálogo da Meta.
+  if (searchParams.get('error') || searchParams.get('error_description')) {
+    return redirectTo(request, 'denied');
+  }
+
+  // Validação CSRF do state.
+  const state = searchParams.get('state');
+  if (!state || !expectedState || state !== expectedState) {
+    return redirectTo(request, 'invalid_state');
+  }
+
+  const code = searchParams.get('code');
+  if (!code) {
+    return redirectTo(request, 'error');
+  }
+
+  const appId = process.env.META_APP_ID;
+  const appSecret = process.env.META_APP_SECRET;
+  if (!appId || !appSecret) {
+    return redirectTo(request, 'error');
+  }
+
+  let account;
+  try {
+    account = await exchangeCodeForAccount(code, {
+      appId,
+      appSecret,
+      redirectUri: getRedirectUri(),
+    });
+  } catch (err) {
+    // Sem conta business -> mensagem específica; demais falhas -> erro genérico.
+    const message = err instanceof Error ? err.message : String(err);
+    if (message.includes('nenhuma conta Instagram business')) {
+      return redirectTo(request, 'no_business_account');
+    }
+    // Não logar o token; só a natureza do erro.
+    console.error('[instagram-callback] falha na troca OAuth:', message);
+    return redirectTo(request, 'error');
+  }
+
+  const tokenExpiresAt = new Date(Date.now() + account.expiresInSec * 1000);
+  const encryptedToken = encryptToken(account.accessToken);
+
+  // Upsert por (userId + platformAccountId).
+  const [existing] = await db
+    .select({ id: socialAccounts.id })
+    .from(socialAccounts)
+    .where(
+      and(
+        eq(socialAccounts.userId, userId),
+        eq(socialAccounts.platformAccountId, account.platformAccountId),
+      ),
+    )
+    .limit(1);
+
+  if (existing) {
+    await db
+      .update(socialAccounts)
+      .set({
+        accessToken: encryptedToken,
+        tokenExpiresAt,
+        platformUsername: account.username ?? null,
+        isActive: true,
+      })
+      .where(eq(socialAccounts.id, existing.id));
+  } else {
+    await db.insert(socialAccounts).values({
+      id: randomUUID(),
+      userId,
+      platform: 'instagram',
+      platformAccountId: account.platformAccountId,
+      platformUsername: account.username ?? null,
+      accessToken: encryptedToken,
+      tokenExpiresAt,
+      isActive: true,
+    });
+  }
+
+  return redirectTo(request, 'connected');
+}
