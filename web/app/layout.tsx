@@ -1,15 +1,16 @@
 import { ThemeProvider } from 'next-themes';
 import type { Metadata } from 'next';
-import { Bricolage_Grotesque, Geist } from 'next/font/google';
+import { Fraunces, Geist } from 'next/font/google';
 import './globals.css';
 
-// Tipografia: Bricolage Grotesque (display editorial-técnico, distinto) para
-// títulos; Geist para corpo. Expostas como CSS vars consumidas em globals.css.
-const fontHeading = Bricolage_Grotesque({
+// Tipografia: Fraunces (serifada EDITORIAL, com optical sizing) para títulos —
+// referência das landings premium (estilo revista). Geist para corpo.
+// Expostas como CSS vars consumidas em globals.css.
+const fontHeading = Fraunces({
   subsets: ['latin'],
   variable: '--font-heading',
   display: 'swap',
-  weight: ['400', '500', '600', '700', '800'],
+  style: ['normal', 'italic'],
 });
 
 const fontSans = Geist({
