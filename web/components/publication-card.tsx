@@ -19,6 +19,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { updateCaption, approvePublication, requestRegeneration } from '@/app/(dashboard)/actions';
 import { CarouselPreview } from '@/components/carousel-preview';
+import { CarouselImagePreview } from '@/components/carousel-image-preview';
 import type { Publication, PublicationStatus } from '@/db/schema';
 
 // Faz o parse seguro do JSON de slides (coluna text). Retorna [] em caso de
@@ -29,6 +30,19 @@ function parseSlides(raw: string | null | undefined): string[] {
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
     return parsed.filter((s): s is string => typeof s === 'string' && s.trim().length > 0);
+  } catch {
+    return [];
+  }
+}
+
+// Parse seguro do JSON de mediaUrls (URLs R2 dos slides PNG do carrossel).
+// Retorna [] em null/JSON inválido — fallback gracioso.
+function parseUrls(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((u): u is string => typeof u === 'string' && u.trim().length > 0);
   } catch {
     return [];
   }
@@ -108,6 +122,12 @@ export function PublicationCard({ publication, regenerationsUsed, regenerationLi
     [publication.format, publication.slides],
   );
   const showCarouselPreview = carouselSlides.length > 0;
+
+  // Imagens PNG REAIS dos slides (R2) — preview fiel ao que será publicado.
+  const carouselImages = useMemo(
+    () => (publication.format === 'carousel' ? parseUrls(publication.mediaUrls) : []),
+    [publication.format, publication.mediaUrls],
+  );
 
   const isAtLimit = regenerationLimit !== Infinity && regenerationsUsed >= regenerationLimit;
   const remaining = regenerationLimit === Infinity ? Infinity : regenerationLimit - regenerationsUsed;
@@ -195,8 +215,18 @@ export function PublicationCard({ publication, regenerationsUsed, regenerationLi
       <div className="rounded-lg border bg-card p-4 flex flex-col md:flex-row gap-4">
 
         {/* ---- ZONA DE MÍDIA / PREVIEW ---- */}
-        {mode !== 'regenerating' && showCarouselPreview ? (
-          // Carrossel premium: preview interativo (WYSIWYG com o motor).
+        {mode === 'regenerating' ? (
+          <div className="w-full h-[160px] md:w-[120px] md:h-[120px] flex-shrink-0 rounded-md overflow-hidden bg-muted">
+            <Skeleton className="w-full h-full" />
+          </div>
+        ) : carouselImages.length > 0 ? (
+          // Carrossel: slides PNG REAIS (R2) — WYSIWYG fiel + lightbox para
+          // revisar todos os slides em tamanho grande antes de aprovar.
+          <div className="w-full md:w-auto flex-shrink-0 flex justify-center">
+            <CarouselImagePreview urls={carouselImages} />
+          </div>
+        ) : showCarouselPreview ? (
+          // Fallback: WYSIWYG por texto (carrosséis ainda sem PNG renderizado).
           <div className="w-full md:w-auto flex-shrink-0 flex justify-center">
             <CarouselPreview
               slides={carouselSlides}
@@ -206,9 +236,7 @@ export function PublicationCard({ publication, regenerationsUsed, regenerationLi
           </div>
         ) : (
           <div className="w-full h-[160px] md:w-[120px] md:h-[120px] flex-shrink-0 rounded-md overflow-hidden bg-muted flex items-center justify-center flex-col gap-1">
-            {mode === 'regenerating' ? (
-              <Skeleton className="w-full h-full" />
-            ) : publication.mediaUrl ? (
+            {publication.mediaUrl ? (
               <img
                 src={publication.mediaUrl}
                 className="w-full h-full object-cover"
