@@ -8,6 +8,10 @@ export default defineConfig({
   runtime: "node",
   maxDuration: 300,
   build: {
+    // playwright é externalizado: o rasterizador de carrossel só o usa quando
+    // CAROUSEL_RENDERER === "html" (desligado em prod → usa Pillow). Externalizar
+    // evita o esbuild tentar empacotar playwright-core/chromium-bidi no bundle.
+    external: ["playwright"],
     extensions: [
       ffmpeg(),
       pythonExtension({
