@@ -7,14 +7,44 @@ import { z } from 'zod';
 // sincronizar com o motor. Validado com zod após a síntese da IA.
 // ============================================================
 
+// ── Coerção tolerante ────────────────────────────────────────────────────
+// LLMs variam o TIPO dos campos entre chamadas: `ticket` ora número ora string,
+// `pains`/`desires` ora string ora ARRAY de itens, números ora "70" ora 70.
+// Estes helpers normalizam ANTES de validar — o tipo de SAÍDA continua o mesmo
+// (string/number/string[]), então o contrato consumido pelo motor não muda.
+const toStr = (v: unknown): unknown =>
+  v == null
+    ? v
+    : Array.isArray(v)
+      ? v.filter((x) => x != null).map(String).join('; ')
+      : String(v);
+
+const flexStr = z.preprocess(toStr, z.string().min(1));
+const flexStrOpt = z.preprocess(
+  (v: unknown) => (v == null || v === '' ? undefined : toStr(v)),
+  z.string().optional(),
+);
+const flexNum = z.preprocess(
+  (v: unknown) =>
+    typeof v === 'string'
+      ? Number(v.replace(/[^0-9.,-]/g, '').replace(',', '.'))
+      : v,
+  z.number(),
+);
+const flexStrArr = z.preprocess((v: unknown) => {
+  if (v == null) return v;
+  const arr = Array.isArray(v) ? v : [v];
+  return arr.filter((x) => x != null && String(x).trim() !== '').map(String);
+}, z.array(z.string().min(1)).min(1));
+
 export const strategySchema = z.object({
-  positioning: z.string().min(1),
-  objective: z.string().min(1),
-  metric: z.string().min(1),
+  positioning: flexStr,
+  objective: flexStr,
+  metric: flexStr,
   offer: z.object({
-    what: z.string().min(1),
-    monetization: z.string().min(1),
-    ticket: z.string().optional(),
+    what: flexStr,
+    monetization: flexStr,
+    ticket: flexStrOpt,
   }),
   // Fase 4 — URL de destino da oferta (página de vendas, lead magnet, WhatsApp,
   // link na bio). Opcional: quando presente, posts de fundo recebem um link
@@ -22,30 +52,30 @@ export const strategySchema = z.object({
   // estratégias antigas sem este campo continuam válidas.
   destinationUrl: z.string().url().optional().catch(undefined),
   icp: z.object({
-    who: z.string().min(1),
-    pains: z.string().min(1),
-    desires: z.string().min(1),
-    transformation: z.string().min(1),
+    who: flexStr,
+    pains: flexStr,
+    desires: flexStr,
+    transformation: flexStr,
   }),
   pillars: z
     .array(
       z.object({
-        name: z.string().min(1),
-        description: z.string().min(1),
+        name: flexStr,
+        description: flexStr,
       }),
     )
     .min(1),
   funnelMix: z.object({
-    topo: z.number(),
-    meio: z.number(),
-    fundo: z.number(),
+    topo: flexNum,
+    meio: flexNum,
+    fundo: flexNum,
   }),
   voice: z.object({
-    tone: z.string().min(1),
-    dos: z.array(z.string().min(1)).min(1),
-    donts: z.array(z.string().min(1)).min(1),
+    tone: flexStr,
+    dos: flexStrArr,
+    donts: flexStrArr,
   }),
-  kpis: z.array(z.string().min(1)).min(1),
+  kpis: flexStrArr,
 });
 
 export type Strategy = z.infer<typeof strategySchema>;
@@ -116,6 +146,8 @@ Regras:
  * Lança Error com mensagem amigável se a chave estiver ausente ou o
  * JSON retornado não obedecer ao contrato.
  */
+const SYNTH_MAX_ATTEMPTS = 3;
+
 export async function synthesizeStrategy(briefing: Briefing): Promise<Strategy> {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
@@ -130,26 +162,38 @@ export async function synthesizeStrategy(briefing: Briefing): Promise<Strategy> 
     generationConfig: { responseMimeType: 'application/json' },
   });
 
-  let rawText: string;
-  try {
-    const result = await model.generateContent(buildPrompt(briefing));
-    rawText = result.response.text();
-  } catch {
-    // Não propaga detalhes do SDK (podem conter dados sensíveis).
+  // Retry: LLMs ocasionalmente devolvem JSON malformado ou com tipos fora do
+  // contrato. Tentamos até SYNTH_MAX_ATTEMPTS vezes; o schema tolerante
+  // (flexStr/flexNum/flexStrArr) já absorve a maior parte das variações de tipo.
+  let lastReason = 'desconhecido';
+  for (let attempt = 1; attempt <= SYNTH_MAX_ATTEMPTS; attempt++) {
+    let rawText: string;
+    try {
+      const result = await model.generateContent(buildPrompt(briefing));
+      rawText = result.response.text();
+    } catch {
+      lastReason = 'api'; // não propaga detalhes do SDK (podem ter dados sensíveis)
+      continue;
+    }
+
+    let parsedJson: unknown;
+    try {
+      parsedJson = JSON.parse(rawText);
+    } catch {
+      lastReason = 'json';
+      continue;
+    }
+
+    const validated = strategySchema.safeParse(parsedJson);
+    if (validated.success) {
+      return validated.data;
+    }
+    lastReason = 'schema';
+  }
+
+  // Esgotou as tentativas — mensagem amigável conforme a última falha.
+  if (lastReason === 'api') {
     throw new Error('Não foi possível gerar a estratégia agora. Tente novamente em instantes.');
   }
-
-  let parsedJson: unknown;
-  try {
-    parsedJson = JSON.parse(rawText);
-  } catch {
-    throw new Error('A IA retornou um formato inesperado. Tente gerar novamente.');
-  }
-
-  const validated = strategySchema.safeParse(parsedJson);
-  if (!validated.success) {
-    throw new Error('A estratégia gerada está incompleta. Tente gerar novamente.');
-  }
-
-  return validated.data;
+  throw new Error('A estratégia gerada está incompleta. Tente gerar novamente.');
 }
