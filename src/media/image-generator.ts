@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { writeFile, unlink } from "node:fs/promises";
+import { fetchPixabayPhoto } from "./image-fetcher.js";
 
 export interface ImageParams {
   text: string;
@@ -34,10 +35,20 @@ export async function generateImage(params: ImageParams): Promise<Buffer> {
   const width = params.width ?? 1080;
   const height = params.height ?? 1080;
 
-  // Caminho opcional de IA — só ativado se explicitamente configurado.
+  // Seleção do FUNDO do slide (com fallback gracioso para o gradiente Pillow):
+  //   IMAGE_PROVIDER === "ai"      → fundo gerado por IA (API genérica)
+  //   IMAGE_PROVIDER === "none"    → desliga foto (só gradiente)
+  //   caso contrário, se há PIXABAY_API_KEY → FOTO premium do Pixabay (default)
+  // O modo Pixabay é o caminho premium padrão: foto editorial por slide
+  // (variedade via slideNumber) + overlay escuro garantem o visual de agência.
   let backgroundPath: string | undefined;
   if (process.env.IMAGE_PROVIDER === "ai") {
     backgroundPath = await tryGenerateAiBackground(params, width, height);
+  } else if (
+    process.env.IMAGE_PROVIDER !== "none" &&
+    process.env.PIXABAY_API_KEY
+  ) {
+    backgroundPath = await tryFetchPixabayBackground(params, width, height);
   }
 
   const args = {
@@ -70,6 +81,42 @@ export async function generateImage(params: ImageParams): Promise<Buffer> {
     if (backgroundPath) {
       await unlink(backgroundPath).catch(() => {});
     }
+  }
+}
+
+/**
+ * Tenta buscar uma FOTO premium do Pixabay e salvá-la num arquivo temporário
+ * para uso como fundo do slide. Retorna o caminho em sucesso, ou `undefined`
+ * em qualquer falha (fallback gracioso para o gradiente Pillow premium).
+ *
+ * A variedade visual ("não fundo fixo") vem de `slideNumber`: cada slide
+ * recebe uma foto distinta do conjunto de resultados do Pixabay.
+ */
+async function tryFetchPixabayBackground(
+  params: ImageParams,
+  width: number,
+  height: number
+): Promise<string | undefined> {
+  // Orientação alinhada ao formato do slide: alto (stories/capa) → vertical.
+  const orientation = height >= width * 1.4 ? "vertical" : "all";
+  const bytes = await fetchPixabayPhoto(params.niche, {
+    index: params.slideNumber ?? 0,
+    orientation,
+  });
+  if (!bytes || bytes.length === 0) {
+    return undefined;
+  }
+  try {
+    const filePath = join(tmpdir(), `pixabay-bg-${randomUUID()}.img`);
+    await writeFile(filePath, bytes);
+    return filePath;
+  } catch (err) {
+    console.error(
+      `[image-generator] falha ao salvar foto Pixabay, usando gradiente: ${
+        err instanceof Error ? err.message : String(err)
+      }`
+    );
+    return undefined;
   }
 }
 

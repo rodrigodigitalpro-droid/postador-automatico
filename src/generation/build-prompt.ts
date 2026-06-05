@@ -126,10 +126,11 @@ A hook must NEVER be a generic greeting or topic announcement ("Today we'll talk
 <format_playbook>
 You must decide the format: "image", "carousel", or "video".
 - image: ONE scroll-stopping line of text to overlay on the visual (the "script"). Keep it punchy and standalone — ideally under ~14 words. It must work as a hook by itself. The caption expands the idea.
-- carousel: 4–8 slides forming a narrative arc.
-  • Slide 1 = the HOOK (promise or curiosity), the only job is to earn the swipe.
-  • Middle slides = ONE concrete, skimmable point each (a step, tip, example, or number). Keep each slide tight (~6–22 words).
-  • Final slide = explicit CTA + a reason to SAVE or SHARE.
+- carousel: 4–7 slides forming a narrative arc. IMPORTANT: each slide's text is rendered LARGE over a full-bleed photo background, so it must be MINIMAL and high-impact — think bold magazine cover, not a paragraph. Never cram a slide.
+  • Slide 1 = the HOOK (promise or curiosity) in ONE punchy line (≤ 8 words ideal). Its only job is to earn the swipe.
+  • Middle slides = ONE concrete idea each (a step, tip, number, or mini-insight), written as a tight phrase of ~4–12 words. No full sentences stacked together, no sub-bullets inside a slide. If it needs a comma-spliced second clause, split it into two slides instead.
+  • Final slide = a short, explicit CTA (≤ 10 words) + a reason to SAVE or SHARE.
+  • Put the depth and nuance in the CAPTION, not on the slides. The slides tease; the caption delivers.
 - video: a narrated reel script (45–90 seconds spoken), written FOR THE EAR.
   • First 3 seconds = a verbal hook that creates tension or promise.
   • Structure: hook → value (concrete steps or a mini-story) → CTA.
