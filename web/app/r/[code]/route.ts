@@ -22,10 +22,31 @@ function homeUrl(): string {
   return process.env.NEXT_PUBLIC_APP_URL ?? 'https://localhost:3000';
 }
 
-/** Hash estável do IP (sem guardar o IP cru). Vazio → null. */
+/**
+ * Hash estável do IP (sem guardar o IP cru). Vazio → null.
+ * COM SALT secreto do servidor: sha256 puro de IPv4 é reversível por rainbow
+ * table (~4 bi de entradas). O salt usa IP_HASH_SALT ou, na ausência, o
+ * BETTER_AUTH_SECRET (já obrigatório no deploy) — nunca hash sem salt.
+ */
 function hashIp(ip: string | null): string | null {
   if (!ip) return null;
-  return createHash('sha256').update(ip).digest('hex').slice(0, 32);
+  const salt =
+    process.env.IP_HASH_SALT ?? process.env.BETTER_AUTH_SECRET ?? '';
+  return createHash('sha256').update(`${salt}:${ip}`).digest('hex').slice(0, 32);
+}
+
+/**
+ * Só http/https podem ser destino do 302. `new URL()` aceita `javascript:` e
+ * `data:` — sem este guard, um destinationUrl malicioso viraria open redirect
+ * para esquemas perigosos.
+ */
+function isSafeRedirectTarget(target: string): boolean {
+  try {
+    const url = new URL(target);
+    return url.protocol === 'https:' || url.protocol === 'http:';
+  } catch {
+    return false;
+  }
 }
 
 export async function GET(
@@ -65,8 +86,8 @@ export async function GET(
     console.error('[r/code] falha ao resolver short code', code, err);
   }
 
-  // Código desconhecido → home.
-  if (!target) {
+  // Código desconhecido ou destino com protocolo não-http(s) → home.
+  if (!target || !isSafeRedirectTarget(target)) {
     return NextResponse.redirect(homeUrl(), 302);
   }
 

@@ -19,6 +19,7 @@ const STATUS_LABEL: Record<PublicationStatus, string> = {
   draft: 'Rascunho',
   pending: 'Pendente',
   approved: 'Aprovado',
+  publishing: 'Publicando...',
   published: 'Publicado',
   failed: 'Falhou',
 };
@@ -28,6 +29,7 @@ const STATUS_VARIANT: Record<PublicationStatus, 'secondary' | 'default' | 'outli
   draft: 'secondary',
   pending: 'secondary',
   approved: 'default',
+  publishing: 'default',
   published: 'default',
   failed: 'destructive',
 };
@@ -37,6 +39,7 @@ const STATUS_CLASS: Record<PublicationStatus, string> = {
   draft: 'bg-yellow-500/15 text-yellow-700 dark:text-yellow-400',
   pending: 'bg-yellow-500/15 text-yellow-700 dark:text-yellow-400',
   approved: 'bg-yellow-500/15 text-yellow-700 dark:text-yellow-400',
+  publishing: 'bg-blue-500/15 text-blue-700 dark:text-blue-400',
   published: 'bg-green-500/15 text-green-700 dark:text-green-400',
   failed: 'bg-red-500/15 text-red-700 dark:text-red-400',
 };

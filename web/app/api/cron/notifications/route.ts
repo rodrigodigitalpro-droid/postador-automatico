@@ -1,8 +1,21 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { timingSafeEqual } from 'crypto';
 import { db } from '@/lib/db';
 import { publications, subscriptions, users, socialAccounts } from '@/db/schema';
 import { and, eq, isNull, gte, lte } from 'drizzle-orm';
 import { sendPublicationFailureEmail, sendTrialEndingEmail } from '@/lib/email';
+
+/**
+ * Comparação em tempo constante — `!==` em strings retorna no primeiro byte
+ * divergente, permitindo brute-force do segredo caractere a caractere via
+ * side-channel de timing.
+ */
+function safeEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  if (bufA.length !== bufB.length) return false;
+  return timingSafeEqual(bufA, bufB);
+}
 
 // ============================================================
 // CRON: GET /api/cron/notifications  (Fase 12)
@@ -27,8 +40,9 @@ export async function GET(req: NextRequest) {
   }
 
   // Proteção: NUNCA executar sem o secret correto. Não logar o secret.
-  const authHeader = req.headers.get('authorization');
-  if (authHeader !== `Bearer ${cronSecret}`) {
+  // Comparação timing-safe (ver safeEqual acima).
+  const authHeader = req.headers.get('authorization') ?? '';
+  if (!safeEqual(authHeader, `Bearer ${cronSecret}`)) {
     return NextResponse.json({ error: 'não autorizado' }, { status: 401 });
   }
 

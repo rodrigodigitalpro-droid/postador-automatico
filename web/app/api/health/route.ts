@@ -12,11 +12,14 @@ export async function GET() {
       timestamp: new Date().toISOString(),
     });
   } catch (error) {
+    // Mensagem do driver fica SÓ no log do servidor — expor error.message numa
+    // rota pública vazava detalhes do banco (host interno, versão, connection
+    // string em alguns drivers).
+    console.error('[health] falha na checagem do banco:', error);
     return NextResponse.json(
       {
         status: 'error',
         database: 'disconnected',
-        error: error instanceof Error ? error.message : 'Unknown error',
         timestamp: new Date().toISOString(),
       },
       { status: 500 },

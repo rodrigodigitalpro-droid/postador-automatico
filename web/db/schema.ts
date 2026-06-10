@@ -304,7 +304,15 @@ export type SocialAccount = typeof socialAccounts.$inferSelect;
 export type NewSocialAccount = typeof socialAccounts.$inferInsert;
 export type Publication = typeof publications.$inferSelect;
 export type NewPublication = typeof publications.$inferInsert;
-export type PublicationStatus = 'draft' | 'pending' | 'approved' | 'published' | 'failed';
+// 'publishing' = status TRANSITÓRIO do motor (claim anti-duplicação no
+// publish-approved): a linha foi reservada e está sendo enviada ao Instagram.
+export type PublicationStatus =
+  | 'draft'
+  | 'pending'
+  | 'approved'
+  | 'publishing'
+  | 'published'
+  | 'failed';
 export type Subscription = typeof subscriptions.$inferSelect;
 export type NewSubscription = typeof subscriptions.$inferInsert;
 export type BrandStrategy = typeof brandStrategies.$inferSelect;

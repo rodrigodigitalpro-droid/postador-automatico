@@ -56,6 +56,7 @@ const STATUS_LABEL: Record<PublicationStatus, string> = {
   draft: 'Rascunho',
   pending: 'Pendente',
   approved: 'Aprovado',
+  publishing: 'Publicando...',
   published: 'Publicado',
   failed: 'Falhou',
 };
@@ -64,6 +65,7 @@ const STATUS_VARIANT: Record<PublicationStatus, 'secondary' | 'default' | 'outli
   draft: 'secondary',
   pending: 'secondary',
   approved: 'default',
+  publishing: 'default',
   published: 'outline',
   failed: 'destructive',
 };
@@ -349,6 +351,13 @@ export function PublicationCard({ publication, regenerationsUsed, regenerationLi
             <div className="flex items-center gap-2 text-sm text-muted-foreground mt-auto pt-2">
               <CheckCircle className="size-4" />
               Aprovado para publicação
+            </div>
+          ) : optimistic.status === 'publishing' ? (
+            // Status transitório do motor (claim anti-duplicação): a publicação
+            // foi reservada pelo publish-approved e está indo pro Instagram.
+            <div className="flex items-center gap-2 text-sm text-muted-foreground mt-auto pt-2">
+              <Loader2 className="size-4 animate-spin" />
+              Publicando no Instagram...
             </div>
           ) : optimistic.status === 'published' || optimistic.status === 'failed' ? null : (
             // Estado view — draft ou pending

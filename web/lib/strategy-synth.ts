@@ -50,7 +50,14 @@ export const strategySchema = z.object({
   // link na bio). Opcional: quando presente, posts de fundo recebem um link
   // rastreável (/r/<code>) com UTMs para medir conversão. Compat. retroativa:
   // estratégias antigas sem este campo continuam válidas.
-  destinationUrl: z.string().url().optional().catch(undefined),
+  // SEGURANÇA: só http(s) — z.url() aceita `javascript:`/`data:`, que virariam
+  // destino do redirect público /r/<code>. O .catch descarta valores inválidos.
+  destinationUrl: z
+    .string()
+    .url()
+    .refine((u) => /^https?:\/\//i.test(u), 'apenas http(s)')
+    .optional()
+    .catch(undefined),
   icp: z.object({
     who: flexStr,
     pains: flexStr,
