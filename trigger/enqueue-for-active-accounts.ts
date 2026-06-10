@@ -5,6 +5,7 @@ import { db } from "../src/db/client.js";
 import { publications, socialAccounts } from "../src/db/schema.js";
 import { ClientConfigSchema } from "../src/schemas/client-config.js";
 import { accountToClientConfig } from "../src/orchestration/account-to-config.js";
+import { pickOptimalPublishTime } from "../src/scheduling/optimal-time.js";
 import { enqueueContentTask } from "./enqueue-content.js";
 
 /** Quantos formatos recentes buscar por conta para diversificar a geração. */
@@ -83,9 +84,15 @@ export const enqueueForActiveAccountsTask = schedules.task({
           .limit(RECENT_FORMATS_LIMIT);
         const recentFormats = recent.map((r) => r.format);
 
+        // v4.0 Sprint 2 — HORÁRIO ÓTIMO: agenda a publicação para a próxima
+        // janela de pico do nicho (BRT) em vez de publicar ~06:00 BRT (fraco).
+        // publish-approved respeita scheduledFor <= now.
+        const scheduledFor = pickOptimalPublishTime(account.nicho ?? "");
+
         await enqueueContentTask.trigger({
           clientConfig: parsed.data,
           recentFormats,
+          scheduledFor: scheduledFor.toISOString(),
         });
 
         enqueued++;
@@ -93,6 +100,7 @@ export const enqueueForActiveAccountsTask = schedules.task({
           socialAccountId: account.id,
           clientId: parsed.data.clientId,
           userId: parsed.data.userId,
+          scheduledFor: scheduledFor.toISOString(),
         });
       } catch (error) {
         skipped++;

@@ -20,6 +20,7 @@ const baseAccount: SocialAccount = {
   idioma: "en-US",
   frequencia: 5,
   modoAgendamento: "ia-com-dados",
+  autoPublishMode: "manual",
   isActive: true,
   regenerationsUsedThisMonth: 0,
   regenerationsResetAt: null,

@@ -15,6 +15,15 @@ import {
   uniqueIndex,
 } from "drizzle-orm/pg-core";
 
+// Espelho MÍNIMO e READ-ONLY de web/db/schema.ts `users` (tabela 'user').
+// O motor só LÊ email/name para o relatório semanal (send-weekly-report).
+// NÃO dar drizzle-kit push a partir do motor.
+export const users = pgTable("user", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  email: text("email").notNull(),
+});
+
 export const socialAccounts = pgTable(
   "social_accounts",
   {

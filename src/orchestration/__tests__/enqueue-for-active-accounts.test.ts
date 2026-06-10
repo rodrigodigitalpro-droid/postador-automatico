@@ -63,6 +63,7 @@ function makeAccount(overrides: Partial<SocialAccount>): SocialAccount {
     idioma: "pt-BR",
     frequencia: 3,
     modoAgendamento: "ia-sem-dados",
+    autoPublishMode: "manual",
     isActive: true,
     regenerationsUsedThisMonth: 0,
     regenerationsResetAt: null,

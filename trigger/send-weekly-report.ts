@@ -1,0 +1,176 @@
+// trigger/send-weekly-report.ts
+import { schedules, logger } from "@trigger.dev/sdk";
+import { and, eq, gte, count } from "drizzle-orm";
+import { db } from "../src/db/client.js";
+import {
+  publications,
+  socialAccounts,
+  linkClicks,
+  users,
+} from "../src/db/schema.js";
+import {
+  buildWeeklyReportData,
+  renderWeeklyReportHtml,
+} from "../src/reporting/weekly-report.js";
+
+const FROM = "Postador Automático <noreply@postadorautomatico.com>";
+const WINDOW_DAYS = 7;
+
+/**
+ * send-weekly-report — Relatório semanal estilo agência (v4.0 Sprint 2).
+ *
+ * Agendada toda SEGUNDA às 11:00 UTC (08:00 BRT). Para cada conta social
+ * ATIVA: agrega as publicações dos últimos 7 dias (+ cliques no link
+ * rastreável), renderiza o e-mail premium e envia via Resend (REST API —
+ * sem SDK novo no motor).
+ *
+ * FALHA ALTA: RESEND_API_KEY ausente → throw (run vermelho no Trigger.dev),
+ * nunca sucesso falso. Falha de UMA conta não derruba o lote.
+ *
+ * Returns: { sent, skipped, failed }
+ */
+export const sendWeeklyReportTask = schedules.task({
+  id: "send-weekly-report",
+  cron: "0 11 * * 1",
+  run: async () => {
+    const apiKey = process.env.RESEND_API_KEY;
+    if (!apiKey) {
+      throw new Error(
+        "send-weekly-report: RESEND_API_KEY ausente no ambiente do motor — " +
+          "relatórios semanais NÃO serão enviados. Configure no Trigger.dev."
+      );
+    }
+
+    const since = new Date(Date.now() - WINDOW_DAYS * 24 * 60 * 60 * 1000);
+    const periodLabel = `${formatDayMonth(since)} – ${formatDayMonth(new Date())}`;
+    const dashboardUrl =
+      (process.env.APP_URL ??
+        process.env.NEXT_PUBLIC_APP_URL ??
+        "https://postador-web.vercel.app") + "/dashboard";
+
+    const accounts = await db
+      .select()
+      .from(socialAccounts)
+      .where(eq(socialAccounts.isActive, true));
+
+    let sent = 0;
+    let skipped = 0;
+    let failed = 0;
+
+    for (const account of accounts) {
+      try {
+        // Dono da conta (email/name) — espelho read-only de 'user'.
+        const [owner] = await db
+          .select({ email: users.email, name: users.name })
+          .from(users)
+          .where(eq(users.id, account.userId))
+          .limit(1);
+
+        if (!owner?.email) {
+          skipped++;
+          logger.warn("send-weekly-report: dono sem e-mail, conta pulada", {
+            socialAccountId: account.id,
+          });
+          continue;
+        }
+
+        // Publicações da janela.
+        const rows = await db
+          .select({
+            status: publications.status,
+            format: publications.format,
+            pillar: publications.pillar,
+            engagementRate: publications.engagementRate,
+            reach: publications.reach,
+            likes: publications.likes,
+            comments: publications.comments,
+            saves: publications.saves,
+            qualityScore: publications.qualityScore,
+          })
+          .from(publications)
+          .where(
+            and(
+              eq(publications.socialAccountId, account.id),
+              gte(publications.createdAt, since)
+            )
+          );
+
+        // Sem atividade → não envia e-mail vazio.
+        if (rows.length === 0) {
+          skipped++;
+          continue;
+        }
+
+        // Cliques na janela.
+        const [clicksRow] = await db
+          .select({ n: count() })
+          .from(linkClicks)
+          .where(
+            and(
+              eq(linkClicks.socialAccountId, account.id),
+              gte(linkClicks.createdAt, since)
+            )
+          );
+        const clicks = Number(clicksRow?.n ?? 0);
+
+        const data = buildWeeklyReportData(rows, clicks);
+        const html = renderWeeklyReportHtml({
+          userName: owner.name || "tudo certo por aí",
+          accountUsername: account.platformUsername,
+          periodLabel,
+          data,
+          dashboardUrl,
+        });
+
+        await sendViaResend(apiKey, {
+          from: FROM,
+          to: owner.email,
+          subject: `Seu relatório da semana — ${data.published} post(s) publicados 📬`,
+          html,
+        });
+
+        sent++;
+        logger.info("send-weekly-report: relatório enviado", {
+          socialAccountId: account.id,
+          published: data.published,
+          clicks,
+        });
+      } catch (error) {
+        failed++;
+        logger.error("send-weekly-report: falha ao enviar relatório", {
+          socialAccountId: account.id,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+
+    logger.info("send-weekly-report: concluído", { sent, skipped, failed });
+    return { sent, skipped, failed };
+  },
+});
+
+function formatDayMonth(d: Date): string {
+  // dd/mm em BRT (UTC-3).
+  const brt = new Date(d.getTime() - 3 * 60 * 60 * 1000);
+  const dd = String(brt.getUTCDate()).padStart(2, "0");
+  const mm = String(brt.getUTCMonth() + 1).padStart(2, "0");
+  return `${dd}/${mm}`;
+}
+
+async function sendViaResend(
+  apiKey: string,
+  payload: { from: string; to: string; subject: string; html: string }
+): Promise<void> {
+  const res = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const body = await res.text().catch(() => "");
+    throw new Error(`Resend respondeu ${res.status}: ${body.slice(0, 200)}`);
+  }
+}
