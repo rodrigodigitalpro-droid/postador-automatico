@@ -199,6 +199,36 @@ export const publications = pgTable(
 );
 
 // ============================================================
+// v4.0 Sprint 3 — RESPOSTAS AUTOMÁTICAS A COMENTÁRIOS
+// Idempotência do reply-comments: cada comentário do Instagram é
+// processado UMA vez (uniqueIndex em commentId). status:
+//   'replied' → resposta publicada | 'skipped' → IA decidiu não responder
+// ============================================================
+
+export const commentReplies = pgTable(
+  'comment_replies',
+  {
+    id: text('id').primaryKey(),
+    socialAccountId: text('social_account_id')
+      .notNull()
+      .references(() => socialAccounts.id, { onDelete: 'cascade' }),
+    publicationId: text('publication_id'),
+    /** ID do comentário no Instagram (Graph API). */
+    commentId: text('comment_id').notNull(),
+    commentText: text('comment_text'),
+    commentUsername: text('comment_username'),
+    /** Texto da resposta publicada (null quando status='skipped'). */
+    replyText: text('reply_text'),
+    status: text('status').notNull().default('replied'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex('comment_replies_comment_id_idx').on(t.commentId),
+    index('comment_replies_account_idx').on(t.socialAccountId),
+  ],
+);
+
+// ============================================================
 // TABELA DE BILLING (subscriptions) — Fase 11
 // Um usuário tem uma subscription (índice unique em userId).
 // ============================================================

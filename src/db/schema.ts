@@ -174,6 +174,27 @@ export const linkClicks = pgTable(
   ]
 );
 
+// v4.0 Sprint 3 — idempotência do reply-comments (espelha web/db/schema.ts).
+// O motor LÊ (comentários já processados) e ESCREVE (replied/skipped).
+export const commentReplies = pgTable(
+  "comment_replies",
+  {
+    id: text("id").primaryKey(),
+    socialAccountId: text("social_account_id").notNull(),
+    publicationId: text("publication_id"),
+    commentId: text("comment_id").notNull(),
+    commentText: text("comment_text"),
+    commentUsername: text("comment_username"),
+    replyText: text("reply_text"),
+    status: text("status").notNull().default("replied"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex("comment_replies_comment_id_idx").on(t.commentId),
+    index("comment_replies_account_idx").on(t.socialAccountId),
+  ]
+);
+
 // Tipos inferidos
 export type SocialAccount = typeof socialAccounts.$inferSelect;
 export type NewSocialAccount = typeof socialAccounts.$inferInsert;

@@ -143,6 +143,22 @@ export default async function InsightsPage() {
   const byPillar = aggregate(withMetrics, (r) => r.pillar);
   const byFormat = aggregate(withMetrics, (r) => r.format);
 
+  // Funil de conversão (v4.0 Sprint 3): posts → alcance → cliques → CTR por
+  // etapa. Usa TODAS as publicadas (cliques existem mesmo sem métricas).
+  const funnel = (['topo', 'meio', 'fundo'] as const).map((stage) => {
+    const segRows = rows.filter((r) => r.funnelStage === stage);
+    const reach = segRows.reduce((s, r) => s + (r.reach ?? 0), 0);
+    const clicks = segRows.reduce((s, r) => s + (clicksByPub.get(r.id) ?? 0), 0);
+    return {
+      stage,
+      posts: segRows.length,
+      reach,
+      clicks,
+      ctr: reach > 0 ? clicks / reach : null,
+    };
+  });
+  const hasFunnelData = funnel.some((f) => f.posts > 0);
+
   const topPosts = [...withMetrics]
     .filter((r) => rateOf(r) != null)
     .sort((a, b) => (rateOf(b) ?? 0) - (rateOf(a) ?? 0))
@@ -209,6 +225,48 @@ export default async function InsightsPage() {
               segments={byFormat}
               renderLabel={(k) => FORMAT_LABEL[k] ?? k}
             />
+          )}
+
+          {/* Funil de conversão (v4.0 Sprint 3) */}
+          {hasFunnelData && (
+            <div className="overflow-hidden rounded-lg border bg-card">
+              <div className="border-b bg-muted/40 px-4 py-3">
+                <h2 className="text-base font-semibold">Funil de conversão</h2>
+                <p className="text-xs text-muted-foreground">
+                  Da audiência (topo) à oferta (fundo): alcance, cliques no seu
+                  link e taxa de clique por etapa.
+                </p>
+              </div>
+              <div className="grid gap-3 p-4 sm:grid-cols-3">
+                {funnel.map((f, i) => (
+                  <div
+                    key={f.stage}
+                    className="relative rounded-lg border bg-muted/20 p-4"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                        {STAGE_LABEL[f.stage]}
+                      </span>
+                      <Badge variant="secondary" className="text-[10px]">
+                        {num(f.posts)} post{f.posts === 1 ? '' : 's'}
+                      </Badge>
+                    </div>
+                    <p className="mt-2 text-2xl font-bold">{num(f.clicks)}</p>
+                    <p className="text-xs text-muted-foreground">
+                      cliques · alcance {num(f.reach)}
+                    </p>
+                    <p className="mt-1 text-xs font-medium">
+                      CTR {f.ctr != null ? `${(f.ctr * 100).toFixed(2)}%` : '—'}
+                    </p>
+                    {i < 2 && (
+                      <span className="absolute -right-2.5 top-1/2 hidden -translate-y-1/2 text-muted-foreground sm:block">
+                        →
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
           )}
 
           {/* Top posts */}
