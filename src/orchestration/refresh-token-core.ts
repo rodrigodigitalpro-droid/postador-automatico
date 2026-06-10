@@ -17,7 +17,9 @@
 //   ?grant_type=ig_refresh_token&access_token=${currentToken}
 // Contas business/creator (nosso caso) usam o fb_exchange_token acima.
 
-const GRAPH_API_BASE = "https://graph.facebook.com/v21.0";
+import { META_GRAPH_BASE } from "../publish/meta-api-version.js";
+
+const GRAPH_API_BASE = META_GRAPH_BASE;
 
 /** Resposta esperada do endpoint de exchange da Meta. */
 interface FbExchangeResponse {
@@ -82,8 +84,14 @@ export async function refreshLongLivedToken(
   if (!res.ok || data.error || !data.access_token) {
     const msg =
       data.error?.message ?? `HTTP ${res.status} ${res.statusText ?? ""}`.trim();
-    // Não logar o token; só o erro da Meta.
-    throw new Error(`refresh-token: falha no exchange da Meta: ${msg}`);
+    // Não logar o token; só o erro da Meta. Anexa metaErrorCode para o chamador
+    // distinguir token DEFINITIVAMENTE inválido (190 → desativar conta +
+    // exigir reconexão) de falha transitória (rede/throttle → manter ativa).
+    const err = new Error(`refresh-token: falha no exchange da Meta: ${msg}`);
+    if (typeof data.error?.code === "number") {
+      Object.assign(err, { metaErrorCode: data.error.code });
+    }
+    throw err;
   }
 
   // expires_in em segundos. Se ausente, assume o padrão de tokens de longa

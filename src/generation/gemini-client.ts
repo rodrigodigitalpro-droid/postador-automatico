@@ -54,6 +54,37 @@ For video format:
 
 Respond with valid JSON only. No markdown code blocks. No explanation.`;
 
+/**
+ * Detecta erro de QUOTA/rate-limit do Gemini (429 / RESOURCE_EXHAUSTED).
+ * O retry padrão do Trigger.dev usa backoff de 1–10s — rápido demais para
+ * quota, que reseta em janelas de minutos. Sem isso, as 3 tentativas queimam
+ * em segundos e o pipeline diário do cliente morre.
+ */
+function isQuotaError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return /\b429\b|RESOURCE_EXHAUSTED|Too Many Requests|quota/i.test(msg);
+}
+
+const QUOTA_BACKOFF_MS = 45_000;
+
+/**
+ * Executa a chamada ao Gemini com UMA segunda tentativa após espera longa
+ * quando o erro é de quota. Demais erros propagam imediatamente (o retry
+ * do Trigger.dev cobre transientes comuns).
+ */
+async function withQuotaBackoff<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    if (!isQuotaError(err)) throw err;
+    console.warn(
+      `[gemini-client] quota excedida (429) — aguardando ${QUOTA_BACKOFF_MS / 1000}s antes de retentar`
+    );
+    await new Promise((r) => setTimeout(r, QUOTA_BACKOFF_MS));
+    return fn();
+  }
+}
+
 /** Extrai e valida GeneratedContent do texto bruto retornado pelo Gemini. */
 function parseGeneratedContent(text: string): GeneratedContent {
   const raw = text.trim().replace(/^```(?:json)?\n?/, "").replace(/\n?```$/, "");
@@ -153,7 +184,9 @@ export async function generateContent(
     },
   });
 
-  const result = await model.generateContent(userPrompt);
+  const result = await withQuotaBackoff(() =>
+    model.generateContent(userPrompt)
+  );
   const draft = parseGeneratedContent(result.response.text());
 
   if (!REFINE_ENABLED) {

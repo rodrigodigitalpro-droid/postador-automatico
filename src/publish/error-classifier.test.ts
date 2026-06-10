@@ -2,6 +2,9 @@ import { describe, it, expect } from "vitest";
 import {
   isFatalMetaError,
   isFatalContainerStatus,
+  isRateLimitMetaError,
+  isDailyLimitMetaError,
+  getMetaErrorCode,
   throwClassifiedError,
 } from "./error-classifier.js";
 import { AbortTaskRunError } from "@trigger.dev/sdk";
@@ -23,13 +26,14 @@ describe("isFatalMetaError", () => {
     expect(isFatalMetaError(503)).toBe(false);
   });
 
-  // Testar cada código fatal individualmente
-  it("retorna true para código 4 (spam/abuse)", () => {
-    expect(isFatalMetaError(4)).toBe(true);
+  // Códigos de RATE-LIMIT/limite diário NÃO são fatais (reclassificados):
+  // marcá-los como fatal descartava conteúdo bom que publicaria com espera.
+  it("retorna false para código 4 (rate-limit de app — retentável)", () => {
+    expect(isFatalMetaError(4)).toBe(false);
   });
 
-  it("retorna true para código 9 (limite diário)", () => {
-    expect(isFatalMetaError(9)).toBe(true);
+  it("retorna false para código 9 (limite diário — retentável amanhã)", () => {
+    expect(isFatalMetaError(9)).toBe(false);
   });
 
   it("retorna true para código 2207004 (imagem > 8MB)", () => {
@@ -52,8 +56,51 @@ describe("isFatalMetaError", () => {
     expect(isFatalMetaError(2207028)).toBe(true);
   });
 
-  it("retorna true para código 2207042 (limite diário de publicações)", () => {
-    expect(isFatalMetaError(2207042)).toBe(true);
+  it("retorna false para código 2207042 (limite diário de publicações — retentável)", () => {
+    expect(isFatalMetaError(2207042)).toBe(false);
+  });
+});
+
+describe("isRateLimitMetaError / isDailyLimitMetaError", () => {
+  it.each([4, 17, 32, 613, 429])("código %i é rate-limit", (code) => {
+    expect(isRateLimitMetaError(code)).toBe(true);
+  });
+
+  it.each([9, 2207042])("código %i é limite diário", (code) => {
+    expect(isDailyLimitMetaError(code)).toBe(true);
+  });
+
+  it("código 190 não é rate-limit nem limite diário", () => {
+    expect(isRateLimitMetaError(190)).toBe(false);
+    expect(isDailyLimitMetaError(190)).toBe(false);
+  });
+});
+
+describe("getMetaErrorCode", () => {
+  it("extrai o código de erros lançados por throwClassifiedError (fatal)", () => {
+    try {
+      throwClassifiedError(190, "Token expirado", {});
+    } catch (err) {
+      expect(getMetaErrorCode(err)).toBe(190);
+      return;
+    }
+    expect.unreachable();
+  });
+
+  it("extrai o código de erros transitórios/rate-limit", () => {
+    try {
+      throwClassifiedError(4, "Rate limit", {});
+    } catch (err) {
+      expect(getMetaErrorCode(err)).toBe(4);
+      return;
+    }
+    expect.unreachable();
+  });
+
+  it("retorna undefined para erros de outras origens", () => {
+    expect(getMetaErrorCode(new Error("qualquer"))).toBeUndefined();
+    expect(getMetaErrorCode(null)).toBeUndefined();
+    expect(getMetaErrorCode("string")).toBeUndefined();
   });
 });
 

@@ -3,8 +3,9 @@ import {
   throwClassifiedError,
   isFatalContainerStatus,
 } from "./error-classifier.js";
+import { META_GRAPH_BASE } from "./meta-api-version.js";
 
-const META_API_BASE = "https://graph.facebook.com/v21.0";
+const META_API_BASE = META_GRAPH_BASE;
 
 export class MetaApiClient {
   constructor(

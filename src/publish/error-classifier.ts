@@ -1,16 +1,42 @@
 import { AbortTaskRunError } from "@trigger.dev/sdk";
 
+// ============================================================
+// CLASSIFICAÇÃO DE ERROS DA META API
+// Três categorias com tratamentos DIFERENTES:
+//   FATAL       → nunca retentar (conteúdo inválido, conta restrita, token morto)
+//   RATE-LIMIT  → transiente por natureza: resolve com ESPERA (minutos)
+//   DAILY-LIMIT → limite diário de publicação: resolve AMANHÃ (defer longo)
+// Qualquer outro código → transitório genérico (retry padrão do Trigger.dev).
+//
+// IMPORTANTE: códigos 4 e 9 NÃO são fatais (eram classificados errado antes):
+//   4 = Application request limit reached → throttling de app, passa em minutos
+//   9/2207042 = limite diário de publicações da conta → reseta no dia seguinte
+// Marcar essas publicações como 'failed' definitivo descartava conteúdo bom.
+// ============================================================
+
+/** Códigos de rate-limit (curto prazo — retentar em minutos). */
+const RATE_LIMIT_CODES = new Set([
+  4, // Application request limit reached
+  17, // User request limit reached
+  32, // Page-level throttling
+  613, // Calls to this API have exceeded the rate limit
+  429, // HTTP 429 sem corpo estruturado
+]);
+
+/** Códigos de limite DIÁRIO de publicação (retentar em horas). */
+const DAILY_LIMIT_CODES = new Set([
+  9, // Application limit reached (publicação)
+  2207042, // Limite diário de publicações via API
+]);
+
 /** Códigos de erro Meta API que NÃO devem ser retentados */
 const FATAL_ERROR_CODES = new Set([
-  190, // Token inválido/expirado
-  4, // Spam/abuse
-  9, // Limite diário
+  190, // Token inválido/expirado — requer reconexão OAuth do usuário
   2207004, // Imagem > 8MB
   2207005, // Formato de imagem inválido
   2207010, // Caption > 2200 chars
   2207023, // Media type inválido
   2207028, // Carrossel < 2 ou > 10 itens
-  2207042, // Limite diário de publicações
   2207050, // Conta restrita
 ]);
 
@@ -21,14 +47,37 @@ export function isFatalMetaError(errorCode: number): boolean {
   return FATAL_ERROR_CODES.has(errorCode);
 }
 
+export function isRateLimitMetaError(errorCode: number): boolean {
+  return RATE_LIMIT_CODES.has(errorCode);
+}
+
+export function isDailyLimitMetaError(errorCode: number): boolean {
+  return DAILY_LIMIT_CODES.has(errorCode);
+}
+
 export function isFatalContainerStatus(status: string): boolean {
   return FATAL_CONTAINER_STATUSES.has(status);
 }
 
 /**
+ * Extrai o código de erro Meta de um erro lançado por throwClassifiedError.
+ * Retorna undefined para erros de outras origens — permite que chamadores
+ * (ex.: publish-approved) tomem decisões específicas (190 → desativar conta;
+ * rate-limit → devolver à fila) SEM parsear strings de mensagem.
+ */
+export function getMetaErrorCode(err: unknown): number | undefined {
+  if (err && typeof err === "object" && "metaErrorCode" in err) {
+    const code = (err as { metaErrorCode: unknown }).metaErrorCode;
+    return typeof code === "number" ? code : undefined;
+  }
+  return undefined;
+}
+
+/**
  * Classifica erro da Meta API e lança exceção apropriada.
  * - Fatal → AbortTaskRunError (não retenta)
- * - Transitório → Error normal (Trigger.dev retenta)
+ * - Rate/daily-limit e transitórios → Error normal (Trigger.dev retenta)
+ * Em TODOS os casos o erro carrega `metaErrorCode` (ver getMetaErrorCode).
  */
 export function throwClassifiedError(
   errorCode: number,
@@ -36,11 +85,18 @@ export function throwClassifiedError(
   context: Record<string, unknown>
 ): never {
   if (isFatalMetaError(errorCode)) {
-    throw new AbortTaskRunError(
-      `Erro fatal Meta API [${errorCode}]: ${message}`,
-      undefined,
-      { cause: context }
+    const err = new AbortTaskRunError(
+      `Erro fatal Meta API [${errorCode}]: ${message}`
     );
+    Object.assign(err, { metaErrorCode: errorCode, cause: context });
+    throw err;
   }
-  throw new Error(`Erro transitório Meta API [${errorCode}]: ${message}`);
+  const kind = isRateLimitMetaError(errorCode)
+    ? "rate-limit"
+    : isDailyLimitMetaError(errorCode)
+      ? "limite diário"
+      : "transitório";
+  const err = new Error(`Erro ${kind} Meta API [${errorCode}]: ${message}`);
+  Object.assign(err, { metaErrorCode: errorCode });
+  throw err;
 }

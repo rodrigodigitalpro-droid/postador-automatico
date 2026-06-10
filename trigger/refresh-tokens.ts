@@ -5,6 +5,7 @@ import { db } from "../src/db/client.js";
 import { socialAccounts } from "../src/db/schema.js";
 import { decryptToken, encryptToken } from "../src/crypto/token-crypto.js";
 import { refreshLongLivedToken } from "../src/orchestration/refresh-token-core.js";
+import { getMetaErrorCode } from "../src/publish/error-classifier.js";
 
 // Renova contas cujo token expira nos próximos N dias (ou sem expiração conhecida).
 const REFRESH_WINDOW_DAYS = 10;
@@ -37,11 +38,14 @@ export const refreshTokensTask = schedules.task({
     const metaAppSecret = process.env.META_APP_SECRET;
 
     if (!metaAppId || !metaAppSecret) {
-      logger.warn(
-        "refresh-tokens: META_APP_ID/META_APP_SECRET ausentes — pulando execução.",
-        { hasAppId: Boolean(metaAppId), hasAppSecret: Boolean(metaAppSecret) }
+      // FALHA ALTA, nunca silenciosa: retornar "sucesso" aqui fazia o run
+      // aparecer VERDE no dashboard do Trigger.dev todos os dias enquanto os
+      // tokens caminhavam para expirar (~60 dias) sem renovação. Lançar erro
+      // deixa o run VERMELHO e visível.
+      throw new Error(
+        "refresh-tokens: META_APP_ID/META_APP_SECRET ausentes no ambiente — " +
+          "tokens NÃO serão renovados e expirarão. Configure as env vars no Trigger.dev."
       );
-      return { refreshed: 0, failed: 0, skipped: 0 };
     }
 
     const now = new Date();
@@ -97,13 +101,40 @@ export const refreshTokensTask = schedules.task({
           expiresAt: expiresAt.toISOString(),
         });
       } catch (error) {
-        // Falha por conta — NÃO derruba o lote e NÃO invalida a conta.
+        // Falha por conta — NÃO derruba o lote.
         const msg = error instanceof Error ? error.message : String(error);
         failed++;
-        logger.error("refresh-tokens: falha ao renovar (conta mantida ativa)", {
-          socialAccountId: account.id,
-          error: msg,
-        });
+
+        // Token DEFINITIVAMENTE inválido (Meta code 190: revogado/expirado/
+        // senha trocada): renovar nunca mais vai funcionar — desativa a conta
+        // para parar de gerar conteúdo impossível de publicar. A próxima
+        // tentativa de publicação falharia de qualquer forma e o e-mail de
+        // falha avisaria o dono; desativar aqui antecipa e economiza geração.
+        if (getMetaErrorCode(error) === 190) {
+          try {
+            await db
+              .update(socialAccounts)
+              .set({ isActive: false })
+              .where(eq(socialAccounts.id, account.id));
+            logger.error(
+              "refresh-tokens: TOKEN INVÁLIDO (190) — conta DESATIVADA, requer reconexão no dashboard",
+              { socialAccountId: account.id }
+            );
+          } catch (deactivateErr) {
+            logger.error("refresh-tokens: falha ao desativar conta", {
+              socialAccountId: account.id,
+              error:
+                deactivateErr instanceof Error
+                  ? deactivateErr.message
+                  : String(deactivateErr),
+            });
+          }
+        } else {
+          logger.error(
+            "refresh-tokens: falha transitória ao renovar (conta mantida ativa)",
+            { socialAccountId: account.id, error: msg }
+          );
+        }
       }
     }
 

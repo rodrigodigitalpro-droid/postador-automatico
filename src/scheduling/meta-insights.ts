@@ -1,4 +1,5 @@
 import type { DailyInsight } from "./schedule-schema.js";
+import { META_GRAPH_BASE } from "../publish/meta-api-version.js";
 
 /**
  * Busca metricas diarias de reach e total_interactions via Meta Insights API.
@@ -15,7 +16,7 @@ export async function fetchDailyInsights(
   const until = Math.floor(Date.now() / 1000);
 
   const url =
-    `https://graph.facebook.com/v22.0/${pageId}/insights` +
+    `${META_GRAPH_BASE}/${pageId}/insights` +
     `?metric=reach,total_interactions` +
     `&period=day` +
     `&since=${since}&until=${until}` +
@@ -26,7 +27,7 @@ export async function fetchDailyInsights(
     throw new Error(`Meta Insights API error: ${res.status} ${res.statusText}`);
   }
 
-  const data = await res.json();
+  const data = (await res.json()) as MetaInsightsResponse;
   return parseInsightsResponse(data);
 }
 

@@ -1,13 +1,23 @@
 // trigger/publish-approved.ts
 import { schedules, logger } from "@trigger.dev/sdk";
-import { and, eq, or, isNull, lte } from "drizzle-orm";
+import { and, eq, or, isNull, lte, inArray } from "drizzle-orm";
 import { db } from "../src/db/client.js";
 import { publications, socialAccounts } from "../src/db/schema.js";
 import { MetaApiClient } from "../src/publish/meta-client.js";
 import { publishApprovedPublication } from "../src/orchestration/publish-approved-core.js";
+import {
+  getMetaErrorCode,
+  isRateLimitMetaError,
+  isDailyLimitMetaError,
+} from "../src/publish/error-classifier.js";
 import { decryptToken } from "../src/crypto/token-crypto.js";
 
 const BATCH_LIMIT = 20;
+
+// Defer em rate-limit: curto para throttle (passa em minutos),
+// longo para limite DIÁRIO de publicações (reseta no dia seguinte).
+const RATE_LIMIT_DEFER_MS = 15 * 60 * 1000; // 15 min
+const DAILY_LIMIT_DEFER_MS = 6 * 60 * 60 * 1000; // 6 h
 
 /**
  * publish-approved — Fluxo SaaS: publica itens aprovados no Instagram.
@@ -15,16 +25,27 @@ const BATCH_LIMIT = 20;
  * Agendada (a cada 10 min). Também pode ser disparada manualmente
  * (publishApprovedTask.trigger()).
  *
- * Seleciona publicações com status='approved' E (scheduledFor IS NULL OU
- * scheduledFor <= now()), limitadas a um lote. Para cada uma: busca a conta
- * social (platformAccountId + accessToken vindos do BANCO, não de env var),
- * publica conforme o formato e atualiza o status:
- *   - sucesso → status='published', platformMediaId, publishedAt=now()
- *   - falha   → status='failed', failureReason (sem derrubar o lote)
+ * CONCORRÊNCIA (anti-duplicação): o lote é RESERVADO atomicamente —
+ * UPDATE status 'approved'→'publishing' num único statement (o recheck de
+ * row-lock do Postgres garante que dois runs sobrepostos nunca reservam a
+ * mesma linha). Como maxDuration (300s) < intervalo do cron (10 min), uma
+ * linha ainda em 'publishing' no início de um run É de um run morto:
+ * recuperamos para 'failed' com motivo explícito (falha BARULHENTA — o cron
+ * de notificações envia e-mail) em vez de re-publicar às cegas (que poderia
+ * duplicar um post que JÁ chegou ao Instagram antes do crash).
+ *
+ * TRATAMENTO POR TIPO DE ERRO:
+ *   - rate-limit (4/17/32/613/429) → volta para 'approved' com
+ *     scheduledFor=+15min e interrompe o lote (não martelar a API)
+ *   - limite diário (9/2207042)    → volta para 'approved' com scheduledFor=+6h
+ *   - token morto (190)            → 'failed' + DESATIVA a conta social
+ *     (isActive=false): para de gerar conteúdo para uma conta que não pode
+ *     publicar, e o e-mail de falha avisa o dono que precisa reconectar
+ *   - demais erros                 → 'failed' + failureReason (e-mail via cron)
  *
  * O accessToken NUNCA é logado.
  *
- * Returns: { published, failed }
+ * Returns: { published, failed, deferred, recovered }
  */
 export const publishApprovedTask = schedules.task({
   id: "publish-approved",
@@ -32,29 +53,62 @@ export const publishApprovedTask = schedules.task({
   run: async () => {
     const now = new Date();
 
-    // Selecionar lote de aprovados elegíveis.
-    const approved = await db
-      .select()
-      .from(publications)
+    // ── Passo 0: recuperar claims órfãos de runs mortos ──
+    // (ver bloco de CONCORRÊNCIA acima: 'publishing' aqui = run que crashou)
+    const stale = await db
+      .update(publications)
+      .set({
+        status: "failed",
+        failureReason:
+          "Publicação interrompida no meio do processo (falha de infraestrutura). " +
+          "ATENÇÃO: verifique no Instagram se o post saiu antes de reaprovar.",
+      })
+      .where(eq(publications.status, "publishing"))
+      .returning({ id: publications.id });
+
+    if (stale.length > 0) {
+      logger.error("publish-approved: claims órfãos recuperados como 'failed'", {
+        count: stale.length,
+        ids: stale.map((s) => s.id),
+      });
+    }
+
+    // ── Passo 1: RESERVA atômica do lote ('approved' → 'publishing') ──
+    const claimed = await db
+      .update(publications)
+      .set({ status: "publishing" })
       .where(
         and(
+          // Recheck no UPDATE: sob corrida, o row-lock + reavaliação do WHERE
+          // impede que dois runs reservem a mesma linha.
           eq(publications.status, "approved"),
-          or(
-            isNull(publications.scheduledFor),
-            lte(publications.scheduledFor, now)
+          inArray(
+            publications.id,
+            db
+              .select({ id: publications.id })
+              .from(publications)
+              .where(
+                and(
+                  eq(publications.status, "approved"),
+                  or(
+                    isNull(publications.scheduledFor),
+                    lte(publications.scheduledFor, now)
+                  )
+                )
+              )
+              .limit(BATCH_LIMIT)
           )
         )
       )
-      .limit(BATCH_LIMIT);
+      .returning();
 
-    logger.info("publish-approved: lote selecionado", {
-      count: approved.length,
-    });
+    logger.info("publish-approved: lote reservado", { count: claimed.length });
 
     let published = 0;
     let failed = 0;
+    let deferred = 0;
 
-    for (const pub of approved) {
+    for (const pub of claimed) {
       try {
         // Buscar conta social (token + pageId vêm do banco).
         const [account] = await db
@@ -94,10 +148,87 @@ export const publishApprovedTask = schedules.task({
         });
       } catch (error) {
         const msg = error instanceof Error ? error.message : String(error);
+        const metaCode = getMetaErrorCode(error);
+
+        // ── Rate-limit / limite diário: NÃO é falha definitiva. Devolve o
+        // item à fila com defer e interrompe o lote (a API está saturada —
+        // continuar só queimaria quota).
+        if (
+          metaCode !== undefined &&
+          (isRateLimitMetaError(metaCode) || isDailyLimitMetaError(metaCode))
+        ) {
+          const deferMs = isDailyLimitMetaError(metaCode)
+            ? DAILY_LIMIT_DEFER_MS
+            : RATE_LIMIT_DEFER_MS;
+          const retryAt = new Date(Date.now() + deferMs);
+
+          try {
+            // Este item volta com defer; os demais reservados voltam imediatos.
+            await db
+              .update(publications)
+              .set({ status: "approved", scheduledFor: retryAt })
+              .where(eq(publications.id, pub.id));
+            // Devolve o RESTANTE do lote ainda em 'publishing' (os já
+            // processados estão em 'published'/'failed' — o guard de status
+            // garante que não são tocados).
+            const remaining = claimed
+              .filter((p) => p.id !== pub.id)
+              .map((p) => p.id);
+            if (remaining.length > 0) {
+              await db
+                .update(publications)
+                .set({ status: "approved" })
+                .where(
+                  and(
+                    eq(publications.status, "publishing"),
+                    inArray(publications.id, remaining)
+                  )
+                );
+            }
+          } catch (revertErr) {
+            logger.error("publish-approved: falha ao devolver lote à fila", {
+              error:
+                revertErr instanceof Error
+                  ? revertErr.message
+                  : String(revertErr),
+            });
+          }
+
+          deferred++;
+          logger.warn(
+            "publish-approved: rate-limit da Meta — lote devolvido à fila",
+            { publicationId: pub.id, metaCode, retryAt: retryAt.toISOString() }
+          );
+          break; // interrompe o lote
+        }
+
+        // ── Token morto (190): falha + DESATIVA a conta (exige reconexão).
+        if (metaCode === 190) {
+          try {
+            await db
+              .update(socialAccounts)
+              .set({ isActive: false })
+              .where(eq(socialAccounts.id, pub.socialAccountId));
+            logger.error(
+              "publish-approved: TOKEN INVÁLIDO — conta social DESATIVADA, requer reconexão no dashboard",
+              { socialAccountId: pub.socialAccountId }
+            );
+          } catch (deactivateErr) {
+            logger.error("publish-approved: falha ao desativar conta", {
+              socialAccountId: pub.socialAccountId,
+              error:
+                deactivateErr instanceof Error
+                  ? deactivateErr.message
+                  : String(deactivateErr),
+            });
+          }
+        }
+
         failed++;
         logger.error("publish-approved: falha ao publicar", {
           publicationId: pub.id,
           format: pub.format,
+          metaCode,
           error: msg,
         });
 
@@ -119,7 +250,12 @@ export const publishApprovedTask = schedules.task({
       }
     }
 
-    logger.info("publish-approved: concluído", { published, failed });
-    return { published, failed };
+    logger.info("publish-approved: concluído", {
+      published,
+      failed,
+      deferred,
+      recovered: stale.length,
+    });
+    return { published, failed, deferred, recovered: stale.length };
   },
 });

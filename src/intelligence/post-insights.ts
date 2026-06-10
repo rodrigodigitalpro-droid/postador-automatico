@@ -14,7 +14,9 @@
  * O accessToken NUNCA é logado.
  */
 
-const META_API_BASE = "https://graph.facebook.com/v22.0";
+import { META_GRAPH_BASE } from "../publish/meta-api-version.js";
+
+const META_API_BASE = META_GRAPH_BASE;
 
 /** Métricas normalizadas de uma publicação. `null` = indisponível. */
 export interface PostMetrics {
