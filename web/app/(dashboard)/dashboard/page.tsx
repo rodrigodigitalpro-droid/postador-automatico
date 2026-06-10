@@ -7,6 +7,7 @@ import { eq, desc } from 'drizzle-orm';
 import { CheckCircle2 } from 'lucide-react';
 import { ContentQueue } from '@/components/content-queue';
 import { ConnectInstagramButton } from '@/components/connect-instagram-button';
+import { AutopilotModeCard } from '@/components/autopilot-mode-card';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { getOrCreateSubscription } from '@/lib/stripe';
 import { regenerationLimit, toPlan } from '@/lib/plans';
@@ -82,6 +83,14 @@ export default async function DashboardPage({
         <div className="flex justify-center">
           <ConnectInstagramButton />
         </div>
+      )}
+
+      {/* Modo de publicação do autopilot (v4.0 Sprint 2) */}
+      {primaryAccount && (
+        <AutopilotModeCard
+          socialAccountId={primaryAccount.id}
+          initialMode={primaryAccount.autoPublishMode}
+        />
       )}
 
       {/* Fila de conteúdo */}

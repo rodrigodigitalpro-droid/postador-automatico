@@ -40,6 +40,15 @@ export interface BuildPublicationRowInput {
   /** Fase 4 — link rastreável (short code + URL de destino com UTMs). */
   shortCode?: string | null;
   trackedUrl?: string | null;
+  /**
+   * v4.0 Sprint 2 — modo autopilot: status inicial da linha.
+   * 'pending' (default, revisão humana) ou 'approved' (auto-publicação:
+   * modo 'auto' ou modo 'gate' com nota >= threshold).
+   */
+  status?: "pending" | "approved";
+  /** v4.0 Sprint 2 — veredito do quality gate (null quando o gate não rodou). */
+  qualityScore?: number | null;
+  qualityNotes?: string | null;
 }
 
 /**
@@ -63,6 +72,9 @@ export function buildPublicationRow(
     intent = null,
     shortCode = null,
     trackedUrl = null,
+    status = "pending",
+    qualityScore = null,
+    qualityNotes = null,
   } = input;
 
   const row: NewPublication = {
@@ -75,7 +87,7 @@ export function buildPublicationRow(
     mediaUrl: null,
     mediaUrls: null,
     slides: null,
-    status: "pending",
+    status,
     scheduledFor,
     triggerRunId,
     // Fase 3 — atribuição editorial.
@@ -85,6 +97,9 @@ export function buildPublicationRow(
     // Fase 4 — link rastreável.
     shortCode,
     trackedUrl,
+    // v4.0 Sprint 2 — quality gate.
+    qualityScore,
+    qualityNotes,
     createdAt: now,
     updatedAt: now,
   };

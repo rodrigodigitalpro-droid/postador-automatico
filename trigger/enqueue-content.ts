@@ -1,12 +1,17 @@
 // trigger/enqueue-content.ts
 import { task, logger, AbortTaskRunError } from "@trigger.dev/sdk";
 import { randomUUID } from "crypto";
+import { eq } from "drizzle-orm";
 import { ClientConfigSchema } from "../src/schemas/client-config.js";
 import { produceMedia } from "../src/orchestration/produce-media.js";
 import { buildPublicationRow } from "../src/orchestration/publication-row.js";
 import { buildTrackedLink } from "../src/intelligence/utm.js";
+import {
+  scoreContentQuality,
+  QUALITY_GATE_THRESHOLD,
+} from "../src/generation/quality-gate.js";
 import { db } from "../src/db/client.js";
-import { publications } from "../src/db/schema.js";
+import { publications, socialAccounts } from "../src/db/schema.js";
 import {
   generateContentTask,
   type GenerateContentResult,
@@ -131,6 +136,44 @@ export const enqueueContentTask = task({
       }
     }
 
+    // === Step 3.5: MODO AUTOPILOT (v4.0 Sprint 2) ===
+    // 'manual' → 'pending' (aprovação humana, default)
+    // 'auto'   → 'approved' direto (confiança total)
+    // 'gate'   → IA avalia (quality-gate): nota >= threshold publica sozinho;
+    //            abaixo (ou gate indisponível) → 'pending' (caminho SEGURO).
+    let status: "pending" | "approved" = "pending";
+    let qualityScore: number | null = null;
+    let qualityNotes: string | null = null;
+
+    const [account] = await db
+      .select({ autoPublishMode: socialAccounts.autoPublishMode })
+      .from(socialAccounts)
+      .where(eq(socialAccounts.id, clientConfig.socialAccountId))
+      .limit(1);
+    const mode = account?.autoPublishMode ?? "manual";
+
+    if (mode === "auto") {
+      status = "approved";
+    } else if (mode === "gate") {
+      const verdict = await scoreContentQuality(
+        generatedContent,
+        clientConfig.nicho
+      );
+      if (verdict) {
+        qualityScore = verdict.score;
+        qualityNotes = verdict.notes;
+        if (verdict.score >= QUALITY_GATE_THRESHOLD) {
+          status = "approved";
+        }
+      }
+      logger.info("enqueue-content: quality gate avaliado", {
+        score: qualityScore,
+        threshold: QUALITY_GATE_THRESHOLD,
+        decision: status,
+        gateAvailable: verdict !== null,
+      });
+    }
+
     const row = buildPublicationRow({
       id: publicationId,
       userId: clientConfig.userId,
@@ -144,6 +187,9 @@ export const enqueueContentTask = task({
       intent: editorial?.intent ?? null,
       shortCode,
       trackedUrl,
+      status,
+      qualityScore,
+      qualityNotes,
     });
 
     await db.insert(publications).values(row);
@@ -151,7 +197,8 @@ export const enqueueContentTask = task({
     logger.info("enqueue-content: publicação enfileirada", {
       publicationId: row.id,
       format: produced.format,
-      status: "pending",
+      status,
+      autoPublishMode: mode,
     });
 
     return { publicationId: row.id, format: produced.format };

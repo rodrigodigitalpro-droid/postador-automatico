@@ -105,6 +105,12 @@ export const socialAccounts = pgTable(
     idioma: text('idioma').default('pt-BR'),
     frequencia: integer('frequencia').default(3),
     modoAgendamento: text('modo_agendamento').default('manual'),
+    // ── v4.0 Sprint 2: modo de publicação do autopilot ──
+    //   'manual' → todo conteúdo gerado espera aprovação humana (default)
+    //   'gate'   → IA avalia a qualidade (quality-gate); nota >= threshold
+    //              publica sozinho, abaixo disso cai para aprovação humana
+    //   'auto'   → publica tudo sem aprovação (confiança total)
+    autoPublishMode: text('auto_publish_mode').default('manual').notNull(),
     isActive: boolean('is_active').default(true).notNull(),
     regenerationsUsedThisMonth: integer('regenerations_used_this_month').default(0).notNull(),
     regenerationsResetAt: timestamp('regenerations_reset_at'),
@@ -172,6 +178,11 @@ export const publications = pgTable(
     // Populados apenas quando há destinationUrl na estratégia (ex.: fundo).
     shortCode: text('short_code'),
     trackedUrl: text('tracked_url'),
+    // ── v4.0 Sprint 2: quality gate (modo 'gate' do autopilot) ──
+    // Nota 0-100 dada pela IA ao conteúdo antes de publicar + resumo da
+    // avaliação. Null quando o gate não rodou (modo manual/auto).
+    qualityScore: integer('quality_score'),
+    qualityNotes: text('quality_notes'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at')
       .defaultNow()

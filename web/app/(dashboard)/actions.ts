@@ -191,3 +191,58 @@ export async function requestRegeneration(publicationId: string): Promise<Reques
     return { success: false, error: message };
   }
 }
+
+// ============================================================
+// ACTION: setAutoPublishMode (v4.0 Sprint 2 — autopilot)
+// Define como o conteúdo gerado entra na fila:
+//   'manual' → aprovação humana (default)
+//   'gate'   → IA publica sozinha se a nota de qualidade >= threshold
+//   'auto'   → publica tudo sem aprovação
+// ============================================================
+
+const setAutoPublishModeSchema = z.object({
+  socialAccountId: z.string().min(1),
+  mode: z.enum(['manual', 'gate', 'auto']),
+});
+
+export type SetAutoPublishModeResult =
+  | { success: true; mode: 'manual' | 'gate' | 'auto' }
+  | { success: false; error: string };
+
+export async function setAutoPublishMode(
+  rawData: unknown,
+): Promise<SetAutoPublishModeResult> {
+  const session = await auth.api.getSession({ headers: await headers() });
+  if (!session?.user?.id) {
+    redirect('/login');
+  }
+
+  const parsed = setAutoPublishModeSchema.safeParse(rawData);
+  if (!parsed.success) {
+    return { success: false, error: 'Dados inválidos' };
+  }
+
+  const { socialAccountId, mode } = parsed.data;
+  const userId = session.user.id;
+
+  try {
+    // Ownership embutido no WHERE (mesmo padrão das demais actions) —
+    // impossível alterar conta de outro usuário (IDOR).
+    const updated = await db
+      .update(socialAccounts)
+      .set({ autoPublishMode: mode, updatedAt: new Date() })
+      .where(
+        and(eq(socialAccounts.id, socialAccountId), eq(socialAccounts.userId, userId)),
+      )
+      .returning({ id: socialAccounts.id });
+
+    if (updated.length === 0) {
+      return { success: false, error: 'Conta não encontrada ou acesso negado' };
+    }
+
+    return { success: true, mode };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Erro desconhecido';
+    return { success: false, error: message };
+  }
+}
