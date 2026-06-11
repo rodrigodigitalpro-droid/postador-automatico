@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import type { SocialAccount } from "../../db/schema.js";
 
 // ---- vi.hoisted: mocks ANTES do hoisting de vi.mock ----
@@ -64,6 +64,10 @@ function makeAccount(overrides: Partial<SocialAccount>): SocialAccount {
     frequencia: 3,
     modoAgendamento: "ia-sem-dados",
     autoPublishMode: "manual",
+    scheduleDays: null,
+    scheduleTimes: null,
+    postsPerDay: 1,
+    defaultPlatforms: null,
     isActive: true,
     regenerationsUsedThisMonth: 0,
     regenerationsResetAt: null,
@@ -81,9 +85,17 @@ const run = (enqueueForActiveAccountsTask as unknown as {
 describe("enqueue-for-active-accounts", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // v4.3: a agenda calcula horários DE HOJE — congela o relógio às
+    // 06:00 BRT (horário real do cron) para as janelas estarem no futuro.
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-06-10T09:00:00Z"));
     dbState.activeAccounts = [];
     dbState.recentFormats = [];
     mockTrigger.mockResolvedValue({ id: "run-x" });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it("dispara uma vez por conta ativa válida", async () => {

@@ -8,6 +8,7 @@ import { auth } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { socialAccounts, subscriptions, users, linkClicks } from '@/db/schema';
 import { getStripe } from '@/lib/stripe';
+import { isPlatform, PLATFORM_LABEL, PLATFORM_AUTOMATION } from '@/lib/platforms';
 
 // ============================================================
 // W-01 — atualizar configurações da conta social pós-onboarding
@@ -49,6 +50,110 @@ export async function updateAccountSettings(
         and(
           eq(socialAccounts.id, socialAccountId),
           eq(socialAccounts.userId, session.user.id),
+        ),
+      )
+      .returning({ id: socialAccounts.id });
+
+    if (updated.length === 0) {
+      return { success: false, error: 'Conta não encontrada ou acesso negado.' };
+    }
+    return { success: true };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Erro desconhecido';
+    return { success: false, error: message };
+  }
+}
+
+// ============================================================
+// v4.3 — AGENDA DO PILOTO AUTOMÁTICO
+// Dias da semana + horários (fixos OU picos automáticos com N posts/dia)
+// + redes-padrão. O motor lê estes campos no cron diário.
+// ============================================================
+
+const scheduleSchema = z.object({
+  socialAccountId: z.string().min(1),
+  /** Dias 0-6 (0=domingo). Vazio ou 7 dias = todos os dias. */
+  scheduleDays: z.array(z.number().int().min(0).max(6)).max(7),
+  mode: z.enum(['peak', 'fixed']),
+  /** Horários fixos HH:MM (BRT), máx. 3 — usados só no modo 'fixed'. */
+  scheduleTimes: z
+    .array(z.string().regex(/^([01]?\d|2[0-3]):[0-5]\d$/))
+    .max(3),
+  /** Posts por dia no modo 'peak' (picos automáticos do nicho). */
+  postsPerDay: z.coerce.number().int().min(1).max(3),
+  defaultPlatforms: z.array(z.string()).min(1).max(6),
+});
+
+export type UpdateScheduleResult =
+  | { success: true }
+  | { success: false; error: string };
+
+export async function updateAutopilotSchedule(
+  rawData: unknown,
+): Promise<UpdateScheduleResult> {
+  const session = await auth.api.getSession({ headers: await headers() });
+  if (!session?.user?.id) {
+    redirect('/login');
+  }
+  const userId = session.user.id;
+
+  const parsed = scheduleSchema.safeParse(rawData);
+  if (!parsed.success) {
+    return { success: false, error: 'Dados inválidos — revise a agenda.' };
+  }
+  const { socialAccountId, scheduleDays, mode, scheduleTimes, postsPerDay } =
+    parsed.data;
+
+  if (mode === 'fixed' && scheduleTimes.length === 0) {
+    return {
+      success: false,
+      error: 'Informe pelo menos um horário fixo (ou use os picos automáticos).',
+    };
+  }
+
+  // Redes-padrão: só plataformas válidas, automatizáveis e CONECTADAS.
+  const platforms = parsed.data.defaultPlatforms.filter(
+    (p) => isPlatform(p) && PLATFORM_AUTOMATION[p] === 'ready',
+  );
+  if (platforms.length === 0) {
+    return { success: false, error: 'Escolha pelo menos uma rede válida.' };
+  }
+  const connected = await db
+    .select({ platform: socialAccounts.platform })
+    .from(socialAccounts)
+    .where(and(eq(socialAccounts.userId, userId), eq(socialAccounts.isActive, true)));
+  const connectedSet = new Set(connected.map((c) => c.platform));
+  const missing = platforms.filter((p) => !connectedSet.has(p));
+  if (missing.length > 0) {
+    return {
+      success: false,
+      error: `Conecte primeiro: ${missing
+        .map((p) => (isPlatform(p) ? PLATFORM_LABEL[p] : p))
+        .join(', ')}.`,
+    };
+  }
+
+  const daysJson =
+    scheduleDays.length === 0 || scheduleDays.length === 7
+      ? null // todos os dias
+      : JSON.stringify(Array.from(new Set(scheduleDays)).sort());
+  const timesJson =
+    mode === 'fixed' ? JSON.stringify(Array.from(new Set(scheduleTimes))) : null;
+
+  try {
+    const updated = await db
+      .update(socialAccounts)
+      .set({
+        scheduleDays: daysJson,
+        scheduleTimes: timesJson,
+        postsPerDay,
+        defaultPlatforms: JSON.stringify(platforms),
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(socialAccounts.id, socialAccountId),
+          eq(socialAccounts.userId, userId),
         ),
       )
       .returning({ id: socialAccounts.id });

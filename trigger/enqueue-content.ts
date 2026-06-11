@@ -50,6 +50,8 @@ export const enqueueContentTask = task({
       clientConfig: unknown;
       recentFormats?: string[];
       scheduledFor?: string;
+      /** v4.3 — redes-padrão do autopilot para ESTE post (null → instagram). */
+      targetPlatforms?: string[];
     },
     { ctx }
   ) => {
@@ -190,6 +192,7 @@ export const enqueueContentTask = task({
       status,
       qualityScore,
       qualityNotes,
+      targetPlatforms: payload.targetPlatforms ?? null,
     });
 
     await db.insert(publications).values(row);

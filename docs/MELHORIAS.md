@@ -235,6 +235,7 @@ Apostas:
 | "Cobertura de testes do web" genérica | Substituída por item fechável **W-17** (smoke E2E em 3 rotas) |
 | **M-06** Cache de chamadas de IA (geração/refino) | Descartado: variedade do conteúdo é FEATURE (temperatura alta intencional) — cachear geração tornaria os posts repetitivos. Custo atacado por M-08 (modelo barato no pulso de mercado, feito) + cache diário do market-intel (já existia) |
 | **M-04 (parte ken-burns)** | Fade-in por cena entregue; ken-burns em stills movido para **M-24** (P3, polish) |
+| Coluna `frequencia` (posts/semana) | Substituída pela agenda do piloto automático (dias + posts/dia — M-33); coluna mantida por compatibilidade, sem UI |
 
 ## §7. Histórico de Concluídos (append-only)
 
@@ -264,6 +265,7 @@ Apostas:
 | W-07 | Lembrete de fim de trial no billing com urgência | 2026-06-11 | C3 |
 | M-30 | Máquina de arquétipos v4.1: modos 'pessoal'/'marca' (brandType classificado pela síntese) + 11 arquétipos de engajamento comprovado no prompt + calibragens 2026 (≤7 palavras/slide, 6-9 slides, reel 60-90s) | 2026-06-11 | — |
 | M-32 | Arquitetura multiplataforma v4.2: tabela publication_targets (status/erro POR rede), fan-out no publish-approved (falha numa rede não derruba as outras), seletor de redes na aprovação, card de Conexões no /settings, publicadores Threads+YouTube completos, registro com TikTok/LinkedIn (gated) e Kwai (sem API oficial) | 2026-06-11 | — |
+| M-33 | Agenda do piloto automático v4.3: dias da semana + horários FIXOS do usuário OU picos automáticos do nicho (1-3 posts/dia) + redes-padrão por conta — card em /settings, planejador puro testado (corrigiu bug da janela matinal inviável) | 2026-06-11 | — |
 
 > Os Sprints 1-3 (confiabilidade, segurança, autopilot com curadoria, horário ótimo, relatório semanal, respostas a comentários, funil de conversão) foram concluídos **antes** da criação deste documento e vivem no histórico do git e em `.planning/` — não são listados aqui.
 
@@ -295,3 +297,4 @@ Apostas:
 | 2026-06-11 | Ciclos 1-3 EXECUTADOS e deployados: 21 itens → §7; M-06 descartado (→§6); novos: M-24, W-20, I-15, F-7/F-8/F-9; 32 itens ativos restantes |
 | 2026-06-11 | Varredura de redes 2025/2026 (2 pesquisas): máquina de arquétipos pessoal/marca implantada (M-30 →§7); multiplataforma re-priorizada por dados (M-26 Threads P1, M-27/M-28/M-29 P2, M-22 Facebook rebaixado a P3); novos M-25, F-10, F-11; fundamentos no §5 |
 | 2026-06-11 | v4.2 multiplataforma implantada (M-32 →§7): seleção de redes POR POST na aprovação; M-26/M-27 em-andamento (código pronto, aguardam F-12/F-13); novos M-31, F-12, F-13 |
+| 2026-06-11 | v4.3 agenda do piloto automático implantada (M-33 →§7): dias/horários/redes configuráveis por conta; `frequencia` aposentada (→§6) |

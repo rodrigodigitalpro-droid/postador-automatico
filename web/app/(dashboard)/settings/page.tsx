@@ -6,7 +6,19 @@ import { db } from '@/lib/db';
 import { socialAccounts } from '@/db/schema';
 import { SettingsForm } from '@/components/settings-form';
 import { ConnectionsCard } from '@/components/connections-card';
+import { AutopilotScheduleCard } from '@/components/autopilot-schedule-card';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+
+/** Parse seguro de coluna JSON-array (string[]/number[]) com fallback. */
+function parseJsonArray<T>(raw: string | null, fallback: T[]): T[] {
+  if (!raw) return fallback;
+  try {
+    const v: unknown = JSON.parse(raw);
+    return Array.isArray(v) ? (v as T[]) : fallback;
+  } catch {
+    return fallback;
+  }
+}
 
 export const metadata = {
   title: 'Configurações — Postador Automático',
@@ -50,6 +62,22 @@ export default async function SettingsPage() {
 
       {/* v4.2 — conexões multiplataforma */}
       <ConnectionsCard connections={connections} />
+
+      {/* v4.3 — agenda do piloto automático */}
+      {primary && (
+        <AutopilotScheduleCard
+          socialAccountId={primary.id}
+          initial={{
+            scheduleDays: parseJsonArray<number>(primary.scheduleDays, []),
+            scheduleTimes: parseJsonArray<string>(primary.scheduleTimes, []),
+            postsPerDay: primary.postsPerDay ?? 1,
+            defaultPlatforms: parseJsonArray<string>(primary.defaultPlatforms, [
+              'instagram',
+            ]),
+          }}
+          connectedPlatforms={Object.keys(connections)}
+        />
+      )}
 
       {primary ? (
         <SettingsForm

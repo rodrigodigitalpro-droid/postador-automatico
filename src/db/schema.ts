@@ -42,6 +42,11 @@ export const socialAccounts = pgTable(
     modoAgendamento: text("modo_agendamento").default("manual"),
     // v4.0 Sprint 2 — modo de publicação: 'manual' | 'gate' | 'auto'.
     autoPublishMode: text("auto_publish_mode").default("manual").notNull(),
+    // v4.3 — agenda do piloto automático (espelha web/db/schema.ts).
+    scheduleDays: text("schedule_days"),
+    scheduleTimes: text("schedule_times"),
+    postsPerDay: integer("posts_per_day").default(1).notNull(),
+    defaultPlatforms: text("default_platforms"),
     isActive: boolean("is_active").default(true).notNull(),
     regenerationsUsedThisMonth: integer("regenerations_used_this_month")
       .default(0)

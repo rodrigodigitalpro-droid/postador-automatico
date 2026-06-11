@@ -49,6 +49,8 @@ export interface BuildPublicationRowInput {
   /** v4.0 Sprint 2 — veredito do quality gate (null quando o gate não rodou). */
   qualityScore?: number | null;
   qualityNotes?: string | null;
+  /** v4.3 — redes-alvo padrão do autopilot (null = instagram na publicação). */
+  targetPlatforms?: string[] | null;
 }
 
 /**
@@ -75,6 +77,7 @@ export function buildPublicationRow(
     status = "pending",
     qualityScore = null,
     qualityNotes = null,
+    targetPlatforms = null,
   } = input;
 
   const row: NewPublication = {
@@ -100,6 +103,11 @@ export function buildPublicationRow(
     // v4.0 Sprint 2 — quality gate.
     qualityScore,
     qualityNotes,
+    // v4.3 — multiplataforma (JSON; null = instagram).
+    targetPlatforms:
+      targetPlatforms && targetPlatforms.length > 0
+        ? JSON.stringify(targetPlatforms)
+        : null,
     createdAt: now,
     updatedAt: now,
   };

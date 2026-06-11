@@ -111,6 +111,19 @@ export const socialAccounts = pgTable(
     //              publica sozinho, abaixo disso cai para aprovação humana
     //   'auto'   → publica tudo sem aprovação (confiança total)
     autoPublishMode: text('auto_publish_mode').default('manual').notNull(),
+    // ── v4.3: AGENDA DO PILOTO AUTOMÁTICO ──
+    // scheduleDays:  JSON [0-6] (0=domingo) — dias em que o autopilot gera/
+    //                publica. Null = todos os dias (comportamento original).
+    // scheduleTimes: JSON ["HH:MM",...] em horário de Brasília — horários
+    //                FIXOS escolhidos pelo usuário. Null = picos automáticos
+    //                do nicho (optimal-time).
+    // postsPerDay:   quantos posts por dia agendado (1-3) no modo de picos.
+    // defaultPlatforms: JSON de redes usadas automaticamente pelo autopilot
+    //                (e pré-seleção na aprovação manual). Null = ["instagram"].
+    scheduleDays: text('schedule_days'),
+    scheduleTimes: text('schedule_times'),
+    postsPerDay: integer('posts_per_day').default(1).notNull(),
+    defaultPlatforms: text('default_platforms'),
     isActive: boolean('is_active').default(true).notNull(),
     regenerationsUsedThisMonth: integer('regenerations_used_this_month').default(0).notNull(),
     regenerationsResetAt: timestamp('regenerations_reset_at'),

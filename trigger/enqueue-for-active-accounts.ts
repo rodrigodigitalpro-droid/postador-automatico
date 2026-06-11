@@ -5,7 +5,11 @@ import { db } from "../src/db/client.js";
 import { publications, socialAccounts } from "../src/db/schema.js";
 import { ClientConfigSchema } from "../src/schemas/client-config.js";
 import { accountToClientConfig } from "../src/orchestration/account-to-config.js";
-import { pickOptimalPublishTime } from "../src/scheduling/optimal-time.js";
+import {
+  isScheduledDay,
+  planPublishTimes,
+  parseDefaultPlatforms,
+} from "../src/scheduling/schedule-plan.js";
 import { enqueueContentTask } from "./enqueue-content.js";
 
 /** Quantos formatos recentes buscar por conta para diversificar a geração. */
@@ -58,6 +62,15 @@ export const enqueueForActiveAccountsTask = schedules.task({
 
     for (const account of accounts) {
       try {
+        // v4.3 AGENDA: hoje é dia de publicar para esta conta?
+        if (!isScheduledDay(account.scheduleDays)) {
+          skipped++;
+          logger.info("enqueue-for-active-accounts: fora dos dias da agenda", {
+            socialAccountId: account.id,
+          });
+          continue;
+        }
+
         const { config, skipReason } = accountToClientConfig(account);
 
         if (!config) {
@@ -92,24 +105,41 @@ export const enqueueForActiveAccountsTask = schedules.task({
           .limit(RECENT_FORMATS_LIMIT);
         const recentFormats = recent.map((r) => r.format);
 
-        // v4.0 Sprint 2 — HORÁRIO ÓTIMO: agenda a publicação para a próxima
-        // janela de pico do nicho (BRT) em vez de publicar ~06:00 BRT (fraco).
-        // publish-approved respeita scheduledFor <= now.
-        const scheduledFor = pickOptimalPublishTime(account.nicho ?? "");
-
-        await enqueueContentTask.trigger({
-          clientConfig: parsed.data,
-          recentFormats,
-          scheduledFor: scheduledFor.toISOString(),
+        // v4.3 AGENDA: horários do dia — fixos do usuário OU picos do nicho
+        // (postsPerDay janelas). 1 post gerado POR HORÁRIO.
+        const publishTimes = planPublishTimes({
+          niche: account.nicho ?? "",
+          scheduleTimes: account.scheduleTimes,
+          postsPerDay: account.postsPerDay ?? 1,
         });
+        if (publishTimes.length === 0) {
+          skipped++;
+          logger.warn(
+            "enqueue-for-active-accounts: nenhum horário viável hoje",
+            { socialAccountId: account.id }
+          );
+          continue;
+        }
 
-        enqueued++;
-        logger.info("enqueue-for-active-accounts: conteúdo enfileirado", {
-          socialAccountId: account.id,
-          clientId: parsed.data.clientId,
-          userId: parsed.data.userId,
-          scheduledFor: scheduledFor.toISOString(),
-        });
+        // v4.3 — redes-padrão do autopilot (seleção automática por post).
+        const targetPlatforms = parseDefaultPlatforms(account.defaultPlatforms);
+
+        for (const scheduledFor of publishTimes) {
+          await enqueueContentTask.trigger({
+            clientConfig: parsed.data,
+            recentFormats,
+            scheduledFor: scheduledFor.toISOString(),
+            targetPlatforms,
+          });
+          enqueued++;
+          logger.info("enqueue-for-active-accounts: conteúdo enfileirado", {
+            socialAccountId: account.id,
+            clientId: parsed.data.clientId,
+            userId: parsed.data.userId,
+            scheduledFor: scheduledFor.toISOString(),
+            targetPlatforms,
+          });
+        }
       } catch (error) {
         skipped++;
         logger.error("enqueue-for-active-accounts: falha ao processar conta", {
