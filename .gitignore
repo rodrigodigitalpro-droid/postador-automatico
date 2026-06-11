@@ -17,6 +17,10 @@ dist/
 .DS_Store
 Thumbs.db
 
+# Artefatos locais de ferramentas de IA / clones temporários
+.claude/
+.clone/
+
 # Next.js
 web/.next/
 web/out/

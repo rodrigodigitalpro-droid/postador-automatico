@@ -1,0 +1,9 @@
+{
+  // Typecheck do CÓDIGO DE APLICAÇÃO (CI roda `npm run typecheck`).
+  // Arquivos de teste ficam fora: têm erros de tipagem de mocks pré-existentes
+  // (catalogados como M-19 em docs/MELHORIAS.md) e já são validados pelo
+  // Vitest em runtime. Ao resolver M-19, remover este arquivo e apontar o
+  // script para o tsconfig.json principal.
+  "extends": "./tsconfig.json",
+  "exclude": ["node_modules", "dist", "**/*.test.ts", "**/__tests__/**"]
+}

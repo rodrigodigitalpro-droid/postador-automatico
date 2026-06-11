@@ -12,8 +12,9 @@ import {
   buildWeeklyReportData,
   renderWeeklyReportHtml,
 } from "../src/reporting/weekly-report.js";
+import { sendEmail, EMAIL_FROM } from "../src/notifications/resend.js";
 
-const FROM = "Postador Automático <noreply@postadorautomatico.com>";
+const FROM = EMAIL_FROM;
 const WINDOW_DAYS = 7;
 
 /**
@@ -122,7 +123,7 @@ export const sendWeeklyReportTask = schedules.task({
           dashboardUrl,
         });
 
-        await sendViaResend(apiKey, {
+        await sendEmail(apiKey, {
           from: FROM,
           to: owner.email,
           subject: `Seu relatório da semana — ${data.published} post(s) publicados 📬`,
@@ -157,20 +158,3 @@ function formatDayMonth(d: Date): string {
   return `${dd}/${mm}`;
 }
 
-async function sendViaResend(
-  apiKey: string,
-  payload: { from: string; to: string; subject: string; html: string }
-): Promise<void> {
-  const res = await fetch("https://api.resend.com/emails", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) {
-    const body = await res.text().catch(() => "");
-    throw new Error(`Resend respondeu ${res.status}: ${body.slice(0, 200)}`);
-  }
-}

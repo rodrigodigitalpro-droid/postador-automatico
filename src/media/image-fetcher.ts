@@ -131,7 +131,11 @@ export async function fetchPixabayPhoto(
     `&safesearch=true&order=popular&min_width=1280&per_page=30`;
 
   try {
-    const res = await fetch(url, { headers: { "User-Agent": BROWSER_UA } });
+    // Timeout (M-11): sem ele, rede lenta segura a task até o maxDuration.
+    const res = await fetch(url, {
+      headers: { "User-Agent": BROWSER_UA },
+      signal: AbortSignal.timeout(15_000),
+    });
     if (!res.ok) {
       console.warn(`[image-fetcher] Pixabay respondeu ${res.status}`);
       return null;
@@ -158,6 +162,7 @@ export async function fetchPixabayPhoto(
 
     const imgRes = await fetch(photoUrl, {
       headers: { "User-Agent": BROWSER_UA },
+      signal: AbortSignal.timeout(20_000),
     });
     if (!imgRes.ok) {
       console.warn(`[image-fetcher] download da foto falhou: ${imgRes.status}`);

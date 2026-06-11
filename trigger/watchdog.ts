@@ -1,0 +1,148 @@
+// trigger/watchdog.ts
+import { schedules, logger, runs } from "@trigger.dev/sdk";
+import { asc, eq } from "drizzle-orm";
+import { db } from "../src/db/client.js";
+import { users } from "../src/db/schema.js";
+import { sendEmail } from "../src/notifications/resend.js";
+
+/** Janela de varredura. Cron 30min + janela 40min = sobreposição proposital
+ *  (preferimos alerta duplicado a falha não-alertada). */
+const SCAN_WINDOW = "40m";
+const FAILURE_STATUSES = new Set(["FAILED", "CRASHED", "TIMED_OUT", "EXPIRED"]);
+
+/**
+ * watchdog — Vigia de produção (I-02 + I-04 em docs/MELHORIAS.md).
+ *
+ * A cada 30 min:
+ *   1. Lista os runs recentes do próprio projeto no Trigger.dev e separa os
+ *      que terminaram em falha (FAILED/CRASHED/TIMED_OUT/EXPIRED).
+ *   2. Pinga GET /api/health do web em produção.
+ *   3. Se houver falha em qualquer frente → e-mail imediato ao operador.
+ *
+ * Destinatário: ALERT_EMAIL (env) ou, na ausência, o e-mail do usuário mais
+ * antigo do banco (o fundador). RESEND_API_KEY ausente → throw (run vermelho
+ * — o vigia nunca falha em silêncio).
+ *
+ * Auto-exclusão: runs do próprio watchdog não geram alerta (evita loop de
+ * e-mail caso o envio falhe e o run fique vermelho).
+ *
+ * Limite: o watchdog roda DENTRO do Trigger.dev — se o projeto inteiro parar
+ * de agendar, ele também para. Cobertura externa adicional é o item F-7
+ * (monitor de uptime apontando para /api/health).
+ *
+ * Returns: { failedRuns, healthOk, alerted }
+ */
+export const watchdogTask = schedules.task({
+  id: "watchdog",
+  cron: "*/30 * * * *",
+  run: async () => {
+    const apiKey = process.env.RESEND_API_KEY;
+    if (!apiKey) {
+      throw new Error(
+        "watchdog: RESEND_API_KEY ausente — alertas de produção NÃO serão enviados. Configure no Trigger.dev."
+      );
+    }
+
+    // ── 1. Runs com falha na janela ──
+    const failures: Array<{ task: string; status: string; id: string }> = [];
+    try {
+      const page = await runs.list({ period: SCAN_WINDOW, limit: 100 });
+      for (const r of page.data) {
+        if (r.taskIdentifier === "watchdog") continue; // auto-exclusão
+        if (FAILURE_STATUSES.has(String(r.status))) {
+          failures.push({
+            task: r.taskIdentifier ?? "?",
+            status: String(r.status),
+            id: r.id,
+          });
+        }
+      }
+    } catch (err) {
+      // Falha ao consultar a API de runs é, ela própria, alertável.
+      failures.push({
+        task: "(api de runs indisponível)",
+        status: err instanceof Error ? err.message.slice(0, 120) : "erro",
+        id: "-",
+      });
+    }
+
+    // ── 2. Health do web em produção ──
+    const appUrl =
+      process.env.APP_URL ??
+      process.env.NEXT_PUBLIC_APP_URL ??
+      "https://postador-web.vercel.app";
+    let healthOk = false;
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 10_000);
+      const res = await fetch(`${appUrl}/api/health`, {
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      healthOk = res.ok;
+    } catch {
+      healthOk = false;
+    }
+
+    const hasProblem = failures.length > 0 || !healthOk;
+    let alerted = false;
+
+    if (hasProblem) {
+      const to = await resolveAlertEmail();
+      if (!to) {
+        throw new Error(
+          "watchdog: problema detectado mas sem destinatário (defina ALERT_EMAIL ou cadastre um usuário)."
+        );
+      }
+
+      const lines: string[] = [];
+      if (failures.length > 0) {
+        lines.push(`<p><strong>${failures.length} run(s) com falha</strong> nos últimos ${SCAN_WINDOW}:</p>`);
+        lines.push("<ul>");
+        for (const f of failures.slice(0, 10)) {
+          lines.push(`<li><code>${f.task}</code> — ${f.status} (${f.id})</li>`);
+        }
+        if (failures.length > 10) lines.push(`<li>… e mais ${failures.length - 10}</li>`);
+        lines.push("</ul>");
+      }
+      if (!healthOk) {
+        lines.push(`<p><strong>⚠️ /api/health do painel não respondeu OK</strong> (${appUrl}).</p>`);
+      }
+      lines.push(
+        `<p>Painel do motor: <a href="https://cloud.trigger.dev">cloud.trigger.dev</a></p>`
+      );
+
+      await sendEmail(apiKey, {
+        to,
+        subject: `🚨 Postador: ${failures.length > 0 ? `${failures.length} falha(s) no motor` : "painel fora do ar"}`,
+        html: `<div style="font-family:sans-serif;font-size:14px;color:#111">${lines.join("\n")}</div>`,
+      });
+      alerted = true;
+      logger.error("watchdog: ALERTA enviado", {
+        failedRuns: failures.length,
+        healthOk,
+        to: "(oculto)",
+      });
+    } else {
+      logger.info("watchdog: tudo saudável", { healthOk });
+    }
+
+    return { failedRuns: failures.length, healthOk, alerted };
+  },
+});
+
+/** ALERT_EMAIL (env) ou o e-mail do usuário mais antigo (fundador). */
+async function resolveAlertEmail(): Promise<string | null> {
+  const fromEnv = process.env.ALERT_EMAIL;
+  if (fromEnv && fromEnv.includes("@")) return fromEnv;
+  try {
+    const rows = await db
+      .select({ email: users.email })
+      .from(users)
+      .orderBy(asc(users.id))
+      .limit(1);
+    return rows[0]?.email ?? null;
+  } catch {
+    return null;
+  }
+}

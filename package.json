@@ -6,8 +6,9 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
+    "typecheck": "tsc --noEmit -p tsconfig.typecheck.json",
     "dev": "npx trigger.dev@latest dev",
-    "deploy": "npx trigger.dev@latest deploy"
+    "deploy": "npx trigger.dev@4.4.3 deploy"
   },
   "dependencies": {
     "@andresaya/edge-tts": "^1.8.0",

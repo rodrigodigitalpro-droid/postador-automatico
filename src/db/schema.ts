@@ -112,6 +112,7 @@ export const publications = pgTable(
     index("publications_status_idx").on(t.status),
     index("publications_scheduled_for_idx").on(t.scheduledFor),
     index("publications_short_code_idx").on(t.shortCode),
+    index("publications_user_status_idx").on(t.userId, t.status),
   ]
 );
 
@@ -171,6 +172,7 @@ export const linkClicks = pgTable(
     index("link_clicks_short_code_idx").on(t.shortCode),
     index("link_clicks_publication_id_idx").on(t.publicationId),
     index("link_clicks_user_id_idx").on(t.userId),
+    index("link_clicks_created_at_idx").on(t.createdAt),
   ]
 );
 

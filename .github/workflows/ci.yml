@@ -1,0 +1,58 @@
+# CI mínimo (I-01 em docs/MELHORIAS.md)
+# Todo push/PR valida: testes + typecheck do motor, lint + build do web.
+# Deploys continuam manuais (motor: npm run deploy; web: push → Vercel).
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  motor:
+    name: Motor (testes + typecheck)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --legacy-peer-deps
+      - run: npm run typecheck
+      # tts-generator excluído: sensível a ambiente/rede (M-20 no MELHORIAS.md).
+      - run: npx vitest run --exclude "**/tts-generator.test.ts"
+
+  web:
+    name: Web (lint + build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    env:
+      # Dummies de build: nenhuma página consulta serviços em build time
+      # (páginas do painel são dinâmicas); os clients só validam formato.
+      DATABASE_URL: postgres://ci:ci@localhost:5432/ci
+      BETTER_AUTH_SECRET: ci-dummy-secret-32-chars-minimum!!
+      BETTER_AUTH_URL: http://localhost:3000
+      NEXT_PUBLIC_APP_URL: http://localhost:3000
+      TOKEN_ENCRYPTION_KEY: 0000000000000000000000000000000000000000000000000000000000000000
+      STRIPE_SECRET_KEY: sk_test_dummy
+      STRIPE_WEBHOOK_SECRET: whsec_dummy
+      RESEND_API_KEY: re_dummy
+      GEMINI_API_KEY: ci-dummy
+      META_APP_ID: "0"
+      META_APP_SECRET: ci-dummy
+      CRON_SECRET: ci-dummy
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build

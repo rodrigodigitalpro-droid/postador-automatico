@@ -29,7 +29,8 @@ export async function fetchBackgroundMusic(
   const url = `https://pixabay.com/api/?key=${encodeURIComponent(apiKey)}&media_type=music&q=${encodeURIComponent(query)}&per_page=5`;
 
   try {
-    const response = await fetch(url);
+    // Timeout (M-11): sem ele, rede lenta segura a task até o maxDuration.
+    const response = await fetch(url, { signal: AbortSignal.timeout(15_000) });
     if (!response.ok) {
       console.warn(`[music-fetcher] Pixabay API retornou ${response.status}`);
       return null;
@@ -48,7 +49,9 @@ export async function fetchBackgroundMusic(
     const randomIndex = Math.floor(Math.random() * data.hits.length);
     const audioUrl = data.hits[randomIndex].audio;
 
-    const audioResponse = await fetch(audioUrl);
+    const audioResponse = await fetch(audioUrl, {
+      signal: AbortSignal.timeout(30_000),
+    });
     if (!audioResponse.ok) {
       console.warn(
         `[music-fetcher] Download de musica falhou: ${audioResponse.status}`
