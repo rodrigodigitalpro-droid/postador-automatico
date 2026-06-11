@@ -14,6 +14,7 @@
  */
 
 import { resolveNicheProfile } from "../niches/niche-profile.js";
+import { getRecentlyUsed, recordUsage } from "./media-usage.js";
 
 // Pixabay bloqueia User-Agents de bots (ex.: "node", "Python-urllib") com 403.
 // Enviar um UA de navegador real garante acesso à API e ao CDN de imagens.
@@ -30,6 +31,7 @@ export function photoQueryForNiche(niche: string): string {
 }
 
 interface PixabayHit {
+  id?: number;
   largeImageURL?: string;
   webformatURL?: string;
   imageURL?: string;
@@ -58,13 +60,13 @@ export async function fetchPixabayPhoto(
 
   const query = photoQueryForNiche(niche);
   const orientation = opts.orientation ?? "all";
-  // per_page alto + order=popular → conjunto rico de fotos de qualidade para
-  // escolher uma diferente por slide.
+  // M-39: pool FUNDO (80 populares) + memória anti-repetição → o perfil não
+  // recicla as mesmas fotos semana após semana.
   const url =
     `https://pixabay.com/api/?key=${encodeURIComponent(apiKey)}` +
     `&q=${encodeURIComponent(query)}` +
     `&image_type=photo&orientation=${orientation}` +
-    `&safesearch=true&order=popular&min_width=1280&per_page=30`;
+    `&safesearch=true&order=popular&min_width=1280&per_page=80`;
 
   try {
     // Timeout (M-11): sem ele, rede lenta segura a task até o maxDuration.
@@ -84,12 +86,17 @@ export async function fetchPixabayPhoto(
       return null;
     }
 
-    // Seleção determinística por índice → cada slide pega uma foto distinta.
-    // Pula a 1ª posição com um pequeno deslocamento aleatório para variar entre
-    // carrosséis sem repetir dentro do mesmo carrossel.
-    const offset = Math.floor(Math.random() * Math.min(5, hits.length));
-    const idx = ((opts.index ?? 0) + offset) % hits.length;
-    const hit = hits[idx];
+    // M-39: exclui fotos usadas na janela de 45 dias. Se TUDO já foi usado
+    // (pool esgotado), cai para o pool completo (repetir > não publicar).
+    const used = await getRecentlyUsed("pixabay-photo");
+    const fresh = hits.filter((h) => h.id == null || !used.has(String(h.id)));
+    const pool = fresh.length > 0 ? fresh : hits;
+
+    // Índice (slide) + deslocamento aleatório sobre o pool INTEIRO:
+    // variedade dentro do carrossel E entre dias.
+    const offset = Math.floor(Math.random() * pool.length);
+    const idx = ((opts.index ?? 0) + offset) % pool.length;
+    const hit = pool[idx];
     const photoUrl = hit.largeImageURL || hit.webformatURL || hit.imageURL;
     if (!photoUrl) {
       console.warn("[image-fetcher] hit sem URL de imagem utilizável");
@@ -103,6 +110,11 @@ export async function fetchPixabayPhoto(
     if (!imgRes.ok) {
       console.warn(`[image-fetcher] download da foto falhou: ${imgRes.status}`);
       return null;
+    }
+
+    // M-39: registra o uso (no-op em falha — nunca bloqueia a geração).
+    if (hit.id != null) {
+      await recordUsage("pixabay-photo", String(hit.id), niche);
     }
 
     return Buffer.from(await imgRes.arrayBuffer());

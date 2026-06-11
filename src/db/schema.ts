@@ -206,6 +206,23 @@ export const publicationTargets = pgTable(
   ]
 );
 
+// v4.5 (M-39) — memória anti-repetição de cenas (espelha web/db/schema.ts).
+// O motor ESCREVE (asset usado) e LÊ (exclusão por janela de dias).
+export const mediaUsage = pgTable(
+  "media_usage",
+  {
+    id: text("id").primaryKey(),
+    provider: text("provider").notNull(),
+    assetId: text("asset_id").notNull(),
+    niche: text("niche"),
+    usedAt: timestamp("used_at").defaultNow().notNull(),
+  },
+  (t) => [
+    index("media_usage_provider_used_idx").on(t.provider, t.usedAt),
+    index("media_usage_asset_idx").on(t.assetId),
+  ]
+);
+
 // v4.0 Sprint 3 — idempotência do reply-comments (espelha web/db/schema.ts).
 // O motor LÊ (comentários já processados) e ESCREVE (replied/skipped).
 export const commentReplies = pgTable(

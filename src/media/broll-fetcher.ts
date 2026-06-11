@@ -10,6 +10,7 @@
 // por segmento de narração).
 
 import { resolveNicheProfile } from "../niches/niche-profile.js";
+import { getRecentlyUsed, recordUsage } from "./media-usage.js";
 
 const BROWSER_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
@@ -23,6 +24,7 @@ interface PixabayVideoVariant {
 }
 
 interface PixabayVideoHit {
+  id?: number;
   duration?: number;
   videos?: {
     large?: PixabayVideoVariant;
@@ -55,10 +57,11 @@ export async function fetchBrollClip(
 
   const query = resolveNicheProfile(niche).videoQuery;
   const minDur = opts.minDurationSec ?? 4;
+  // M-39: pool fundo (80) + memória anti-repetição (cenas não reciclam).
   const url =
     `https://pixabay.com/api/videos/?key=${encodeURIComponent(apiKey)}` +
     `&q=${encodeURIComponent(query)}` +
-    `&safesearch=true&order=popular&per_page=30`;
+    `&safesearch=true&order=popular&per_page=80`;
 
   try {
     const res = await fetch(url, {
@@ -80,10 +83,16 @@ export async function fetchBrollClip(
       return null;
     }
 
-    // Variedade determinística por índice + pequeno deslocamento aleatório
-    // entre execuções (mesma estratégia do image-fetcher).
-    const offset = Math.floor(Math.random() * Math.min(5, usable.length));
-    const hit = usable[((opts.index ?? 0) + offset) % usable.length];
+    // M-39: exclui clipes usados na janela de 45 dias; pool esgotado → todos.
+    const used = await getRecentlyUsed("pixabay-video");
+    const fresh = usable.filter(
+      (h) => h.id == null || !used.has(String(h.id))
+    );
+    const pool = fresh.length > 0 ? fresh : usable;
+
+    // Índice (cena) + deslocamento aleatório sobre o pool inteiro.
+    const offset = Math.floor(Math.random() * pool.length);
+    const hit = pool[((opts.index ?? 0) + offset) % pool.length];
 
     // "medium" equilibra qualidade (≈1080p) e tamanho; cai para vizinhos.
     const variant =
@@ -110,6 +119,11 @@ export async function fetchBrollClip(
     if (buf.length === 0 || buf.length > MAX_CLIP_BYTES) {
       console.warn("[broll-fetcher] clipe vazio ou acima do limite");
       return null;
+    }
+
+    // M-39: registra o uso (no-op em falha — nunca bloqueia a geração).
+    if (hit.id != null) {
+      await recordUsage("pixabay-video", String(hit.id), niche);
     }
     return buf;
   } catch (err) {

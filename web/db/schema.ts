@@ -249,6 +249,30 @@ export const publicationTargets = pgTable(
 );
 
 // ============================================================
+// v4.5 (M-39) — MEMÓRIA ANTI-REPETIÇÃO DE CENAS
+// O motor registra cada asset visual usado (foto/b-roll do banco de
+// imagens) e o exclui das seleções por uma janela de dias — garante que
+// o perfil não repita as mesmas cenas como conteúdo genérico.
+// ============================================================
+
+export const mediaUsage = pgTable(
+  'media_usage',
+  {
+    id: text('id').primaryKey(),
+    /** 'pixabay-photo' | 'pixabay-video' */
+    provider: text('provider').notNull(),
+    /** ID do asset no provedor. */
+    assetId: text('asset_id').notNull(),
+    niche: text('niche'),
+    usedAt: timestamp('used_at').defaultNow().notNull(),
+  },
+  (t) => [
+    index('media_usage_provider_used_idx').on(t.provider, t.usedAt),
+    index('media_usage_asset_idx').on(t.assetId),
+  ],
+);
+
+// ============================================================
 // v4.0 Sprint 3 — RESPOSTAS AUTOMÁTICAS A COMENTÁRIOS
 // Idempotência do reply-comments: cada comentário do Instagram é
 // processado UMA vez (uniqueIndex em commentId). status:
