@@ -49,10 +49,17 @@ export const sendWeeklyReportTask = schedules.task({
         process.env.NEXT_PUBLIC_APP_URL ??
         "https://postador-web.vercel.app") + "/dashboard";
 
+    // v4.2: 1 relatório por conta INSTAGRAM (fonte do conteúdo) — conexões
+    // de outras redes são destinos e não geram relatório próprio.
     const accounts = await db
       .select()
       .from(socialAccounts)
-      .where(eq(socialAccounts.isActive, true));
+      .where(
+        and(
+          eq(socialAccounts.isActive, true),
+          eq(socialAccounts.platform, "instagram")
+        )
+      );
 
     let sent = 0;
     let skipped = 0;

@@ -39,6 +39,8 @@ Estas ações **não são executáveis por sessões de IA** — dependem de pain
 | F-9 | Definir `ALERT_EMAIL` no ambiente do motor (opcional — sem ela o watchdog usa o e-mail do primeiro usuário) | Destinatário explícito dos alertas de produção | pendente |
 | F-10 | Criar app no TikTok for Developers e submeter à auditoria da Content Posting API (1-2 semanas) | Cross-post TikTok (M-28) | pendente |
 | F-11 | Solicitar acesso ao tier padrão da LinkedIn Community Management API (formulário + caso de uso) | Carrossel LinkedIn (M-29) | pendente |
+| F-12 | No app Meta: adicionar o caso de uso **"Threads API"** e copiar `THREADS_APP_ID`/`THREADS_APP_SECRET` para o env da Vercel (+ redirect `/api/auth/threads/callback`) | Botão "Conectar Threads" funcional (M-26) | pendente |
+| F-13 | No Google Cloud Console: adicionar redirect `/api/auth/youtube/callback` ao OAuth client, habilitar escopo `youtube.upload` no consent, e copiar `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` também para o env do MOTOR (Trigger.dev) | Botão "Conectar YouTube" + publicação de Shorts (M-27) | pendente |
 
 ---
 
@@ -113,8 +115,9 @@ Stories diários · Cross-post para Facebook (mesma API) · Persistência do onb
 
 | ID | Item | Imp. | Esf. | Prio. | Ciclo | Status |
 |----|------|------|------|-------|-------|--------|
-| M-26 | Cross-post para **Threads** (4,51% eng. médio; API gratuita e simples, texto ≤500 chars + imagem — o conteúdo atual porta direto) | A | M | P1 | — | pendente |
-| M-27 | Cross-post para **YouTube Shorts** (5,91% eng.; 74% das views vêm de não-inscritos; YouTube Data API com cota gratuita — nossos reels 60-90s encaixam) | A | M | P2 | — | pendente |
+| M-26 | Cross-post para **Threads** — publicador + OAuth + seletor PRONTOS; falta só a credencial (F-12) | A | M | P1 | — | em-andamento |
+| M-27 | Cross-post para **YouTube Shorts** — publicador + OAuth + seletor PRONTOS; falta só a config Google (F-13) | A | M | P2 | — | em-andamento |
+| M-31 | Renovação automática do token do Threads (th_refresh_token, ~60 dias — análogo ao refresh do Instagram) | M | P | P2 | — | pendente |
 | M-28 | Cross-post para **TikTok** (3,7-4,9% eng.; Content Posting API exige auditoria de 1-2 semanas — ação F-10 do fundador) | A | G | P2 | — | pendente |
 | M-29 | Carrossel para **LinkedIn** (21,8% eng. mediano em carrossel-documento — 3x vídeo; API em tier restrito, exige solicitação formal — F-11) | A | G | P2 | — | pendente |
 | M-22 | Cross-post para Facebook (mesma Graph API; engajamento orgânico de só 0,15% — distribuição secundária, não crescimento) | B | M | P3 | — | pendente |
@@ -260,6 +263,7 @@ Apostas:
 | W-06 | Toasts de feedback (sonner) nas ações do painel | 2026-06-11 | C3 |
 | W-07 | Lembrete de fim de trial no billing com urgência | 2026-06-11 | C3 |
 | M-30 | Máquina de arquétipos v4.1: modos 'pessoal'/'marca' (brandType classificado pela síntese) + 11 arquétipos de engajamento comprovado no prompt + calibragens 2026 (≤7 palavras/slide, 6-9 slides, reel 60-90s) | 2026-06-11 | — |
+| M-32 | Arquitetura multiplataforma v4.2: tabela publication_targets (status/erro POR rede), fan-out no publish-approved (falha numa rede não derruba as outras), seletor de redes na aprovação, card de Conexões no /settings, publicadores Threads+YouTube completos, registro com TikTok/LinkedIn (gated) e Kwai (sem API oficial) | 2026-06-11 | — |
 
 > Os Sprints 1-3 (confiabilidade, segurança, autopilot com curadoria, horário ótimo, relatório semanal, respostas a comentários, funil de conversão) foram concluídos **antes** da criação deste documento e vivem no histórico do git e em `.planning/` — não são listados aqui.
 
@@ -290,3 +294,4 @@ Apostas:
 | 2026-06-11 | Criação — análise completa consolidada (3 varreduras + 3 auditorias), 54 itens ativos, ciclos 1-3 definidos |
 | 2026-06-11 | Ciclos 1-3 EXECUTADOS e deployados: 21 itens → §7; M-06 descartado (→§6); novos: M-24, W-20, I-15, F-7/F-8/F-9; 32 itens ativos restantes |
 | 2026-06-11 | Varredura de redes 2025/2026 (2 pesquisas): máquina de arquétipos pessoal/marca implantada (M-30 →§7); multiplataforma re-priorizada por dados (M-26 Threads P1, M-27/M-28/M-29 P2, M-22 Facebook rebaixado a P3); novos M-25, F-10, F-11; fundamentos no §5 |
+| 2026-06-11 | v4.2 multiplataforma implantada (M-32 →§7): seleção de redes POR POST na aprovação; M-26/M-27 em-andamento (código pronto, aguardam F-12/F-13); novos M-31, F-12, F-13 |

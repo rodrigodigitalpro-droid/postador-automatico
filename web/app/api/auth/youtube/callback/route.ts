@@ -1,0 +1,141 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { headers, cookies } from 'next/headers';
+import { randomUUID } from 'node:crypto';
+import { and, eq } from 'drizzle-orm';
+import { auth } from '@/lib/auth';
+import { db } from '@/lib/db';
+import { socialAccounts } from '@/db/schema';
+import { encryptToken } from '@/lib/token-crypto';
+
+// Callback do OAuth do YOUTUBE (v4.2 — M-27): valida state, troca o code por
+// access+REFRESH token, identifica o canal e grava a conexão. O refresh
+// token (cifrado) é o que o motor usa para publicar Shorts. NUNCA loga tokens.
+
+const OAUTH_STATE_COOKIE = 'yt_oauth_state';
+
+function redirectTo(request: NextRequest, status: string): NextResponse {
+  return NextResponse.redirect(
+    new URL(`/settings?conn=youtube_${status}`, request.url),
+  );
+}
+
+function getRedirectUri(): string {
+  const base = process.env.NEXT_PUBLIC_APP_URL ?? 'http://localhost:3000';
+  return `${base.replace(/\/$/, '')}/api/auth/youtube/callback`;
+}
+
+export async function GET(request: NextRequest) {
+  const session = await auth.api.getSession({ headers: await headers() });
+  if (!session?.user?.id) {
+    return NextResponse.redirect(new URL('/login', request.url));
+  }
+  const userId = session.user.id;
+
+  const url = new URL(request.url);
+  const code = url.searchParams.get('code');
+  const state = url.searchParams.get('state');
+
+  const cookieStore = await cookies();
+  const expectedState = cookieStore.get(OAUTH_STATE_COOKIE)?.value;
+  cookieStore.delete(OAUTH_STATE_COOKIE);
+  if (!code || !state || !expectedState || state !== expectedState) {
+    return redirectTo(request, 'error');
+  }
+
+  const clientId = process.env.GOOGLE_CLIENT_ID;
+  const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
+  if (!clientId || !clientSecret) {
+    return redirectTo(request, 'config');
+  }
+
+  try {
+    // 1) code → access + refresh token
+    const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        client_id: clientId,
+        client_secret: clientSecret,
+        grant_type: 'authorization_code',
+        redirect_uri: getRedirectUri(),
+        code,
+      }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    const tokenData = (await tokenRes.json()) as {
+      access_token?: string;
+      refresh_token?: string;
+      error?: string;
+    };
+    if (!tokenRes.ok || !tokenData.access_token) {
+      console.error(
+        '[youtube-callback] troca de code falhou:',
+        tokenData.error ?? tokenRes.status,
+      );
+      return redirectTo(request, 'error');
+    }
+    if (!tokenData.refresh_token) {
+      // Sem refresh token o motor não consegue publicar de forma duradoura.
+      return redirectTo(request, 'no_refresh');
+    }
+
+    // 2) identificar o canal
+    const chRes = await fetch(
+      'https://www.googleapis.com/youtube/v3/channels?part=snippet&mine=true',
+      {
+        headers: { Authorization: `Bearer ${tokenData.access_token}` },
+        signal: AbortSignal.timeout(20_000),
+      },
+    );
+    const chData = (await chRes.json()) as {
+      items?: Array<{ id?: string; snippet?: { title?: string } }>;
+    };
+    const channel = chData.items?.[0];
+    if (!chRes.ok || !channel?.id) {
+      return redirectTo(request, 'no_channel');
+    }
+
+    // 3) upsert por (userId + platform='youtube')
+    const [existing] = await db
+      .select({ id: socialAccounts.id })
+      .from(socialAccounts)
+      .where(
+        and(
+          eq(socialAccounts.userId, userId),
+          eq(socialAccounts.platform, 'youtube'),
+        ),
+      )
+      .limit(1);
+
+    const values = {
+      platformAccountId: channel.id,
+      platformUsername: channel.snippet?.title ?? null,
+      accessToken: encryptToken(tokenData.access_token),
+      refreshToken: encryptToken(tokenData.refresh_token),
+      tokenExpiresAt: null as Date | null, // refresh token não expira por tempo
+      isActive: true,
+    };
+
+    if (existing) {
+      await db
+        .update(socialAccounts)
+        .set(values)
+        .where(eq(socialAccounts.id, existing.id));
+    } else {
+      await db.insert(socialAccounts).values({
+        id: randomUUID(),
+        userId,
+        platform: 'youtube',
+        ...values,
+      });
+    }
+
+    return redirectTo(request, 'connected');
+  } catch (err) {
+    console.error(
+      '[youtube-callback] erro inesperado:',
+      err instanceof Error ? err.message : String(err),
+    );
+    return redirectTo(request, 'error');
+  }
+}

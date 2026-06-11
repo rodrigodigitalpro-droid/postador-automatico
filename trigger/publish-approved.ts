@@ -1,15 +1,26 @@
 // trigger/publish-approved.ts
 import { schedules, logger } from "@trigger.dev/sdk";
 import { and, eq, or, isNull, lte, inArray } from "drizzle-orm";
+import { randomUUID } from "node:crypto";
 import { db } from "../src/db/client.js";
-import { publications, socialAccounts } from "../src/db/schema.js";
-import { MetaApiClient } from "../src/publish/meta-client.js";
-import { publishApprovedPublication } from "../src/orchestration/publish-approved-core.js";
+import {
+  publications,
+  socialAccounts,
+  publicationTargets,
+} from "../src/db/schema.js";
 import {
   getMetaErrorCode,
   isRateLimitMetaError,
   isDailyLimitMetaError,
 } from "../src/publish/error-classifier.js";
+import {
+  parseTargetPlatforms,
+  platformSupportsFormat,
+} from "../src/publish/platforms.js";
+import {
+  publishToPlatform,
+  PlatformUnavailableError,
+} from "../src/publish/multi-publisher.js";
 import { decryptToken } from "../src/crypto/token-crypto.js";
 
 const BATCH_LIMIT = 20;
@@ -110,31 +121,166 @@ export const publishApprovedTask = schedules.task({
 
     for (const pub of claimed) {
       try {
-        // Buscar conta social (token + pageId vêm do banco).
-        const [account] = await db
-          .select()
-          .from(socialAccounts)
-          .where(eq(socialAccounts.id, pub.socialAccountId))
-          .limit(1);
+        // ── v4.2 MULTIPLATAFORMA: fan-out pelos alvos escolhidos na
+        // aprovação. Instagram mantém a semântica original (rate-limit
+        // defere a publicação inteira; 190 desativa a conta); redes
+        // secundárias falham ISOLADAMENTE no seu publication_target sem
+        // derrubar as demais.
+        const targets = parseTargetPlatforms(pub.targetPlatforms);
 
-        if (!account) {
-          throw new Error(
-            `conta social ${pub.socialAccountId} não encontrada`
-          );
+        // Garante 1 linha de alvo por plataforma (idempotente).
+        for (const platform of targets) {
+          await db
+            .insert(publicationTargets)
+            .values({
+              id: randomUUID(),
+              publicationId: pub.id,
+              platform,
+              status: "pending",
+            })
+            .onConflictDoNothing();
         }
 
-        // Token do banco — cifrado em repouso. Decifra antes de usar
-        // (tolerante a texto puro p/ migração). NÃO logar o token.
-        const token = decryptToken(account.accessToken);
-        const client = new MetaApiClient(account.platformAccountId, token);
+        let igMediaId: string | null = null;
+        let anyPublished = false;
+        let igError: unknown = null;
 
-        const mediaId = await publishApprovedPublication(pub, client);
+        for (const platform of targets) {
+          // Formato não suportado pela rede → skipped (não é falha).
+          if (!platformSupportsFormat(platform, pub.format)) {
+            await db
+              .update(publicationTargets)
+              .set({
+                status: "skipped",
+                failureReason: `formato '${pub.format}' não suportado no ${platform}`,
+              })
+              .where(
+                and(
+                  eq(publicationTargets.publicationId, pub.id),
+                  eq(publicationTargets.platform, platform)
+                )
+              );
+            continue;
+          }
+
+          // Resolver a conta conectada da rede.
+          const [account] =
+            platform === "instagram"
+              ? await db
+                  .select()
+                  .from(socialAccounts)
+                  .where(eq(socialAccounts.id, pub.socialAccountId))
+                  .limit(1)
+              : await db
+                  .select()
+                  .from(socialAccounts)
+                  .where(
+                    and(
+                      eq(socialAccounts.userId, pub.userId),
+                      eq(socialAccounts.platform, platform),
+                      eq(socialAccounts.isActive, true)
+                    )
+                  )
+                  .limit(1);
+
+          if (!account) {
+            await db
+              .update(publicationTargets)
+              .set({
+                status: "failed",
+                failureReason: `conta do ${platform} não conectada`,
+              })
+              .where(
+                and(
+                  eq(publicationTargets.publicationId, pub.id),
+                  eq(publicationTargets.platform, platform)
+                )
+              );
+            if (platform === "instagram") {
+              igError = new Error(
+                `conta social ${pub.socialAccountId} não encontrada`
+              );
+            }
+            continue;
+          }
+
+          try {
+            // Token cifrado em repouso — decifra na hora; NÃO logar.
+            const mediaId = await publishToPlatform(platform, pub, {
+              platformAccountId: account.platformAccountId,
+              accessToken: decryptToken(account.accessToken),
+              refreshToken: account.refreshToken
+                ? decryptToken(account.refreshToken)
+                : null,
+            });
+
+            await db
+              .update(publicationTargets)
+              .set({
+                status: "published",
+                platformMediaId: mediaId,
+                failureReason: null,
+                publishedAt: new Date(),
+              })
+              .where(
+                and(
+                  eq(publicationTargets.publicationId, pub.id),
+                  eq(publicationTargets.platform, platform)
+                )
+              );
+
+            anyPublished = true;
+            if (platform === "instagram") igMediaId = mediaId;
+            logger.info("publish-approved: publicado no alvo", {
+              publicationId: pub.id,
+              platform,
+              format: pub.format,
+            });
+          } catch (targetErr) {
+            const reason =
+              targetErr instanceof Error
+                ? targetErr.message
+                : String(targetErr);
+            await db
+              .update(publicationTargets)
+              .set({ status: "failed", failureReason: reason })
+              .where(
+                and(
+                  eq(publicationTargets.publicationId, pub.id),
+                  eq(publicationTargets.platform, platform)
+                )
+              );
+
+            if (platform === "instagram") {
+              // Instagram dita a semântica da publicação (defer/190/etc).
+              igError = targetErr;
+            } else {
+              logger.error("publish-approved: falha em rede secundária", {
+                publicationId: pub.id,
+                platform,
+                unavailable: targetErr instanceof PlatformUnavailableError,
+                error: reason,
+              });
+            }
+          }
+        }
+
+        // ── Status final da PUBLICAÇÃO ──
+        const igInTargets = targets.includes("instagram");
+        if (igInTargets && igError) {
+          throw igError; // tratado pelo catch abaixo (defer/190/failed)
+        }
+        if (!anyPublished) {
+          throw new Error(
+            "nenhuma plataforma-alvo publicou (ver publication_targets)"
+          );
+        }
 
         await db
           .update(publications)
           .set({
             status: "published",
-            platformMediaId: mediaId,
+            platformMediaId: igMediaId, // insights seguem ancorados no IG
             publishedAt: new Date(),
             failureReason: null,
           })
@@ -144,7 +290,8 @@ export const publishApprovedTask = schedules.task({
         logger.info("publish-approved: publicado", {
           publicationId: pub.id,
           format: pub.format,
-          platformMediaId: mediaId,
+          targets,
+          platformMediaId: igMediaId,
         });
       } catch (error) {
         const msg = error instanceof Error ? error.message : String(error);

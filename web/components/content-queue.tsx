@@ -11,6 +11,8 @@ interface ContentQueueProps {
   regenerationsUsed: number;
   regenerationLimit: number;
   hasNoSocialAccount: boolean;
+  /** v4.2 — plataformas com conexão ativa (alimenta o seletor de aprovação). */
+  connectedPlatforms?: string[];
 }
 
 const PENDING_STATUSES: PublicationStatus[] = ['draft', 'pending'];
@@ -31,6 +33,7 @@ export function ContentQueue({
   regenerationsUsed,
   regenerationLimit,
   hasNoSocialAccount,
+  connectedPlatforms = ['instagram'],
 }: ContentQueueProps) {
   const [activeTab, setActiveTab] = useState<'pending' | 'approved' | 'all'>('pending');
 
@@ -62,6 +65,7 @@ export function ContentQueue({
             publication={pub}
             regenerationsUsed={regenerationsUsed}
             regenerationLimit={regenerationLimit}
+            connectedPlatforms={connectedPlatforms}
           />
         ))}
       </div>

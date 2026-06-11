@@ -1,0 +1,97 @@
+import Link from 'next/link';
+import { CheckCircle2, Plug, Lock } from 'lucide-react';
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from '@/components/ui/card';
+import { Badge } from '@/components/ui/badge';
+import {
+  SUPPORTED_PLATFORMS,
+  PLATFORM_LABEL,
+  PLATFORM_AUTOMATION,
+  PLATFORM_UNAVAILABLE_REASON,
+  type Platform,
+} from '@/lib/platforms';
+
+// ============================================================
+// v4.2 — CONEXÕES MULTIPLATAFORMA (/settings)
+// Lista as 6 redes com o estado real: conectada (@handle), conectar
+// (OAuth pronto), aguardando credencial externa, ou indisponível.
+// Server component (recebe as conexões já carregadas pela página).
+// ============================================================
+
+const CONNECT_URL: Partial<Record<Platform, string>> = {
+  instagram: '/api/auth/instagram/start',
+  threads: '/api/auth/threads/start',
+  youtube: '/api/auth/youtube/start',
+};
+
+interface ConnectionsCardProps {
+  /** plataforma → username conectado (apenas conexões ATIVAS). */
+  connections: Record<string, string | null>;
+}
+
+export function ConnectionsCard({ connections }: ConnectionsCardProps) {
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-base">Redes conectadas</CardTitle>
+        <CardDescription>
+          Na aprovação de cada post você escolhe em quais destas redes
+          publicar — uma, várias ou todas.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <ul className="divide-y rounded-md border">
+          {SUPPORTED_PLATFORMS.map((p) => {
+            const connected = p in connections;
+            const username = connections[p];
+            const automation = PLATFORM_AUTOMATION[p];
+
+            return (
+              <li key={p} className="flex items-center gap-3 px-3 py-2.5 text-sm">
+                <span className="font-medium w-36 shrink-0">
+                  {PLATFORM_LABEL[p]}
+                </span>
+
+                {connected ? (
+                  <span className="inline-flex items-center gap-1.5 text-green-600 dark:text-green-400">
+                    <CheckCircle2 className="size-4" />
+                    Conectado{username ? ` · ${username}` : ''}
+                  </span>
+                ) : automation === 'ready' ? (
+                  <Link
+                    href={CONNECT_URL[p] ?? '#'}
+                    className="inline-flex items-center gap-1.5 font-medium text-primary underline-offset-4 hover:underline"
+                  >
+                    <Plug className="size-4" />
+                    Conectar
+                  </Link>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                    <Lock className="size-4" />
+                    {PLATFORM_UNAVAILABLE_REASON[p] ?? 'Indisponível'}
+                  </span>
+                )}
+
+                {connected && (
+                  <Badge variant="secondary" className="ml-auto text-[10px]">
+                    ativa
+                  </Badge>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+        <p className="mt-2 text-xs text-muted-foreground">
+          TikTok e LinkedIn dependem de aprovação das respectivas APIs
+          oficiais (em andamento). O Kwai não oferece API pública de
+          publicação — assim que oferecer, entra aqui.
+        </p>
+      </CardContent>
+    </Card>
+  );
+}

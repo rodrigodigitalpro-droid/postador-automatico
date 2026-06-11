@@ -1,6 +1,6 @@
 // trigger/enqueue-for-active-accounts.ts
 import { schedules, logger } from "@trigger.dev/sdk";
-import { eq, desc } from "drizzle-orm";
+import { and, eq, desc } from "drizzle-orm";
 import { db } from "../src/db/client.js";
 import { publications, socialAccounts } from "../src/db/schema.js";
 import { ClientConfigSchema } from "../src/schemas/client-config.js";
@@ -36,10 +36,18 @@ export const enqueueForActiveAccountsTask = schedules.task({
   id: "enqueue-for-active-accounts",
   cron: "0 9 * * *",
   run: async () => {
+    // v4.2: só contas INSTAGRAM geram conteúdo (a publicação multiplataforma
+    // acontece no fan-out do publish-approved; conexões threads/youtube são
+    // DESTINOS, não fontes de geração).
     const accounts = await db
       .select()
       .from(socialAccounts)
-      .where(eq(socialAccounts.isActive, true));
+      .where(
+        and(
+          eq(socialAccounts.isActive, true),
+          eq(socialAccounts.platform, "instagram")
+        )
+      );
 
     logger.info("enqueue-for-active-accounts: contas ativas selecionadas", {
       accountsProcessed: accounts.length,

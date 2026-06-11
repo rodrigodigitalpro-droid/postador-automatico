@@ -125,6 +125,9 @@ export default async function DashboardPage({
         regenerationsUsed={regenerationsUsed}
         regenerationLimit={regenLimit}
         hasNoSocialAccount={hasNoSocialAccount}
+        connectedPlatforms={userSocialAccounts
+          .filter((a) => a.isActive)
+          .map((a) => a.platform)}
       />
     </div>
   );

@@ -53,10 +53,17 @@ export const replyCommentsTask = schedules.task({
   run: async () => {
     const since = new Date(Date.now() - WINDOW_DAYS * 24 * 60 * 60 * 1000);
 
+    // v4.2: comentários são respondidos só no Instagram (Graph API);
+    // conexões de outras redes não entram aqui.
     const accounts = await db
       .select()
       .from(socialAccounts)
-      .where(eq(socialAccounts.isActive, true));
+      .where(
+        and(
+          eq(socialAccounts.isActive, true),
+          eq(socialAccounts.platform, "instagram")
+        )
+      );
 
     let replied = 0;
     let skipped = 0;

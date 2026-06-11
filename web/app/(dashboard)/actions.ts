@@ -9,6 +9,7 @@ import { publications, socialAccounts } from '@/db/schema';
 import { eq, and, sql, isNull, lt, or } from 'drizzle-orm';
 import { getOrCreateSubscription } from '@/lib/stripe';
 import { regenerationLimit, toPlan } from '@/lib/plans';
+import { isPlatform, PLATFORM_LABEL, type Platform } from '@/lib/platforms';
 
 // ============================================================
 // HELPERS
@@ -92,7 +93,15 @@ export type ApprovePublicationResult =
   | { success: true }
   | { success: false; error: string };
 
-export async function approvePublication(publicationId: string): Promise<ApprovePublicationResult> {
+export async function approvePublication(
+  publicationId: string,
+  /**
+   * v4.2 — plataformas-alvo escolhidas na aprovação. Omitido/vazio →
+   * ['instagram'] (comportamento original). Valida que cada rede extra
+   * está CONECTADA pelo usuário (anti-surpresa: nada de alvo morto).
+   */
+  platforms?: string[],
+): Promise<ApprovePublicationResult> {
   const session = await auth.api.getSession({ headers: await headers() });
   if (!session?.user?.id) {
     redirect('/login');
@@ -103,9 +112,38 @@ export async function approvePublication(publicationId: string): Promise<Approve
   try {
     await getOwnedPublication(publicationId, userId);
 
+    const requested = (platforms ?? []).filter(isPlatform);
+    const targets: Platform[] =
+      requested.length > 0 ? Array.from(new Set(requested)) : ['instagram'];
+
+    // Redes além do Instagram exigem conexão ativa do usuário.
+    const extras = targets.filter((p) => p !== 'instagram');
+    if (extras.length > 0) {
+      const connected = await db
+        .select({ platform: socialAccounts.platform })
+        .from(socialAccounts)
+        .where(
+          and(eq(socialAccounts.userId, userId), eq(socialAccounts.isActive, true)),
+        );
+      const connectedSet = new Set(connected.map((c) => c.platform));
+      const missing = extras.filter((p) => !connectedSet.has(p));
+      if (missing.length > 0) {
+        return {
+          success: false,
+          error: `Conecte primeiro em Configurações: ${missing
+            .map((p) => PLATFORM_LABEL[p])
+            .join(', ')}.`,
+        };
+      }
+    }
+
     await db
       .update(publications)
-      .set({ status: 'approved', updatedAt: new Date() })
+      .set({
+        status: 'approved',
+        targetPlatforms: JSON.stringify(targets),
+        updatedAt: new Date(),
+      })
       .where(and(eq(publications.id, publicationId), eq(publications.userId, userId)));
 
     return { success: true };

@@ -100,6 +100,8 @@ export const publications = pgTable(
     // v4.0 Sprint 2 — quality gate: nota 0-100 + resumo da avaliação da IA.
     qualityScore: integer("quality_score"),
     qualityNotes: text("quality_notes"),
+    // v4.2 — multiplataforma: JSON array de plataformas-alvo (null = ["instagram"]).
+    targetPlatforms: text("target_platforms"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at")
       .defaultNow()
@@ -173,6 +175,29 @@ export const linkClicks = pgTable(
     index("link_clicks_publication_id_idx").on(t.publicationId),
     index("link_clicks_user_id_idx").on(t.userId),
     index("link_clicks_created_at_idx").on(t.createdAt),
+  ]
+);
+
+// v4.2 — destinos multiplataforma (espelha web/db/schema.ts).
+// O motor LÊ (alvos pendentes) e ESCREVE (status por plataforma).
+export const publicationTargets = pgTable(
+  "publication_targets",
+  {
+    id: text("id").primaryKey(),
+    publicationId: text("publication_id").notNull(),
+    platform: text("platform").notNull(),
+    status: text("status").notNull().default("pending"),
+    platformMediaId: text("platform_media_id"),
+    failureReason: text("failure_reason"),
+    publishedAt: timestamp("published_at"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex("publication_targets_pub_platform_idx").on(
+      t.publicationId,
+      t.platform
+    ),
+    index("publication_targets_publication_idx").on(t.publicationId),
   ]
 );
 

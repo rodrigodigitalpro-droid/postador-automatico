@@ -1,0 +1,99 @@
+// src/publish/platforms.ts
+//
+// REGISTRO DE PLATAFORMAS (v4.2 multiplataforma)
+//
+// Fonte única sobre quais redes existem, o que cada uma aceita e como o
+// usuário pode habilitá-las. Consumido pelo motor (fan-out de publicação)
+// e pelo web (seletor na aprovação + página de conexões).
+
+export const SUPPORTED_PLATFORMS = [
+  "instagram",
+  "threads",
+  "youtube",
+  "tiktok",
+  "linkedin",
+  "kwai",
+] as const;
+
+export type Platform = (typeof SUPPORTED_PLATFORMS)[number];
+
+export const PLATFORM_LABEL: Record<Platform, string> = {
+  instagram: "Instagram",
+  threads: "Threads",
+  youtube: "YouTube Shorts",
+  tiktok: "TikTok",
+  linkedin: "LinkedIn",
+  kwai: "Kwai",
+};
+
+/**
+ * Disponibilidade de AUTOMAÇÃO por plataforma:
+ *   'ready'      → publicador implementado; basta o usuário CONECTAR a conta
+ *   'credential' → publicador depende de credencial/auditoria externa
+ *                  (TikTok Content Posting API: F-10; LinkedIn API: F-11)
+ *   'unavailable'→ sem API pública OFICIAL de publicação — não automatizamos
+ *                  por vias não oficiais (risco de banimento da conta)
+ */
+export const PLATFORM_AUTOMATION: Record<
+  Platform,
+  "ready" | "credential" | "unavailable"
+> = {
+  instagram: "ready",
+  threads: "ready",
+  youtube: "ready",
+  tiktok: "credential",
+  linkedin: "credential",
+  kwai: "unavailable",
+};
+
+/** Quais FORMATOS de conteúdo cada plataforma aceita do nosso pipeline. */
+const PLATFORM_FORMATS: Record<Platform, ReadonlySet<string>> = {
+  instagram: new Set(["image", "carousel", "reel"]),
+  // Threads: texto, imagem única ou vídeo. Carrossel vira imagem de capa +
+  // legenda (o conteúdo completo vive no texto do post).
+  threads: new Set(["image", "carousel", "reel"]),
+  // YouTube Shorts: apenas vídeo vertical.
+  youtube: new Set(["reel"]),
+  tiktok: new Set(["reel"]),
+  linkedin: new Set(["image", "carousel"]),
+  kwai: new Set(["reel"]),
+};
+
+export function platformSupportsFormat(
+  platform: Platform,
+  format: string
+): boolean {
+  return PLATFORM_FORMATS[platform]?.has(format) ?? false;
+}
+
+export function isPlatform(value: string): value is Platform {
+  return (SUPPORTED_PLATFORMS as readonly string[]).includes(value);
+}
+
+/**
+ * Faz o parse do JSON de plataformas-alvo de uma publicação.
+ * Null/inválido/vazio → ["instagram"] (compat. retroativa: tudo que existia
+ * antes do v4.2 publica só no Instagram, como sempre fez).
+ */
+export function parseTargetPlatforms(raw: string | null | undefined): Platform[] {
+  if (!raw) return ["instagram"];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return ["instagram"];
+    const valid = parsed.filter(
+      (p): p is Platform => typeof p === "string" && isPlatform(p)
+    );
+    // dedup preservando ordem
+    const seen = new Set<Platform>();
+    const out: Platform[] = [];
+    for (const p of valid) {
+      if (!seen.has(p)) {
+        seen.add(p);
+        out.push(p);
+      }
+    }
+    return out.length > 0 ? out : ["instagram"];
+  } catch {
+    return ["instagram"];
+  }
+}

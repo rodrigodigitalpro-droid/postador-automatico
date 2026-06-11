@@ -183,6 +183,11 @@ export const publications = pgTable(
     // avaliação. Null quando o gate não rodou (modo manual/auto).
     qualityScore: integer('quality_score'),
     qualityNotes: text('quality_notes'),
+    // ── v4.2: MULTIPLATAFORMA ──
+    // JSON array de plataformas-alvo escolhidas na aprovação (ex.:
+    // ["instagram","threads"]). Null = ["instagram"] (compat. retroativa).
+    // O resultado POR plataforma vive em publication_targets.
+    targetPlatforms: text('target_platforms'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at')
       .defaultNow()
@@ -197,6 +202,36 @@ export const publications = pgTable(
     index('publications_short_code_idx').on(t.shortCode),
     // I-12 — cobre as queries quentes do painel (fila/histórico por usuário).
     index('publications_user_status_idx').on(t.userId, t.status),
+  ],
+);
+
+// ============================================================
+// v4.2 — DESTINOS MULTIPLATAFORMA POR PUBLICAÇÃO
+// Uma linha por (publicação, plataforma): status independente, mediaId e
+// motivo de falha POR REDE — uma rede falhar não derruba as outras.
+// status: 'pending' | 'published' | 'failed' | 'skipped'
+// ============================================================
+
+export const publicationTargets = pgTable(
+  'publication_targets',
+  {
+    id: text('id').primaryKey(),
+    publicationId: text('publication_id')
+      .notNull()
+      .references(() => publications.id, { onDelete: 'cascade' }),
+    platform: text('platform').notNull(),
+    status: text('status').notNull().default('pending'),
+    platformMediaId: text('platform_media_id'),
+    failureReason: text('failure_reason'),
+    publishedAt: timestamp('published_at'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex('publication_targets_pub_platform_idx').on(
+      t.publicationId,
+      t.platform,
+    ),
+    index('publication_targets_publication_idx').on(t.publicationId),
   ],
 );
 

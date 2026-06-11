@@ -4,6 +4,14 @@ import React, { useState, useTransition, useOptimistic, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import {
+  SUPPORTED_PLATFORMS,
+  PLATFORM_LABEL,
+  PLATFORM_AUTOMATION,
+  PLATFORM_UNAVAILABLE_REASON,
+  platformSupportsFormat,
+  type Platform,
+} from '@/lib/platforms';
+import {
   Pencil, RefreshCw, Check, CheckCircle, AlertCircle,
   ImageOff, Calendar, Loader2,
 } from 'lucide-react';
@@ -91,6 +99,8 @@ interface PublicationCardProps {
   publication: Publication;
   regenerationsUsed: number;
   regenerationLimit: number;
+  /** v4.2 — plataformas com conexão ATIVA do usuário (ex.: ['instagram','threads']). */
+  connectedPlatforms?: string[];
 }
 
 type CardMode = 'view' | 'edit' | 'regenerating';
@@ -104,13 +114,23 @@ interface OptimisticState {
 // COMPONENTE PRINCIPAL
 // ============================================================
 
-export function PublicationCard({ publication, regenerationsUsed, regenerationLimit }: PublicationCardProps) {
+export function PublicationCard({
+  publication,
+  regenerationsUsed,
+  regenerationLimit,
+  connectedPlatforms = ['instagram'],
+}: PublicationCardProps) {
   const router = useRouter();
   const [mode, setMode] = useState<CardMode>('view');
   const [editCaption, setEditCaption] = useState(publication.caption ?? '');
   const [editError, setEditError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [regenDialogOpen, setRegenDialogOpen] = useState(false);
+  // v4.2 — seletor de plataformas na aprovação.
+  const [approveDialogOpen, setApproveDialogOpen] = useState(false);
+  const [selectedPlatforms, setSelectedPlatforms] = useState<Set<Platform>>(
+    () => new Set<Platform>(['instagram']),
+  );
   const [isPending, startTransition] = useTransition();
 
   const [optimistic, updateOptimistic] = useOptimistic<OptimisticState, OptimisticState>(
@@ -178,21 +198,48 @@ export function PublicationCard({ publication, regenerationsUsed, regenerationLi
     });
   }
 
-  // ---- APPROVE HANDLER ----
+  // ---- APPROVE HANDLER (v4.2: multiplataforma) ----
 
-  function handleApprove() {
+  function handleApprove(platforms: string[]) {
     setActionError(null);
+    setApproveDialogOpen(false);
     startTransition(async () => {
       updateOptimistic({ status: 'approved', caption: optimistic.caption });
-      const result = await approvePublication(publication.id);
+      const result = await approvePublication(publication.id, platforms);
       if (!result.success) {
         setActionError(result.error);
         toast.error(result.error);
       } else {
-        toast.success('Aprovado! Publica no próximo ciclo (até 10 min).');
+        const labels = platforms
+          .map((p) => PLATFORM_LABEL[p as Platform] ?? p)
+          .join(', ');
+        toast.success(`Aprovado para ${labels}! Publica no próximo ciclo (até 10 min).`);
         router.refresh();
       }
     });
+  }
+
+  function togglePlatform(p: Platform) {
+    setSelectedPlatforms((prev) => {
+      const next = new Set(prev);
+      if (next.has(p)) next.delete(p);
+      else next.add(p);
+      return next;
+    });
+  }
+
+  /** Estado de cada rede no seletor: habilitada ou motivo do bloqueio. */
+  function platformOptionState(p: Platform): { enabled: boolean; hint?: string } {
+    if (!platformSupportsFormat(p, publication.format)) {
+      return { enabled: false, hint: `não aceita ${FORMAT_LABEL[publication.format] ?? publication.format}` };
+    }
+    if (PLATFORM_AUTOMATION[p] !== 'ready') {
+      return { enabled: false, hint: PLATFORM_UNAVAILABLE_REASON[p] ?? 'indisponível' };
+    }
+    if (!connectedPlatforms.includes(p)) {
+      return { enabled: false, hint: 'conectar em Configurações' };
+    }
+    return { enabled: true };
   }
 
   // ---- REGENERATE HANDLER ----
@@ -423,19 +470,69 @@ export function PublicationCard({ publication, regenerationsUsed, regenerationLi
                   </AlertDialog>
                 )}
 
-                {/* Approve button */}
-                <Button
-                  variant="default"
-                  size="sm"
-                  onClick={handleApprove}
-                  disabled={isPending}
-                >
-                  {isPending ? (
-                    <><Loader2 className="size-3 animate-spin mr-1" />Aprovando...</>
-                  ) : (
-                    <><Check className="size-3 mr-1" />Aprovar</>
-                  )}
-                </Button>
+                {/* Approve button (v4.2: abre o seletor de plataformas) */}
+                <AlertDialog open={approveDialogOpen} onOpenChange={setApproveDialogOpen}>
+                  <AlertDialogTrigger onClick={() => setApproveDialogOpen(true)}>
+                    <Button variant="default" size="sm" disabled={isPending}>
+                      {isPending ? (
+                        <><Loader2 className="size-3 animate-spin mr-1" />Aprovando...</>
+                      ) : (
+                        <><Check className="size-3 mr-1" />Aprovar</>
+                      )}
+                    </Button>
+                  </AlertDialogTrigger>
+                  <AlertDialogContent>
+                    <AlertDialogHeader>
+                      <AlertDialogTitle>Publicar em quais redes?</AlertDialogTitle>
+                      <AlertDialogDescription>
+                        Escolha uma ou várias. Redes bloqueadas mostram o motivo.
+                      </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <div className="grid gap-2 py-1">
+                      {SUPPORTED_PLATFORMS.map((p) => {
+                        const { enabled, hint } = platformOptionState(p);
+                        const checked = selectedPlatforms.has(p) && enabled;
+                        return (
+                          <label
+                            key={p}
+                            className={`flex items-center gap-3 rounded-md border px-3 py-2 text-sm transition ${
+                              enabled
+                                ? 'cursor-pointer hover:bg-muted/50'
+                                : 'opacity-55 cursor-not-allowed'
+                            } ${checked ? 'border-primary bg-primary/5' : ''}`}
+                          >
+                            <input
+                              type="checkbox"
+                              className="size-4 accent-primary"
+                              checked={checked}
+                              disabled={!enabled}
+                              onChange={() => togglePlatform(p)}
+                            />
+                            <span className="font-medium">{PLATFORM_LABEL[p]}</span>
+                            {hint && (
+                              <span className="ml-auto text-xs text-muted-foreground">
+                                {hint}
+                              </span>
+                            )}
+                          </label>
+                        );
+                      })}
+                    </div>
+                    <AlertDialogFooter>
+                      <AlertDialogCancel>Cancelar</AlertDialogCancel>
+                      <AlertDialogAction
+                        onClick={() => {
+                          const chosen = SUPPORTED_PLATFORMS.filter(
+                            (p) => selectedPlatforms.has(p) && platformOptionState(p).enabled,
+                          );
+                          handleApprove(chosen.length > 0 ? chosen : ['instagram']);
+                        }}
+                      >
+                        Aprovar e publicar
+                      </AlertDialogAction>
+                    </AlertDialogFooter>
+                  </AlertDialogContent>
+                </AlertDialog>
               </div>
             </>
           )}
