@@ -135,6 +135,8 @@ Stories diários · Cross-post para Facebook (mesma API) · Persistência do onb
 | M-25 | "Sementes de perspectiva": campo onde o dono registra opiniões/dados/casos próprios que a IA incorpora aos posts — o anti-slop que os algoritmos de 2026 exigem (LinkedIn LLM-powered pune conteúdo genérico) | A | M | P2 | — | pendente |
 | M-35 | **Apresentador clone (avatar com o rosto do dono)**: pipeline roteiro → voz clonada (ElevenLabs, env já suportado) → vídeo talking-head via API de avatar (HeyGen/D-ID) → intercalado com as cenas de b-roll existentes no video-builder + legendas. Formato "talking head + b-roll" = o padrão de autoridade pessoal. Gated por F-14/F-15; SEMPRE com consentimento verificado do dono do rosto | A | G | P1 | — | pendente |
 | M-36 | **Modo apresentador híbrido (ZERO ferramenta externa)**: o dono faz upload de ~10 clipes-base de si mesmo (gravados 1x/mês no celular); o video-builder os intercala como abertura/costura/fechamento dos reels com voiceover + b-roll + legendas. Rosto REAL sem assinatura nem GPU; trade-off: sem lipsync (voiceover). Upload no painel (R2) + prioridade no compositor | A | M | P1 | — | pendente |
+| M-37 | **Abertura com manchete (formato "notícia de IA" do benchmark @odanilogato)**: title card editorial de 2-3s — texto grandão sobre o 1º b-roll — via drawtext no video-builder + arquétipo "notícia quente" (fato → contexto → leitura de autoridade → CTA) plugado nos ângulos [lançamento] do buscador M-34. Replica o formato de referência validado (19K likes) 100% automatizável | A | P | P1 | — | pendente |
+| M-38 | **Voz própria narrada (identidade sem clone)**: fila de roteiros no painel onde o dono grava a narração no celular (~15 min/semana); o motor monta o vídeo com a voz REAL dele em vez de TTS. Autenticidade máxima a custo zero; semi-automático por natureza | A | M | P2 | — | pendente |
 
 **Robustez**
 
@@ -240,6 +242,7 @@ Apostas:
 | **M-06** Cache de chamadas de IA (geração/refino) | Descartado: variedade do conteúdo é FEATURE (temperatura alta intencional) — cachear geração tornaria os posts repetitivos. Custo atacado por M-08 (modelo barato no pulso de mercado, feito) + cache diário do market-intel (já existia) |
 | **M-04 (parte ken-burns)** | Fade-in por cena entregue; ken-burns em stills movido para **M-24** (P3, polish) |
 | Coluna `frequencia` (posts/semana) | Substituída pela agenda do piloto automático (dias + posts/dia — M-33); coluna mantida por compatibilidade, sem UI |
+| Clone local (lipsync/avatar open-source na máquina do fundador) | Descartado por evidência de hardware: GPU do PC do fundador (GeForce 710M, 2013) não roda os modelos; nuvem do motor não tem GPU. Rotas de identidade: M-35 (API paga), M-36/M-38 (zero custo) |
 
 ## §7. Histórico de Concluídos (append-only)
 
