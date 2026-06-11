@@ -79,6 +79,8 @@ describe.runIf(SMOKE)("demo M-36: apresentador híbrido", () => {
       narrationSegments: segments,
       musicBuffer: null,
       jobId: "m36demo",
+      // M-37: a 1ª frase do roteiro vira a manchete de abertura.
+      headline: slides[0],
     });
 
     expect(mp4.length).toBeGreaterThan(100_000);

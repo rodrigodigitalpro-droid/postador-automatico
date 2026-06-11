@@ -7,7 +7,11 @@ import {
 } from "../src/media/tts-generator.js";
 import { fetchBackgroundMusic } from "../src/media/music-fetcher.js";
 import { fetchBrollClip } from "../src/media/broll-fetcher.js";
-import { buildVideo, buildBrollVideo } from "../src/media/video-builder.js";
+import {
+  buildVideo,
+  buildBrollVideo,
+  toHeadline,
+} from "../src/media/video-builder.js";
 import { uploadToR2 } from "../src/r2-client.js";
 import { makeR2Key } from "../src/media/r2-keys.js";
 import { randomUUID } from "crypto";
@@ -139,6 +143,9 @@ export const videoTask = task({
     // qualquer falha. Desligável com VIDEO_STYLE=slideshow.
     console.log("[video-task] montando video...");
     const jobId = randomUUID().replace(/-/g, "");
+    // M-37 — a 1ª frase do roteiro vira a MANCHETE de abertura (o prompt de
+    // geração instrui essa frase a funcionar como manchete escrita).
+    const headline = toHeadline(payload.slides[0]);
     let videoBuffer: Buffer;
 
     const brollEnabled =
@@ -171,6 +178,7 @@ export const videoTask = task({
             narrationSegments,
             musicBuffer,
             jobId,
+            headline,
           });
         } catch (err) {
           console.warn(
@@ -183,6 +191,7 @@ export const videoTask = task({
             narrationSegments,
             musicBuffer,
             jobId: `${jobId}f`,
+            headline,
           });
         }
       } else {
@@ -191,6 +200,7 @@ export const videoTask = task({
           narrationSegments,
           musicBuffer,
           jobId,
+          headline,
         });
       }
     } else {

@@ -65,7 +65,8 @@ Speak directly to this ICP, in this voice. Never contradict the positioning or t
 function buildArchetypeBlock(strategy?: Strategy): string {
   const isPersonal = strategy?.brandType === "pessoal";
 
-  const brandArchetypes = `- LIST/HOW-TO: concrete steps to a specific outcome (top save-driver).
+  const brandArchetypes = `- HOT NEWS: when <market_pulse> contains a [lançamento]/[evento] angle, lead with it journalist-style — headline fact → 1-2 lines of context → YOUR authoritative read on what it means → CTA. Never fabricate facts beyond the angle given.
+- LIST/HOW-TO: concrete steps to a specific outcome (top save-driver).
 - MYTH vs TRUTH: attack a widespread belief in the niche, correct it with evidence (debate in comments).
 - SURPRISING DATA: one striking number or fact + what it means for the reader (shares).
 - BEFORE → AFTER: paint the painful starting state and the desired end state with vivid specifics.
@@ -176,6 +177,7 @@ You must decide the format: "image", "carousel", or "video".
   • Final slide = a short, explicit CTA (≤ 10 words) + a reason to SAVE or SHARE.
   • Put the depth and nuance in the CAPTION, not on the slides. The slides tease; the caption delivers.
 - video: a narrated reel script (60–90 seconds spoken — the highest-engagement Reels duration per 2026 benchmarks), written FOR THE EAR.
+  • HEADLINE RULE: the FIRST sentence is also displayed on screen as a big NEWSPAPER-STYLE HEADLINE over the opening scene. Write it as a short, declarative, factual statement (≤ 14 words) that works in WRITING — no questions, no "você sabia", no clickbait lies. Example shape: "Advogadas tentaram enganar a IA de um tribunal brasileiro".
   • First 3 seconds = a verbal hook that creates tension or promise.
   • Structure: hook → value (concrete steps or a mini-story) → CTA.
   • Short spoken sentences. Conversational. No on-screen-only formatting.

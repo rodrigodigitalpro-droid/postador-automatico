@@ -27,6 +27,8 @@ export interface VideoBuilderParams {
   musicBuffer: Buffer | null;
   /** ID unico para nomes de arquivo temp */
   jobId: string;
+  /** M-37 — manchete de abertura (texto grandão 0-3s). Null = sem manchete. */
+  headline?: string | null;
 }
 
 /**
@@ -40,7 +42,13 @@ export interface VideoBuilderParams {
  * Retorna Buffer do MP4 final.
  */
 export async function buildVideo(params: VideoBuilderParams): Promise<Buffer> {
-  const { slideBuffers, narrationSegments, musicBuffer, jobId } = params;
+  const {
+    slideBuffers,
+    narrationSegments,
+    musicBuffer,
+    jobId,
+    headline = null,
+  } = params;
   const tmpDir = os.tmpdir();
 
   // Validar duracao total ANTES de gerar (Pitfall 3)
@@ -160,7 +168,10 @@ export async function buildVideo(params: VideoBuilderParams): Promise<Buffer> {
     // IMPORTANTE: passar via .videoFilters() e NÃO embutir "-vf <valor>" em
     // outputOptions — o fluent-ffmpeg quebra strings de outputOptions em espaços,
     // e o texto das legendas contém espaços, corrompendo a lista de argumentos.
-    const videoFilter = `scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black,${drawtextFilters}`;
+    const headlineFilters = buildHeadlineFilters(headline);
+    const videoFilter =
+      `scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black,${drawtextFilters}` +
+      (headlineFilters ? `,${headlineFilters}` : "");
 
     await runFfmpeg((cmd) => {
       const c = cmd
@@ -232,6 +243,8 @@ export interface BrollVideoParams {
   narrationSegments: NarrationSegment[];
   musicBuffer: Buffer | null;
   jobId: string;
+  /** M-37 — manchete de abertura (texto grandão 0-3s). Null = sem manchete. */
+  headline?: string | null;
 }
 
 /**
@@ -241,8 +254,14 @@ export interface BrollVideoParams {
 export async function buildBrollVideo(
   params: BrollVideoParams
 ): Promise<Buffer> {
-  const { clipBuffers, slideBuffers, narrationSegments, musicBuffer, jobId } =
-    params;
+  const {
+    clipBuffers,
+    slideBuffers,
+    narrationSegments,
+    musicBuffer,
+    jobId,
+    headline = null,
+  } = params;
   const tmpDir = os.tmpdir();
 
   if (
@@ -366,7 +385,11 @@ export async function buildBrollVideo(
     filters.push(`${concatInputs}concat=n=${n}:v=1:a=0[vcat]`);
 
     const subs = buildSubtitleFilters(narrationSegments);
-    filters.push(subs ? `[vcat]${subs}[vout]` : `[vcat]null[vout]`);
+    // M-37: manchete por cima das legendas (zonas distintas: 24% vs 68%).
+    const overlay = [subs, buildHeadlineFilters(headline)]
+      .filter(Boolean)
+      .join(",");
+    filters.push(overlay ? `[vcat]${overlay}[vout]` : `[vcat]null[vout]`);
 
     await runFfmpeg((cmd) => {
       let c = cmd;
@@ -421,6 +444,79 @@ export async function buildBrollVideo(
       allTempFiles.map((f) => fs.unlink(f).catch(() => {}))
     );
   }
+}
+
+// ============================================================
+// M-37 — ABERTURA COM MANCHETE (formato "notícia" do benchmark)
+// Title card editorial: a 1ª frase do roteiro vira TEXTO GRANDÃO em caixa
+// alta sobre a primeira cena (0.2s–3s), estilo manchete de jornal — o
+// padrão dos virais de notícia de IA. As legendas karaokê continuam
+// rodando embaixo (y≈68%); a manchete ocupa o terço superior-central.
+// ============================================================
+
+/** Duração da manchete na tela (segundos). */
+const HEADLINE_SECONDS = 3.0;
+/** Máx. de caracteres por linha da manchete (fonte grande). */
+const HEADLINE_LINE_CHARS = 20;
+const HEADLINE_MAX_LINES = 4;
+
+/**
+ * Normaliza a 1ª frase do roteiro em texto de MANCHETE: caixa alta, sem
+ * pontuação final, truncada com reticências se exceder o espaço. PURA.
+ */
+export function toHeadline(text: string | null | undefined): string | null {
+  const clean = (text ?? "").trim().replace(/\s+/g, " ");
+  if (!clean) return null;
+  const upper = clean.toUpperCase().replace(/[.!?…]+$/, "");
+  const maxChars = HEADLINE_LINE_CHARS * HEADLINE_MAX_LINES;
+  if (upper.length <= maxChars) return upper;
+  const cut = upper.slice(0, maxChars - 1);
+  const lastSpace = cut.lastIndexOf(" ");
+  return `${cut.slice(0, lastSpace > maxChars * 0.6 ? lastSpace : maxChars - 1).trimEnd()}…`;
+}
+
+/** Quebra a manchete em linhas de até HEADLINE_LINE_CHARS. PURA. */
+export function wrapHeadlineLines(headline: string): string[] {
+  const words = headline.split(" ");
+  const lines: string[] = [];
+  let current = "";
+  for (const w of words) {
+    const candidate = current ? `${current} ${w}` : w;
+    if (candidate.length <= HEADLINE_LINE_CHARS || !current) {
+      current = candidate;
+    } else {
+      lines.push(current);
+      current = w;
+    }
+  }
+  if (current) lines.push(current);
+  return lines.slice(0, HEADLINE_MAX_LINES);
+}
+
+/**
+ * Filtros drawtext da manchete (1 por linha, terço superior-central,
+ * visível de 0.2s a HEADLINE_SECONDS). Retorna "" para headline vazia.
+ */
+export function buildHeadlineFilters(headline: string | null | undefined): string {
+  const normalized = toHeadline(headline);
+  if (!normalized) return "";
+  const lines = wrapHeadlineLines(normalized);
+  const fontClause = captionFontClause();
+
+  const fontSize = 64;
+  const lineStep = 78;
+  const startYExpr = (i: number) => `h*0.24+${i * lineStep}`;
+
+  return lines
+    .map((line, i) => {
+      const escaped = escapeDrawtext(line);
+      return (
+        `drawtext=${fontClause}text='${escaped}':fontsize=${fontSize}:fontcolor=white:` +
+        `borderw=6:bordercolor=black@0.95:box=1:boxcolor=black@0.55:boxborderw=16:` +
+        `x=(w-text_w)/2:y=${startYExpr(i)}:enable='between(t\\,0.2\\,${HEADLINE_SECONDS})'`
+      );
+    })
+    .join(",");
 }
 
 /** Numero maximo de palavras por chunk de legenda (estilo reels palavra-a-palavra). */
