@@ -2,6 +2,7 @@
 
 import React, { useState, useTransition, useOptimistic, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
+import { toast } from 'sonner';
 import {
   Pencil, RefreshCw, Check, CheckCircle, AlertCircle,
   ImageOff, Calendar, Loader2,
@@ -170,6 +171,9 @@ export function PublicationCard({ publication, regenerationsUsed, regenerationLi
         setMode('edit');
         setEditCaption(trimmed);
         setEditError(result.error);
+        toast.error(result.error);
+      } else {
+        toast.success('Legenda atualizada.');
       }
     });
   }
@@ -183,7 +187,9 @@ export function PublicationCard({ publication, regenerationsUsed, regenerationLi
       const result = await approvePublication(publication.id);
       if (!result.success) {
         setActionError(result.error);
+        toast.error(result.error);
       } else {
+        toast.success('Aprovado! Publica no próximo ciclo (até 10 min).');
         router.refresh();
       }
     });
@@ -200,9 +206,11 @@ export function PublicationCard({ publication, regenerationsUsed, regenerationLi
       if (!result.success) {
         setMode('view');
         setActionError(result.error);
+        toast.error(result.error);
       } else {
         updateOptimistic({ status: 'pending', caption: optimistic.caption });
         setMode('view');
+        toast.success('Regeneração iniciada — o novo conteúdo chega em alguns minutos.');
         router.refresh();
       }
     });

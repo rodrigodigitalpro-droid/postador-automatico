@@ -4,7 +4,7 @@ import { auth } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { publications, socialAccounts } from '@/db/schema';
 import { eq, desc } from 'drizzle-orm';
-import { CheckCircle2 } from 'lucide-react';
+import { CheckCircle2, AlertTriangle } from 'lucide-react';
 import { ContentQueue } from '@/components/content-queue';
 import { ConnectInstagramButton } from '@/components/connect-instagram-button';
 import { AutopilotModeCard } from '@/components/autopilot-mode-card';
@@ -56,6 +56,17 @@ export default async function DashboardPage({
   const regenerationsUsed = primaryAccount?.regenerationsUsedThisMonth ?? 0;
   const regenLimit = regenerationLimit(plan);
 
+  // W-04 — conexão em risco: conta desativada (token morto) ou token
+  // expirando em <= 7 dias. O refresh automático cobre o caso normal; este
+  // aviso é a rede de segurança visível quando a renovação não é possível.
+  const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+  const accountInactive = Boolean(primaryAccount && !primaryAccount.isActive);
+  const tokenExpiresSoon = Boolean(
+    primaryAccount?.isActive &&
+      primaryAccount.tokenExpiresAt &&
+      primaryAccount.tokenExpiresAt.getTime() < Date.now() + SEVEN_DAYS_MS,
+  );
+
   return (
     <div className="space-y-6">
       {/* Cabeçalho da página */}
@@ -83,6 +94,21 @@ export default async function DashboardPage({
         <div className="flex justify-center">
           <ConnectInstagramButton />
         </div>
+      )}
+
+      {/* W-04 — conexão do Instagram em risco */}
+      {(accountInactive || tokenExpiresSoon) && (
+        <Alert variant="destructive">
+          <AlertTriangle className="h-4 w-4" />
+          <AlertDescription className="flex flex-wrap items-center gap-3">
+            <span>
+              {accountInactive
+                ? 'A conexão com o Instagram foi desativada (acesso expirado ou revogado). Reconecte para o autopilot voltar a publicar.'
+                : 'O acesso ao Instagram expira em breve e não pôde ser renovado automaticamente. Reconecte para não interromper as publicações.'}
+            </span>
+            <ConnectInstagramButton />
+          </AlertDescription>
+        </Alert>
       )}
 
       {/* Modo de publicação do autopilot (v4.0 Sprint 2) */}

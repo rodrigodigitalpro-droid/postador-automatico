@@ -19,6 +19,20 @@ export const auth = betterAuth({
   emailAndPassword: {
     enabled: true,
     requireEmailVerification: process.env.NODE_ENV === "production",
+    // W-02 — recuperação de senha. Mesmo padrão fire-and-forget do e-mail
+    // de verificação (não usar await — previne timing attacks).
+    sendResetPassword: async ({ user, url }) => {
+      void resend.emails
+        .send({
+          from: "Postador Automático <noreply@postadorautomatico.com>",
+          to: user.email,
+          subject: "Redefina sua senha",
+          html: `<p>Recebemos um pedido para redefinir sua senha. Clique <a href="${url}">aqui</a> para criar uma nova senha. Se não foi você, ignore este e-mail.</p>`,
+        })
+        .catch((err) => {
+          console.error('[auth] Failed to send reset password email to', user.email, err);
+        });
+    },
   },
   emailVerification: {
     sendVerificationEmail: async ({ user, url }) => {

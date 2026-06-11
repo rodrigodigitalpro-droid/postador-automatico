@@ -158,11 +158,14 @@ function LoginForm() {
               )}
             />
 
-            {/* Forgot password link — TODO(fase-futura): implementar fluxo de recuperação */}
+            {/* Forgot password (W-02) */}
             <div className="text-right">
-              <span className="text-sm text-muted-foreground">
-                Esqueceu a senha? Em breve.
-              </span>
+              <Link
+                href="/forgot-password"
+                className="text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+              >
+                Esqueceu a senha?
+              </Link>
             </div>
 
             {/* Primary CTA */}

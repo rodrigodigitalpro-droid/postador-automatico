@@ -1,5 +1,5 @@
 import { headers } from 'next/headers';
-import { Check, X } from 'lucide-react';
+import { Check, X, Timer } from 'lucide-react';
 import { auth } from '@/lib/auth';
 import { getOrCreateSubscription } from '@/lib/stripe';
 import {
@@ -51,6 +51,19 @@ export default async function BillingPage({
   const subscription = await getOrCreateSubscription(userId);
   const currentPlan = toPlan(subscription.plan);
 
+  // W-07 — urgência de conversão: trial terminando em <= 3 dias.
+  const trialDaysLeft =
+    subscription.status === 'trialing' && subscription.trialEndsAt
+      ? Math.max(
+          0,
+          Math.ceil(
+            (subscription.trialEndsAt.getTime() - Date.now()) /
+              (24 * 60 * 60 * 1000),
+          ),
+        )
+      : null;
+  const trialEndingSoon = trialDaysLeft !== null && trialDaysLeft <= 3;
+
   return (
     <div className="space-y-6">
       <div>
@@ -70,6 +83,18 @@ export default async function BillingPage({
       {params.canceled && (
         <Alert variant="destructive">
           <AlertDescription>Checkout cancelado. Nenhuma cobrança foi feita.</AlertDescription>
+        </Alert>
+      )}
+
+      {/* W-07 — lembrete de fim de trial com urgência */}
+      {trialEndingSoon && (
+        <Alert className="border-amber-500/60 bg-amber-500/10 [&>svg]:text-amber-600">
+          <Timer className="h-4 w-4" />
+          <AlertDescription className="font-medium">
+            {trialDaysLeft === 0
+              ? 'Seu período de teste termina HOJE — assine agora para o autopilot continuar publicando sem pausa.'
+              : `Seu período de teste termina em ${trialDaysLeft} dia${trialDaysLeft === 1 ? '' : 's'} — assine abaixo para não interromper as publicações automáticas.`}
+          </AlertDescription>
         </Alert>
       )}
 

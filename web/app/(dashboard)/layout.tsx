@@ -1,6 +1,7 @@
 import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import Link from 'next/link';
+import { Toaster } from 'sonner';
 import { auth } from '@/lib/auth';
 import { ThemeToggle } from '@/components/theme-toggle';
 import { SignOutButton } from '@/components/sign-out-button';
@@ -62,6 +63,12 @@ export default async function DashboardLayout({
           >
             Planos
           </Link>
+          <Link
+            href="/settings"
+            className="block rounded-md px-3 py-2 hover:bg-muted"
+          >
+            Configurações
+          </Link>
         </nav>
         <div className="mt-auto space-y-3 pt-4">
           <p className="truncate text-xs text-muted-foreground px-3">
@@ -73,6 +80,8 @@ export default async function DashboardLayout({
       </aside>
       {/* Main content */}
       <main className="flex-1 p-6">{children}</main>
+      {/* W-06 — feedback visual de ações (sonner) */}
+      <Toaster richColors position="top-right" />
     </div>
   );
 }
