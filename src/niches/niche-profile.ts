@@ -102,11 +102,21 @@ const NICHES: Record<string, NicheProfile> = {
   estetica: { photoQuery: "beauty spa skincare elegant", ...BELEZA },
   "estética": { photoQuery: "beauty spa skincare elegant", ...BELEZA },
   maquiagem: { photoQuery: "makeup beauty cosmetics", ...BELEZA },
-  // Tecnologia
+  // Tecnologia / IA
   tecnologia: { photoQuery: "technology abstract digital futuristic", ...TECH },
   tech: { photoQuery: "technology abstract digital futuristic", ...TECH },
   programacao: { photoQuery: "code programming computer developer", ...TECH },
   "programação": { photoQuery: "code programming computer developer", ...TECH },
+  "inteligencia artificial": {
+    photoQuery: "artificial intelligence technology futuristic",
+    ...TECH,
+    videoQuery: "artificial intelligence robot technology data",
+  },
+  "inteligência artificial": {
+    photoQuery: "artificial intelligence technology futuristic",
+    ...TECH,
+    videoQuery: "artificial intelligence robot technology data",
+  },
   // Educação
   educacao: { photoQuery: "education study books learning", ...EDUCACAO },
   "educação": { photoQuery: "education study books learning", ...EDUCACAO },

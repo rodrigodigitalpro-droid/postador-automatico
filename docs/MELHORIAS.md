@@ -41,6 +41,8 @@ Estas ações **não são executáveis por sessões de IA** — dependem de pain
 | F-11 | Solicitar acesso ao tier padrão da LinkedIn Community Management API (formulário + caso de uso) | Carrossel LinkedIn (M-29) | pendente |
 | F-12 | No app Meta: adicionar o caso de uso **"Threads API"** e copiar `THREADS_APP_ID`/`THREADS_APP_SECRET` para o env da Vercel (+ redirect `/api/auth/threads/callback`) | Botão "Conectar Threads" funcional (M-26) | pendente |
 | F-13 | No Google Cloud Console: adicionar redirect `/api/auth/youtube/callback` ao OAuth client, habilitar escopo `youtube.upload` no consent, e copiar `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` também para o env do MOTOR (Trigger.dev) | Botão "Conectar YouTube" + publicação de Shorts (M-27) | pendente |
+| F-14 | Criar conta em provedor de avatar (HeyGen recomendado: API + verificação de consentimento), gravar o vídeo de consentimento com o próprio rosto, criar o avatar e fornecer `HEYGEN_API_KEY` + avatar id | Apresentador clone (M-35) | pendente |
+| F-15 | No ElevenLabs: clonar a própria voz (1-2 min de áudio limpo) e fornecer `ELEVENLABS_API_KEY` + voice id no env do motor (TTS premium já suporta) | Voz do clone (M-35) + narração premium dos reels | pendente |
 
 ---
 
@@ -131,6 +133,7 @@ Stories diários · Cross-post para Facebook (mesma API) · Persistência do onb
 | M-10 | Chamada-para-ação orientada por dados: correlacionar cliques registrados com o texto usado e realimentar o prompt | M | M | P2 | — | pendente |
 | M-23 | Voz premium (ElevenLabs) como caminho padrão para contas pagas (suporte por env já existe; ligar por plano) | M | P | P2 | — | pendente |
 | M-25 | "Sementes de perspectiva": campo onde o dono registra opiniões/dados/casos próprios que a IA incorpora aos posts — o anti-slop que os algoritmos de 2026 exigem (LinkedIn LLM-powered pune conteúdo genérico) | A | M | P2 | — | pendente |
+| M-35 | **Apresentador clone (avatar com o rosto do dono)**: pipeline roteiro → voz clonada (ElevenLabs, env já suportado) → vídeo talking-head via API de avatar (HeyGen/D-ID) → intercalado com as cenas de b-roll existentes no video-builder + legendas. Formato "talking head + b-roll" = o padrão de autoridade pessoal. Gated por F-14/F-15; SEMPRE com consentimento verificado do dono do rosto | A | G | P1 | — | pendente |
 
 **Robustez**
 
@@ -266,6 +269,7 @@ Apostas:
 | M-30 | Máquina de arquétipos v4.1: modos 'pessoal'/'marca' (brandType classificado pela síntese) + 11 arquétipos de engajamento comprovado no prompt + calibragens 2026 (≤7 palavras/slide, 6-9 slides, reel 60-90s) | 2026-06-11 | — |
 | M-32 | Arquitetura multiplataforma v4.2: tabela publication_targets (status/erro POR rede), fan-out no publish-approved (falha numa rede não derruba as outras), seletor de redes na aprovação, card de Conexões no /settings, publicadores Threads+YouTube completos, registro com TikTok/LinkedIn (gated) e Kwai (sem API oficial) | 2026-06-11 | — |
 | M-33 | Agenda do piloto automático v4.3: dias da semana + horários FIXOS do usuário OU picos automáticos do nicho (1-3 posts/dia) + redes-padrão por conta — card em /settings, planejador puro testado (corrigiu bug da janela matinal inviável) | 2026-06-11 | — |
+| M-34 | Buscador de tendências em TEMPO REAL: pulso de mercado com Google Search grounding — ângulos vêm de lançamentos/notícias reais dos últimos 7 dias (essencial p/ nichos rápidos como IA); fallback gracioso sem grounding; toggle MARKET_INTEL_GROUNDING; nicho "inteligência artificial" adicionado ao perfil único | 2026-06-11 | — |
 
 > Os Sprints 1-3 (confiabilidade, segurança, autopilot com curadoria, horário ótimo, relatório semanal, respostas a comentários, funil de conversão) foram concluídos **antes** da criação deste documento e vivem no histórico do git e em `.planning/` — não são listados aqui.
 
@@ -298,3 +302,4 @@ Apostas:
 | 2026-06-11 | Varredura de redes 2025/2026 (2 pesquisas): máquina de arquétipos pessoal/marca implantada (M-30 →§7); multiplataforma re-priorizada por dados (M-26 Threads P1, M-27/M-28/M-29 P2, M-22 Facebook rebaixado a P3); novos M-25, F-10, F-11; fundamentos no §5 |
 | 2026-06-11 | v4.2 multiplataforma implantada (M-32 →§7): seleção de redes POR POST na aprovação; M-26/M-27 em-andamento (código pronto, aguardam F-12/F-13); novos M-31, F-12, F-13 |
 | 2026-06-11 | v4.3 agenda do piloto automático implantada (M-33 →§7): dias/horários/redes configuráveis por conta; `frequencia` aposentada (→§6) |
+| 2026-06-11 | v4.4: buscador de tendências em tempo real implantado (M-34 →§7, Google Search grounding); apresentador clone projetado (M-35 P1, gated F-14/F-15) |

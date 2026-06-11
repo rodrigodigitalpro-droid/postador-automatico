@@ -15,7 +15,7 @@
  * comemorativas, ciclos recorrentes do nicho), não de manchetes ao vivo.
  * A função `parseMarketBrief` é PURA e testável; a parte de IA/banco é isolada.
  */
-import { GoogleGenerativeAI } from "@google/generative-ai";
+import { GoogleGenerativeAI, type Tool } from "@google/generative-ai";
 import { z } from "zod";
 import { randomUUID } from "crypto";
 import { and, eq } from "drizzle-orm";
@@ -62,25 +62,34 @@ export function todayUTC(now: Date = new Date()): string {
 /**
  * Monta o prompt do pulso de mercado. PURA e testável.
  * `positioning` (opcional) deixa os ângulos coerentes com a marca.
+ * `grounded` (M-34): quando o modelo tem Google Search, o prompt muda de
+ * "sazonalidade segura" para CAÇADOR DE TENDÊNCIAS REAIS — lançamentos,
+ * notícias e debates dos últimos dias, com nomes verdadeiros. Essencial em
+ * nichos rápidos (IA, tecnologia, marketing).
  */
 export function buildMarketIntelPrompt(
   niche: string,
   dateISO: string,
-  positioning?: string
+  positioning?: string,
+  grounded = false
 ): string {
   const brandLine = positioning
     ? `\nThe brand positioning is: "${positioning}". Keep angles coherent with it.`
     : "";
 
+  const sourcing = grounded
+    ? `Use Google Search to find what ACTUALLY happened in the "${niche}" world in the LAST 7 DAYS: real product launches, real announcements, real research/news, and the debates people are actually having right now. Name the real products/companies/events. Prefer the 2-3 hottest, most-discussed topics. If genuinely nothing notable happened, fall back to seasonality and recurring debates — NEVER invent news.`
+    : `Base your angles on what is genuinely time-sensitive for this date: seasonality, recurring calendar moments (holidays, season changes, back-to-school, new-year cycles, monthly/quarterly habits), and well-known recurring debates or shifts in the "${niche}" world. Do NOT invent fake breaking news, fake statistics, or fake product launches.`;
+
   return `You are a sharp social-media trend strategist for the "${niche}" niche.
 Today's date is ${dateISO}. Produce 4 TIMELY content angles a creator could post about RIGHT NOW to feel current and relevant.${brandLine}
 
-Base your angles on what is genuinely time-sensitive for this date: seasonality, recurring calendar moments (holidays, season changes, back-to-school, new-year cycles, monthly/quarterly habits), and well-known recurring debates or shifts in the "${niche}" world. Do NOT invent fake breaking news, fake statistics, or fake product launches.
+${sourcing}
 
 Each angle must be SPECIFIC to "${niche}" — never generic. Avoid AI cliché openers.
 
 Respond with ONLY valid JSON (no markdown, no commentary) in this exact shape:
-{"angles":[{"hook":"<a scroll-stopping opening line>","angle":"<why it's timely right now, 1 sentence>","type":"<sazonal|tendência|debate|recorrente|evento>"}]}
+{"angles":[{"hook":"<a scroll-stopping opening line>","angle":"<why it's timely right now, 1 sentence>","type":"<sazonal|tendência|debate|recorrente|evento|lançamento>"}]}
 Return between 3 and 5 angles. JSON only.`;
 }
 
@@ -154,6 +163,42 @@ export async function synthesizeMarketBrief(
   }
 
   const genAI = new GoogleGenerativeAI(apiKey);
+
+  // ── M-34: BUSCADOR DE TENDÊNCIAS EM TEMPO REAL ──
+  // Caminho preferido: Gemini com GOOGLE SEARCH GROUNDING — os ângulos vêm
+  // de lançamentos/notícias REAIS dos últimos dias, não da memória do
+  // modelo (essencial em nichos rápidos como IA). Restrições da API:
+  //   - grounding não combina com responseMimeType JSON → pedimos JSON no
+  //     prompt e usamos o parser tolerante (parseMarketBrief já limpa fences)
+  //   - o SDK antigo tipa só googleSearchRetrieval (1.5); modelos 2.x usam
+  //     a chave `google_search` — passamos via cast (serializa como JSON puro)
+  // Falhou por qualquer motivo → fallback para o caminho sem grounding.
+  const groundingEnabled = !["0", "false", "off"].includes(
+    (process.env.MARKET_INTEL_GROUNDING ?? "on").toLowerCase()
+  );
+
+  if (groundingEnabled) {
+    try {
+      const groundedModel = genAI.getGenerativeModel({
+        model: MODEL,
+        tools: [{ google_search: {} } as unknown as Tool],
+        generationConfig: { temperature: 0.7 },
+      });
+      const result = await groundedModel.generateContent(
+        buildMarketIntelPrompt(niche, dateISO, positioning, true)
+      );
+      const brief = parseMarketBrief(result.response.text(), niche, dateISO);
+      if (brief) return brief;
+      console.warn(
+        "[market-intel] resposta grounded inválida — tentando sem grounding"
+      );
+    } catch (err) {
+      console.warn(
+        `[market-intel] grounding falhou (${err instanceof Error ? err.message.slice(0, 120) : "erro"}) — tentando sem grounding`
+      );
+    }
+  }
+
   const model = genAI.getGenerativeModel({
     model: MODEL,
     generationConfig: {
