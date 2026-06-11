@@ -276,6 +276,7 @@ Apostas:
 | M-37 | Abertura com manchete (formato "notícia de IA" do benchmark): 1ª frase do roteiro vira title card editorial 0.2-3s nos dois compositores + HEADLINE RULE no prompt + arquétipo HOT NEWS plugado nos ângulos do M-34 — validado visualmente na demo | 2026-06-11 | — |
 | M-39 | Memória anti-repetição de cenas: tabela media_usage registra cada foto/clipe usado e o exclui por 45 dias; pool de seleção aprofundado de 30→80 resultados com espalhamento total — o perfil não recicla as mesmas cenas (fallback gracioso: pool esgotado → repete em vez de não publicar; banco indisponível → seleção segue) | 2026-06-11 | — |
 | M-40 | Ciclo de estrategista completo: snapshots diários de seguidores (follower_snapshots via collect-insights) + "Novos seguidores"/total no relatório semanal + <performance_pulse> no prompt (ranking real de engajamento por formato/pilar da conta guia a geração; só com sinal ≥5 posts) | 2026-06-11 | — |
+| W-21 | Design "Creator Studio" no painel: sidebar-console petróleo sempre-escura com lime spark (tokens --sidebar-* redefinidos), navegação iconada em 3 seções, headers com eyebrow iris + font-heading nas 7 páginas (PageHeader), card-herói do autopilot com glow de marca | 2026-06-11 | — |
 
 > Os Sprints 1-3 (confiabilidade, segurança, autopilot com curadoria, horário ótimo, relatório semanal, respostas a comentários, funil de conversão) foram concluídos **antes** da criação deste documento e vivem no histórico do git e em `.planning/` — não são listados aqui.
 
