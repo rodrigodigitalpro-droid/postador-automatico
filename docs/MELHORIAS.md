@@ -134,6 +134,7 @@ Stories diários · Cross-post para Facebook (mesma API) · Persistência do onb
 | M-23 | Voz premium (ElevenLabs) como caminho padrão para contas pagas (suporte por env já existe; ligar por plano) | M | P | P2 | — | pendente |
 | M-25 | "Sementes de perspectiva": campo onde o dono registra opiniões/dados/casos próprios que a IA incorpora aos posts — o anti-slop que os algoritmos de 2026 exigem (LinkedIn LLM-powered pune conteúdo genérico) | A | M | P2 | — | pendente |
 | M-35 | **Apresentador clone (avatar com o rosto do dono)**: pipeline roteiro → voz clonada (ElevenLabs, env já suportado) → vídeo talking-head via API de avatar (HeyGen/D-ID) → intercalado com as cenas de b-roll existentes no video-builder + legendas. Formato "talking head + b-roll" = o padrão de autoridade pessoal. Gated por F-14/F-15; SEMPRE com consentimento verificado do dono do rosto | A | G | P1 | — | pendente |
+| M-36 | **Modo apresentador híbrido (ZERO ferramenta externa)**: o dono faz upload de ~10 clipes-base de si mesmo (gravados 1x/mês no celular); o video-builder os intercala como abertura/costura/fechamento dos reels com voiceover + b-roll + legendas. Rosto REAL sem assinatura nem GPU; trade-off: sem lipsync (voiceover). Upload no painel (R2) + prioridade no compositor | A | M | P1 | — | pendente |
 
 **Robustez**
 
