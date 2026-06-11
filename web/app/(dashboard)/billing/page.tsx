@@ -67,7 +67,8 @@ export default async function BillingPage({
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold">Planos e Assinatura</h1>
+        <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.22em] text-iris">Sua Conta</p>
+        <h1 className="font-heading text-2xl font-bold tracking-tight">Planos e Assinatura</h1>
         <p className="text-sm text-muted-foreground">
           Escolha o plano ideal para o seu volume de contas e formatos de conteúdo.
         </p>

@@ -8,6 +8,7 @@ import { CheckCircle2, AlertTriangle } from 'lucide-react';
 import { ContentQueue } from '@/components/content-queue';
 import { ConnectInstagramButton } from '@/components/connect-instagram-button';
 import { AutopilotModeCard } from '@/components/autopilot-mode-card';
+import { PageHeader } from '@/components/page-header';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { getOrCreateSubscription } from '@/lib/stripe';
 import { regenerationLimit, toPlan } from '@/lib/plans';
@@ -70,14 +71,11 @@ export default async function DashboardPage({
   return (
     <div className="space-y-6">
       {/* Cabeçalho da página */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold">Fila de Conteúdo</h1>
-          <p className="text-sm text-muted-foreground">
-            Revise e aprove o conteúdo antes de publicar
-          </p>
-        </div>
-      </div>
+      <PageHeader
+        eyebrow="Creator Studio"
+        title="Fila de Conteúdo"
+        description="Revise e aprove o conteúdo antes de publicar"
+      />
 
       {/* Aviso de conexão do Instagram (?ig=connected após o callback) */}
       {igStatus === 'connected' && (

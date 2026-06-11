@@ -40,7 +40,8 @@ export default async function StrategyPage() {
   return (
     <div className="mx-auto max-w-3xl space-y-6">
       <div>
-        <h1 className="text-2xl font-bold">Estratégia de Marca</h1>
+        <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.22em] text-iris">O Cérebro</p>
+        <h1 className="font-heading text-2xl font-bold tracking-tight">Estratégia de Marca</h1>
         <p className="text-sm text-muted-foreground">
           Responda ao briefing guiado e a IA sintetiza o cérebro de estratégia da sua marca.
         </p>

@@ -7,6 +7,7 @@ import { socialAccounts } from '@/db/schema';
 import { SettingsForm } from '@/components/settings-form';
 import { ConnectionsCard } from '@/components/connections-card';
 import { AutopilotScheduleCard } from '@/components/autopilot-schedule-card';
+import { PageHeader } from '@/components/page-header';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 
 /** Parse seguro de coluna JSON-array (string[]/number[]) com fallback. */
@@ -53,12 +54,11 @@ export default async function SettingsPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold">Configurações</h1>
-        <p className="text-sm text-muted-foreground">
-          Ajuste como a IA cria conteúdo para a sua marca.
-        </p>
-      </div>
+      <PageHeader
+        eyebrow="Sua Máquina"
+        title="Configurações"
+        description="Ajuste como a IA cria conteúdo para a sua marca."
+      />
 
       {/* v4.2 — conexões multiplataforma */}
       <ConnectionsCard connections={connections} />

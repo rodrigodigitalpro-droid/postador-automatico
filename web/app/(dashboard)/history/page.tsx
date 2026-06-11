@@ -109,7 +109,8 @@ export default async function HistoryPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold">Histórico</h1>
+        <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.22em] text-iris">Crescimento</p>
+        <h1 className="font-heading text-2xl font-bold tracking-tight">Histórico</h1>
         <p className="text-sm text-muted-foreground">
           Todas as suas publicações: publicadas, falhas e agendadas.
         </p>

@@ -76,11 +76,16 @@ export function AutopilotModeCard({ socialAccountId, initialMode }: AutopilotMod
   }
 
   return (
-    <Card>
+    <Card className="border-brand-muted/50 shadow-[0_0_24px_-14px_var(--brand)]">
       <CardHeader className="pb-3">
         <div className="flex items-center justify-between gap-2">
           <div>
-            <CardTitle className="text-base">Modo de publicação</CardTitle>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <span className="flex size-6 items-center justify-center rounded-md bg-gradient-to-br from-brand to-iris">
+                <Zap className="size-3.5 text-brand-foreground" strokeWidth={2.5} />
+              </span>
+              Modo de publicação
+            </CardTitle>
             <CardDescription>
               Defina o quanto a IA decide sozinha. Você pode mudar quando quiser.
             </CardDescription>

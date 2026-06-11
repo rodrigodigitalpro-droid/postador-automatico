@@ -167,7 +167,8 @@ export default async function InsightsPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold">Desempenho</h1>
+        <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.22em] text-iris">Crescimento</p>
+        <h1 className="font-heading text-2xl font-bold tracking-tight">Desempenho</h1>
         <p className="text-sm text-muted-foreground">
           O que está funcionando: engajamento por pilar e formato, e o funil de
           conversão dos seus links. O estrategista usa esses sinais para
