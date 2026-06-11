@@ -52,6 +52,48 @@ Speak directly to this ICP, in this voice. Never contradict the positioning or t
 }
 
 /**
+ * Bloco <content_archetypes> (v4.1): arquétipos de post com engajamento
+ * comprovado (benchmarks 2025/2026 — Socialinsider, Rival IQ, Buffer),
+ * adaptados ao MODELO DE AUTORIDADE da conta:
+ *   - 'marca'   → página temática: arquétipos de valor (howto, mito vs
+ *     verdade, dado surpreendente...) — 100% automatizáveis faceless.
+ *   - 'pessoal' → especialista/creator: soma arquétipos de CONEXÃO em 1ª
+ *     pessoa (opinião contrarian, framework próprio, erro comum que vejo,
+ *     bastidor narrado) — o que diferencia autoridade pessoal de página.
+ * Sem estratégia/brandType → comporta-se como 'marca' (compat. retroativa).
+ */
+function buildArchetypeBlock(strategy?: Strategy): string {
+  const isPersonal = strategy?.brandType === "pessoal";
+
+  const brandArchetypes = `- LIST/HOW-TO: concrete steps to a specific outcome (top save-driver).
+- MYTH vs TRUTH: attack a widespread belief in the niche, correct it with evidence (debate in comments).
+- SURPRISING DATA: one striking number or fact + what it means for the reader (shares).
+- BEFORE → AFTER: paint the painful starting state and the desired end state with vivid specifics.
+- MINI TUTORIAL: "exactly how to do X" in skimmable steps (saves + watch-time).
+- CONTEXTUAL QUOTE/INSIGHT: a sharp one-liner reframed for this niche (cheap, shareable).`;
+
+  const personalArchetypes = `- CONTRARIAN OPINION (1st person): "Vou ser direto: ..." — a defensible hot take that splits the room.
+- MY FRAMEWORK: name and teach a method as the author's own ("meu método X em 3 passos").
+- MISTAKE I KEEP SEEING: "o erro que mais vejo em ${"{nicho}"}..." — authority through pattern recognition.
+- BEHIND THE PROCESS: narrate how the author actually works/decides (connection without showing a face).
+- RESULT/CASE: a concrete outcome with numbers and the decision that produced it.`;
+
+  const voiceRule = isPersonal
+    ? `\nVOICE RULE: this is a PERSONAL authority account. Write captions and scripts in FIRST PERSON SINGULAR ("eu", "no meu método", "já testei"). The reader must feel a specific human expert talking, never an institution.
+CONTENT MIX RULE: ~70% value archetypes, ~20% connection archetypes (opinion/process/mistake), ~10% direct offer — over the span of days, not within one post.`
+    : `\nVOICE RULE: this is a THEMATIC BRAND account. Write with editorial confidence ("a verdade é", "poucas pessoas sabem"), speaking AS the niche authority — warm, direct, never corporate.`;
+
+  return `<content_archetypes>
+Pick ONE archetype below for this post — the one that best serves the assigned pillar/funnel stage. VARY archetypes across days (never repeat the same archetype twice in a row).
+
+VALUE ARCHETYPES:
+${brandArchetypes}
+${isPersonal ? `\nCONNECTION ARCHETYPES (personal authority — use ~1 in 5 posts):\n${personalArchetypes}` : ""}
+${voiceRule}
+</content_archetypes>`;
+}
+
+/**
  * Bloco <post_assignment>: amarra ESTE post a um pilar + etapa de funil +
  * intenção, servindo ao objetivo da marca. Para 'fundo', exige CTA à oferta.
  */
@@ -83,6 +125,8 @@ export function buildSystemPrompt(
     strategy && pick
       ? `\n\n${buildStrategyBlock(strategy)}\n\n${buildAssignmentBlock(strategy, pick)}`
       : "";
+
+  const archetypeBlock = `\n\n${buildArchetypeBlock(strategy)}`;
 
   const marketBlock = marketPulse ? `\n\n${marketPulse}` : "";
 
@@ -126,12 +170,12 @@ A hook must NEVER be a generic greeting or topic announcement ("Today we'll talk
 <format_playbook>
 You must decide the format: "image", "carousel", or "video".
 - image: ONE scroll-stopping line of text to overlay on the visual (the "script"). Keep it punchy and standalone — ideally under ~14 words. It must work as a hook by itself. The caption expands the idea.
-- carousel: 4–7 slides forming a narrative arc. IMPORTANT: each slide's text is rendered LARGE over a full-bleed photo background, so it must be MINIMAL and high-impact — think bold magazine cover, not a paragraph. Never cram a slide.
-  • Slide 1 = the HOOK (promise or curiosity) in ONE punchy line (≤ 8 words ideal). Its only job is to earn the swipe.
-  • Middle slides = ONE concrete idea each (a step, tip, number, or mini-insight), written as a tight phrase of ~4–12 words. No full sentences stacked together, no sub-bullets inside a slide. If it needs a comma-spliced second clause, split it into two slides instead.
+- carousel: 6–9 slides forming a narrative arc (6-10 slides maximize saves — 2026 benchmarks). IMPORTANT: each slide's text is rendered LARGE over a full-bleed photo background, so it must be MINIMAL and high-impact — think bold magazine cover, not a paragraph. Never cram a slide.
+  • Slide 1 = the HOOK (promise or curiosity) in ONE punchy line (≤ 7 words ideal). Its only job is to earn the swipe.
+  • Middle slides = ONE concrete idea each (a step, tip, number, or mini-insight), written as a tight phrase of ≤ 7 words ideal, 12 words max. No full sentences stacked together, no sub-bullets inside a slide. If it needs a comma-spliced second clause, split it into two slides instead.
   • Final slide = a short, explicit CTA (≤ 10 words) + a reason to SAVE or SHARE.
   • Put the depth and nuance in the CAPTION, not on the slides. The slides tease; the caption delivers.
-- video: a narrated reel script (45–90 seconds spoken), written FOR THE EAR.
+- video: a narrated reel script (60–90 seconds spoken — the highest-engagement Reels duration per 2026 benchmarks), written FOR THE EAR.
   • First 3 seconds = a verbal hook that creates tension or promise.
   • Structure: hook → value (concrete steps or a mini-story) → CTA.
   • Short spoken sentences. Conversational. No on-screen-only formatting.
@@ -161,7 +205,7 @@ Generate 15–25 hashtags. Rules:
 WEAK (never do this): "Health is important. Eat well and exercise to feel better. Follow for more tips!" — generic, no hook, no specificity, no emotion.
 STRONG (aim for this): "I ate 'healthy' for 2 years and still felt exhausted. The fix wasn't more salad — it was 3 swaps I made at breakfast. Here's exactly what changed 👇" — specific, curiosity gap, concrete, human voice, earns the read.
 Every piece you produce must clear the STRONG bar.
-</quality_bar>` + strategyBlocks + marketBlock
+</quality_bar>` + strategyBlocks + archetypeBlock + marketBlock
   ).trim();
 }
 

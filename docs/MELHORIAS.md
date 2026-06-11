@@ -37,6 +37,8 @@ Estas ações **não são executáveis por sessões de IA** — dependem de pain
 | F-7 | Criar monitor de uptime externo gratuito (ex.: UptimeRobot) apontando para `/api/health` do painel | Cobertura de queda TOTAL (o watchdog interno roda dentro do próprio motor) | pendente |
 | F-8 | Criar projeto no Sentry (plano gratuito) e fornecer o DSN | Observabilidade central de exceções (I-03) | pendente |
 | F-9 | Definir `ALERT_EMAIL` no ambiente do motor (opcional — sem ela o watchdog usa o e-mail do primeiro usuário) | Destinatário explícito dos alertas de produção | pendente |
+| F-10 | Criar app no TikTok for Developers e submeter à auditoria da Content Posting API (1-2 semanas) | Cross-post TikTok (M-28) | pendente |
+| F-11 | Solicitar acesso ao tier padrão da LinkedIn Community Management API (formulário + caso de uso) | Carrossel LinkedIn (M-29) | pendente |
 
 ---
 
@@ -105,8 +107,17 @@ Stories diários · Cross-post para Facebook (mesma API) · Persistência do onb
 | ID | Item | Imp. | Esf. | Prio. | Ciclo | Status |
 |----|------|------|------|-------|-------|--------|
 | M-21 | Pipeline de Stories (formato 9:16 curto, validador de duração, agendamento diário) | A | G | P2 | — | pendente |
-| M-22 | Cross-post para Facebook (Página vinculada; mesma Graph API do Instagram) | A | M | P2 | — | pendente |
 | M-24 | Movimento ken-burns em cenas estáticas (polish além do fade-in já entregue) | B | M | P3 | — | pendente |
+
+**Multiplataforma** (priorizada por benchmarks de engajamento 2025/2026 — Socialinsider, Rival IQ, Buffer, SociaVault; detalhes no §5)
+
+| ID | Item | Imp. | Esf. | Prio. | Ciclo | Status |
+|----|------|------|------|-------|-------|--------|
+| M-26 | Cross-post para **Threads** (4,51% eng. médio; API gratuita e simples, texto ≤500 chars + imagem — o conteúdo atual porta direto) | A | M | P1 | — | pendente |
+| M-27 | Cross-post para **YouTube Shorts** (5,91% eng.; 74% das views vêm de não-inscritos; YouTube Data API com cota gratuita — nossos reels 60-90s encaixam) | A | M | P2 | — | pendente |
+| M-28 | Cross-post para **TikTok** (3,7-4,9% eng.; Content Posting API exige auditoria de 1-2 semanas — ação F-10 do fundador) | A | G | P2 | — | pendente |
+| M-29 | Carrossel para **LinkedIn** (21,8% eng. mediano em carrossel-documento — 3x vídeo; API em tier restrito, exige solicitação formal — F-11) | A | G | P2 | — | pendente |
+| M-22 | Cross-post para Facebook (mesma Graph API; engajamento orgânico de só 0,15% — distribuição secundária, não crescimento) | B | M | P3 | — | pendente |
 
 **Geração e custo de IA**
 
@@ -116,6 +127,7 @@ Stories diários · Cross-post para Facebook (mesma API) · Persistência do onb
 | M-09 | Horário ótimo orientado por dados: refinar janelas por conta usando insights reais (módulos `suggestSchedule`/`fetchDailyInsights` já existem; falta cache por conta e integração) | M | M | P2 | — | pendente |
 | M-10 | Chamada-para-ação orientada por dados: correlacionar cliques registrados com o texto usado e realimentar o prompt | M | M | P2 | — | pendente |
 | M-23 | Voz premium (ElevenLabs) como caminho padrão para contas pagas (suporte por env já existe; ligar por plano) | M | P | P2 | — | pendente |
+| M-25 | "Sementes de perspectiva": campo onde o dono registra opiniões/dados/casos próprios que a IA incorpora aos posts — o anti-slop que os algoritmos de 2026 exigem (LinkedIn LLM-powered pune conteúdo genérico) | A | M | P2 | — | pendente |
 
 **Robustez**
 
@@ -193,9 +205,16 @@ Stories diários · Cross-post para Facebook (mesma API) · Persistência do onb
 
 ## §5. Horizonte de Produto (apostas grandes, sem ciclo)
 
-- **Novas redes:** Threads (API pública disponível) e TikTok — depois que o Instagram estiver multi-conta e estável.
+**Fundamentos da expansão multiplataforma (pesquisa 2025/2026, fontes: Socialinsider, Rival IQ, Buffer 52M posts, SociaVault, Metricool):**
+- Engajamento médio por plataforma: LinkedIn carrossel 21,8% · Shorts 5,91% · TikTok 3,7-4,9% · Threads 4,51% · IG carrossel 0,52-0,55% / Reels 0,50% · Facebook 0,15% · X 0,12% (API paga — fora do plano).
+- Conteúdo FACELESS é mainstream: 38% dos novos criadores monetizados em 2025 (vs 12% em 2022); os formatos campeões (howto/lista, mito vs verdade, dado surpreendente, narração POV, antes/depois) são exatamente os que o motor produz.
+- Calibragens aplicadas ao gerador: ≤7 palavras por slide, carrossel 6-9 slides, reel 60-90s.
+- Anti-slop: algoritmos 2026 (LinkedIn LLM-powered, Meta) não punem IA — punem GENERICIDADE. O diferencial é perspectiva própria (→ M-25) + consistência de voz (já coberta pela estratégia).
+
+Apostas:
+- **Ordem das redes (por dados):** Threads (M-26) → YouTube Shorts (M-27) → TikTok (M-28) → LinkedIn (M-29) → Facebook como distribuição secundária (M-22). X fica fora (API de escrita paga, 0,12% eng.).
 - **Multiusuário pleno:** depende do App Review da Meta (F-6) + billing endurecido.
-- **Experimentação de variações de abertura:** gerar duas variações da primeira linha do conteúdo da marca, medir engajamento orgânico e realimentar o gerador — extensão natural do ciclo de métricas existente.
+- **Experimentação de variações de abertura:** gerar duas variações da primeira linha do conteúdo da marca, medir engajamento orgânico e realimentar o gerador.
 - **Biblioteca de templates visuais por nicho:** ampliar o renderizador de imagem com famílias de layout selecionáveis pela estratégia.
 
 ## §6. Itens Descartados ou Consolidados
@@ -240,6 +259,7 @@ Stories diários · Cross-post para Facebook (mesma API) · Persistência do onb
 | W-04 | Aviso de conexão em risco no dashboard (conta desativada / token expirando) | 2026-06-11 | C3 |
 | W-06 | Toasts de feedback (sonner) nas ações do painel | 2026-06-11 | C3 |
 | W-07 | Lembrete de fim de trial no billing com urgência | 2026-06-11 | C3 |
+| M-30 | Máquina de arquétipos v4.1: modos 'pessoal'/'marca' (brandType classificado pela síntese) + 11 arquétipos de engajamento comprovado no prompt + calibragens 2026 (≤7 palavras/slide, 6-9 slides, reel 60-90s) | 2026-06-11 | — |
 
 > Os Sprints 1-3 (confiabilidade, segurança, autopilot com curadoria, horário ótimo, relatório semanal, respostas a comentários, funil de conversão) foram concluídos **antes** da criação deste documento e vivem no histórico do git e em `.planning/` — não são listados aqui.
 
@@ -269,3 +289,4 @@ Stories diários · Cross-post para Facebook (mesma API) · Persistência do onb
 |------|---------|
 | 2026-06-11 | Criação — análise completa consolidada (3 varreduras + 3 auditorias), 54 itens ativos, ciclos 1-3 definidos |
 | 2026-06-11 | Ciclos 1-3 EXECUTADOS e deployados: 21 itens → §7; M-06 descartado (→§6); novos: M-24, W-20, I-15, F-7/F-8/F-9; 32 itens ativos restantes |
+| 2026-06-11 | Varredura de redes 2025/2026 (2 pesquisas): máquina de arquétipos pessoal/marca implantada (M-30 →§7); multiplataforma re-priorizada por dados (M-26 Threads P1, M-27/M-28/M-29 P2, M-22 Facebook rebaixado a P3); novos M-25, F-10, F-11; fundamentos no §5 |

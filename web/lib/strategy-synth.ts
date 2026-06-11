@@ -41,6 +41,11 @@ export const strategySchema = z.object({
   positioning: flexStr,
   objective: flexStr,
   metric: flexStr,
+  // v4.1 — modelo de autoridade: 'pessoal' (especialista/creator, 1ª pessoa)
+  // ou 'marca' (página temática/empresa). Classificado pela IA a partir do
+  // briefing; define os ARQUÉTIPOS de conteúdo no motor. Valor inválido ou
+  // ausente → undefined (motor assume 'marca' — compat. retroativa).
+  brandType: z.enum(['pessoal', 'marca']).optional().catch(undefined),
   offer: z.object({
     what: flexStr,
     monetization: flexStr,
@@ -126,6 +131,7 @@ Responda APENAS com um objeto JSON válido (sem markdown, sem comentários) segu
   "positioning": "frase única e memorável de posicionamento da marca",
   "objective": "objetivo principal do negócio/perfil",
   "metric": "meta concreta e mensurável",
+  "brandType": "pessoal OU marca — 'pessoal' se o briefing descreve UMA PESSOA construindo autoridade (especialista, mentor, creator que fala 'eu'); 'marca' se descreve uma página temática, empresa ou projeto sem rosto definido",
   "offer": { "what": "o que é vendido/entregue", "monetization": "como gera receita", "ticket": "faixa de ticket (opcional)" },
   "destinationUrl": "URL de destino da oferta SE o usuário informou um link (página de vendas, WhatsApp, lead magnet); omita o campo se não houver link claro",
   "icp": { "who": "quem é o cliente ideal", "pains": "principais dores", "desires": "principais desejos", "transformation": "transformação prometida" },

@@ -16,6 +16,14 @@ export type Strategy = {
   metric: string;
   /** Fase 4 — URL de destino da oferta para links rastreáveis (opcional). */
   destinationUrl?: string;
+  /**
+   * v4.1 — modelo de autoridade da conta (classificado pela síntese da
+   * estratégia a partir do briefing): 'pessoal' (especialista/creator que
+   * fala em 1ª pessoa) ou 'marca' (página temática/empresa). Define o
+   * conjunto de ARQUÉTIPOS de conteúdo usado na geração. Opcional —
+   * estratégias antigas sem o campo caem no comportamento 'marca'.
+   */
+  brandType?: "pessoal" | "marca";
   offer: { what: string; monetization: string; ticket?: string };
   icp: { who: string; pains: string; desires: string; transformation: string };
   pillars: { name: string; description: string }[];
