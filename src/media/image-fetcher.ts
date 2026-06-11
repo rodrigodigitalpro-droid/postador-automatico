@@ -13,64 +13,7 @@
  * selecionada de forma determinística por `index` (resolve o "fundo fixo").
  */
 
-// Mapeia o nicho para uma QUERY VISUAL (substantivos concretos que rendem boas
-// fotos). Diferente do music-fetcher: aqui buscamos imagem, não áudio.
-const PHOTO_QUERIES: Record<string, string> = {
-  // Saúde / emagrecimento / nutrição — comida saudável, natureza, bem-estar
-  saude: "healthy lifestyle wellness nature",
-  "saúde": "healthy lifestyle wellness nature",
-  emagrecimento: "healthy food fitness lifestyle",
-  health: "healthy lifestyle wellness nature",
-  nutri: "healthy food vegetables fresh",
-  "nutrição": "healthy food vegetables fresh",
-  cha: "herbal tea natural wellness",
-  "chá": "herbal tea natural wellness",
-  suplemento: "natural supplements wellness herbs",
-  // Fitness / treino / academia
-  fitness: "fitness workout gym training",
-  treino: "fitness workout gym training",
-  academia: "fitness gym training athlete",
-  // Negócios / empreendedorismo / marketing
-  negocios: "business office modern professional",
-  "negócios": "business office modern professional",
-  empreendedorismo: "entrepreneur startup workspace",
-  empreender: "entrepreneur startup workspace",
-  business: "business office modern professional",
-  marketing: "marketing creative workspace laptop",
-  // Finanças / investimentos
-  financas: "finance money investment growth",
-  "finanças": "finance money investment growth",
-  investimento: "finance investment stock market",
-  dinheiro: "money finance success",
-  // Beleza / moda / estética
-  beleza: "beauty skincare cosmetics elegant",
-  moda: "fashion style elegant model",
-  estetica: "beauty spa skincare elegant",
-  "estética": "beauty spa skincare elegant",
-  maquiagem: "makeup beauty cosmetics",
-  // Tecnologia
-  tecnologia: "technology abstract digital futuristic",
-  tech: "technology abstract digital futuristic",
-  programacao: "code programming computer developer",
-  "programação": "code programming computer developer",
-  // Educação
-  educacao: "education study books learning",
-  "educação": "education study books learning",
-  ensino: "education study books learning",
-  // Gastronomia
-  gastronomia: "gourmet food cuisine plating",
-  culinaria: "cooking food kitchen ingredients",
-  "culinária": "cooking food kitchen ingredients",
-  receita: "cooking food ingredients fresh",
-  comida: "food cuisine delicious",
-  // Espiritualidade
-  espiritualidade: "meditation calm zen nature",
-  espiritual: "meditation calm zen nature",
-  meditacao: "meditation calm zen nature",
-  "meditação": "meditation calm zen nature",
-};
-
-const DEFAULT_QUERY = "abstract premium minimal background";
+import { resolveNicheProfile } from "../niches/niche-profile.js";
 
 // Pixabay bloqueia User-Agents de bots (ex.: "node", "Python-urllib") com 403.
 // Enviar um UA de navegador real garante acesso à API e ao CDN de imagens.
@@ -79,18 +22,11 @@ const BROWSER_UA =
   "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 
 /**
- * Resolve a query visual a partir do nicho (match por substring, mais
- * específico vence). Exportada para teste unitário sem rede.
+ * Resolve a query visual a partir do nicho. Delegada ao perfil único de
+ * nicho (M-16). Exportada para teste unitário sem rede.
  */
 export function photoQueryForNiche(niche: string): string {
-  const n = (niche ?? "").toLowerCase();
-  let best: string | null = null;
-  for (const key of Object.keys(PHOTO_QUERIES)) {
-    if (n.includes(key)) {
-      if (best === null || key.length > best.length) best = key;
-    }
-  }
-  return best ? PHOTO_QUERIES[best] : DEFAULT_QUERY;
+  return resolveNicheProfile(niche).photoQuery;
 }
 
 interface PixabayHit {

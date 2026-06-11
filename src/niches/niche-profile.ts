@@ -1,0 +1,149 @@
+// src/niches/niche-profile.ts
+//
+// PERFIL ÚNICO DE NICHO (M-16 em docs/MELHORIAS.md)
+//
+// Antes: 4 mapas de nicho espalhados e inconsistentes (fotos em
+// image-fetcher, música em music-fetcher, janelas de horário em
+// optimal-time, paletas em generate_image.py). Este módulo é a FONTE ÚNICA
+// para os consumidores TypeScript; as paletas do Pillow permanecem no
+// script Python (runtime separado) — manter as chaves de nicho em sincronia
+// ao adicionar um nicho novo.
+//
+// Semântica de resolução preservada dos mapas originais: match por
+// SUBSTRING no nicho (case-insensitive), chave mais longa vence.
+
+export interface NicheProfile {
+  /** Query de FOTO de fundo (Pixabay imagens) — substantivos concretos. */
+  photoQuery: string;
+  /** Query de B-ROLL (Pixabay vídeos) — cenas em movimento do nicho. */
+  videoQuery: string;
+  /** Query de MÚSICA de fundo (Pixabay áudio). */
+  musicQuery: string;
+  /** Janelas de pico de publicação, em hora BRT decimal (19.5 = 19:30). */
+  windows: number[];
+}
+
+// ── Famílias (valores compartilhados) ────────────────────────────────────
+const SAUDE = {
+  videoQuery: "healthy lifestyle wellness nature",
+  musicQuery: "motivational calm wellness",
+  windows: [12.5, 20.0],
+};
+const FITNESS = {
+  videoQuery: "fitness workout training gym",
+  musicQuery: "workout energetic motivation",
+  windows: [6.5, 17.5, 19.5],
+};
+const NEGOCIOS = {
+  videoQuery: "business office working professional",
+  musicQuery: "corporate motivational",
+  windows: [8.0, 12.0, 18.5],
+};
+const BELEZA = {
+  videoQuery: "beauty skincare cosmetics elegant",
+  musicQuery: "fashion upbeat stylish",
+  windows: [13.0, 19.0, 21.0],
+};
+const TECH = {
+  videoQuery: "technology computer digital futuristic",
+  musicQuery: "electronic ambient technology",
+  windows: [12.0, 19.5],
+};
+const EDUCACAO = {
+  videoQuery: "studying books learning education",
+  musicQuery: "focus calm inspiring",
+  windows: [12.5, 20.5],
+};
+const GASTRO = {
+  videoQuery: "cooking food kitchen preparation",
+  musicQuery: "upbeat acoustic happy",
+  windows: [11.0, 18.0],
+};
+const ESPIRITUAL = {
+  videoQuery: "meditation calm nature zen",
+  musicQuery: "meditation ambient peaceful",
+  windows: [7.0, 21.5],
+};
+
+/**
+ * Tabela única: chave de nicho → perfil completo.
+ * Os photoQuery preservam EXATAMENTE os valores do mapa original do
+ * image-fetcher (sem mudança de comportamento das fotos).
+ */
+const NICHES: Record<string, NicheProfile> = {
+  // Saúde / emagrecimento / nutrição
+  saude: { photoQuery: "healthy lifestyle wellness nature", ...SAUDE },
+  "saúde": { photoQuery: "healthy lifestyle wellness nature", ...SAUDE },
+  emagrecimento: { photoQuery: "healthy food fitness lifestyle", ...SAUDE },
+  health: { photoQuery: "healthy lifestyle wellness nature", ...SAUDE },
+  nutri: { photoQuery: "healthy food vegetables fresh", ...SAUDE },
+  "nutrição": { photoQuery: "healthy food vegetables fresh", ...SAUDE },
+  cha: { photoQuery: "herbal tea natural wellness", ...SAUDE, videoQuery: "herbal tea preparation natural" },
+  "chá": { photoQuery: "herbal tea natural wellness", ...SAUDE, videoQuery: "herbal tea preparation natural" },
+  suplemento: { photoQuery: "natural supplements wellness herbs", ...SAUDE },
+  // Fitness / treino / academia
+  fitness: { photoQuery: "fitness workout gym training", ...FITNESS },
+  treino: { photoQuery: "fitness workout gym training", ...FITNESS },
+  academia: { photoQuery: "fitness gym training athlete", ...FITNESS },
+  // Negócios / empreendedorismo / marketing / finanças
+  negocios: { photoQuery: "business office modern professional", ...NEGOCIOS },
+  "negócios": { photoQuery: "business office modern professional", ...NEGOCIOS },
+  empreendedorismo: { photoQuery: "entrepreneur startup workspace", ...NEGOCIOS },
+  empreender: { photoQuery: "entrepreneur startup workspace", ...NEGOCIOS },
+  business: { photoQuery: "business office modern professional", ...NEGOCIOS },
+  marketing: { photoQuery: "marketing creative workspace laptop", ...NEGOCIOS },
+  financas: { photoQuery: "finance money investment growth", ...NEGOCIOS },
+  "finanças": { photoQuery: "finance money investment growth", ...NEGOCIOS },
+  investimento: { photoQuery: "finance investment stock market", ...NEGOCIOS },
+  dinheiro: { photoQuery: "money finance success", ...NEGOCIOS },
+  // Beleza / moda / estética
+  beleza: { photoQuery: "beauty skincare cosmetics elegant", ...BELEZA },
+  moda: { photoQuery: "fashion style elegant model", ...BELEZA },
+  estetica: { photoQuery: "beauty spa skincare elegant", ...BELEZA },
+  "estética": { photoQuery: "beauty spa skincare elegant", ...BELEZA },
+  maquiagem: { photoQuery: "makeup beauty cosmetics", ...BELEZA },
+  // Tecnologia
+  tecnologia: { photoQuery: "technology abstract digital futuristic", ...TECH },
+  tech: { photoQuery: "technology abstract digital futuristic", ...TECH },
+  programacao: { photoQuery: "code programming computer developer", ...TECH },
+  "programação": { photoQuery: "code programming computer developer", ...TECH },
+  // Educação
+  educacao: { photoQuery: "education study books learning", ...EDUCACAO },
+  "educação": { photoQuery: "education study books learning", ...EDUCACAO },
+  ensino: { photoQuery: "education study books learning", ...EDUCACAO },
+  concurso: { photoQuery: "education study books learning", ...EDUCACAO },
+  // Gastronomia
+  gastronomia: { photoQuery: "gourmet food cuisine plating", ...GASTRO },
+  culinaria: { photoQuery: "cooking food kitchen ingredients", ...GASTRO },
+  "culinária": { photoQuery: "cooking food kitchen ingredients", ...GASTRO },
+  receita: { photoQuery: "cooking food ingredients fresh", ...GASTRO },
+  comida: { photoQuery: "food cuisine delicious", ...GASTRO },
+  // Espiritualidade
+  espiritualidade: { photoQuery: "meditation calm zen nature", ...ESPIRITUAL },
+  espiritual: { photoQuery: "meditation calm zen nature", ...ESPIRITUAL },
+  meditacao: { photoQuery: "meditation calm zen nature", ...ESPIRITUAL },
+  "meditação": { photoQuery: "meditation calm zen nature", ...ESPIRITUAL },
+};
+
+/** Perfil default (nicho desconhecido) — preserva os defaults originais. */
+export const DEFAULT_PROFILE: NicheProfile = {
+  photoQuery: "abstract premium minimal background",
+  videoQuery: "abstract slow motion background",
+  musicQuery: "motivational background",
+  windows: [12.0, 19.5],
+};
+
+/**
+ * Resolve o perfil de um nicho (substring, chave mais longa vence).
+ * Nunca retorna null — cai no DEFAULT_PROFILE.
+ */
+export function resolveNicheProfile(niche: string): NicheProfile {
+  const n = (niche ?? "").toLowerCase();
+  let best: string | null = null;
+  for (const key of Object.keys(NICHES)) {
+    if (n.includes(key) && (best === null || key.length > best.length)) {
+      best = key;
+    }
+  }
+  return best ? NICHES[best] : DEFAULT_PROFILE;
+}

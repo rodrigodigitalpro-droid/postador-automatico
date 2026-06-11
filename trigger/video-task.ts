@@ -6,7 +6,8 @@ import {
   totalDurationMs,
 } from "../src/media/tts-generator.js";
 import { fetchBackgroundMusic } from "../src/media/music-fetcher.js";
-import { buildVideo } from "../src/media/video-builder.js";
+import { fetchBrollClip } from "../src/media/broll-fetcher.js";
+import { buildVideo, buildBrollVideo } from "../src/media/video-builder.js";
 import { uploadToR2 } from "../src/r2-client.js";
 import { makeR2Key } from "../src/media/r2-keys.js";
 import { randomUUID } from "crypto";
@@ -133,15 +134,73 @@ export const videoTask = task({
     }
 
     // === Montar video (D-13, D-14, D-15) ===
-
+    // Caminho PREMIUM (M-01): cenas de b-roll reais por segmento, com
+    // fallback por-cena para o still e fallback TOTAL para o slideshow em
+    // qualquer falha. Desligável com VIDEO_STYLE=slideshow.
     console.log("[video-task] montando video...");
     const jobId = randomUUID().replace(/-/g, "");
-    const videoBuffer = await buildVideo({
-      slideBuffers,
-      narrationSegments,
-      musicBuffer,
-      jobId,
-    });
+    let videoBuffer: Buffer;
+
+    const brollEnabled =
+      process.env.VIDEO_STYLE !== "slideshow" && !!process.env.PIXABAY_API_KEY;
+
+    if (brollEnabled) {
+      console.log("[video-task] buscando cenas de b-roll...");
+      const clipBuffers: (Buffer | null)[] = [];
+      for (let i = 0; i < narrationSegments.length; i++) {
+        clipBuffers.push(
+          await fetchBrollClip(config.nicho, {
+            index: i,
+            minDurationSec: Math.min(
+              8,
+              Math.ceil(narrationSegments[i].durationMs / 1000)
+            ),
+          })
+        );
+      }
+      const found = clipBuffers.filter(Boolean).length;
+      console.log(
+        `[video-task] b-roll: ${found}/${clipBuffers.length} cenas encontradas`
+      );
+
+      if (found > 0) {
+        try {
+          videoBuffer = await buildBrollVideo({
+            clipBuffers,
+            slideBuffers,
+            narrationSegments,
+            musicBuffer,
+            jobId,
+          });
+        } catch (err) {
+          console.warn(
+            `[video-task] b-roll falhou, caindo para slideshow: ${
+              err instanceof Error ? err.message : String(err)
+            }`
+          );
+          videoBuffer = await buildVideo({
+            slideBuffers,
+            narrationSegments,
+            musicBuffer,
+            jobId: `${jobId}f`,
+          });
+        }
+      } else {
+        videoBuffer = await buildVideo({
+          slideBuffers,
+          narrationSegments,
+          musicBuffer,
+          jobId,
+        });
+      }
+    } else {
+      videoBuffer = await buildVideo({
+        slideBuffers,
+        narrationSegments,
+        musicBuffer,
+        jobId,
+      });
+    }
 
     console.log(
       `[video-task] video gerado: ${(videoBuffer.length / 1024 / 1024).toFixed(1)}MB`

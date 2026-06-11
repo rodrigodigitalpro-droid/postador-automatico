@@ -26,7 +26,6 @@
     "@trigger.dev/build": "4.4.3",
     "@types/fluent-ffmpeg": "^2.1.28",
     "@types/node": "^22.0.0",
-    "playwright": "^1.60.0",
     "typescript": "^6.0.2",
     "vitest": "^3.0.0"
   }

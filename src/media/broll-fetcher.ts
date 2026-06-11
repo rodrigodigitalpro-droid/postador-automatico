@@ -1,0 +1,123 @@
+// src/media/broll-fetcher.ts
+//
+// B-ROLL (M-01 em docs/MELHORIAS.md): busca CLIPES DE VÍDEO royalty-free do
+// Pixabay para servir de cenas reais nos reels — substitui o slideshow de
+// imagens estáticas por filmagens do nicho (o salto visual "agência").
+//
+// Contrato espelha o image-fetcher: retorna Buffer do MP4 ou `null` em
+// QUALQUER falha (sem chave, rede, sem resultados) — o chamador cai
+// graciosamente para o slideshow. Variedade por `index` (1 clipe diferente
+// por segmento de narração).
+
+import { resolveNicheProfile } from "../niches/niche-profile.js";
+
+const BROWSER_UA =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+  "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
+
+interface PixabayVideoVariant {
+  url?: string;
+  width?: number;
+  height?: number;
+  size?: number;
+}
+
+interface PixabayVideoHit {
+  duration?: number;
+  videos?: {
+    large?: PixabayVideoVariant;
+    medium?: PixabayVideoVariant;
+    small?: PixabayVideoVariant;
+    tiny?: PixabayVideoVariant;
+  };
+}
+
+/** Limite de download por clipe (proteção de memória/tempo da task). */
+const MAX_CLIP_BYTES = 40 * 1024 * 1024;
+
+/**
+ * Busca um clipe de b-roll para o nicho.
+ *
+ * @param niche nicho do cliente (query vinda do perfil único — M-16)
+ * @param opts.index índice do segmento → clipe DIFERENTE por cena
+ * @param opts.minDurationSec duração mínima desejada do clipe (default 4s)
+ * @returns Buffer MP4 ou null (fallback gracioso para slideshow).
+ */
+export async function fetchBrollClip(
+  niche: string,
+  opts: { index?: number; minDurationSec?: number } = {}
+): Promise<Buffer | null> {
+  const apiKey = process.env.PIXABAY_API_KEY;
+  if (!apiKey) {
+    console.warn("[broll-fetcher] PIXABAY_API_KEY ausente — sem b-roll");
+    return null;
+  }
+
+  const query = resolveNicheProfile(niche).videoQuery;
+  const minDur = opts.minDurationSec ?? 4;
+  const url =
+    `https://pixabay.com/api/videos/?key=${encodeURIComponent(apiKey)}` +
+    `&q=${encodeURIComponent(query)}` +
+    `&safesearch=true&order=popular&per_page=30`;
+
+  try {
+    const res = await fetch(url, {
+      headers: { "User-Agent": BROWSER_UA },
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!res.ok) {
+      console.warn(`[broll-fetcher] Pixabay respondeu ${res.status}`);
+      return null;
+    }
+
+    const data = (await res.json()) as { hits?: PixabayVideoHit[] };
+    // Clipes longos o bastante para cobrir um segmento de narração.
+    const usable = (data.hits ?? []).filter(
+      (h) => (h.duration ?? 0) >= minDur && h.videos
+    );
+    if (usable.length === 0) {
+      console.warn(`[broll-fetcher] sem clipes para "${query}"`);
+      return null;
+    }
+
+    // Variedade determinística por índice + pequeno deslocamento aleatório
+    // entre execuções (mesma estratégia do image-fetcher).
+    const offset = Math.floor(Math.random() * Math.min(5, usable.length));
+    const hit = usable[((opts.index ?? 0) + offset) % usable.length];
+
+    // "medium" equilibra qualidade (≈1080p) e tamanho; cai para vizinhos.
+    const variant =
+      hit.videos?.medium ?? hit.videos?.small ?? hit.videos?.large ?? hit.videos?.tiny;
+    if (!variant?.url) {
+      console.warn("[broll-fetcher] hit sem URL de vídeo utilizável");
+      return null;
+    }
+    if ((variant.size ?? 0) > MAX_CLIP_BYTES) {
+      console.warn("[broll-fetcher] clipe acima do limite de tamanho — pulando");
+      return null;
+    }
+
+    const clipRes = await fetch(variant.url, {
+      headers: { "User-Agent": BROWSER_UA },
+      signal: AbortSignal.timeout(45_000),
+    });
+    if (!clipRes.ok) {
+      console.warn(`[broll-fetcher] download do clipe falhou: ${clipRes.status}`);
+      return null;
+    }
+
+    const buf = Buffer.from(await clipRes.arrayBuffer());
+    if (buf.length === 0 || buf.length > MAX_CLIP_BYTES) {
+      console.warn("[broll-fetcher] clipe vazio ou acima do limite");
+      return null;
+    }
+    return buf;
+  } catch (err) {
+    console.warn(
+      `[broll-fetcher] erro ao buscar clipe: ${
+        err instanceof Error ? err.message : String(err)
+      }`
+    );
+    return null;
+  }
+}

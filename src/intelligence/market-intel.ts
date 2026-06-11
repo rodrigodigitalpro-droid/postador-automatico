@@ -26,7 +26,9 @@ import { marketIntel } from "../db/schema.js";
 // testáveis sem banco, ele é importado DINAMICAMENTE só nas funções que tocam
 // o banco (getOrCreateDailyBrief / readCachedBrief).
 
-const MODEL = process.env.GEMINI_MODEL ?? "gemini-2.5-flash";
+// M-08: o pulso de mercado é tarefa leve (ângulos do dia, 1x/dia/nicho) —
+// modelo mais barato por padrão; override via MARKET_INTEL_MODEL.
+const MODEL = process.env.MARKET_INTEL_MODEL ?? "gemini-2.5-flash-lite";
 
 /** Liga/desliga o pulso de mercado (1 chamada de IA por nicho/dia). */
 export const MARKET_INTEL_ENABLED = !["0", "false", "off"].includes(

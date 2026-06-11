@@ -211,6 +211,218 @@ export async function buildVideo(params: VideoBuilderParams): Promise<Buffer> {
   }
 }
 
+// ============================================================
+// MODO B-ROLL (M-01/M-03/M-04 em docs/MELHORIAS.md)
+// Reel com CENAS DE VÍDEO reais por segmento de narração, em vez de
+// slideshow estático: o salto de "post automatizado" para "produção".
+//   - cada segmento = 1 clipe (ou still de fallback) com a duração EXATA
+//     da narração (tpad clona o último frame se o clipe for curto —
+//     garante sincronia absoluta de legendas e áudio)
+//   - fade-in de 0.3s por cena (sem corte seco — M-04)
+//   - música com DUCKING (sidechaincompress: a trilha abaixa sozinha
+//     quando a narração fala — M-03)
+//   - legendas karaokê reutilizadas do slideshow (timeline preservada)
+// ============================================================
+
+export interface BrollVideoParams {
+  /** 1 entrada por segmento: Buffer MP4 do clipe ou null → usa o still. */
+  clipBuffers: (Buffer | null)[];
+  /** Stills PNG 1080x1920 (fallback por segmento e fonte do modo misto). */
+  slideBuffers: Buffer[];
+  narrationSegments: NarrationSegment[];
+  musicBuffer: Buffer | null;
+  jobId: string;
+}
+
+/**
+ * Monta reel 9:16 com b-roll + narração + música (ducking) + legendas.
+ * Mesmas validações/limites do buildVideo. Retorna Buffer do MP4.
+ */
+export async function buildBrollVideo(
+  params: BrollVideoParams
+): Promise<Buffer> {
+  const { clipBuffers, slideBuffers, narrationSegments, musicBuffer, jobId } =
+    params;
+  const tmpDir = os.tmpdir();
+
+  if (
+    clipBuffers.length !== narrationSegments.length ||
+    slideBuffers.length !== narrationSegments.length
+  ) {
+    throw new Error(
+      `buildBrollVideo: clipes (${clipBuffers.length}) / stills (${slideBuffers.length}) devem casar com segmentos (${narrationSegments.length})`
+    );
+  }
+
+  const totalDuration = narrationSegments.reduce(
+    (sum, s) => sum + s.durationMs,
+    0
+  );
+  if (totalDuration < MIN_DURATION_MS) {
+    throw new Error(`Duracao total (${totalDuration}ms) menor que minimo de 5s`);
+  }
+  if (totalDuration > MAX_DURATION_MS) {
+    throw new Error(`Duracao total (${totalDuration}ms) excede maximo de 90s`);
+  }
+
+  const segPaths: { path: string; isClip: boolean }[] = [];
+  const audioPaths: string[] = [];
+  const narrationPath = path.join(tmpDir, `bnarr-${jobId}.mp3`);
+  const narrationConcatPath = path.join(tmpDir, `bnarr-concat-${jobId}.txt`);
+  const musicPath = musicBuffer
+    ? path.join(tmpDir, `bmusic-${jobId}.mp3`)
+    : null;
+  const mixedAudioPath = path.join(tmpDir, `bmixed-${jobId}.aac`);
+  const outputPath = path.join(tmpDir, `breel-${jobId}.mp4`);
+
+  try {
+    // === Fase 1: materializar segmentos (clipe ou still) e áudios ===
+    for (let i = 0; i < narrationSegments.length; i++) {
+      const clip = clipBuffers[i];
+      if (clip) {
+        const p = path.join(tmpDir, `bclip-${jobId}-${i}.mp4`);
+        await fs.writeFile(p, clip);
+        segPaths.push({ path: p, isClip: true });
+      } else {
+        const p = path.join(tmpDir, `bstill-${jobId}-${i}.png`);
+        await fs.writeFile(p, slideBuffers[i]);
+        segPaths.push({ path: p, isClip: false });
+      }
+      const ap = path.join(tmpDir, `baudio-${jobId}-${i}.mp3`);
+      await fs.writeFile(ap, narrationSegments[i].audioBuffer);
+      audioPaths.push(ap);
+    }
+    if (musicBuffer && musicPath) {
+      await fs.writeFile(musicPath, musicBuffer);
+    }
+
+    // === Fase 2: narração única (concat) ===
+    let narrConcat = "";
+    for (const ap of audioPaths) {
+      narrConcat += `file '${ap.replace(/\\/g, "/")}'\n`;
+    }
+    await fs.writeFile(narrationConcatPath, narrConcat);
+    await runFfmpeg((cmd) =>
+      cmd
+        .input(narrationConcatPath)
+        .inputOptions(["-f concat", "-safe 0"])
+        .audioCodec("copy")
+        .output(narrationPath)
+    );
+
+    // === Fase 3: mixagem com DUCKING (M-03) ===
+    if (musicPath) {
+      await runFfmpeg((cmd) =>
+        cmd
+          .input(narrationPath)
+          .input(musicPath)
+          .complexFilter([
+            // Narração duplicada: uma vai pro mix, outra controla o compressor.
+            "[0:a]aformat=sample_rates=44100:channel_layouts=stereo,asplit=2[narr][sc]",
+            "[1:a]aformat=sample_rates=44100:channel_layouts=stereo,volume=0.5[mus]",
+            // Música comprimida PELO sinal da narração → abaixa quando há fala.
+            "[mus][sc]sidechaincompress=threshold=0.03:ratio=12:attack=15:release=350[duck]",
+            "[narr][duck]amix=inputs=2:duration=first:dropout_transition=2,volume=1.3[out]",
+          ])
+          .outputOptions(["-map [out]", "-c:a aac", "-b:a 192k"])
+          .output(mixedAudioPath)
+      );
+    } else {
+      await runFfmpeg((cmd) =>
+        cmd
+          .input(narrationPath)
+          .audioCodec("aac")
+          .outputOptions(["-b:a 192k"])
+          .output(mixedAudioPath)
+      );
+    }
+
+    // === Fase 4: montagem das cenas + legendas num único passe ===
+    const n = narrationSegments.length;
+    const filters: string[] = [];
+    for (let i = 0; i < n; i++) {
+      const dSec = narrationSegments[i].durationMs / 1000;
+      if (segPaths[i].isClip) {
+        // cover 1080x1920 + clona último frame (clipe curto) + corta na
+        // duração EXATA da narração + fade-in (M-04).
+        filters.push(
+          `[${i}:v]scale=1080:1920:force_original_aspect_ratio=increase,` +
+            `crop=1080:1920,setsar=1,fps=30,` +
+            `tpad=stop_mode=clone:stop_duration=30,` +
+            `trim=duration=${dSec.toFixed(3)},setpts=PTS-STARTPTS,` +
+            `fade=t=in:st=0:d=0.3[v${i}]`
+        );
+      } else {
+        // still 1080x1920 (gerador já entrega no formato) — só normaliza.
+        filters.push(
+          `[${i}:v]scale=1080:1920:force_original_aspect_ratio=decrease,` +
+            `pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps=30,` +
+            `trim=duration=${dSec.toFixed(3)},setpts=PTS-STARTPTS,` +
+            `fade=t=in:st=0:d=0.3[v${i}]`
+        );
+      }
+    }
+    const concatInputs = Array.from({ length: n }, (_, i) => `[v${i}]`).join("");
+    filters.push(`${concatInputs}concat=n=${n}:v=1:a=0[vcat]`);
+
+    const subs = buildSubtitleFilters(narrationSegments);
+    filters.push(subs ? `[vcat]${subs}[vout]` : `[vcat]null[vout]`);
+
+    await runFfmpeg((cmd) => {
+      let c = cmd;
+      for (let i = 0; i < n; i++) {
+        c = c.input(segPaths[i].path);
+        if (!segPaths[i].isClip) {
+          // still vira vídeo: loop pelo tempo do segmento.
+          const dSec = narrationSegments[i].durationMs / 1000;
+          c = c.inputOptions([
+            "-loop 1",
+            `-t ${Math.max(dSec, 0.5).toFixed(3)}`,
+            "-framerate 30",
+          ]);
+        }
+      }
+      c = c.input(mixedAudioPath);
+      return c
+        .complexFilter(filters)
+        .outputOptions([
+          "-map [vout]",
+          `-map ${n}:a`,
+          "-c:v libx264",
+          "-pix_fmt yuv420p",
+          "-b:v 4000k",
+          "-movflags +faststart",
+          "-shortest",
+          "-r 30",
+          "-c:a copy",
+        ])
+        .output(outputPath);
+    });
+
+    // === Fase 5: validação ===
+    const videoBuffer = await fs.readFile(outputPath);
+    if (videoBuffer.length > MAX_SIZE_BYTES) {
+      throw new Error(
+        `Video excede 100MB: ${(videoBuffer.length / 1024 / 1024).toFixed(1)}MB`
+      );
+    }
+    return videoBuffer;
+  } finally {
+    const allTempFiles = [
+      ...segPaths.map((s) => s.path),
+      ...audioPaths,
+      narrationPath,
+      narrationConcatPath,
+      mixedAudioPath,
+      outputPath,
+    ];
+    if (musicPath) allTempFiles.push(musicPath);
+    await Promise.allSettled(
+      allTempFiles.map((f) => fs.unlink(f).catch(() => {}))
+    );
+  }
+}
+
 /** Numero maximo de palavras por chunk de legenda (estilo reels palavra-a-palavra). */
 const WORDS_PER_CHUNK = 3;
 

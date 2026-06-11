@@ -2,6 +2,7 @@
 import { task, AbortTaskRunError } from "@trigger.dev/sdk";
 import { ClientConfigSchema } from "../src/schemas/client-config.js";
 import { generateImage } from "../src/media/image-generator.js";
+import { assertImageWithinMetaLimits } from "../src/media/meta-limits.js";
 import { uploadToR2 } from "../src/r2-client.js";
 import { makeR2Key } from "../src/media/r2-keys.js";
 
@@ -58,6 +59,9 @@ export const imageTask = task({
       niche: config.nicho,
       instagramHandle: config.instagramHandle,
     });
+
+    // M-12: falha LOCAL e clara se a imagem estourar o limite da Meta.
+    assertImageWithinMetaLimits(imageBuffer, "imagem do post");
 
     // Upload para R2 (per D-16)
     const key = makeR2Key(config.clientId, "png");

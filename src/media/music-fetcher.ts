@@ -1,18 +1,9 @@
 /**
  * Busca uma faixa de musica de fundo royalty-free do Pixabay.
- * Per D-12: busca por humor/genero conforme nicho.
+ * Per D-12: busca por humor/genero conforme nicho — query vinda do perfil
+ * único de nicho (M-16).
  */
-
-const NICHE_QUERIES: Record<string, string> = {
-  saude: "motivational calm wellness",
-  emagrecimento: "motivational calm wellness",
-  health: "motivational calm wellness",
-  negocios: "corporate motivational",
-  empreendedorismo: "corporate motivational",
-  business: "corporate motivational",
-};
-
-const DEFAULT_QUERY = "motivational background";
+import { resolveNicheProfile } from "../niches/niche-profile.js";
 
 export async function fetchBackgroundMusic(
   niche: string
@@ -25,7 +16,7 @@ export async function fetchBackgroundMusic(
     return null;
   }
 
-  const query = NICHE_QUERIES[niche.toLowerCase()] || DEFAULT_QUERY;
+  const query = resolveNicheProfile(niche).musicQuery;
   const url = `https://pixabay.com/api/?key=${encodeURIComponent(apiKey)}&media_type=music&q=${encodeURIComponent(query)}&per_page=5`;
 
   try {
