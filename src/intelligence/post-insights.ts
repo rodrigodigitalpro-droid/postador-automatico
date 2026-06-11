@@ -18,6 +18,33 @@ import { META_GRAPH_BASE } from "../publish/meta-api-version.js";
 
 const META_API_BASE = META_GRAPH_BASE;
 
+/**
+ * v4.5 (M-40) — total de seguidores da conta. null em qualquer falha
+ * (graceful: o snapshot do dia simplesmente não é gravado).
+ * O accessToken NUNCA é logado.
+ */
+export async function fetchFollowersCount(
+  igUserId: string,
+  accessToken: string
+): Promise<number | null> {
+  try {
+    const res = await fetch(
+      `${META_API_BASE}/${igUserId}?fields=followers_count&access_token=${encodeURIComponent(accessToken)}`,
+      { signal: AbortSignal.timeout(15_000) }
+    );
+    const data = (await res.json()) as {
+      followers_count?: number;
+      error?: { message?: string };
+    };
+    if (!res.ok || data.error || typeof data.followers_count !== "number") {
+      return null;
+    }
+    return data.followers_count;
+  } catch {
+    return null;
+  }
+}
+
 /** Métricas normalizadas de uma publicação. `null` = indisponível. */
 export interface PostMetrics {
   reach: number | null;

@@ -1,6 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { photoQueryForNiche } from "../image-fetcher.js";
 
+// M-39: isola a memória anti-repetição — o driver do banco também usa fetch,
+// e sem este mock ele consumiria as respostas mockadas da Pixabay.
+vi.mock("../media-usage.js", () => ({
+  getRecentlyUsed: vi.fn(async () => new Set<string>()),
+  recordUsage: vi.fn(async () => {}),
+}));
+
 describe("photoQueryForNiche", () => {
   it("mapeia nicho de emagrecimento para query visual de saúde", () => {
     expect(photoQueryForNiche("emagrecimento e vida saudável")).toContain(

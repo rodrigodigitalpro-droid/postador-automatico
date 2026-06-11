@@ -130,11 +130,23 @@ export interface RenderReportInput {
   periodLabel: string; // ex.: "03/06 – 09/06"
   data: WeeklyReportData;
   dashboardUrl: string;
+  /** v4.5 (M-40) — total atual de seguidores (null = sem snapshot). */
+  followersNow?: number | null;
+  /** v4.5 (M-40) — variação na janela (null = sem base de comparação). */
+  newFollowers?: number | null;
 }
 
 /** Renderiza o e-mail HTML do relatório. PURA (inline styles p/ e-mail). */
 export function renderWeeklyReportHtml(input: RenderReportInput): string {
-  const { userName, accountUsername, periodLabel, data, dashboardUrl } = input;
+  const {
+    userName,
+    accountUsername,
+    periodLabel,
+    data,
+    dashboardUrl,
+    followersNow = null,
+    newFollowers = null,
+  } = input;
 
   const metric = (label: string, value: string, sub?: string) => `
     <td style="padding:14px 16px;background:#f6f7f9;border-radius:10px;vertical-align:top">
@@ -195,6 +207,20 @@ export function renderWeeklyReportHtml(input: RenderReportInput): string {
           <tr>
             ${metric("Engajamento médio", data.avgEngagementPct !== null ? `${data.avgEngagementPct}%` : "—", "por alcance")}
             ${metric("Cliques no link", String(data.linkClicks), "rumo à sua oferta")}
+          </tr>
+          <tr>
+            ${metric(
+              "Novos seguidores",
+              newFollowers !== null
+                ? `${newFollowers >= 0 ? "+" : ""}${newFollowers.toLocaleString("pt-BR")}`
+                : "—",
+              "na semana"
+            )}
+            ${metric(
+              "Seguidores",
+              followersNow !== null ? followersNow.toLocaleString("pt-BR") : "—",
+              "total atual"
+            )}
           </tr>
         </table>
 

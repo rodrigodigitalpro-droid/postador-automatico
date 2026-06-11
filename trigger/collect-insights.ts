@@ -1,9 +1,18 @@
 // trigger/collect-insights.ts
 import { schedules, logger } from "@trigger.dev/sdk";
+import { randomUUID } from "node:crypto";
 import { and, eq, gte, isNotNull, desc } from "drizzle-orm";
 import { db } from "../src/db/client.js";
-import { publications, socialAccounts } from "../src/db/schema.js";
-import { fetchMediaInsights, computeEngagementRate } from "../src/intelligence/post-insights.js";
+import {
+  publications,
+  socialAccounts,
+  followerSnapshots,
+} from "../src/db/schema.js";
+import {
+  fetchMediaInsights,
+  computeEngagementRate,
+  fetchFollowersCount,
+} from "../src/intelligence/post-insights.js";
 import { decryptToken } from "../src/crypto/token-crypto.js";
 
 const BATCH_LIMIT = 40;
@@ -93,7 +102,54 @@ export const collectInsightsTask = schedules.task({
       }
     }
 
-    const result = { collected, failed };
+    // ── v4.5 (M-40): snapshot diário de seguidores por conta ativa ──
+    // 1 chamada leve por conta; uniqueIndex (conta, dia) torna idempotente
+    // entre as execuções de 6h. Falha por conta não derruba a task.
+    let followersTracked = 0;
+    const today = new Date().toISOString().slice(0, 10);
+    try {
+      const accounts = await db
+        .select()
+        .from(socialAccounts)
+        .where(
+          and(
+            eq(socialAccounts.isActive, true),
+            eq(socialAccounts.platform, "instagram")
+          )
+        );
+      for (const account of accounts) {
+        try {
+          const token = decryptToken(account.accessToken);
+          const followers = await fetchFollowersCount(
+            account.platformAccountId,
+            token
+          );
+          if (followers !== null) {
+            await db
+              .insert(followerSnapshots)
+              .values({
+                id: randomUUID(),
+                socialAccountId: account.id,
+                followers,
+                capturedDate: today,
+              })
+              .onConflictDoNothing();
+            followersTracked++;
+          }
+        } catch (err) {
+          logger.warn("collect-insights: snapshot de seguidores falhou", {
+            socialAccountId: account.id,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+    } catch (err) {
+      logger.error("collect-insights: varredura de seguidores falhou", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+
+    const result = { collected, failed, followersTracked };
     logger.info("collect-insights: concluído", result);
     return result;
   },

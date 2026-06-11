@@ -249,6 +249,33 @@ export const publicationTargets = pgTable(
 );
 
 // ============================================================
+// v4.5 (M-40) — SNAPSHOTS DIÁRIOS DE SEGUIDORES
+// O collect-insights grava 1 foto/dia do followers_count por conta —
+// alimenta "novos seguidores" no relatório semanal e futuras correlações
+// (post X → salto de seguidores).
+// ============================================================
+
+export const followerSnapshots = pgTable(
+  'follower_snapshots',
+  {
+    id: text('id').primaryKey(),
+    socialAccountId: text('social_account_id')
+      .notNull()
+      .references(() => socialAccounts.id, { onDelete: 'cascade' }),
+    followers: integer('followers').notNull(),
+    /** YYYY-MM-DD (UTC) — 1 snapshot por conta/dia. */
+    capturedDate: text('captured_date').notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex('follower_snapshots_account_date_idx').on(
+      t.socialAccountId,
+      t.capturedDate,
+    ),
+  ],
+);
+
+// ============================================================
 // v4.5 (M-39) — MEMÓRIA ANTI-REPETIÇÃO DE CENAS
 // O motor registra cada asset visual usado (foto/b-roll do banco de
 // imagens) e o exclui das seleções por uma janela de dias — garante que

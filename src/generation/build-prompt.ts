@@ -117,7 +117,13 @@ export function buildSystemPrompt(
    * Fase 2 — bloco <market_pulse> já formatado (ver
    * formatMarketBriefForPrompt). Opcional: quando ausente, nada é injetado.
    */
-  marketPulse?: string
+  marketPulse?: string,
+  /**
+   * v4.5 — bloco <performance_pulse> já formatado (ver
+   * formatPerformanceForPrompt): dados REAIS de engajamento da conta
+   * orientando formato/pilar. Opcional.
+   */
+  performancePulse?: string
 ): string {
   const language = LANGUAGE_MAP[client.idioma];
   const tone = TONE_MAP[client.tom];
@@ -130,6 +136,7 @@ export function buildSystemPrompt(
   const archetypeBlock = `\n\n${buildArchetypeBlock(strategy)}`;
 
   const marketBlock = marketPulse ? `\n\n${marketPulse}` : "";
+  const performanceBlock = performancePulse ? `\n\n${performancePulse}` : "";
 
   return (
     `<role>
@@ -207,7 +214,7 @@ Generate 15–25 hashtags. Rules:
 WEAK (never do this): "Health is important. Eat well and exercise to feel better. Follow for more tips!" — generic, no hook, no specificity, no emotion.
 STRONG (aim for this): "I ate 'healthy' for 2 years and still felt exhausted. The fix wasn't more salad — it was 3 swaps I made at breakfast. Here's exactly what changed 👇" — specific, curiosity gap, concrete, human voice, earns the read.
 Every piece you produce must clear the STRONG bar.
-</quality_bar>` + strategyBlocks + archetypeBlock + marketBlock
+</quality_bar>` + strategyBlocks + archetypeBlock + marketBlock + performanceBlock
   ).trim();
 }
 

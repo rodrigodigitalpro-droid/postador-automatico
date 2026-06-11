@@ -164,14 +164,16 @@ export async function generateContent(
   clientConfig: ClientConfig,
   recentFormats?: string[],
   strategyContext?: StrategyContext,
-  marketPulse?: string
+  marketPulse?: string,
+  performancePulse?: string
 ): Promise<GeneratedContent> {
   const genAI = getGeminiClient();
   const systemPrompt = buildSystemPrompt(
     clientConfig,
     strategyContext?.strategy,
     strategyContext?.pick,
-    marketPulse
+    marketPulse,
+    performancePulse
   );
   const userPrompt = buildUserPrompt(recentFormats);
 

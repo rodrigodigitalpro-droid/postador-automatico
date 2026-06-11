@@ -6,6 +6,7 @@ import type { GeneratedContent } from "../src/schemas/generated-content.js";
 import { loadActiveStrategy } from "../src/orchestration/strategy-loader.js";
 import { pickEditorial } from "../src/orchestration/editorial-planner.js";
 import { loadPerformanceProfile } from "../src/orchestration/performance-loader.js";
+import { formatPerformanceForPrompt } from "../src/intelligence/performance-analyzer.js";
 import {
   getOrCreateDailyBrief,
   formatMarketBriefForPrompt,
@@ -74,6 +75,7 @@ export const generateContentTask = task({
     // pela performance histórica da conta). Fallback gracioso sem estratégia. ──
     let strategyContext;
     let editorial: EditorialMeta | undefined;
+    let performancePulse: string | undefined;
     if (client.userId) {
       const strategy = await loadActiveStrategy(client.userId);
       if (strategy) {
@@ -88,6 +90,15 @@ export const generateContentTask = task({
                 .slice(0, 3)
                 .join(", ")}`
             );
+          }
+          // v4.5: dados reais de engajamento POR FORMATO direto no prompt —
+          // o gerador passa a preferir o formato que performa NESTA conta.
+          if (profile) {
+            const block = formatPerformanceForPrompt(profile);
+            if (block) {
+              performancePulse = block;
+              console.log("[generate-content] performance_pulse=on");
+            }
           }
         }
 
@@ -130,7 +141,8 @@ export const generateContentTask = task({
       client,
       payload.recentFormats,
       strategyContext,
-      marketPulse
+      marketPulse,
+      performancePulse
     );
 
     console.log(

@@ -133,6 +133,30 @@ function derivePillarWeights(
  * reach conhecida (do contrário não há sinal). Posts sem atribuição de pilar
  * ainda contam para formato/etapa, mas não para pesos de pilar.
  */
+/**
+ * Formata o perfil como bloco <performance_pulse> para o prompt de geração —
+ * o estrategista DIZ ao gerador o que está funcionando NESTA conta (dados
+ * reais, não achismo). PURA. Retorna "" quando o sinal é fraco demais
+ * (menos de 5 posts analisados ou um único formato) para não enviesar com ruído.
+ */
+export function formatPerformanceForPrompt(
+  profile: PerformanceProfile
+): string {
+  if (profile.totalAnalyzed < 5 || profile.byFormat.length < 2) return "";
+
+  const fmt = (s: SegmentStat) =>
+    `${s.key} ${(s.avgEngagementRate * 100).toFixed(1)}% (${s.posts} posts)`;
+  const formats = profile.byFormat.map(fmt).join(" > ");
+  const pillars = profile.byPillar.slice(0, 3).map(fmt).join(" > ");
+
+  return `<performance_pulse>
+REAL engagement data for THIS account (last ${profile.totalAnalyzed} published posts — not industry averages):
+- Formats ranked by avg engagement: ${formats}
+${pillars ? `- Top pillars: ${pillars}` : ""}
+Lean toward the top-performing format when it genuinely fits today's idea — but NEVER use the same format three days in a row (variety protects reach). This data updates continuously; what works wins more slots.
+</performance_pulse>`;
+}
+
 export function computePerformanceProfile(
   posts: PostPerformance[]
 ): PerformanceProfile {

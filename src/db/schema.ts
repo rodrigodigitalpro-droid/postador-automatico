@@ -206,6 +206,24 @@ export const publicationTargets = pgTable(
   ]
 );
 
+// v4.5 (M-40) — snapshots diários de seguidores (espelha web/db/schema.ts).
+export const followerSnapshots = pgTable(
+  "follower_snapshots",
+  {
+    id: text("id").primaryKey(),
+    socialAccountId: text("social_account_id").notNull(),
+    followers: integer("followers").notNull(),
+    capturedDate: text("captured_date").notNull(),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex("follower_snapshots_account_date_idx").on(
+      t.socialAccountId,
+      t.capturedDate
+    ),
+  ]
+);
+
 // v4.5 (M-39) — memória anti-repetição de cenas (espelha web/db/schema.ts).
 // O motor ESCREVE (asset usado) e LÊ (exclusão por janela de dias).
 export const mediaUsage = pgTable(

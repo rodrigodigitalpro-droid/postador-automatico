@@ -1,12 +1,13 @@
 // trigger/send-weekly-report.ts
 import { schedules, logger } from "@trigger.dev/sdk";
-import { and, eq, gte, count } from "drizzle-orm";
+import { and, eq, gte, count, desc, asc } from "drizzle-orm";
 import { db } from "../src/db/client.js";
 import {
   publications,
   socialAccounts,
   linkClicks,
   users,
+  followerSnapshots,
 } from "../src/db/schema.js";
 import {
   buildWeeklyReportData,
@@ -121,6 +122,36 @@ export const sendWeeklyReportTask = schedules.task({
           );
         const clicks = Number(clicksRow?.n ?? 0);
 
+        // v4.5 (M-40): seguidores — snapshot mais recente vs o mais antigo
+        // DENTRO da janela (delta semanal). Sem snapshots → "—" no e-mail.
+        let followersNow: number | null = null;
+        let newFollowers: number | null = null;
+        try {
+          const [latest] = await db
+            .select({ followers: followerSnapshots.followers })
+            .from(followerSnapshots)
+            .where(eq(followerSnapshots.socialAccountId, account.id))
+            .orderBy(desc(followerSnapshots.capturedDate))
+            .limit(1);
+          if (latest) {
+            followersNow = latest.followers;
+            const [oldest] = await db
+              .select({ followers: followerSnapshots.followers })
+              .from(followerSnapshots)
+              .where(
+                and(
+                  eq(followerSnapshots.socialAccountId, account.id),
+                  gte(followerSnapshots.createdAt, since)
+                )
+              )
+              .orderBy(asc(followerSnapshots.capturedDate))
+              .limit(1);
+            if (oldest) newFollowers = latest.followers - oldest.followers;
+          }
+        } catch {
+          // seguidores são enriquecimento — nunca derrubam o relatório
+        }
+
         const data = buildWeeklyReportData(rows, clicks);
         const html = renderWeeklyReportHtml({
           userName: owner.name || "tudo certo por aí",
@@ -128,6 +159,8 @@ export const sendWeeklyReportTask = schedules.task({
           periodLabel,
           data,
           dashboardUrl,
+          followersNow,
+          newFollowers,
         });
 
         await sendEmail(apiKey, {
