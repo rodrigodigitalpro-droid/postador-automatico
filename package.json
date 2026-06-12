@@ -16,6 +16,7 @@
     "@aws-sdk/s3-request-presigner": "^3.1028.0",
     "@google/generative-ai": "^0.24.1",
     "@neondatabase/serverless": "^1.1.0",
+    "@sentry/node": "^10.57.0",
     "@trigger.dev/python": "4.4.3",
     "@trigger.dev/sdk": "4.4.3",
     "drizzle-orm": "^0.45.2",

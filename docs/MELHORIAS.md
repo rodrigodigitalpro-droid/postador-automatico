@@ -1,6 +1,6 @@
 # MELHORIAS — Postador Automático
 
-> **Última atualização:** 2026-06-11 — Ciclos 1, 2 e 3 EXECUTADOS e deployados (21 itens concluídos → §7)
+> **Última atualização:** 2026-06-12 — I-03 (Sentry) integrado no código dos dois lados; ativação é só colar o DSN (F-8)
 > **Fontes:** 3 varreduras de código em paralelo (motor, web, infra/ops) + 3 auditorias da mesma janela de trabalho (segurança, confiabilidade, arquitetura), consolidadas e triadas (~96 achados → catálogo ativo abaixo).
 > **Escopo:** este é o **backlog estratégico** do projeto. A execução detalhada de cada item vira fase no fluxo GSD (`.planning/ROADMAP.md`). Este documento diz *o quê* e *em que ordem*; o GSD diz *como*.
 > **Manutenção:** ver §8 antes de editar.
@@ -18,7 +18,7 @@ O produto está **em produção e validado de ponta a ponta**: estratégia de ma
 - **Ciclo 2 — Qualidade do conteúdo:** ✅ reels com b-roll real + ducking + fades (smoke e2e validado), perfil único de nicho, validação pré-Meta, custo de IA reduzido.
 - **Ciclo 3 — Autosserviço e retenção:** ✅ /settings, recuperação de senha, exclusão LGPD, lembrete de trial, toasts, aviso de conexão em risco.
 
-Itens ativos no catálogo (§4): **32** · P0: 0 · P1: 2 (I-03 aguarda DSN do fundador; I-06 README) · P2: 19 · P3: 11.
+Itens ativos no catálogo (§4): **31** · P0: 0 · P1: 1 (I-06 README) · P2: 19 · P3: 11.
 
 ---
 
@@ -35,7 +35,7 @@ Estas ações **não são executáveis por sessões de IA** — dependem de pain
 | F-5 | Adicionar a permissão `instagram_manage_comments` no app Meta (modo dev cobre a própria conta) | Respostas automáticas a comentários | pendente |
 | F-6 | Submeter App Review na Meta (permissões de publicação para terceiros) | Acesso multiusuário / clientes externos | pendente |
 | F-7 | Criar monitor de uptime externo gratuito (ex.: UptimeRobot) apontando para `/api/health` do painel | Cobertura de queda TOTAL (o watchdog interno roda dentro do próprio motor) | pendente |
-| F-8 | Criar projeto no Sentry (plano gratuito) e fornecer o DSN | Observabilidade central de exceções (I-03) | pendente |
+| F-8 | Criar projeto no Sentry (plano gratuito) e definir `NEXT_PUBLIC_SENTRY_DSN` no env da Vercel + `SENTRY_DSN` no env do Trigger.dev — **código já integrado (I-03 concluído), só falta colar o DSN** | Observabilidade central de exceções | pendente |
 | F-9 | Definir `ALERT_EMAIL` no ambiente do motor (opcional — sem ela o watchdog usa o e-mail do primeiro usuário) | Destinatário explícito dos alertas de produção | pendente |
 | F-10 | Criar app no TikTok for Developers e submeter à auditoria da Content Posting API (1-2 semanas) | Cross-post TikTok (M-28) | pendente |
 | F-11 | Solicitar acesso ao tier padrão da LinkedIn Community Management API (formulário + caso de uso) | Carrossel LinkedIn (M-29) | pendente |
@@ -190,7 +190,6 @@ Stories diários · Cross-post para Facebook (mesma API) · Persistência do onb
 
 | ID | Item | Imp. | Esf. | Prio. | Ciclo | Status |
 |----|------|------|------|-------|-------|--------|
-| I-03 | Observabilidade central (ex.: Sentry) no web e no motor — **aguarda DSN (ação F-8 do fundador)** | A | M | P1 | — | pendente |
 | I-05 | Checklist/automação do deploy do motor (hoje comando manual, fácil de esquecer após merge) | M | P | P2 | — | pendente |
 | I-15 | Monitor de uptime EXTERNO no `/api/health` (o watchdog interno já pinga; cobertura externa exige serviço de fora — ação F-7) | M | P | P2 | — | pendente |
 
@@ -277,6 +276,7 @@ Apostas:
 | M-39 | Memória anti-repetição de cenas: tabela media_usage registra cada foto/clipe usado e o exclui por 45 dias; pool de seleção aprofundado de 30→80 resultados com espalhamento total — o perfil não recicla as mesmas cenas (fallback gracioso: pool esgotado → repete em vez de não publicar; banco indisponível → seleção segue) | 2026-06-11 | — |
 | M-40 | Ciclo de estrategista completo: snapshots diários de seguidores (follower_snapshots via collect-insights) + "Novos seguidores"/total no relatório semanal + <performance_pulse> no prompt (ranking real de engajamento por formato/pilar da conta guia a geração; só com sinal ≥5 posts) | 2026-06-11 | — |
 | W-21 | Design "Creator Studio" no painel: sidebar-console petróleo sempre-escura com lime spark (tokens --sidebar-* redefinidos), navegação iconada em 3 seções, headers com eyebrow iris + font-heading nas 7 páginas (PageHeader), card-herói do autopilot com glow de marca | 2026-06-11 | — |
+| I-03 | Observabilidade central (Sentry) integrada nos dois lados, ativação 100% por env var (sem DSN = comportamento idêntico): web com @sentry/nextjs (instrumentation + onRequestError + global-error + withSentryConfig sem sourcemaps) e motor com @sentry/node (trigger/init.ts + tasks.onFailure global com flush). Falta apenas o DSN (F-8) | 2026-06-12 | — |
 
 > Os Sprints 1-3 (confiabilidade, segurança, autopilot com curadoria, horário ótimo, relatório semanal, respostas a comentários, funil de conversão) foram concluídos **antes** da criação deste documento e vivem no histórico do git e em `.planning/` — não são listados aqui.
 
@@ -310,3 +310,4 @@ Apostas:
 | 2026-06-11 | v4.2 multiplataforma implantada (M-32 →§7): seleção de redes POR POST na aprovação; M-26/M-27 em-andamento (código pronto, aguardam F-12/F-13); novos M-31, F-12, F-13 |
 | 2026-06-11 | v4.3 agenda do piloto automático implantada (M-33 →§7): dias/horários/redes configuráveis por conta; `frequencia` aposentada (→§6) |
 | 2026-06-11 | v4.4: buscador de tendências em tempo real implantado (M-34 →§7, Google Search grounding); apresentador clone projetado (M-35 P1, gated F-14/F-15) |
+| 2026-06-12 | Blindagem: I-03 (Sentry web+motor) implantado →§7; F-8 reescrito (só colar DSN); env examples documentam SENTRY_DSN/NEXT_PUBLIC_SENTRY_DSN/ALERT_EMAIL por nome |
