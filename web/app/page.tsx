@@ -1,19 +1,23 @@
 import Link from 'next/link';
 import {
   ArrowRight,
-  AudioLines,
+  BarChart3,
   CalendarClock,
   Check,
+  ClipboardList,
   Clock3,
+  FileText,
   Frown,
-  Mic,
+  Lock,
+  MessageCircle,
   Radar,
-  Settings2,
-  Share2,
+  Send,
   ShieldCheck,
-  Sparkles,
+  SlidersHorizontal,
   Smile,
+  Target,
   TrendingUp,
+  UserSearch,
   Wand2,
   Zap,
 } from 'lucide-react';
@@ -34,152 +38,128 @@ import {
 } from '@/lib/plans';
 
 // ============================================================
-// LANDING PAGE PÚBLICA — redesign premium "Studio Noturno".
-// Rota '/' pública e estática (sem sessão, sem fetch dinâmico).
-// Identidade: base sofisticada + accent esmeralda/mint (#7ee0a8) e
-// secundário íris. Dark e light impecáveis via tokens semânticos.
-// Movimento sutil via tw-animate-css + reveal on-scroll (IntersectionObserver).
+// LANDING PAGE PÚBLICA — redesign premium "Nebula" (W-23).
+// Tema dark ciano+violeta escopado em .lp-premium (não afeta o painel).
+// Posicionamento: estrategista digital automatizado (não "só um agendador").
+// Copy persuasiva sem provas falsas; planos em escada; schema FAQ p/ SEO.
+// Rota '/' pública e estática. CTAs (/register,/login) e âncoras preservados.
 // ============================================================
 
 const REDES = ['Instagram', 'Threads', 'YouTube Shorts', 'TikTok', 'LinkedIn'];
 
-const FEATURES = [
-  {
-    icon: Radar,
-    title: 'Radar de tendências ao vivo',
-    description:
-      'Todo dia a IA pesquisa o que aconteceu no seu nicho nos últimos 7 dias — lançamentos, notícias, debates reais — e posta sobre o assunto do momento.',
-  },
-  {
-    icon: ShieldCheck,
-    title: 'Piloto automático com curadoria',
-    description:
-      'Cada post recebe nota de qualidade de 0 a 100. Acima da régua, publica sozinho; abaixo, espera o seu OK. Você escolhe o nível de autonomia.',
-  },
-  {
-    icon: Share2,
-    title: 'Multiplataforma de verdade',
-    description:
-      'Instagram, Threads, YouTube Shorts, TikTok e LinkedIn. Publique em todas de uma vez ou escolha rede a rede — no formato certo de cada uma.',
-  },
-  {
-    icon: CalendarClock,
-    title: 'Agenda sob seu comando',
-    description:
-      '“Segunda, quarta e sexta às 19h” ou “3 posts por dia nos picos do nicho” — você define a cadência uma vez e ela se cumpre toda semana.',
-  },
-  {
-    icon: AudioLines,
-    title: 'Reels nível estúdio',
-    description:
-      'Cenas reais de b-roll, manchete de abertura, legendas sincronizadas palavra a palavra e trilha no estilo que está em alta — sem repetir cenas.',
-  },
-  {
-    icon: Mic,
-    title: 'Sua voz, escalada',
-    description:
-      'O conteúdo soa como você: nicho, tom e posicionamento definem cada roteiro, legenda e resposta a comentário — nada de template genérico.',
-  },
-] as const;
-
-const STEPS = [
-  {
-    icon: Settings2,
-    title: 'Configure nicho e voz',
-    description:
-      'Conte seu nicho, tom de voz e conecte suas redes. Leva poucos minutos — só uma vez.',
-  },
-  {
-    icon: Sparkles,
-    title: 'A IA gera, avalia e agenda',
-    description:
-      'Ela cria o post sobre o que está em alta, dá nota de qualidade e encaixa no seu calendário — nos dias e horários que você definiu.',
-  },
-  {
-    icon: Zap,
-    title: 'Publica e aprende',
-    description:
-      'Publica sozinha nas redes que você escolheu — e usa likes, salvamentos e novos seguidores para afinar a estratégia da semana seguinte.',
-  },
-] as const;
-
+// ---- Problema (dores) ----
 const PAIN = [
-  'Você senta para gravar e a inspiração não vem.',
-  'O dia acaba e o post de novo ficou para amanhã.',
-  'Editar, legendar e escolher hashtag consome horas.',
-  'Sua marca some do feed — e o algoritmo te esquece.',
+  'A pauta da semana sempre fica para a última hora — ou não sai.',
+  'A tendência você descobre quando ela já passou.',
+  'Cada rede pede um formato diferente e o dia não estica.',
+  'As métricas ficam paradas no painel, sem virar decisão.',
 ] as const;
 
 const GAIN = [
-  'Posts sobre o assunto do momento, todos os dias, sem falhar.',
-  'Publica em 5 redes de uma vez, no pico de cada uma.',
-  'Reels com b-roll, legendas e trilha no estilo em alta.',
-  'Horas livres de volta para o que só você faz.',
+  'A pauta nasce do que está em alta nos últimos 7 dias.',
+  'O calendário segue cheio, com ou sem o seu dia corrido.',
+  'A mesma ideia chega adaptada ao formato de cada rede.',
+  'Os números viram ajuste real na próxima estratégia.',
 ] as const;
 
-const TESTIMONIALS = [
-  {
-    quote:
-      'Saí de postar 2x por semana para todos os dias. Em dois meses minha audiência dobrou — e eu não gravo mais nada manualmente.',
-    name: 'Marina Couto',
-    role: 'Criadora · nicho de finanças',
-    initials: 'MC',
-  },
-  {
-    quote:
-      'Gerencio 9 marcas na agência. O Postador entregou consistência que eu não conseguia nem com equipe. É o nosso diferencial agora.',
-    name: 'Rafael Andrade',
-    role: 'Sócio · agência de social media',
-    initials: 'RA',
-  },
-  {
-    quote:
-      'O que mais me impressionou foi a voz: parece que fui eu que escrevi. Configurei uma vez e esqueci — no bom sentido.',
-    name: 'Júlia Menezes',
-    role: 'Coach · marca pessoal',
-    initials: 'JM',
-  },
+// ---- Como funciona (7 etapas) ----
+const STEPS = [
+  { icon: ClipboardList, title: 'Briefing inteligente', description: 'A IA entrevista sua marca para captar posicionamento, voz, público e objetivos.' },
+  { icon: UserSearch, title: 'Análise de perfil e autoridade', description: 'Avalia seus perfis atuais e identifica onde sua autoridade pode crescer.' },
+  { icon: Radar, title: 'Pesquisa de tendências', description: 'Varre o que está em alta nos últimos 7 dias dentro do seu nicho.' },
+  { icon: CalendarClock, title: 'Calendário e criação', description: 'Monta o calendário editorial e gera os posts já adaptados a cada rede.' },
+  { icon: SlidersHorizontal, title: 'Modo de aprovação', description: 'Você escolhe: automático, semiautomático com nota de qualidade ou manual.' },
+  { icon: BarChart3, title: 'Publicação e métricas', description: 'Publica nos canais e coleta alcance, engajamento e crescimento.' },
+  { icon: TrendingUp, title: 'Otimização contínua', description: 'Usa os resultados para refinar pauta, formatos e horários da próxima rodada.' },
 ] as const;
 
+// ---- Funcionalidades (12) ----
+const FEATURES = [
+  { icon: ClipboardList, title: 'Briefing guiado da marca' },
+  { icon: UserSearch, title: 'Análise de perfil e autoridade' },
+  { icon: Radar, title: 'Tendências dos últimos 7 dias' },
+  { icon: Target, title: 'Estratégia de conteúdo por nicho' },
+  { icon: CalendarClock, title: 'Calendário editorial automático' },
+  { icon: Wand2, title: 'Geração de posts multiformato' },
+  { icon: SlidersHorizontal, title: 'Três modos de publicação' },
+  { icon: ShieldCheck, title: 'Curadoria por nota de qualidade' },
+  { icon: Send, title: 'Publicação em 5 redes sociais' },
+  { icon: BarChart3, title: 'Painel de métricas em tempo real' },
+  { icon: FileText, title: 'Relatório semanal de desempenho' },
+  { icon: MessageCircle, title: 'Respostas automáticas a comentários' },
+] as const;
+
+// ---- Diferenciais ----
+const DIFERENCIAIS = [
+  'Pensa a estratégia antes de criar — não espera você entregar a ideia pronta.',
+  'Usa tendências reais e recentes como base da pauta, não modelos genéricos.',
+  'Adapta a mesma mensagem ao formato nativo de cada rede.',
+  'Fecha o ciclo: o que as métricas mostram volta para a próxima estratégia.',
+  'Você controla o nível de automação por nota de qualidade, sem perder o comando.',
+  'Responde comentários e mantém a presença viva entre as publicações.',
+] as const;
+
+// ---- Benefícios ----
+const BENEFICIOS = [
+  'Recupera as horas que iam para pesquisa, criação e agendamento.',
+  'Mantém as cinco redes ativas com a mesma frequência, toda semana.',
+  'Publica com base em dados e tendências, não na pressa de última hora.',
+  'Enxerga o que funciona — formatos, horários e temas — em um relatório claro.',
+  'Mantém uma voz de marca consistente em todos os canais.',
+  'Escolhe o quanto quer se envolver: do piloto automático ao controle total.',
+] as const;
+
+// ---- Público ----
+const PUBLICO = [
+  'Criadores e profissionais autônomos que vendem a própria autoridade',
+  'Donos de pequenos negócios sem equipe de marketing dedicada',
+  'Especialistas e consultores construindo autoridade no LinkedIn e no Instagram',
+  'Infoprodutores e mentores que precisam de pauta constante',
+  'Agências que querem escalar a produção sem inchar a operação',
+  'Quem já tem o que dizer, mas não tem tempo para a rotina de publicação',
+] as const;
+
+// ---- Comparação antes/depois ----
+const COMPARISON: { antes: string; depois: string }[] = [
+  { antes: 'A tendência você descobre depois que ela esfriou.', depois: 'A pauta nasce do que está em alta nos últimos 7 dias.' },
+  { antes: 'A semana sem post acontece quando o tempo aperta.', depois: 'O calendário segue cheio, com ou sem o seu dia corrido.' },
+  { antes: 'Cada rede vira um retrabalho de formato.', depois: 'A mesma ideia chega adaptada a cada canal.' },
+  { antes: 'As métricas ficam paradas no painel.', depois: 'Viram ajuste real na próxima estratégia.' },
+  { antes: 'Ou tudo manual, ou nada sob controle.', depois: 'Você define o nível de automação por nota de qualidade.' },
+];
+
+// ---- Prova de valor (HONESTA — sem depoimentos/números inventados) ----
+const PROOF = [
+  { icon: Radar, title: 'Pauta do momento', description: 'Pesquisa o que está em alta no seu nicho nos últimos 7 dias — não conteúdo genérico.' },
+  { icon: ShieldCheck, title: 'Qualidade auditada', description: 'Cada post recebe nota de 0 a 100 antes de ir ao ar, no modo que você escolher.' },
+  { icon: Send, title: 'Publicação real', description: 'Conexão oficial com Instagram, Threads, YouTube Shorts, TikTok e LinkedIn.' },
+  { icon: TrendingUp, title: 'Decisão por dados', description: 'Métricas e relatório semanal realimentam a estratégia do próximo ciclo.' },
+] as const;
+
+const TRUST = [
+  { icon: Lock, title: 'Conexão oficial, sem senha', description: 'Suas contas conectam pelos canais oficiais de cada rede — você nunca entrega senha.' },
+  { icon: SlidersHorizontal, title: 'Você no controle', description: 'Três modos de publicação: do piloto automático ao manual com aprovação total.' },
+  { icon: ShieldCheck, title: 'Sem promessa vazia', description: 'Entregamos estratégia, produção e dados — sem prometer viralização ou número de seguidores.' },
+] as const;
+
+// ---- FAQ (+ schema) ----
 const FAQ = [
-  {
-    q: 'Preciso gravar vídeos ou criar os posts?',
-    a: 'Não. A IA gera roteiro, narração, legendas sincronizadas, hashtags, imagens, carrosséis e reels com cenas reais de b-roll — tudo pelo seu nicho e voz. Você só configura uma vez e acompanha.',
-  },
-  {
-    q: 'Em quais redes ele publica?',
-    a: 'Instagram, Threads, YouTube Shorts, TikTok e LinkedIn. Você conecta as contas que quiser e escolhe as redes por publicação — ou deixa no automático, cada rede no formato certo.',
-  },
-  {
-    q: 'Eu preciso aprovar cada post?',
-    a: 'Só se quiser. São 3 modos: aprovação manual, piloto automático com curadoria (a IA publica sozinha o que passa na régua de qualidade e pede sua revisão no resto) e automático total.',
-  },
-  {
-    q: 'Como a IA sabe o que está em alta?',
-    a: 'Todo dia ela pesquisa na web o que aconteceu de verdade no seu nicho nos últimos 7 dias — lançamentos, notícias e debates — e usa um ângulo atual só quando ele fortalece o post. Nada de notícia inventada.',
-  },
-  {
-    q: 'Como o conteúdo soa como a minha marca?',
-    a: 'Na configuração inicial você define nicho, tom de voz e referências. A IA usa isso em cada roteiro, legenda e até nas respostas a comentários — não textos genéricos.',
-  },
-  {
-    q: 'Preciso de cartão de crédito para testar?',
-    a: `Não. São ${TRIAL_DURATION_DAYS} dias grátis, sem cartão. Você só decide o plano depois de ver o resultado.`,
-  },
-  {
-    q: 'Posso cancelar quando quiser?',
-    a: 'Sim. Sem fidelidade e sem burocracia: você faz upgrade, downgrade ou cancela quando preferir.',
-  },
-  {
-    q: 'Funciona para agências com várias marcas?',
-    a: 'Sim. O plano Agency conecta mais contas e libera todos os formatos, ideal para gerenciar múltiplas marcas com consistência.',
-  },
+  { q: 'A IA publica sozinha sem eu ver?', a: 'Só se você escolher o modo automático. Há também o semiautomático com curadoria por nota e o manual, com aprovação total sua.' },
+  { q: 'Como funciona a curadoria por nota de qualidade?', a: 'Cada post recebe uma nota; no modo semiautomático, você define o limite a partir do qual a publicação é liberada automaticamente.' },
+  { q: 'Quais redes são atendidas?', a: 'Instagram, Threads, YouTube Shorts, TikTok e LinkedIn, com o conteúdo adaptado ao formato de cada uma.' },
+  { q: 'De onde vêm as tendências usadas na pauta?', a: 'De uma pesquisa do que está em alta no seu nicho dentro dos últimos 7 dias, para a pauta refletir o momento atual.' },
+  { q: 'Vocês prometem viralização ou número de seguidores?', a: 'Não. Entregamos estratégia, produção e dados; o resultado depende do seu nicho, mercado e consistência.' },
+  { q: 'Preciso saber de marketing para usar?', a: 'Não. O briefing guiado conduz a configuração e a IA cuida da parte estratégica e operacional.' },
+  { q: 'Quais métricas eu acompanho?', a: 'Alcance, engajamento, salvamentos, novos seguidores e os melhores horários e formatos para o seu público.' },
+  { q: 'Minhas contas ficam seguras?', a: 'A conexão é oficial via cada plataforma — sem compartilhar sua senha. A publicação segue as regras e o modo que você definir.' },
+  { q: 'A ferramenta responde comentários?', a: 'Sim, responde a comentários para manter a presença ativa entre as publicações, dentro das regras que você definir.' },
+  { q: 'Posso cancelar quando quiser?', a: `Sim. Sem fidelidade: upgrade, downgrade ou cancelamento quando preferir. O teste é de ${TRIAL_DURATION_DAYS} dias, sem cartão.` },
 ] as const;
 
-const FORMAT_LABELS: Record<ContentFormat, string> = {
+const FORMAT_LABEL: Record<ContentFormat, string> = {
   image: 'Imagem',
   carousel: 'Carrossel',
-  reel: 'Reels / vídeo',
+  reel: 'Reels',
 };
 
 function planTagline(plan: PurchasablePlan): string {
@@ -193,39 +173,79 @@ function planTagline(plan: PurchasablePlan): string {
   }
 }
 
+/** Bullets em escada: o que cada plano entrega, com o delta explícito. */
+function planBullets(plan: PurchasablePlan): string[] {
+  const cfg = PLANS[plan];
+  const accounts = `${cfg.maxAccounts} ${cfg.maxAccounts === 1 ? 'conta conectada' : 'contas conectadas'}`;
+  const regen = Number.isFinite(cfg.regenerationsPerMonth)
+    ? `${cfg.regenerationsPerMonth} regenerações por mês`
+    : 'Regenerações ilimitadas';
+
+  if (plan === 'starter') {
+    const formats = `Formatos: ${cfg.allowedFormats.map((f) => FORMAT_LABEL[f]).join(', ')}`;
+    return [
+      'Estrategista completo: briefing, tendências e métricas',
+      'Publicação nas 5 redes sociais',
+      accounts,
+      formats,
+      regen,
+    ];
+  }
+  if (plan === 'pro') {
+    return ['Tudo do Starter, mais:', accounts, 'Carrosséis liberados', regen];
+  }
+  // agency
+  return ['Tudo do Pro, mais:', accounts, 'Reels liberados', regen];
+}
+
 export default function LandingPage() {
   const year = new Date().getFullYear();
 
+  // Schema FAQPage (SEO — rich results). Gerado do array FAQ.
+  const faqJsonLd = {
+    '@context': 'https://schema.org',
+    '@type': 'FAQPage',
+    mainEntity: FAQ.map((item) => ({
+      '@type': 'Question',
+      name: item.q,
+      acceptedAnswer: { '@type': 'Answer', text: item.a },
+    })),
+  };
+
   return (
-    <div className="flex min-h-screen flex-col overflow-x-clip bg-background text-foreground">
+    <div className="lp-premium flex min-h-screen flex-col overflow-x-clip bg-background text-foreground">
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(faqJsonLd) }}
+      />
       <SiteHeader />
 
       <main className="flex-1">
-        {/* ===================== HERO (cinematográfico, vídeo + scroll) ===================== */}
+        {/* ===================== HERO ===================== */}
         <Hero />
 
-        {/* ===================== FAIXA DE REDES (logos oficiais sobre vídeo) ===================== */}
+        {/* ===================== PROVA DE INTEGRAÇÃO ===================== */}
         <SupportedNetworks />
 
-        {/* ===================== DOR → SOLUÇÃO ===================== */}
+        {/* ===================== PROBLEMA → SOLUÇÃO ===================== */}
         <section className="mx-auto w-full max-w-6xl px-4 py-20 sm:px-6 sm:py-28">
           <Reveal className="mx-auto max-w-2xl text-center">
-            <Badge variant="outline" className="eyebrow-dot mb-4">
-              Antes & depois
+            <Badge variant="outline" className="eyebrow-dot mb-4 border-border/70 bg-card/40">
+              O problema
             </Badge>
-            <h2 className="font-heading text-3xl font-semibold tracking-tight text-balance sm:text-4xl">
-              O problema nunca foi talento. Foi o tempo de produzir.
+            <h2 className="font-heading text-3xl font-bold tracking-tight text-balance sm:text-4xl">
+              Você não tem um problema de criatividade. Tem um problema de tempo.
             </h2>
             <p className="mt-4 text-muted-foreground text-pretty">
-              Gravar, editar, legendar e postar todo dia é insustentável sozinho. Veja o que
-              muda quando a IA assume o trabalho repetitivo por você.
+              Manter cinco redes ativas exige pesquisar tendências, planejar a pauta, criar,
+              agendar, publicar e ainda ler métricas toda semana. Sozinho, isso vira trabalho de
+              tempo integral.
             </p>
           </Reveal>
 
           <div className="mt-12 grid gap-5 md:grid-cols-2">
-            {/* Dor */}
             <Reveal>
-              <div className="h-full rounded-3xl border border-border bg-card/50 p-6 ring-1 ring-foreground/5 sm:p-8">
+              <div className="h-full rounded-3xl border border-border bg-card/40 p-6 sm:p-8">
                 <div className="mb-5 inline-flex items-center gap-2 text-sm font-medium text-muted-foreground">
                   <span className="flex size-8 items-center justify-center rounded-xl bg-muted text-muted-foreground">
                     <Frown className="size-4" />
@@ -243,9 +263,8 @@ export default function LandingPage() {
               </div>
             </Reveal>
 
-            {/* Solução */}
             <Reveal delay={100}>
-              <div className="relative h-full overflow-hidden rounded-3xl border border-brand/30 bg-brand/[0.06] p-6 ring-1 ring-brand/20 sm:p-8">
+              <div className="border-gradient relative h-full overflow-hidden rounded-3xl bg-brand/[0.06] p-6 sm:p-8">
                 <div
                   aria-hidden
                   className="pointer-events-none absolute -right-10 -top-10 size-40 rounded-full bg-brand/20 blur-3xl"
@@ -269,190 +288,327 @@ export default function LandingPage() {
           </div>
         </section>
 
-        {/* ===================== FEATURES ===================== */}
-        <section id="recursos" className="border-y border-border/60 bg-muted/20">
-          <div className="mx-auto w-full max-w-6xl px-4 py-20 sm:px-6 sm:py-28">
-            <Reveal className="mx-auto max-w-2xl text-center">
-              <Badge variant="outline" className="eyebrow-dot mb-4">
-                Recursos
+        {/* ===================== SOLUÇÃO ===================== */}
+        <section className="border-y border-border/60 bg-card/30">
+          <div className="mx-auto grid w-full max-w-6xl items-center gap-12 px-4 py-20 sm:px-6 sm:py-28 lg:grid-cols-2">
+            <Reveal>
+              <Badge variant="outline" className="eyebrow-dot mb-4 border-border/70 bg-card/40">
+                A solução
               </Badge>
-              <h2 className="font-heading text-3xl font-semibold tracking-tight text-balance sm:text-4xl">
-                6 recursos para crescer no automático
+              <h2 className="font-heading text-3xl font-bold tracking-tight text-balance sm:text-4xl">
+                Um time de estratégia, criação e análise rodando o tempo inteiro
               </h2>
               <p className="mt-4 text-muted-foreground text-pretty">
-                Da ideia à publicação, sem trabalho manual. A IA cuida do conteúdo enquanto você
-                cuida do negócio.
+                Em vez de mais uma ferramenta para você operar, é um estrategista que opera por
+                você — do entendimento da marca até a otimização baseada nos números reais de
+                cada post.
               </p>
+              <ul className="mt-7 flex flex-col gap-3">
+                {[
+                  'Entende sua marca, voz e autoridade antes de criar qualquer coisa',
+                  'Baseia a pauta em tendências reais dos últimos 7 dias, não em achismo',
+                  'Cria e adapta cada peça para o formato de cada rede',
+                  'Publica no modo que você escolher e devolve os dados que importam',
+                  'Aprende com o que funcionou e ajusta a estratégia sozinho',
+                ].map((item) => (
+                  <li key={item} className="flex items-start gap-3 text-sm text-foreground/85">
+                    <Check className="mt-0.5 size-4 shrink-0 text-brand" />
+                    {item}
+                  </li>
+                ))}
+              </ul>
             </Reveal>
 
-            <div className="mt-14 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-              {FEATURES.map((feature, i) => (
-                <Reveal key={feature.title} delay={(i % 3) * 80}>
-                  <Card className="group h-full border-border/80 transition-all duration-300 hover:-translate-y-1 hover:border-brand/40 hover:shadow-xl hover:shadow-brand/5">
-                    <CardHeader>
-                      <span className="flex size-11 items-center justify-center rounded-2xl bg-brand/10 text-brand transition-colors group-hover:bg-brand/15">
-                        <feature.icon className="size-5" />
-                      </span>
-                      <CardTitle className="mt-4 text-lg">{feature.title}</CardTitle>
-                    </CardHeader>
-                    <CardContent>
-                      <p className="text-sm leading-relaxed text-muted-foreground">{feature.description}</p>
-                    </CardContent>
-                  </Card>
-                </Reveal>
-              ))}
-            </div>
+            <Reveal delay={120}>
+              <div className="grid grid-cols-2 gap-4">
+                {[
+                  { icon: ClipboardList, label: 'Entende a marca' },
+                  { icon: Radar, label: 'Lê o que está em alta' },
+                  { icon: Wand2, label: 'Cria e adapta' },
+                  { icon: TrendingUp, label: 'Otimiza com dados' },
+                ].map((node, i) => (
+                  <div
+                    key={node.label}
+                    className={`flex flex-col gap-3 rounded-2xl border border-border/70 bg-card/60 p-5 ${i % 2 === 1 ? 'mt-6' : ''}`}
+                  >
+                    <span className="flex size-10 items-center justify-center rounded-xl bg-brand/12 text-brand">
+                      <node.icon className="size-5" />
+                    </span>
+                    <span className="text-sm font-medium text-foreground">{node.label}</span>
+                  </div>
+                ))}
+              </div>
+            </Reveal>
           </div>
         </section>
 
-        {/* ===================== COMO FUNCIONA ===================== */}
+        {/* ===================== COMO FUNCIONA (7 etapas) ===================== */}
         <section id="como-funciona" className="mx-auto w-full max-w-6xl px-4 py-20 sm:px-6 sm:py-28">
           <Reveal className="mx-auto max-w-2xl text-center">
-            <Badge variant="outline" className="eyebrow-dot mb-4">
+            <Badge variant="outline" className="eyebrow-dot mb-4 border-border/70 bg-card/40">
               Como funciona
             </Badge>
-            <h2 className="font-heading text-3xl font-semibold tracking-tight text-balance sm:text-4xl">
-              Em 3 passos. Depois é só deixar rodar.
+            <h2 className="font-heading text-3xl font-bold tracking-tight text-balance sm:text-4xl">
+              Sete etapas, do briefing ao ajuste fino
             </h2>
             <p className="mt-4 text-muted-foreground text-pretty">
-              A configuração leva alguns minutos — uma única vez. Daí em diante, a IA gera,
-              agenda e publica sem você tocar em nada.
+              Um fluxo contínuo que conecta estratégia, produção e dados. Você acompanha; a IA
+              executa. Cada etapa alimenta a próxima.
             </p>
           </Reveal>
 
-          <div className="relative mt-16 grid gap-6 md:grid-cols-3 md:gap-5">
-            {/* spine animada conectando os passos (desktop) */}
-            <div
-              aria-hidden
-              className="animate-trace pointer-events-none absolute left-[16.6%] right-[16.6%] top-8 hidden h-px bg-[linear-gradient(90deg,transparent,var(--brand)_20%,var(--iris)_50%,var(--brand)_80%,transparent)] opacity-70 md:block"
-            />
+          <div className="mt-14 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {STEPS.map((step, index) => (
-              <Reveal key={step.title} delay={index * 120} className="relative">
-                <div className="group relative h-full overflow-hidden rounded-3xl border border-border/70 bg-card/60 p-6 ring-1 ring-foreground/5 transition-all hover:-translate-y-1 hover:border-brand/40 hover:shadow-xl hover:shadow-brand/5 sm:p-7">
+              <Reveal key={step.title} delay={(index % 3) * 90}>
+                <div className="group relative h-full overflow-hidden rounded-2xl border border-border/70 bg-card/50 p-6 transition-all hover:-translate-y-1 hover:border-brand/40 hover:shadow-xl hover:shadow-brand/5">
                   <span
                     aria-hidden
-                    className="pointer-events-none absolute -right-6 -top-8 font-heading text-[7rem] font-bold leading-none text-brand/[0.07] transition-colors group-hover:text-brand/[0.12]"
+                    className="pointer-events-none absolute -right-3 -top-5 font-heading text-[5.5rem] font-bold leading-none text-brand/[0.08] transition-colors group-hover:text-brand/[0.14]"
                   >
                     {index + 1}
                   </span>
-                  <div className="relative flex size-14 items-center justify-center rounded-2xl border border-brand/30 bg-background text-brand shadow-lg shadow-brand/10">
-                    <step.icon className="size-6" />
+                  <div className="relative flex size-12 items-center justify-center rounded-xl border border-brand/30 bg-background text-brand">
+                    <step.icon className="size-5" />
                   </div>
-                  <h3 className="relative mt-5 font-heading text-lg font-semibold">{step.title}</h3>
+                  <h3 className="relative mt-4 font-heading text-base font-semibold">{step.title}</h3>
                   <p className="relative mt-2 text-sm leading-relaxed text-muted-foreground">
                     {step.description}
                   </p>
                 </div>
               </Reveal>
             ))}
+            {/* CTA no card final do grid */}
+            <Reveal delay={180}>
+              <div className="border-gradient flex h-full flex-col items-start justify-center gap-4 rounded-2xl bg-brand/[0.06] p-6">
+                <p className="font-heading text-lg font-semibold text-foreground">
+                  Pronto para ver rodando?
+                </p>
+                <Button
+                  render={<Link href="/register" />}
+                  className="cta-gradient shimmer-cta group h-11 rounded-xl px-6 font-semibold"
+                >
+                  Começar grátis
+                  <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" />
+                </Button>
+                <p className="text-xs text-muted-foreground">{TRIAL_DURATION_DAYS} dias, sem cartão.</p>
+              </div>
+            </Reveal>
           </div>
         </section>
 
-        {/* ===================== SHOWCASE (bento) ===================== */}
-        <section className="relative overflow-hidden border-y border-border/60 bg-muted/20">
-          <div
-            aria-hidden
-            className="pointer-events-none absolute -left-20 top-1/3 size-72 rounded-full bg-brand/10 blur-3xl"
-          />
-          <div className="relative mx-auto w-full max-w-6xl px-4 py-20 sm:px-6 sm:py-28">
+        {/* ===================== FUNCIONALIDADES (12) ===================== */}
+        <section id="recursos" className="border-y border-border/60 bg-card/30">
+          <div className="mx-auto w-full max-w-6xl px-4 py-20 sm:px-6 sm:py-28">
             <Reveal className="mx-auto max-w-2xl text-center">
-              <Badge variant="outline" className="eyebrow-dot mb-4">
-                Por dentro
+              <Badge variant="outline" className="eyebrow-dot mb-4 border-border/70 bg-card/40">
+                Funcionalidades
               </Badge>
-              <h2 className="font-heading text-3xl font-semibold tracking-tight text-balance sm:text-4xl">
-                Uma máquina de conteúdo trabalhando por você
+              <h2 className="font-heading text-3xl font-bold tracking-tight text-balance sm:text-4xl">
+                Tudo o que um estrategista digital faz, em um só lugar
               </h2>
               <p className="mt-4 text-muted-foreground text-pretty">
-                Tudo conectado: a IA entende sua marca, gera nos formatos certos e publica sozinha —
-                enquanto você acompanha os resultados.
+                Cada função foi desenhada para tirar uma tarefa manual do seu dia.
               </p>
             </Reveal>
 
-            <div className="mt-14 grid gap-4 sm:grid-cols-2 lg:grid-cols-3 lg:grid-rows-2">
-              {/* Card grande — voz da marca */}
-              <Reveal className="lg:col-span-2 lg:row-span-2">
-                <div className="border-gradient relative flex h-full flex-col justify-between overflow-hidden rounded-3xl bg-card/70 p-7 ring-1 ring-foreground/5 sm:p-9">
-                  <div
-                    aria-hidden
-                    className="pointer-events-none absolute -right-10 -top-10 size-52 rounded-full bg-brand/15 blur-3xl"
-                  />
-                  <div className="relative">
-                    <span className="flex size-11 items-center justify-center rounded-2xl bg-brand/12 text-brand">
-                      <Mic className="size-5" />
+            <div className="mt-14 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {FEATURES.map((feature, i) => (
+                <Reveal key={feature.title} delay={(i % 3) * 70}>
+                  <div className="group flex h-full items-center gap-3.5 rounded-2xl border border-border/70 bg-card/50 p-4 transition-all hover:-translate-y-0.5 hover:border-brand/40">
+                    <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-brand/10 text-brand transition-colors group-hover:bg-brand/15">
+                      <feature.icon className="size-5" />
                     </span>
-                    <h3 className="mt-5 font-heading text-xl font-semibold sm:text-2xl">
-                      Treinada na sua voz, não em templates
-                    </h3>
-                    <p className="mt-2 max-w-md text-sm leading-relaxed text-muted-foreground">
-                      Defina nicho, tom e referências uma vez. Cada post sai com o seu jeito de
-                      falar — pronto para publicar.
-                    </p>
+                    <span className="text-sm font-medium leading-tight text-foreground">
+                      {feature.title}
+                    </span>
                   </div>
-                  {/* "chips" de formatos gerados */}
-                  <div className="relative mt-7 flex flex-wrap gap-2">
-                    {['Roteiro', 'Narração', 'B-roll', 'Legenda karaokê', 'Trilha em alta', 'Hashtags', 'Carrossel', 'Reel', 'Imagem', 'Respostas a comentários'].map(
-                      (chip) => (
-                        <span
-                          key={chip}
-                          className="rounded-full border border-brand/25 bg-brand/8 px-3 py-1 text-xs font-medium text-brand"
-                        >
-                          {chip}
-                        </span>
-                      ),
-                    )}
-                  </div>
-                </div>
-              </Reveal>
-
-              {/* Card — ciclo de estrategista */}
-              <Reveal delay={80}>
-                <div className="relative flex h-full flex-col gap-3 overflow-hidden rounded-3xl border border-border/70 bg-card/60 p-6 ring-1 ring-foreground/5">
-                  <span className="flex size-10 items-center justify-center rounded-xl bg-iris/15 text-iris">
-                    <TrendingUp className="size-5" />
-                  </span>
-                  <h3 className="font-heading text-base font-semibold">Estrategista de verdade</h3>
-                  <p className="text-sm leading-relaxed text-muted-foreground">
-                    Likes, salvamentos e novos seguidores realimentam a estratégia: o que funciona
-                    ganha peso na semana seguinte. Relatório no seu e-mail toda semana.
-                  </p>
-                </div>
-              </Reveal>
-
-              {/* Card — métrica em destaque */}
-              <Reveal delay={140}>
-                <div className="relative flex h-full flex-col justify-center gap-1 overflow-hidden rounded-3xl border border-brand/30 bg-brand/[0.06] p-6 ring-1 ring-brand/15">
-                  <div
-                    aria-hidden
-                    className="pointer-events-none absolute -bottom-8 -right-6 size-28 rounded-full bg-brand/20 blur-2xl"
-                  />
-                  <p className="relative font-heading text-4xl font-semibold tracking-tight text-brand">
-                    +14h
-                  </p>
-                  <p className="relative text-sm text-muted-foreground">
-                    de produção que saem da sua semana
-                  </p>
-                  <p className="relative mt-1 text-[0.7rem] text-muted-foreground/70">
-                    Estimativa ilustrativa
-                  </p>
-                </div>
-              </Reveal>
+                </Reveal>
+              ))}
             </div>
           </div>
         </section>
 
-        {/* ===================== PLANOS ===================== */}
-        <section id="planos" className="border-y border-border/60 bg-muted/20">
+        {/* ===================== DIFERENCIAIS ===================== */}
+        <section className="mx-auto w-full max-w-6xl px-4 py-20 sm:px-6 sm:py-28">
+          <Reveal className="mx-auto max-w-2xl text-center">
+            <Badge variant="outline" className="eyebrow-dot mb-4 border-border/70 bg-card/40">
+              Diferenciais
+            </Badge>
+            <h2 className="font-heading text-3xl font-bold tracking-tight text-balance sm:text-4xl">
+              Não é um agendador. É a estratégia que vem antes do agendamento.
+            </h2>
+            <p className="mt-4 text-muted-foreground text-pretty">
+              Agendadores guardam o que você já criou. Aqui, a decisão do que postar, por que e em
+              que formato vem da própria ferramenta.
+            </p>
+          </Reveal>
+
+          <div className="mt-12 grid gap-4 md:grid-cols-2">
+            {DIFERENCIAIS.map((item, i) => (
+              <Reveal key={item} delay={(i % 2) * 90}>
+                <div className="flex h-full items-start gap-3.5 rounded-2xl border border-border/70 bg-card/50 p-5">
+                  <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg bg-brand/12 text-brand">
+                    <Check className="size-4" />
+                  </span>
+                  <p className="text-sm leading-relaxed text-foreground/90">{item}</p>
+                </div>
+              </Reveal>
+            ))}
+          </div>
+        </section>
+
+        {/* ===================== BENEFÍCIOS ===================== */}
+        <section className="border-y border-border/60 bg-card/30">
           <div className="mx-auto w-full max-w-6xl px-4 py-20 sm:px-6 sm:py-28">
             <Reveal className="mx-auto max-w-2xl text-center">
-              <Badge variant="outline" className="eyebrow-dot mb-4">
-                Planos
+              <Badge variant="outline" className="eyebrow-dot mb-4 border-border/70 bg-card/40">
+                Benefícios
               </Badge>
-              <h2 className="font-heading text-3xl font-semibold tracking-tight text-balance sm:text-4xl">
-                Planos que cabem no seu momento
+              <h2 className="font-heading text-3xl font-bold tracking-tight text-balance sm:text-4xl">
+                Menos operação manual, mais presença com intenção
               </h2>
               <p className="mt-4 text-muted-foreground text-pretty">
-                Comece com {TRIAL_DURATION_DAYS} dias grátis, sem cartão de crédito. Faça upgrade
-                quando quiser.
+                O ganho não é só tempo livre — é consistência e decisões guiadas por dados.
+              </p>
+            </Reveal>
+
+            <div className="mt-14 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+              {BENEFICIOS.map((item, i) => (
+                <Reveal key={item} delay={(i % 3) * 80}>
+                  <div className="flex h-full flex-col gap-3 rounded-2xl border border-border/70 bg-card/50 p-6">
+                    <span className="flex size-9 items-center justify-center rounded-xl bg-brand/12 text-brand">
+                      <Check className="size-5" />
+                    </span>
+                    <p className="text-sm leading-relaxed text-foreground/90">{item}</p>
+                  </div>
+                </Reveal>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* ===================== PÚBLICO ===================== */}
+        <section className="mx-auto w-full max-w-6xl px-4 py-20 sm:px-6 sm:py-28">
+          <Reveal className="mx-auto max-w-2xl text-center">
+            <Badge variant="outline" className="eyebrow-dot mb-4 border-border/70 bg-card/40">
+              Para quem é
+            </Badge>
+            <h2 className="font-heading text-3xl font-bold tracking-tight text-balance sm:text-4xl">
+              Feito para quem precisa de presença digital sem virar funcionário dela
+            </h2>
+            <p className="mt-4 text-muted-foreground text-pretty">
+              Se manter as redes ativas compete com o trabalho que de fato gera receita, este é o
+              seu lugar.
+            </p>
+          </Reveal>
+
+          <div className="mt-12 grid gap-3 sm:grid-cols-2">
+            {PUBLICO.map((item, i) => (
+              <Reveal key={item} delay={(i % 2) * 80}>
+                <div className="flex h-full items-center gap-3 rounded-2xl border border-border/70 bg-card/50 p-4">
+                  <Check className="size-4 shrink-0 text-brand" />
+                  <span className="text-sm text-foreground/90">{item}</span>
+                </div>
+              </Reveal>
+            ))}
+          </div>
+        </section>
+
+        {/* ===================== COMPARAÇÃO ANTES/DEPOIS ===================== */}
+        <section className="border-y border-border/60 bg-card/30">
+          <div className="mx-auto w-full max-w-5xl px-4 py-20 sm:px-6 sm:py-28">
+            <Reveal className="mx-auto max-w-2xl text-center">
+              <Badge variant="outline" className="eyebrow-dot mb-4 border-border/70 bg-card/40">
+                Antes e depois
+              </Badge>
+              <h2 className="font-heading text-3xl font-bold tracking-tight text-balance sm:text-4xl">
+                A diferença entre operar as redes e ser dono da estratégia
+              </h2>
+            </Reveal>
+
+            <div className="mt-12 overflow-hidden rounded-3xl border border-border/70">
+              <div className="grid grid-cols-2 border-b border-border/60 bg-card/40 text-sm font-semibold">
+                <div className="flex items-center gap-2 px-5 py-3 text-muted-foreground">
+                  <Frown className="size-4" /> Antes
+                </div>
+                <div className="flex items-center gap-2 border-l border-border/60 px-5 py-3 text-brand">
+                  <Smile className="size-4" /> Depois
+                </div>
+              </div>
+              {COMPARISON.map((row, i) => (
+                <Reveal key={row.antes} delay={Math.min(i, 4) * 50}>
+                  <div className="grid grid-cols-2 border-b border-border/40 text-sm last:border-0">
+                    <div className="px-5 py-4 text-muted-foreground">{row.antes}</div>
+                    <div className="border-l border-border/60 bg-brand/[0.04] px-5 py-4 font-medium text-foreground">
+                      {row.depois}
+                    </div>
+                  </div>
+                </Reveal>
+              ))}
+            </div>
+          </div>
+        </section>
+
+        {/* ===================== PROVA DE VALOR (honesta) ===================== */}
+        <section className="mx-auto w-full max-w-6xl px-4 py-20 sm:px-6 sm:py-28">
+          <Reveal className="mx-auto max-w-2xl text-center">
+            <Badge variant="outline" className="eyebrow-dot mb-4 border-border/70 bg-card/40">
+              Por que confiar
+            </Badge>
+            <h2 className="font-heading text-3xl font-bold tracking-tight text-balance sm:text-4xl">
+              Prova está no produto, não em promessa
+            </h2>
+            <p className="mt-4 text-muted-foreground text-pretty">
+              Um produto novo, construído para entregar estratégia de verdade — com transparência
+              sobre o que faz e o que não promete.
+            </p>
+          </Reveal>
+
+          <div className="mt-14 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {PROOF.map((node, i) => (
+              <Reveal key={node.title} delay={(i % 4) * 70}>
+                <div className="flex h-full flex-col gap-3 rounded-2xl border border-border/70 bg-card/50 p-6">
+                  <span className="flex size-10 items-center justify-center rounded-xl bg-brand/12 text-brand">
+                    <node.icon className="size-5" />
+                  </span>
+                  <h3 className="font-heading text-base font-semibold">{node.title}</h3>
+                  <p className="text-sm leading-relaxed text-muted-foreground">{node.description}</p>
+                </div>
+              </Reveal>
+            ))}
+          </div>
+
+          {/* faixa de confiança */}
+          <div className="mt-6 grid gap-4 md:grid-cols-3">
+            {TRUST.map((node, i) => (
+              <Reveal key={node.title} delay={(i % 3) * 80}>
+                <div className="flex h-full items-start gap-3.5 rounded-2xl border border-iris/25 bg-iris/[0.05] p-5">
+                  <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl bg-iris/12 text-iris">
+                    <node.icon className="size-5" />
+                  </span>
+                  <div>
+                    <h3 className="text-sm font-semibold text-foreground">{node.title}</h3>
+                    <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{node.description}</p>
+                  </div>
+                </div>
+              </Reveal>
+            ))}
+          </div>
+        </section>
+
+        {/* ===================== PLANOS ===================== */}
+        <section id="planos" className="border-y border-border/60 bg-card/30">
+          <div className="mx-auto w-full max-w-6xl px-4 py-20 sm:px-6 sm:py-28">
+            <Reveal className="mx-auto max-w-2xl text-center">
+              <Badge variant="outline" className="eyebrow-dot mb-4 border-border/70 bg-card/40">
+                Planos
+              </Badge>
+              <h2 className="font-heading text-3xl font-bold tracking-tight text-balance sm:text-4xl">
+                Comece grátis. Cresça quando fizer sentido.
+              </h2>
+              <p className="mt-4 text-muted-foreground text-pretty">
+                Todos os planos incluem o estrategista completo. Os tiers diferem em contas,
+                formatos e volume. {TRIAL_DURATION_DAYS} dias grátis, sem cartão.
               </p>
             </Reveal>
 
@@ -465,8 +621,8 @@ export default function LandingPage() {
                     <Card
                       className={
                         isPopular
-                          ? 'border-gradient relative h-full bg-card/90 shadow-2xl shadow-brand/10 ring-2 ring-brand/40 backdrop-blur lg:-translate-y-4'
-                          : 'relative h-full transition-colors hover:border-brand/30'
+                          ? 'border-gradient glow-cyan relative h-full bg-card/90 backdrop-blur lg:-translate-y-4'
+                          : 'relative h-full border-border/70 bg-card/50 transition-colors hover:border-brand/30'
                       }
                     >
                       {isPopular && (
@@ -476,9 +632,7 @@ export default function LandingPage() {
                             className="pointer-events-none absolute -top-12 left-1/2 size-40 -translate-x-1/2 rounded-full bg-brand/20 blur-3xl"
                           />
                           <div className="absolute right-4 top-4">
-                            <Badge className="bg-brand text-brand-foreground shadow-sm shadow-brand/30">
-                              Mais popular
-                            </Badge>
+                            <Badge className="cta-gradient border-0 font-semibold">Mais popular</Badge>
                           </div>
                         </>
                       )}
@@ -486,7 +640,7 @@ export default function LandingPage() {
                         <CardTitle className="text-xl">{plan.label}</CardTitle>
                         <CardDescription>{planTagline(planKey)}</CardDescription>
                         <div className="mt-3 flex items-baseline gap-1">
-                          <span className="font-heading text-4xl font-semibold tracking-tight">
+                          <span className="font-heading text-4xl font-bold tracking-tight text-foreground">
                             {formatPriceBRL(plan.priceMonthly)}
                           </span>
                           <span className="text-sm text-muted-foreground">/mês</span>
@@ -494,36 +648,30 @@ export default function LandingPage() {
                       </CardHeader>
                       <CardContent className="flex flex-1 flex-col gap-5">
                         <ul className="flex flex-1 flex-col gap-3 text-sm">
-                          <li className="flex items-start gap-2.5">
-                            <Check className="mt-0.5 size-4 shrink-0 text-brand" />
-                            <span>
-                              Até <strong>{plan.maxAccounts}</strong> contas sociais conectadas
-                            </span>
-                          </li>
-                          <li className="flex items-start gap-2.5">
-                            <Check className="mt-0.5 size-4 shrink-0 text-brand" />
-                            <span>Formatos: {plan.allowedFormats.map((f) => FORMAT_LABELS[f]).join(', ')}</span>
-                          </li>
-                          <li className="flex items-start gap-2.5">
-                            <Check className="mt-0.5 size-4 shrink-0 text-brand" />
-                            <span>
-                              {Number.isFinite(plan.regenerationsPerMonth)
-                                ? `${plan.regenerationsPerMonth} regenerações por mês`
-                                : 'Regenerações ilimitadas'}
-                            </span>
-                          </li>
-                          <li className="flex items-start gap-2.5">
-                            <Check className="mt-0.5 size-4 shrink-0 text-brand" />
-                            <span>Geração e publicação automática por IA</span>
-                          </li>
+                          {planBullets(planKey).map((b) => {
+                            const isLadder = b.startsWith('Tudo do');
+                            return (
+                              <li
+                                key={b}
+                                className={
+                                  isLadder
+                                    ? 'text-xs font-semibold uppercase tracking-wide text-muted-foreground'
+                                    : 'flex items-start gap-2.5'
+                                }
+                              >
+                                {!isLadder && <Check className="mt-0.5 size-4 shrink-0 text-brand" />}
+                                <span>{b}</span>
+                              </li>
+                            );
+                          })}
                         </ul>
                         <Button
                           render={<Link href="/register" />}
                           size="lg"
                           className={
                             isPopular
-                              ? 'h-10 w-full bg-brand font-semibold text-brand-foreground shadow-lg shadow-brand/25 hover:bg-brand/90'
-                              : 'h-10 w-full'
+                              ? 'cta-gradient shimmer-cta h-11 w-full rounded-xl font-semibold'
+                              : 'h-11 w-full rounded-xl'
                           }
                           variant={isPopular ? 'default' : 'outline'}
                         >
@@ -536,110 +684,72 @@ export default function LandingPage() {
               })}
             </div>
             <p className="mt-7 text-center text-xs text-muted-foreground">
-              Todos os planos incluem {TRIAL_DURATION_DAYS} dias de teste grátis, sem cartão.
+              Reels disponíveis no plano Agency. Sem fidelidade — cancele quando quiser.
             </p>
           </div>
         </section>
 
-        {/* ===================== PROVA SOCIAL ===================== */}
-        <section className="mx-auto w-full max-w-6xl px-4 py-20 sm:px-6 sm:py-28">
-          <Reveal className="mx-auto max-w-2xl text-center">
-            <Badge variant="outline" className="eyebrow-dot mb-4">
-              Quem usa, recomenda
+        {/* ===================== FAQ ===================== */}
+        <section id="faq" className="mx-auto w-full max-w-3xl px-4 py-20 sm:px-6 sm:py-28">
+          <Reveal className="text-center">
+            <Badge variant="outline" className="eyebrow-dot mb-4 border-border/70 bg-card/40">
+              Perguntas frequentes
             </Badge>
-            <h2 className="font-heading text-3xl font-semibold tracking-tight text-balance sm:text-4xl">
-              Para criadores e agências que pararam de postar na mão
+            <h2 className="font-heading text-3xl font-bold tracking-tight text-balance sm:text-4xl">
+              O que costumam perguntar antes de começar
             </h2>
-            <p className="mt-4 text-sm text-muted-foreground text-pretty">
-              Cenários ilustrativos de uso — em breve, histórias reais de quem usa.
-            </p>
           </Reveal>
 
-          <div className="mt-14 grid gap-5 md:grid-cols-3">
-            {TESTIMONIALS.map((t, i) => (
-              <Reveal key={t.name} delay={i * 90} className="h-full">
-                <figure className="flex h-full flex-col gap-5 rounded-3xl border border-border bg-card/60 p-6 ring-1 ring-foreground/5 transition-colors hover:border-brand/30">
-                  <blockquote className="flex-1 text-sm leading-relaxed text-foreground/90">
-                    “{t.quote}”
-                  </blockquote>
-                  <figcaption className="flex items-center gap-3 border-t border-border/60 pt-4">
-                    <span className="flex size-10 items-center justify-center rounded-full bg-gradient-to-tr from-brand to-iris text-sm font-semibold text-brand-foreground">
-                      {t.initials}
+          <div className="mt-12 divide-y divide-border/60 overflow-hidden rounded-3xl border border-border/70 bg-card/40">
+            {FAQ.map((item, i) => (
+              <Reveal key={item.q} delay={Math.min(i, 4) * 50}>
+                <details className="group px-5 py-4 sm:px-6 [&_summary::-webkit-details-marker]:hidden">
+                  <summary className="flex cursor-pointer list-none items-center justify-between gap-4 font-heading text-base font-medium">
+                    {item.q}
+                    <span className="flex size-7 shrink-0 items-center justify-center rounded-full border border-border text-muted-foreground transition-all group-open:rotate-45 group-open:border-brand/40 group-open:text-brand">
+                      <span className="text-lg leading-none">+</span>
                     </span>
-                    <div className="leading-tight">
-                      <p className="text-sm font-semibold">{t.name}</p>
-                      <p className="text-xs text-muted-foreground">{t.role}</p>
-                    </div>
-                  </figcaption>
-                </figure>
+                  </summary>
+                  <p className="mt-3 text-sm leading-relaxed text-muted-foreground">{item.a}</p>
+                </details>
               </Reveal>
             ))}
           </div>
         </section>
 
-        {/* ===================== FAQ ===================== */}
-        <section id="faq" className="border-t border-border/60 bg-muted/20">
-          <div className="mx-auto w-full max-w-3xl px-4 py-20 sm:px-6 sm:py-28">
-            <Reveal className="text-center">
-              <Badge variant="outline" className="eyebrow-dot mb-4">
-                Perguntas frequentes
-              </Badge>
-              <h2 className="font-heading text-3xl font-semibold tracking-tight text-balance sm:text-4xl">
-                Ainda com dúvidas?
-              </h2>
-            </Reveal>
-
-            <div className="mt-12 divide-y divide-border/60 overflow-hidden rounded-3xl border border-border bg-card/50">
-              {FAQ.map((item, i) => (
-                <Reveal key={item.q} delay={Math.min(i, 4) * 50}>
-                  <details className="group px-5 py-4 sm:px-6 [&_summary::-webkit-details-marker]:hidden">
-                    <summary className="flex cursor-pointer list-none items-center justify-between gap-4 font-heading text-base font-medium">
-                      {item.q}
-                      <span className="flex size-7 shrink-0 items-center justify-center rounded-full border border-border text-muted-foreground transition-all group-open:rotate-45 group-open:border-brand/40 group-open:text-brand">
-                        <span className="text-lg leading-none">+</span>
-                      </span>
-                    </summary>
-                    <p className="mt-3 text-sm leading-relaxed text-muted-foreground">{item.a}</p>
-                  </details>
-                </Reveal>
-              ))}
-            </div>
-          </div>
-        </section>
-
-        {/* ===================== CTA FINAL (palco lima sobre pergaminho) ===================== */}
+        {/* ===================== CTA FINAL ===================== */}
         <section className="mx-auto w-full max-w-6xl px-4 py-20 sm:px-6 sm:py-24">
           <Reveal>
-            <div className="border-gradient relative overflow-hidden rounded-[2.25rem] bg-card px-6 py-16 text-center ring-1 ring-foreground/5 sm:px-12 sm:py-24">
-              {/* halos lima/iris suaves sobre a superfície clara */}
+            <div className="border-gradient relative overflow-hidden rounded-[2.25rem] bg-card/60 px-6 py-16 text-center sm:px-12 sm:py-24">
               <div
                 aria-hidden
-                className="animate-aurora pointer-events-none absolute -top-24 left-1/2 size-[34rem] -translate-x-1/2 rounded-full bg-[radial-gradient(circle_at_center,color-mix(in_oklch,var(--brand)_70%,transparent),transparent_62%)] opacity-25 blur-2xl"
+                className="animate-aurora pointer-events-none absolute -top-24 left-1/2 size-[34rem] -translate-x-1/2 rounded-full bg-[radial-gradient(circle_at_center,color-mix(in_oklch,var(--brand)_55%,transparent),transparent_62%)] opacity-25 blur-2xl"
               />
               <div
                 aria-hidden
-                className="animate-aurora-slow pointer-events-none absolute bottom-0 right-[8%] size-72 rounded-full bg-[radial-gradient(circle_at_center,color-mix(in_oklch,var(--iris)_70%,transparent),transparent_60%)] opacity-20 blur-3xl"
+                className="animate-aurora-slow pointer-events-none absolute bottom-0 right-[8%] size-72 rounded-full bg-[radial-gradient(circle_at_center,color-mix(in_oklch,var(--iris)_60%,transparent),transparent_60%)] opacity-20 blur-3xl"
               />
-              <div aria-hidden className="pointer-events-none absolute inset-0 bg-line-grid opacity-[0.4] [mask-image:radial-gradient(70%_70%_at_50%_50%,black,transparent)]" />
+              <div aria-hidden className="bg-line-grid pointer-events-none absolute inset-0 opacity-[0.3] [mask-image:radial-gradient(70%_70%_at_50%_50%,black,transparent)]" />
 
               <div className="relative mx-auto max-w-2xl">
                 <span className="inline-flex items-center gap-1.5 rounded-full border border-brand/30 bg-brand/10 px-3 py-1 text-xs font-medium text-brand">
                   <Clock3 className="size-3.5" />
-                  Configure uma vez. Esqueça o resto.
+                  Comece pelo briefing — o resto a estratégia conduz
                 </span>
-                <h2 className="mt-5 font-heading text-3xl font-semibold tracking-tight text-balance text-foreground sm:text-4xl md:text-5xl">
-                  Pare de postar manualmente.{' '}
-                  <span className="italic text-brand">Comece hoje.</span>
+                <h2 className="mt-5 font-heading text-3xl font-bold tracking-tight text-balance text-foreground sm:text-4xl md:text-5xl">
+                  Transforme sua presença digital em um{' '}
+                  <span className="text-gradient-brand">processo estratégico</span>
                 </h2>
                 <p className="mx-auto mt-4 max-w-xl text-pretty text-muted-foreground">
-                  Deixe a IA construir sua autoridade todos os dias. {TRIAL_DURATION_DAYS} dias
-                  grátis, sem cartão de crédito.
+                  Em poucos minutos a IA entende sua marca e monta o primeiro plano de conteúdo.
+                  Você decide o quanto quer automatizar a partir daí. {TRIAL_DURATION_DAYS} dias
+                  grátis, sem cartão.
                 </p>
                 <div className="mt-9 flex flex-col items-center justify-center gap-3 sm:flex-row">
                   <Button
                     render={<Link href="/register" />}
                     size="lg"
-                    className="shimmer-cta group h-12 w-full bg-brand px-7 text-base font-semibold text-brand-foreground shadow-lg shadow-brand/25 hover:bg-brand/90 sm:w-auto"
+                    className="cta-gradient shimmer-cta group h-12 w-full rounded-xl px-7 text-base font-semibold shadow-lg shadow-brand/25 sm:w-auto"
                   >
                     Começar grátis agora
                     <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" />
@@ -648,7 +758,7 @@ export default function LandingPage() {
                     render={<Link href="/login" />}
                     variant="outline"
                     size="lg"
-                    className="h-12 w-full border-border bg-transparent px-7 text-base text-foreground hover:bg-muted hover:text-foreground sm:w-auto"
+                    className="h-12 w-full rounded-xl border-border bg-transparent px-7 text-base text-foreground hover:bg-card hover:text-foreground sm:w-auto"
                   >
                     Já tenho conta
                   </Button>
@@ -663,13 +773,14 @@ export default function LandingPage() {
       <footer className="border-t border-border/60">
         <div className="mx-auto flex w-full max-w-6xl flex-col items-center justify-between gap-5 px-4 py-10 text-sm text-muted-foreground sm:flex-row sm:px-6">
           <div className="flex items-center gap-2">
-            <span className="flex size-7 items-center justify-center rounded-lg bg-brand text-brand-foreground">
-              <Sparkles className="size-3.5" />
+            <span className="flex size-7 items-center justify-center rounded-lg bg-gradient-to-br from-brand to-iris text-brand-foreground">
+              <Zap className="size-3.5" strokeWidth={2.5} />
             </span>
             <span className="font-heading font-semibold text-foreground">Postador Automático</span>
           </div>
           <nav className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
             <a href="#recursos" className="transition-colors hover:text-foreground">Recursos</a>
+            <a href="#como-funciona" className="transition-colors hover:text-foreground">Como funciona</a>
             <a href="#planos" className="transition-colors hover:text-foreground">Planos</a>
             <a href="#faq" className="transition-colors hover:text-foreground">FAQ</a>
             <Link href="/login" className="transition-colors hover:text-foreground">Entrar</Link>

@@ -160,6 +160,100 @@
 }
 
 /* ============================================================
+   LANDING PREMIUM — escopo .lp-premium (W-23)
+   Tema "Nebula Cyan / Violet": quase-preto azulado + ciano elétrico
+   (primário) e violeta (secundário). Remapeia os tokens semânticos
+   APENAS dentro deste wrapper — o painel logado (.dark/:root) fica intacto.
+   Mapear --brand→ciano e --iris→violeta faz todos os utilitários premium
+   já existentes (border-gradient, text-gradient-brand, eyebrow-dot, shimmer,
+   halos) virarem a identidade nova sem editar elemento por elemento.
+   Fundo SEMPRE escuro (independe do toggle de tema do app).
+   Contraste AA/AAA verificado (texto 15-17:1; ciano 10.9:1; violeta 5.9:1).
+   ============================================================ */
+.lp-premium {
+  /* Tipografia da LP: display tech + sans de dashboard. */
+  --font-heading: var(--font-lp-display), ui-sans-serif, system-ui, sans-serif;
+  --font-sans: var(--font-lp-body), ui-sans-serif, system-ui, sans-serif;
+
+  /* Superfícies azuladas (nunca cinza neutro nem #000). */
+  --background: oklch(0.151 0.02 269.2);
+  --foreground: oklch(0.954 0.015 260.7);
+  --card: oklch(0.189 0.028 267.6);
+  --card-foreground: oklch(0.954 0.015 260.7);
+  --popover: oklch(0.225 0.037 267.2);
+  --popover-foreground: oklch(0.954 0.015 260.7);
+  --primary: oklch(0.797 0.134 211.5);
+  --primary-foreground: oklch(0.18 0.04 250);
+  --secondary: oklch(0.225 0.037 267.2);
+  --secondary-foreground: oklch(0.954 0.015 260.7);
+  --muted: oklch(0.189 0.028 267.6);
+  --muted-foreground: oklch(0.715 0.051 265.9);
+  --accent: oklch(0.225 0.037 267.2);
+  --accent-foreground: oklch(0.954 0.015 260.7);
+  --border: oklch(0.313 0.049 267.5 / 0.55);
+  --input: oklch(0.313 0.049 267.5 / 0.55);
+  --ring: oklch(0.797 0.134 211.5);
+  /* Accents: ciano = primário (CTA/links/dados); violeta = secundário (--iris). */
+  --brand: oklch(0.797 0.134 211.5);
+  --brand-foreground: oklch(0.18 0.04 250);
+  --brand-muted: oklch(0.657 0.176 286.1);
+  --iris: oklch(0.657 0.176 286.1);
+
+  background-color: var(--background);
+  color: var(--foreground);
+  /* Inter mais geométrica (alinhada ao tom tech). */
+  font-feature-settings: "cv05", "ss01";
+}
+
+/* Aurora/mesh do hero e palcos — radiais sutis de ciano/violeta sobre o
+   quase-preto azulado. Substitui o .bg-parchment no escopo da LP. */
+.lp-premium .bg-nebula {
+  background:
+    radial-gradient(60% 120% at 12% -10%, oklch(0.797 0.134 211.5 / 0.2) 0%, transparent 55%),
+    radial-gradient(55% 120% at 88% 0%, oklch(0.657 0.176 286.1 / 0.22) 0%, transparent 55%),
+    radial-gradient(80% 90% at 50% 110%, oklch(0.72 0.17 250 / 0.13) 0%, transparent 60%),
+    var(--background);
+}
+
+/* CTA preenchido com o gradiente-assinatura (ciano→azul→violeta) + texto
+   escuro (NUNCA branco sobre o ciano). É o botão primário da LP. */
+.lp-premium .cta-gradient {
+  background-image: linear-gradient(
+    92deg,
+    oklch(0.797 0.134 211.5) 0%,
+    oklch(0.72 0.17 250) 45%,
+    oklch(0.657 0.176 286.1) 100%
+  );
+  color: oklch(0.18 0.04 250);
+  border: none;
+}
+.lp-premium .cta-gradient:hover {
+  filter: brightness(1.06);
+}
+
+/* Glow premium discreto (contido, não-neon) p/ cards e CTAs em destaque. */
+.lp-premium .glow-cyan {
+  box-shadow:
+    0 0 0 1px oklch(0.797 0.134 211.5 / 0.25),
+    0 8px 40px oklch(0.797 0.134 211.5 / 0.12);
+}
+
+/* Pulso suave de borda/halo do console de produto no hero. */
+@keyframes lp-console-glow {
+  0%, 100% { opacity: 0.5; }
+  50% { opacity: 0.85; }
+}
+.lp-premium .animate-console-glow {
+  animation: lp-console-glow 7s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lp-premium .animate-console-glow {
+    animation: none;
+  }
+}
+
+/* ============================================================
    LANDING — utilitários premium (sem libs extras)
    ============================================================ */
 
