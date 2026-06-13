@@ -20,6 +20,7 @@ import { z } from "zod";
 import { randomUUID } from "crypto";
 import { and, eq } from "drizzle-orm";
 import { marketIntel } from "../db/schema.js";
+import { MUSIC_MOODS } from "../media/music-library.js";
 
 // NOTA: o client do banco (../db/client.js) lança se DATABASE_URL estiver
 // ausente JÁ NA IMPORTAÇÃO. Para manter as funções PURAS deste módulo
@@ -44,14 +45,28 @@ export const MarketAngleSchema = z.object({
   type: z.string().min(1),
 });
 
+/**
+ * Tendência de trilha sonora do dia (M-41). `mood` é texto livre da IA —
+ * a normalização para um mood da biblioteca acontece no consumo
+ * (music-library.normalizeMood), mantendo o parse tolerante.
+ */
+export const MusicTrendSchema = z.object({
+  /** Mood em alta (idealmente um da lista MUSIC_MOODS). */
+  mood: z.string().min(1),
+  /** Descrição curta do estilo em alta (contexto, opcional). */
+  style: z.string().optional(),
+});
+
 export const MarketBriefSchema = z.object({
   niche: z.string().min(1),
   date: z.string().min(1),
   angles: z.array(MarketAngleSchema).min(1).max(6),
   note: z.string().optional(),
+  music: MusicTrendSchema.optional(),
 });
 
 export type MarketAngle = z.infer<typeof MarketAngleSchema>;
+export type MusicTrend = z.infer<typeof MusicTrendSchema>;
 export type MarketBrief = z.infer<typeof MarketBriefSchema>;
 
 /** Data UTC no formato YYYY-MM-DD (chave de cache do brief). */
@@ -81,6 +96,10 @@ export function buildMarketIntelPrompt(
     ? `Use Google Search to find what ACTUALLY happened in the "${niche}" world in the LAST 7 DAYS: real product launches, real announcements, real research/news, and the debates people are actually having right now. Name the real products/companies/events. Prefer the 2-3 hottest, most-discussed topics. If genuinely nothing notable happened, fall back to seasonality and recurring debates — NEVER invent news.`
     : `Base your angles on what is genuinely time-sensitive for this date: seasonality, recurring calendar moments (holidays, season changes, back-to-school, new-year cycles, monthly/quarterly habits), and well-known recurring debates or shifts in the "${niche}" world. Do NOT invent fake breaking news, fake statistics, or fake product launches.`;
 
+  const musicSourcing = grounded
+    ? `Also use Google Search to identify the SOUNDTRACK style currently trending on Instagram Reels and TikTok for the "${niche}" niche (genre, energy, mood — e.g. what kind of audio the viral posts of this niche are using this week).`
+    : `Also pick the SOUNDTRACK mood that best fits the "${niche}" niche for this date (vibe + seasonality).`;
+
   return `You are a sharp social-media trend strategist for the "${niche}" niche.
 Today's date is ${dateISO}. Produce 4 TIMELY content angles a creator could post about RIGHT NOW to feel current and relevant.${brandLine}
 
@@ -88,8 +107,10 @@ ${sourcing}
 
 Each angle must be SPECIFIC to "${niche}" — never generic. Avoid AI cliché openers.
 
+${musicSourcing} NEVER name copyrighted songs or artists — translate the trend into ONE mood from this exact list: ${MUSIC_MOODS.join("|")}.
+
 Respond with ONLY valid JSON (no markdown, no commentary) in this exact shape:
-{"angles":[{"hook":"<a scroll-stopping opening line>","angle":"<why it's timely right now, 1 sentence>","type":"<sazonal|tendência|debate|recorrente|evento|lançamento>"}]}
+{"angles":[{"hook":"<a scroll-stopping opening line>","angle":"<why it's timely right now, 1 sentence>","type":"<sazonal|tendência|debate|recorrente|evento|lançamento>"}],"music":{"mood":"<one mood from the list>","style":"<3-6 words describing the trending sound>"}}
 Return between 3 and 5 angles. JSON only.`;
 }
 
@@ -120,11 +141,15 @@ export function parseMarketBrief(
   if (typeof parsed !== "object" || parsed === null) return null;
   const obj = parsed as Record<string, unknown>;
 
+  // Música é OPCIONAL e tolerante: inválida → descartada sem invalidar o brief.
+  const musicValidation = MusicTrendSchema.safeParse(obj.music);
+
   const candidate = {
     niche,
     date: dateISO,
     angles: obj.angles,
     note: typeof obj.note === "string" ? obj.note : undefined,
+    music: musicValidation.success ? musicValidation.data : undefined,
   };
 
   const validation = MarketBriefSchema.safeParse(candidate);
@@ -268,6 +293,27 @@ export async function getOrCreateDailyBrief(
     } catch {
       return null;
     }
+  }
+}
+
+/**
+ * Mood de trilha em alta HOJE para o nicho (M-41) — leitura SOMENTE de cache.
+ * Nunca sintetiza (a produção de mídia roda depois da geração de conteúdo,
+ * que já criou o brief do dia; sem cache → null → mood padrão do nicho).
+ * Zero custo extra de IA. Nunca lança.
+ */
+export async function getCachedMusicTrend(
+  niche: string,
+  dateISO: string = todayUTC()
+): Promise<string | null> {
+  if (!MARKET_INTEL_ENABLED) return null;
+  const normalized = niche.trim();
+  if (!normalized) return null;
+  try {
+    const brief = await readCachedBrief(normalized, dateISO);
+    return brief?.music?.mood ?? null;
+  } catch {
+    return null;
   }
 }
 

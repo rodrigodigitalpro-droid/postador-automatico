@@ -1,33 +1,54 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 
-describe("music-fetcher", () => {
-  const originalEnv = process.env;
+// fetchLibraryTrack mockado; normalizeMood/MUSIC_MOODS reais (são puros).
+vi.mock("../music-library.js", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../music-library.js")>();
+  return { ...actual, fetchLibraryTrack: vi.fn().mockResolvedValue(null) };
+});
 
+import { fetchBackgroundMusic } from "../music-fetcher.js";
+import { fetchLibraryTrack, MUSIC_MOODS } from "../music-library.js";
+
+const fetchLibraryTrackMock = vi.mocked(fetchLibraryTrack);
+
+describe("music-fetcher (M-41)", () => {
   beforeEach(() => {
-    vi.resetModules();
-    process.env = { ...originalEnv };
+    fetchLibraryTrackMock.mockClear();
+    fetchLibraryTrackMock.mockResolvedValue(null);
   });
 
-  afterEach(() => {
-    process.env = originalEnv;
+  it("tendência válida vem primeiro, depois o mood do nicho", async () => {
+    await fetchBackgroundMusic("saude", "dark");
+    const order = fetchLibraryTrackMock.mock.calls[0][0];
+    expect(order[0]).toBe("dark");
+    expect(order[1]).toBe("chill"); // mood da família SAUDE
   });
 
-  it("deve retornar null se PIXABAY_API_KEY nao configurada", async () => {
-    delete process.env.PIXABAY_API_KEY;
-    const { fetchBackgroundMusic } = await import("../music-fetcher.js");
-    const result = await fetchBackgroundMusic("saude");
-    expect(result).toBeNull();
+  it("sem tendência, começa pelo mood do nicho", async () => {
+    await fetchBackgroundMusic("fitness");
+    const order = fetchLibraryTrackMock.mock.calls[0][0];
+    expect(order[0]).toBe("energetic");
   });
 
-  it("deve retornar null se API retornar erro", async () => {
-    process.env.PIXABAY_API_KEY = "fake-key";
-    global.fetch = vi.fn().mockResolvedValue({
-      ok: false,
-      status: 401,
-    }) as unknown as typeof fetch;
+  it("tendência irreconhecível é ignorada (nicho assume)", async () => {
+    await fetchBackgroundMusic("gastronomia", "sertanejo raiz");
+    const order = fetchLibraryTrackMock.mock.calls[0][0];
+    expect(order[0]).toBe("acoustic");
+  });
 
-    const { fetchBackgroundMusic } = await import("../music-fetcher.js");
-    const result = await fetchBackgroundMusic("saude");
-    expect(result).toBeNull();
+  it("ordem inclui todos os moods da biblioteca como fallback", async () => {
+    await fetchBackgroundMusic("nicho desconhecido", null);
+    const order = fetchLibraryTrackMock.mock.calls[0][0];
+    for (const mood of MUSIC_MOODS) {
+      expect(order).toContain(mood);
+    }
+  });
+
+  it("repassa o resultado da biblioteca (Buffer e null)", async () => {
+    const buf = Buffer.from("mp3");
+    fetchLibraryTrackMock.mockResolvedValueOnce(buf);
+    expect(await fetchBackgroundMusic("saude")).toBe(buf);
+    expect(await fetchBackgroundMusic("saude")).toBeNull();
   });
 });

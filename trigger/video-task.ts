@@ -7,6 +7,7 @@ import {
 } from "../src/media/tts-generator.js";
 import { fetchBackgroundMusic } from "../src/media/music-fetcher.js";
 import { fetchBrollClip } from "../src/media/broll-fetcher.js";
+import { getCachedMusicTrend } from "../src/intelligence/market-intel.js";
 import {
   buildVideo,
   buildBrollVideo,
@@ -126,7 +127,13 @@ export const videoTask = task({
     // === Buscar musica de fundo (D-12) ===
 
     console.log("[video-task] buscando musica de fundo...");
-    const musicBuffer = await fetchBackgroundMusic(config.nicho);
+    // M-41: mood de trilha em alta hoje no nicho (cache do pulso de mercado —
+    // leitura pura, zero chamada de IA). Sem cache → mood padrão do nicho.
+    const trendMood = await getCachedMusicTrend(config.nicho);
+    if (trendMood) {
+      console.log(`[video-task] mood de trilha em alta hoje: ${trendMood}`);
+    }
+    const musicBuffer = await fetchBackgroundMusic(config.nicho, trendMood);
     if (musicBuffer) {
       console.log(
         `[video-task] musica encontrada: ${musicBuffer.length} bytes`

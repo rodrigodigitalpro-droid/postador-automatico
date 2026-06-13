@@ -76,9 +76,9 @@ describe("video-task logic", () => {
     );
   });
 
-  it("deve buscar musica de fundo por nicho", async () => {
-    await fetchBackgroundMusic("saude");
-    expect(fetchBackgroundMusic).toHaveBeenCalledWith("saude");
+  it("deve buscar musica de fundo por nicho e mood em alta (M-41)", async () => {
+    await fetchBackgroundMusic("saude", "dark");
+    expect(fetchBackgroundMusic).toHaveBeenCalledWith("saude", "dark");
   });
 
   it("deve aceitar preRenderedSlides em base64", () => {

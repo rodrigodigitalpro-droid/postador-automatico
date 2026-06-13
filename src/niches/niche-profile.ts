@@ -12,13 +12,15 @@
 // Semântica de resolução preservada dos mapas originais: match por
 // SUBSTRING no nicho (case-insensitive), chave mais longa vence.
 
+import type { MusicMood } from "../media/music-library.js";
+
 export interface NicheProfile {
   /** Query de FOTO de fundo (Pixabay imagens) — substantivos concretos. */
   photoQuery: string;
   /** Query de B-ROLL (Pixabay vídeos) — cenas em movimento do nicho. */
   videoQuery: string;
-  /** Query de MÚSICA de fundo (Pixabay áudio). */
-  musicQuery: string;
+  /** Mood padrão de trilha sonora (pasta da biblioteca no R2 — M-41). */
+  musicMood: MusicMood;
   /** Janelas de pico de publicação, em hora BRT decimal (19.5 = 19:30). */
   windows: number[];
 }
@@ -26,42 +28,42 @@ export interface NicheProfile {
 // ── Famílias (valores compartilhados) ────────────────────────────────────
 const SAUDE = {
   videoQuery: "healthy lifestyle wellness nature",
-  musicQuery: "motivational calm wellness",
+  musicMood: "chill" as const,
   windows: [12.5, 20.0],
 };
 const FITNESS = {
   videoQuery: "fitness workout training gym",
-  musicQuery: "workout energetic motivation",
+  musicMood: "energetic" as const,
   windows: [6.5, 17.5, 19.5],
 };
 const NEGOCIOS = {
   videoQuery: "business office working professional",
-  musicQuery: "corporate motivational",
+  musicMood: "uplifting" as const,
   windows: [8.0, 12.0, 18.5],
 };
 const BELEZA = {
   videoQuery: "beauty skincare cosmetics elegant",
-  musicQuery: "fashion upbeat stylish",
+  musicMood: "uplifting" as const,
   windows: [13.0, 19.0, 21.0],
 };
 const TECH = {
   videoQuery: "technology computer digital futuristic",
-  musicQuery: "electronic ambient technology",
+  musicMood: "electronic" as const,
   windows: [12.0, 19.5],
 };
 const EDUCACAO = {
   videoQuery: "studying books learning education",
-  musicQuery: "focus calm inspiring",
+  musicMood: "chill" as const,
   windows: [12.5, 20.5],
 };
 const GASTRO = {
   videoQuery: "cooking food kitchen preparation",
-  musicQuery: "upbeat acoustic happy",
+  musicMood: "acoustic" as const,
   windows: [11.0, 18.0],
 };
 const ESPIRITUAL = {
   videoQuery: "meditation calm nature zen",
-  musicQuery: "meditation ambient peaceful",
+  musicMood: "chill" as const,
   windows: [7.0, 21.5],
 };
 
@@ -139,7 +141,7 @@ const NICHES: Record<string, NicheProfile> = {
 export const DEFAULT_PROFILE: NicheProfile = {
   photoQuery: "abstract premium minimal background",
   videoQuery: "abstract slow motion background",
-  musicQuery: "motivational background",
+  musicMood: "uplifting",
   windows: [12.0, 19.5],
 };
 

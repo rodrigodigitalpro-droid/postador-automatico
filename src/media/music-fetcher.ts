@@ -1,59 +1,33 @@
 /**
- * Busca uma faixa de musica de fundo royalty-free do Pixabay.
- * Per D-12: busca por humor/genero conforme nicho — query vinda do perfil
- * único de nicho (M-16).
+ * Música de fundo dos reels (M-41).
+ *
+ * Ordem de escolha do mood:
+ *   1. tendência do dia (pulso de mercado — estilo de trilha em alta no nicho)
+ *   2. mood padrão do nicho (perfil único, M-16)
+ *   3. demais moods da biblioteca (qualquer trilha > vídeo mudo)
+ *
+ * HISTÓRICO: a versão anterior consultava `pixabay.com/api/?media_type=music`,
+ * endpoint que NÃO existe na API oficial (só imagens e vídeos) — a busca
+ * falhava em silêncio e os vídeos saíam sem música. A fonte agora é a
+ * biblioteca de trilhas no R2 (music-library, ação F-16 popula as pastas).
  */
 import { resolveNicheProfile } from "../niches/niche-profile.js";
+import {
+  MUSIC_MOODS,
+  fetchLibraryTrack,
+  normalizeMood,
+} from "./music-library.js";
 
 export async function fetchBackgroundMusic(
-  niche: string
+  niche: string,
+  trendMood?: string | null
 ): Promise<Buffer | null> {
-  const apiKey = process.env.PIXABAY_API_KEY;
-  if (!apiKey) {
-    console.warn(
-      "[music-fetcher] PIXABAY_API_KEY nao configurada — video sem musica de fundo"
-    );
-    return null;
-  }
+  const nicheMood = resolveNicheProfile(niche).musicMood;
+  const trend = normalizeMood(trendMood);
 
-  const query = resolveNicheProfile(niche).musicQuery;
-  const url = `https://pixabay.com/api/?key=${encodeURIComponent(apiKey)}&media_type=music&q=${encodeURIComponent(query)}&per_page=5`;
+  const order = [
+    ...new Set([...(trend ? [trend] : []), nicheMood, ...MUSIC_MOODS]),
+  ];
 
-  try {
-    // Timeout (M-11): sem ele, rede lenta segura a task até o maxDuration.
-    const response = await fetch(url, { signal: AbortSignal.timeout(15_000) });
-    if (!response.ok) {
-      console.warn(`[music-fetcher] Pixabay API retornou ${response.status}`);
-      return null;
-    }
-
-    const data = (await response.json()) as {
-      hits: Array<{ audio: string }>;
-    };
-
-    if (!data.hits || data.hits.length === 0) {
-      console.warn("[music-fetcher] Nenhuma musica encontrada no Pixabay");
-      return null;
-    }
-
-    // Selecionar faixa aleatoria entre os resultados
-    const randomIndex = Math.floor(Math.random() * data.hits.length);
-    const audioUrl = data.hits[randomIndex].audio;
-
-    const audioResponse = await fetch(audioUrl, {
-      signal: AbortSignal.timeout(30_000),
-    });
-    if (!audioResponse.ok) {
-      console.warn(
-        `[music-fetcher] Download de musica falhou: ${audioResponse.status}`
-      );
-      return null;
-    }
-
-    const arrayBuffer = await audioResponse.arrayBuffer();
-    return Buffer.from(arrayBuffer);
-  } catch (error) {
-    console.warn(`[music-fetcher] Erro ao buscar musica: ${error}`);
-    return null;
-  }
+  return fetchLibraryTrack(order);
 }

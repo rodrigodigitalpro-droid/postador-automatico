@@ -17,7 +17,7 @@ import { randomUUID } from "node:crypto";
 // (só o client/schema são lazy).
 import { and, eq, gte } from "drizzle-orm";
 
-export type MediaProvider = "pixabay-photo" | "pixabay-video";
+export type MediaProvider = "pixabay-photo" | "pixabay-video" | "music-library";
 
 /** Janela padrão de exclusão: cena usada não volta por N dias. */
 export const REUSE_WINDOW_DAYS = 45;

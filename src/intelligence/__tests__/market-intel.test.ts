@@ -105,3 +105,45 @@ describe("todayUTC", () => {
     expect(todayUTC(new Date("2026-06-01T15:30:00Z"))).toBe("2026-06-01");
   });
 });
+
+describe("tendência de trilha sonora (M-41)", () => {
+  const niche = "fitness";
+  const date = "2026-06-12";
+
+  it("o prompt pede o mood da trilha com a lista fechada e proíbe faixas com copyright", () => {
+    const p = buildMarketIntelPrompt(niche, date);
+    expect(p).toContain("SOUNDTRACK");
+    expect(p).toContain("energetic|uplifting|chill|cinematic|dark|electronic|acoustic");
+    expect(p).toContain("NEVER name copyrighted songs or artists");
+  });
+
+  it("parseia music válida junto com os ângulos", () => {
+    const raw = JSON.stringify({
+      angles: [{ hook: "Gancho", angle: "Por quê", type: "tendência" }],
+      music: { mood: "dark", style: "phonk pesado em alta" },
+    });
+    const brief = parseMarketBrief(raw, niche, date);
+    expect(brief).not.toBeNull();
+    expect(brief!.music?.mood).toBe("dark");
+    expect(brief!.music?.style).toBe("phonk pesado em alta");
+  });
+
+  it("music inválida é descartada SEM invalidar o brief", () => {
+    const raw = JSON.stringify({
+      angles: [{ hook: "Gancho", angle: "Por quê", type: "tendência" }],
+      music: { mood: 42 },
+    });
+    const brief = parseMarketBrief(raw, niche, date);
+    expect(brief).not.toBeNull();
+    expect(brief!.music).toBeUndefined();
+  });
+
+  it("music ausente mantém compatibilidade com briefs antigos cacheados", () => {
+    const raw = JSON.stringify({
+      angles: [{ hook: "Gancho", angle: "Por quê", type: "sazonal" }],
+    });
+    const brief = parseMarketBrief(raw, niche, date);
+    expect(brief).not.toBeNull();
+    expect(brief!.music).toBeUndefined();
+  });
+});

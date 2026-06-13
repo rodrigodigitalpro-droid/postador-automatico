@@ -1,6 +1,6 @@
 # MELHORIAS — Postador Automático
 
-> **Última atualização:** 2026-06-12 — I-03 (Sentry) integrado no código dos dois lados; ativação é só colar o DSN (F-8)
+> **Última atualização:** 2026-06-12 — I-03 (Sentry) e M-41 (trilha sonora em alta) implantados; bug latente da música corrigido (fonte antiga nunca tocou)
 > **Fontes:** 3 varreduras de código em paralelo (motor, web, infra/ops) + 3 auditorias da mesma janela de trabalho (segurança, confiabilidade, arquitetura), consolidadas e triadas (~96 achados → catálogo ativo abaixo).
 > **Escopo:** este é o **backlog estratégico** do projeto. A execução detalhada de cada item vira fase no fluxo GSD (`.planning/ROADMAP.md`). Este documento diz *o quê* e *em que ordem*; o GSD diz *como*.
 > **Manutenção:** ver §8 antes de editar.
@@ -43,6 +43,7 @@ Estas ações **não são executáveis por sessões de IA** — dependem de pain
 | F-13 | No Google Cloud Console: adicionar redirect `/api/auth/youtube/callback` ao OAuth client, habilitar escopo `youtube.upload` no consent, e copiar `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET` também para o env do MOTOR (Trigger.dev) | Botão "Conectar YouTube" + publicação de Shorts (M-27) | pendente |
 | F-14 | Criar conta em provedor de avatar (HeyGen recomendado: API + verificação de consentimento), gravar o vídeo de consentimento com o próprio rosto, criar o avatar e fornecer `HEYGEN_API_KEY` + avatar id | Apresentador clone (M-35) | pendente |
 | F-15 | No ElevenLabs: clonar a própria voz (1-2 min de áudio limpo) e fornecer `ELEVENLABS_API_KEY` + voice id no env do motor (TTS premium já suporta) | Voz do clone (M-35) + narração premium dos reels | pendente |
+| F-16 | Popular a biblioteca de trilhas no R2: em `pixabay.com/music`, baixar 4-6 faixas por mood e subir no bucket nas pastas `music/energetic/`, `music/uplifting/`, `music/chill/`, `music/cinematic/`, `music/dark/`, `music/electronic/`, `music/acoustic/` (formato .mp3; licença Pixabay Content License = uso comercial OK sem atribuição). Priorize energetic/uplifting/chill/electronic (cobrem os nichos atuais) | **Música de fundo dos reels** (M-41) — sem isso os vídeos saem só com narração | pendente |
 
 ---
 
@@ -241,6 +242,8 @@ Apostas:
 | **M-04 (parte ken-burns)** | Fade-in por cena entregue; ken-burns em stills movido para **M-24** (P3, polish) |
 | Coluna `frequencia` (posts/semana) | Substituída pela agenda do piloto automático (dias + posts/dia — M-33); coluna mantida por compatibilidade, sem UI |
 | Clone local (lipsync/avatar open-source na máquina do fundador) | Descartado por evidência de hardware: GPU do PC do fundador (GeForce 710M, 2013) não roda os modelos; nuvem do motor não tem GPU. Rotas de identidade: M-35 (API paga), M-36/M-38 (zero custo) |
+| Anexar a MÚSICA LICENCIADA "em alta" das plataformas ao post via API | Impossível por limitação de plataforma: as APIs oficiais de publicação (Meta/TikTok) não permitem anexar faixas da biblioteca licenciada (`audio_name` só renomeia o áudio próprio); embutir música comercial no arquivo = post mudo/strike. Rota adotada: **M-41** — o pulso de mercado detecta o ESTILO de trilha em alta e a biblioteca royalty-free espelha o estilo |
+| Busca de música na API do Pixabay (`media_type=music`) | O endpoint nunca existiu — a API oficial cobre só imagens e vídeos (bug latente: a busca falhava em silêncio e os reels saíam SEM música). Substituída pela biblioteca de trilhas no R2 (M-41 + F-16) |
 
 ## §7. Histórico de Concluídos (append-only)
 
@@ -277,6 +280,7 @@ Apostas:
 | M-40 | Ciclo de estrategista completo: snapshots diários de seguidores (follower_snapshots via collect-insights) + "Novos seguidores"/total no relatório semanal + <performance_pulse> no prompt (ranking real de engajamento por formato/pilar da conta guia a geração; só com sinal ≥5 posts) | 2026-06-11 | — |
 | W-21 | Design "Creator Studio" no painel: sidebar-console petróleo sempre-escura com lime spark (tokens --sidebar-* redefinidos), navegação iconada em 3 seções, headers com eyebrow iris + font-heading nas 7 páginas (PageHeader), card-herói do autopilot com glow de marca | 2026-06-11 | — |
 | I-03 | Observabilidade central (Sentry) integrada nos dois lados, ativação 100% por env var (sem DSN = comportamento idêntico): web com @sentry/nextjs (instrumentation + onRequestError + global-error + withSentryConfig sem sourcemaps) e motor com @sentry/node (trigger/init.ts + tasks.onFailure global com flush). Falta apenas o DSN (F-8) | 2026-06-12 | — |
+| M-41 | Trilha sonora sintonizada com tendências: pulso de mercado agora detecta o ESTILO de trilha em alta no nicho (grounding; lista fechada de 7 moods; proibido citar faixas com copyright) → mood cacheado por dia → biblioteca royalty-free no R2 (`music/<mood>/`) com anti-repetição (media_usage) e fallback gracioso (tendência → mood do nicho → qualquer mood → sem música). De quebra corrigiu bug latente: a fonte antiga de música (endpoint Pixabay inexistente) nunca tocou — aguarda F-16 (popular a biblioteca) | 2026-06-12 | — |
 
 > Os Sprints 1-3 (confiabilidade, segurança, autopilot com curadoria, horário ótimo, relatório semanal, respostas a comentários, funil de conversão) foram concluídos **antes** da criação deste documento e vivem no histórico do git e em `.planning/` — não são listados aqui.
 
@@ -311,3 +315,4 @@ Apostas:
 | 2026-06-11 | v4.3 agenda do piloto automático implantada (M-33 →§7): dias/horários/redes configuráveis por conta; `frequencia` aposentada (→§6) |
 | 2026-06-11 | v4.4: buscador de tendências em tempo real implantado (M-34 →§7, Google Search grounding); apresentador clone projetado (M-35 P1, gated F-14/F-15) |
 | 2026-06-12 | Blindagem: I-03 (Sentry web+motor) implantado →§7; F-8 reescrito (só colar DSN); env examples documentam SENTRY_DSN/NEXT_PUBLIC_SENTRY_DSN/ALERT_EMAIL por nome |
+| 2026-06-12 | M-41 (trilha em alta) implantado →§7; descoberto e corrigido bug latente da música (endpoint Pixabay inexistente →§6); decisão de plataforma sobre áudio licenciado documentada (→§6); nova ação F-16 (popular biblioteca de trilhas no R2) |
