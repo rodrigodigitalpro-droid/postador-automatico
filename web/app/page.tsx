@@ -28,6 +28,10 @@ import { Reveal } from '@/components/landing/reveal';
 import { SiteHeader } from '@/components/landing/site-header';
 import { Hero } from '@/components/landing/hero';
 import { SupportedNetworks } from '@/components/landing/supported-networks';
+import { MotionProvider } from '@/components/landing/motion-provider';
+import { HowItWorks } from '@/components/landing/how-it-works';
+import { OperationModes } from '@/components/landing/operation-modes';
+import { BeforeAfter } from '@/components/landing/before-after';
 import {
   PLANS,
   PURCHASABLE_PLANS,
@@ -60,17 +64,6 @@ const GAIN = [
   'O calendário segue cheio, com ou sem o seu dia corrido.',
   'A mesma ideia chega adaptada ao formato de cada rede.',
   'Os números viram ajuste real na próxima estratégia.',
-] as const;
-
-// ---- Como funciona (7 etapas) ----
-const STEPS = [
-  { icon: ClipboardList, title: 'Briefing inteligente', description: 'A IA entrevista sua marca para captar posicionamento, voz, público e objetivos.' },
-  { icon: UserSearch, title: 'Análise de perfil e autoridade', description: 'Avalia seus perfis atuais e identifica onde sua autoridade pode crescer.' },
-  { icon: Radar, title: 'Pesquisa de tendências', description: 'Varre o que está em alta nos últimos 7 dias dentro do seu nicho.' },
-  { icon: CalendarClock, title: 'Calendário e criação', description: 'Monta o calendário editorial e gera os posts já adaptados a cada rede.' },
-  { icon: SlidersHorizontal, title: 'Modo de aprovação', description: 'Você escolhe: automático, semiautomático com nota de qualidade ou manual.' },
-  { icon: BarChart3, title: 'Publicação e métricas', description: 'Publica nos canais e coleta alcance, engajamento e crescimento.' },
-  { icon: TrendingUp, title: 'Otimização contínua', description: 'Usa os resultados para refinar pauta, formatos e horários da próxima rodada.' },
 ] as const;
 
 // ---- Funcionalidades (12) ----
@@ -118,15 +111,6 @@ const PUBLICO = [
   'Agências que querem escalar a produção sem inchar a operação',
   'Quem já tem o que dizer, mas não tem tempo para a rotina de publicação',
 ] as const;
-
-// ---- Comparação antes/depois ----
-const COMPARISON: { antes: string; depois: string }[] = [
-  { antes: 'A tendência você descobre depois que ela esfriou.', depois: 'A pauta nasce do que está em alta nos últimos 7 dias.' },
-  { antes: 'A semana sem post acontece quando o tempo aperta.', depois: 'O calendário segue cheio, com ou sem o seu dia corrido.' },
-  { antes: 'Cada rede vira um retrabalho de formato.', depois: 'A mesma ideia chega adaptada a cada canal.' },
-  { antes: 'As métricas ficam paradas no painel.', depois: 'Viram ajuste real na próxima estratégia.' },
-  { antes: 'Ou tudo manual, ou nada sob controle.', depois: 'Você define o nível de automação por nota de qualidade.' },
-];
 
 // ---- Prova de valor (HONESTA — sem depoimentos/números inventados) ----
 const PROOF = [
@@ -218,6 +202,7 @@ export default function LandingPage() {
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(faqJsonLd) }}
       />
+      <MotionProvider>
       <SiteHeader />
 
       <main className="flex-1">
@@ -357,42 +342,8 @@ export default function LandingPage() {
             </p>
           </Reveal>
 
-          <div className="mt-14 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {STEPS.map((step, index) => (
-              <Reveal key={step.title} delay={(index % 3) * 90}>
-                <div className="group relative h-full overflow-hidden rounded-2xl border border-border/70 bg-card/50 p-6 transition-all hover:-translate-y-1 hover:border-brand/40 hover:shadow-xl hover:shadow-brand/5">
-                  <span
-                    aria-hidden
-                    className="pointer-events-none absolute -right-3 -top-5 font-heading text-[5.5rem] font-bold leading-none text-brand/[0.08] transition-colors group-hover:text-brand/[0.14]"
-                  >
-                    {index + 1}
-                  </span>
-                  <div className="relative flex size-12 items-center justify-center rounded-xl border border-brand/30 bg-background text-brand">
-                    <step.icon className="size-5" />
-                  </div>
-                  <h3 className="relative mt-4 font-heading text-base font-semibold">{step.title}</h3>
-                  <p className="relative mt-2 text-sm leading-relaxed text-muted-foreground">
-                    {step.description}
-                  </p>
-                </div>
-              </Reveal>
-            ))}
-            {/* CTA no card final do grid */}
-            <Reveal delay={180}>
-              <div className="border-gradient flex h-full flex-col items-start justify-center gap-4 rounded-2xl bg-brand/[0.06] p-6">
-                <p className="font-heading text-lg font-semibold text-foreground">
-                  Pronto para ver rodando?
-                </p>
-                <Button
-                  render={<Link href="/register" />}
-                  className="cta-gradient shimmer-cta group h-11 rounded-xl px-6 font-semibold"
-                >
-                  Começar grátis
-                  <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" />
-                </Button>
-                <p className="text-xs text-muted-foreground">{TRIAL_DURATION_DAYS} dias, sem cartão.</p>
-              </div>
-            </Reveal>
+          <div className="mt-14">
+            <HowItWorks />
           </div>
         </section>
 
@@ -445,7 +396,7 @@ export default function LandingPage() {
 
           <div className="mt-12 grid gap-4 md:grid-cols-2">
             {DIFERENCIAIS.map((item, i) => (
-              <Reveal key={item} delay={(i % 2) * 90}>
+              <Reveal key={item} delay={(i % 2) * 90} dir={i % 2 === 0 ? 'left' : 'right'}>
                 <div className="flex h-full items-start gap-3.5 rounded-2xl border border-border/70 bg-card/50 p-5">
                   <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-lg bg-brand/12 text-brand">
                     <Check className="size-4" />
@@ -454,6 +405,28 @@ export default function LandingPage() {
                 </div>
               </Reveal>
             ))}
+          </div>
+        </section>
+
+        {/* ===================== MODOS DE OPERAÇÃO ===================== */}
+        <section className="border-y border-border/60 bg-card/30">
+          <div className="mx-auto w-full max-w-6xl px-4 py-20 sm:px-6 sm:py-28">
+            <Reveal className="mx-auto max-w-2xl text-center">
+              <Badge variant="outline" className="eyebrow-dot mb-4 border-border/70 bg-card/40">
+                Modos de operação
+              </Badge>
+              <h2 className="font-heading text-3xl font-bold tracking-tight text-balance sm:text-4xl">
+                Você decide o quanto a plataforma age sozinha
+              </h2>
+              <p className="mt-4 text-muted-foreground text-pretty">
+                Do piloto automático ao controle total — troque o modo e veja o fluxo de
+                aprovação mudar.
+              </p>
+            </Reveal>
+
+            <div className="mt-12">
+              <OperationModes />
+            </div>
           </div>
         </section>
 
@@ -526,25 +499,8 @@ export default function LandingPage() {
               </h2>
             </Reveal>
 
-            <div className="mt-12 overflow-hidden rounded-3xl border border-border/70">
-              <div className="grid grid-cols-2 border-b border-border/60 bg-card/40 text-sm font-semibold">
-                <div className="flex items-center gap-2 px-5 py-3 text-muted-foreground">
-                  <Frown className="size-4" /> Antes
-                </div>
-                <div className="flex items-center gap-2 border-l border-border/60 px-5 py-3 text-brand">
-                  <Smile className="size-4" /> Depois
-                </div>
-              </div>
-              {COMPARISON.map((row, i) => (
-                <Reveal key={row.antes} delay={Math.min(i, 4) * 50}>
-                  <div className="grid grid-cols-2 border-b border-border/40 text-sm last:border-0">
-                    <div className="px-5 py-4 text-muted-foreground">{row.antes}</div>
-                    <div className="border-l border-border/60 bg-brand/[0.04] px-5 py-4 font-medium text-foreground">
-                      {row.depois}
-                    </div>
-                  </div>
-                </Reveal>
-              ))}
+            <div className="mt-12">
+              <BeforeAfter />
             </div>
           </div>
         </section>
@@ -749,7 +705,7 @@ export default function LandingPage() {
                   <Button
                     render={<Link href="/register" />}
                     size="lg"
-                    className="cta-gradient shimmer-cta group h-12 w-full rounded-xl px-7 text-base font-semibold shadow-lg shadow-brand/25 sm:w-auto"
+                    className="cta-gradient cta-breathe shimmer-cta group h-12 w-full rounded-xl px-7 text-base font-semibold shadow-lg shadow-brand/25 sm:w-auto"
                   >
                     Começar grátis agora
                     <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" />
@@ -779,11 +735,11 @@ export default function LandingPage() {
             <span className="font-heading font-semibold text-foreground">Postador Automático</span>
           </div>
           <nav className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
-            <a href="#recursos" className="transition-colors hover:text-foreground">Recursos</a>
-            <a href="#como-funciona" className="transition-colors hover:text-foreground">Como funciona</a>
-            <a href="#planos" className="transition-colors hover:text-foreground">Planos</a>
-            <a href="#faq" className="transition-colors hover:text-foreground">FAQ</a>
-            <Link href="/login" className="transition-colors hover:text-foreground">Entrar</Link>
+            <a href="#recursos" className="link-underline transition-colors hover:text-foreground">Recursos</a>
+            <a href="#como-funciona" className="link-underline transition-colors hover:text-foreground">Como funciona</a>
+            <a href="#planos" className="link-underline transition-colors hover:text-foreground">Planos</a>
+            <a href="#faq" className="link-underline transition-colors hover:text-foreground">FAQ</a>
+            <Link href="/login" className="link-underline transition-colors hover:text-foreground">Entrar</Link>
           </nav>
           <p className="text-center text-xs sm:text-right">
             &copy; {year} Postador Automático.
@@ -791,6 +747,7 @@ export default function LandingPage() {
           </p>
         </div>
       </footer>
+      </MotionProvider>
     </div>
   );
 }

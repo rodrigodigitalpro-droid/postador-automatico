@@ -25,7 +25,7 @@ export function Hero() {
       <div className="mx-auto grid w-full max-w-6xl items-center gap-12 px-5 pb-20 pt-24 sm:px-6 sm:pb-24 sm:pt-28 lg:grid-cols-[1.02fr_0.98fr] lg:gap-12 lg:pb-28">
         {/* ----------------- TEXTO ----------------- */}
         <div className="relative z-10 max-w-2xl">
-          <span className="inline-flex items-center gap-2 rounded-full border border-iris/30 bg-iris/10 px-3 py-1 text-[0.7rem] font-semibold uppercase tracking-[0.18em] text-iris">
+          <span className="lp-in inline-flex items-center gap-2 rounded-full border border-iris/30 bg-iris/10 px-3 py-1 text-[0.7rem] font-semibold uppercase tracking-[0.18em] text-iris">
             <span className="relative flex size-1.5">
               <span className="absolute inline-flex size-full animate-ping rounded-full bg-iris opacity-75" />
               <span className="relative inline-flex size-1.5 rounded-full bg-iris" />
@@ -33,19 +33,25 @@ export function Hero() {
             Seu estrategista digital, automatizado
           </span>
 
-          <h1 className="mt-6 font-heading text-[clamp(2.1rem,5.5vw,4rem)] font-bold leading-[1.05] tracking-[-0.02em] text-balance text-foreground">
+          <h1 className="lp-in-lcp mt-6 font-heading text-[clamp(2.1rem,5.5vw,4rem)] font-bold leading-[1.05] tracking-[-0.02em] text-balance text-foreground">
             Da estratégia ao post publicado —{' '}
-            <span className="text-gradient-brand">sem você abrir o aplicativo</span>
+            <span className="lp-shine">sem você abrir o aplicativo</span>
           </h1>
 
-          <p className="mt-6 max-w-xl text-base leading-relaxed text-pretty text-muted-foreground sm:text-lg">
+          <p
+            className="lp-in mt-6 max-w-xl text-base leading-relaxed text-pretty text-muted-foreground sm:text-lg"
+            style={{ '--in-delay': '140ms' } as React.CSSProperties}
+          >
             Um estrategista com IA que estuda sua marca, pesquisa o que está em alta
             agora e transforma isso em conteúdo pronto para Instagram, Threads, YouTube
             Shorts, TikTok e LinkedIn. <strong className="font-medium text-foreground">Você decide o quanto quer participar.</strong>
           </p>
 
           {/* provas de mecanismo */}
-          <ul className="mt-6 flex flex-col gap-2.5">
+          <ul
+            className="lp-in mt-6 flex flex-col gap-2.5"
+            style={{ '--in-delay': '220ms' } as React.CSSProperties}
+          >
             {[
               'Briefing, estratégia, criação, publicação e métricas em um só fluxo',
               'Três modos de controle: automático, com curadoria ou manual',
@@ -59,11 +65,14 @@ export function Hero() {
           </ul>
 
           {/* CTAs */}
-          <div className="mt-8 flex flex-col items-start gap-3 sm:flex-row sm:items-center">
+          <div
+            className="lp-in mt-8 flex flex-col items-start gap-3 sm:flex-row sm:items-center"
+            style={{ '--in-delay': '300ms' } as React.CSSProperties}
+          >
             <Button
               render={<Link href="/register" />}
               size="lg"
-              className="cta-gradient shimmer-cta group h-12 w-full rounded-xl px-7 text-base font-semibold shadow-lg shadow-brand/25 sm:w-auto"
+              className="cta-gradient cta-breathe shimmer-cta group h-12 w-full rounded-xl px-7 text-base font-semibold shadow-lg shadow-brand/25 sm:w-auto"
             >
               Começar grátis
               <ArrowRight className="size-4 transition-transform group-hover:translate-x-1" />
@@ -79,7 +88,10 @@ export function Hero() {
           </div>
 
           {/* selos de risco-zero + confiança */}
-          <div className="mt-6 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-muted-foreground">
+          <div
+            className="lp-in mt-6 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-muted-foreground"
+            style={{ '--in-delay': '380ms' } as React.CSSProperties}
+          >
             <span className="inline-flex items-center gap-1.5">
               <Check className="size-3.5 text-brand" /> {TRIAL_DURATION_DAYS} dias grátis, sem cartão
             </span>
@@ -93,7 +105,7 @@ export function Hero() {
         </div>
 
         {/* ----------------- VISUAL: console ----------------- */}
-        <div className="relative z-10">
+        <div className="lp-in relative z-10" style={{ '--in-delay': '220ms' } as React.CSSProperties}>
           <ProductConsole />
           {/* selo flutuante de IA */}
           <span

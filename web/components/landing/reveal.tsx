@@ -16,9 +16,11 @@ interface RevealProps {
   delay?: number;
   /** Elemento HTML a renderizar (default: div). */
   as?: ElementType;
+  /** Direção da entrada (variedade por seção, linguagem consistente). */
+  dir?: 'up' | 'left' | 'right' | 'scale';
 }
 
-export function Reveal({ children, className, delay = 0, as: Tag = 'div' }: RevealProps) {
+export function Reveal({ children, className, delay = 0, as: Tag = 'div', dir = 'up' }: RevealProps) {
   const ref = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
@@ -59,6 +61,7 @@ export function Reveal({ children, className, delay = 0, as: Tag = 'div' }: Reve
     <Tag
       ref={ref}
       data-reveal=""
+      data-reveal-dir={dir}
       className={cn(className)}
       style={delay ? ({ '--reveal-delay': `${delay}ms` } as React.CSSProperties) : undefined}
     >
