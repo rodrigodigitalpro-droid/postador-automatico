@@ -1,6 +1,6 @@
 # MELHORIAS — Postador Automático
 
-> **Última atualização:** 2026-06-12 — I-03 (Sentry) e M-41 (trilha sonora em alta) implantados; bug latente da música corrigido (fonte antiga nunca tocou)
+> **Última atualização:** 2026-06-12 — I-03 (Sentry), M-41 (trilha em alta) e W-22 (LP atualizada para o produto real) implantados
 > **Fontes:** 3 varreduras de código em paralelo (motor, web, infra/ops) + 3 auditorias da mesma janela de trabalho (segurança, confiabilidade, arquitetura), consolidadas e triadas (~96 achados → catálogo ativo abaixo).
 > **Escopo:** este é o **backlog estratégico** do projeto. A execução detalhada de cada item vira fase no fluxo GSD (`.planning/ROADMAP.md`). Este documento diz *o quê* e *em que ordem*; o GSD diz *como*.
 > **Manutenção:** ver §8 antes de editar.
@@ -281,6 +281,7 @@ Apostas:
 | W-21 | Design "Creator Studio" no painel: sidebar-console petróleo sempre-escura com lime spark (tokens --sidebar-* redefinidos), navegação iconada em 3 seções, headers com eyebrow iris + font-heading nas 7 páginas (PageHeader), card-herói do autopilot com glow de marca | 2026-06-11 | — |
 | I-03 | Observabilidade central (Sentry) integrada nos dois lados, ativação 100% por env var (sem DSN = comportamento idêntico): web com @sentry/nextjs (instrumentation + onRequestError + global-error + withSentryConfig sem sourcemaps) e motor com @sentry/node (trigger/init.ts + tasks.onFailure global com flush). Falta apenas o DSN (F-8) | 2026-06-12 | — |
 | M-41 | Trilha sonora sintonizada com tendências: pulso de mercado agora detecta o ESTILO de trilha em alta no nicho (grounding; lista fechada de 7 moods; proibido citar faixas com copyright) → mood cacheado por dia → biblioteca royalty-free no R2 (`music/<mood>/`) com anti-repetição (media_usage) e fallback gracioso (tendência → mood do nicho → qualquer mood → sem música). De quebra corrigiu bug latente: a fonte antiga de música (endpoint Pixabay inexistente) nunca tocou — aguarda F-16 (popular a biblioteca) | 2026-06-12 | — |
+| W-22 | LP atualizada para o produto real (modo Aprimorar com contrato de preservação — CTAs/âncoras/planos/vídeo intactos): redes corrigidas (sai Kwai/Telegram — nunca implementados; entram Threads, YouTube Shorts e LinkedIn com logos oficiais), features/steps/bento/FAQ reescritos com radar de tendências, curadoria por nota, agenda v4.3, multiplataforma v4.2, reels nível estúdio com trilha em alta e ciclo de estrategista; meta description atualizada | 2026-06-12 | — |
 
 > Os Sprints 1-3 (confiabilidade, segurança, autopilot com curadoria, horário ótimo, relatório semanal, respostas a comentários, funil de conversão) foram concluídos **antes** da criação deste documento e vivem no histórico do git e em `.planning/` — não são listados aqui.
 
@@ -316,3 +317,4 @@ Apostas:
 | 2026-06-11 | v4.4: buscador de tendências em tempo real implantado (M-34 →§7, Google Search grounding); apresentador clone projetado (M-35 P1, gated F-14/F-15) |
 | 2026-06-12 | Blindagem: I-03 (Sentry web+motor) implantado →§7; F-8 reescrito (só colar DSN); env examples documentam SENTRY_DSN/NEXT_PUBLIC_SENTRY_DSN/ALERT_EMAIL por nome |
 | 2026-06-12 | M-41 (trilha em alta) implantado →§7; descoberto e corrigido bug latente da música (endpoint Pixabay inexistente →§6); decisão de plataforma sobre áudio licenciado documentada (→§6); nova ação F-16 (popular biblioteca de trilhas no R2) |
+| 2026-06-12 | W-22 (LP fiel ao produto) implantado →§7: a LP anunciava Kwai/Telegram (nunca implementados) e nenhum diferencial novo — corrigido com contrato de preservação (zero mudança em CTAs/âncoras/planos) |

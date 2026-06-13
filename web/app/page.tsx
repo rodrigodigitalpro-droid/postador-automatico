@@ -1,17 +1,19 @@
 import Link from 'next/link';
 import {
   ArrowRight,
+  AudioLines,
   CalendarClock,
   Check,
   Clock3,
   Frown,
   Mic,
-  Repeat2,
-  Send,
+  Radar,
   Settings2,
   Share2,
+  ShieldCheck,
   Sparkles,
   Smile,
+  TrendingUp,
   Wand2,
   Zap,
 } from 'lucide-react';
@@ -39,44 +41,44 @@ import {
 // Movimento sutil via tw-animate-css + reveal on-scroll (IntersectionObserver).
 // ============================================================
 
-const REDES = ['Instagram', 'TikTok', 'YouTube', 'Kwai', 'Telegram'];
+const REDES = ['Instagram', 'Threads', 'YouTube Shorts', 'TikTok', 'LinkedIn'];
 
 const FEATURES = [
   {
-    icon: Wand2,
-    title: 'Geração por IA',
+    icon: Radar,
+    title: 'Radar de tendências ao vivo',
     description:
-      'Roteiros, narração, legendas e hashtags criados a partir do seu nicho e da sua voz de marca — não de templates genéricos.',
+      'Todo dia a IA pesquisa o que aconteceu no seu nicho nos últimos 7 dias — lançamentos, notícias, debates reais — e posta sobre o assunto do momento.',
   },
   {
-    icon: Send,
-    title: 'Publicação automática',
+    icon: ShieldCheck,
+    title: 'Piloto automático com curadoria',
     description:
-      'A IA publica sozinha nas suas redes. Depois da configuração inicial, você não aperta mais nenhum botão.',
-  },
-  {
-    icon: CalendarClock,
-    title: 'Agendamento inteligente',
-    description:
-      'Calendário montado pela IA, nos melhores horários, com cadência consistente toda semana.',
+      'Cada post recebe nota de qualidade de 0 a 100. Acima da régua, publica sozinho; abaixo, espera o seu OK. Você escolhe o nível de autonomia.',
   },
   {
     icon: Share2,
-    title: 'Multi-rede',
+    title: 'Multiplataforma de verdade',
     description:
-      'Conecte Instagram, TikTok, YouTube, Kwai e Telegram e distribua de uma vez, no formato de cada uma.',
+      'Instagram, Threads, YouTube Shorts, TikTok e LinkedIn. Publique em todas de uma vez ou escolha rede a rede — no formato certo de cada uma.',
+  },
+  {
+    icon: CalendarClock,
+    title: 'Agenda sob seu comando',
+    description:
+      '“Segunda, quarta e sexta às 19h” ou “3 posts por dia nos picos do nicho” — você define a cadência uma vez e ela se cumpre toda semana.',
+  },
+  {
+    icon: AudioLines,
+    title: 'Reels nível estúdio',
+    description:
+      'Cenas reais de b-roll, manchete de abertura, legendas sincronizadas palavra a palavra e trilha no estilo que está em alta — sem repetir cenas.',
   },
   {
     icon: Mic,
     title: 'Sua voz, escalada',
     description:
-      'O conteúdo soa como você: tom, vocabulário e ângulo treinados na sua marca pessoal.',
-  },
-  {
-    icon: Repeat2,
-    title: 'Consistência sem esforço',
-    description:
-      'Apareça todos os dias para construir autoridade — sem depender de inspiração ou tempo livre.',
+      'O conteúdo soa como você: nicho, tom e posicionamento definem cada roteiro, legenda e resposta a comentário — nada de template genérico.',
   },
 ] as const;
 
@@ -89,15 +91,15 @@ const STEPS = [
   },
   {
     icon: Sparkles,
-    title: 'A IA gera e agenda',
+    title: 'A IA gera, avalia e agenda',
     description:
-      'A IA cria roteiros, narração, legendas e hashtags e monta seu calendário de publicações.',
+      'Ela cria o post sobre o que está em alta, dá nota de qualidade e encaixa no seu calendário — nos dias e horários que você definiu.',
   },
   {
     icon: Zap,
-    title: 'Publica sozinho',
+    title: 'Publica e aprende',
     description:
-      'Tudo é publicado automaticamente, no horário certo, sem você precisar tocar em nada.',
+      'Publica sozinha nas redes que você escolheu — e usa likes, salvamentos e novos seguidores para afinar a estratégia da semana seguinte.',
   },
 ] as const;
 
@@ -109,9 +111,9 @@ const PAIN = [
 ] as const;
 
 const GAIN = [
-  'Conteúdo pronto e agendado antes de você acordar.',
-  'Sua marca aparece todos os dias, sem falhar.',
-  'Roteiro, narração, legenda e hashtag feitos pela IA.',
+  'Posts sobre o assunto do momento, todos os dias, sem falhar.',
+  'Publica em 5 redes de uma vez, no pico de cada uma.',
+  'Reels com b-roll, legendas e trilha no estilo em alta.',
   'Horas livres de volta para o que só você faz.',
 ] as const;
 
@@ -142,15 +144,23 @@ const TESTIMONIALS = [
 const FAQ = [
   {
     q: 'Preciso gravar vídeos ou criar os posts?',
-    a: 'Não. A IA gera roteiro, narração, legendas, hashtags, imagens, carrosséis e reels pelo seu nicho e voz. Você só configura uma vez e acompanha.',
+    a: 'Não. A IA gera roteiro, narração, legendas sincronizadas, hashtags, imagens, carrosséis e reels com cenas reais de b-roll — tudo pelo seu nicho e voz. Você só configura uma vez e acompanha.',
   },
   {
     q: 'Em quais redes ele publica?',
-    a: `Instagram, TikTok, YouTube, Kwai e Telegram. Você conecta as contas que quiser e a IA distribui no formato de cada rede.`,
+    a: 'Instagram, Threads, YouTube Shorts, TikTok e LinkedIn. Você conecta as contas que quiser e escolhe as redes por publicação — ou deixa no automático, cada rede no formato certo.',
+  },
+  {
+    q: 'Eu preciso aprovar cada post?',
+    a: 'Só se quiser. São 3 modos: aprovação manual, piloto automático com curadoria (a IA publica sozinha o que passa na régua de qualidade e pede sua revisão no resto) e automático total.',
+  },
+  {
+    q: 'Como a IA sabe o que está em alta?',
+    a: 'Todo dia ela pesquisa na web o que aconteceu de verdade no seu nicho nos últimos 7 dias — lançamentos, notícias e debates — e usa um ângulo atual só quando ele fortalece o post. Nada de notícia inventada.',
   },
   {
     q: 'Como o conteúdo soa como a minha marca?',
-    a: 'Na configuração inicial você define nicho, tom de voz e referências. A IA usa isso para gerar conteúdo com o seu jeito — não textos genéricos.',
+    a: 'Na configuração inicial você define nicho, tom de voz e referências. A IA usa isso em cada roteiro, legenda e até nas respostas a comentários — não textos genéricos.',
   },
   {
     q: 'Preciso de cartão de crédito para testar?',
@@ -380,7 +390,7 @@ export default function LandingPage() {
                   </div>
                   {/* "chips" de formatos gerados */}
                   <div className="relative mt-7 flex flex-wrap gap-2">
-                    {['Roteiro', 'Narração', 'Legenda', 'Hashtags', 'Carrossel', 'Reel', 'Imagem'].map(
+                    {['Roteiro', 'Narração', 'B-roll', 'Legenda karaokê', 'Trilha em alta', 'Hashtags', 'Carrossel', 'Reel', 'Imagem', 'Respostas a comentários'].map(
                       (chip) => (
                         <span
                           key={chip}
@@ -394,15 +404,16 @@ export default function LandingPage() {
                 </div>
               </Reveal>
 
-              {/* Card — agendamento */}
+              {/* Card — ciclo de estrategista */}
               <Reveal delay={80}>
                 <div className="relative flex h-full flex-col gap-3 overflow-hidden rounded-3xl border border-border/70 bg-card/60 p-6 ring-1 ring-foreground/5">
                   <span className="flex size-10 items-center justify-center rounded-xl bg-iris/15 text-iris">
-                    <CalendarClock className="size-5" />
+                    <TrendingUp className="size-5" />
                   </span>
-                  <h3 className="font-heading text-base font-semibold">Calendário no automático</h3>
+                  <h3 className="font-heading text-base font-semibold">Estrategista de verdade</h3>
                   <p className="text-sm leading-relaxed text-muted-foreground">
-                    Cadência semanal montada pela IA, nos melhores horários de cada rede.
+                    Likes, salvamentos e novos seguidores realimentam a estratégia: o que funciona
+                    ganha peso na semana seguinte. Relatório no seu e-mail toda semana.
                   </p>
                 </div>
               </Reveal>

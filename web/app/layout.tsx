@@ -22,7 +22,7 @@ const fontSans = Geist({
 export const metadata: Metadata = {
   title: 'Postador Automático — sua marca postando todos os dias, no piloto automático',
   description:
-    'A IA que cria e publica seu conteúdo nas redes sociais todos os dias. Roteiros, narração, legendas, carrosséis e reels pelo seu nicho e voz — publicados sozinhos, no horário certo.',
+    'A IA que cria e publica seu conteúdo todos os dias em Instagram, Threads, YouTube Shorts, TikTok e LinkedIn. Reels com b-roll, carrosséis e posts sobre o que está em alta no seu nicho — na sua voz, no horário de pico, sem você tocar em nada.',
 };
 
 export default function RootLayout({

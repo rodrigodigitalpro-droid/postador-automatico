@@ -2,7 +2,8 @@
 
 import { useEffect, useRef } from 'react';
 import type { IconType } from 'react-icons';
-import { SiInstagram, SiTiktok, SiYoutube, SiTelegram, SiKuaishou } from 'react-icons/si';
+import { SiInstagram, SiThreads, SiTiktok, SiYoutubeshorts } from 'react-icons/si';
+import { FaLinkedinIn } from 'react-icons/fa6';
 
 // ============================================================
 // SupportedNetworks — faixa cinematográfica "publica em todas as redes".
@@ -30,13 +31,15 @@ type Network = {
   brand: string;
 };
 
-// Kwai = Kuaishou (mesma empresa); SiKuaishou é a logo oficial no set.
+// As 5 redes com publicação implementada no motor (v4.2). Threads usa
+// branco no hover (a cor oficial é preta — invisível sobre o palco escuro);
+// LinkedIn vem do set FontAwesome (o Simple Icons removeu a marca).
 const NETWORKS: readonly Network[] = [
   { name: 'Instagram', Icon: SiInstagram, brand: '#E1306C' },
+  { name: 'Threads', Icon: SiThreads, brand: '#FFFFFF' },
+  { name: 'YouTube Shorts', Icon: SiYoutubeshorts, brand: '#FF0000' },
   { name: 'TikTok', Icon: SiTiktok, brand: '#25F4EE' },
-  { name: 'YouTube', Icon: SiYoutube, brand: '#FF0000' },
-  { name: 'Kwai', Icon: SiKuaishou, brand: '#FF4906' },
-  { name: 'Telegram', Icon: SiTelegram, brand: '#2AABEE' },
+  { name: 'LinkedIn', Icon: FaLinkedinIn, brand: '#0A66C2' },
 ] as const;
 
 export function SupportedNetworks() {

@@ -18,7 +18,7 @@ import { TRIAL_DURATION_DAYS } from '@/lib/plans';
 //   No mobile: texto em cima, frame embaixo.
 // ============================================================
 
-const FLOATERS = ['Instagram', 'TikTok', 'YouTube', 'Reels', 'Carrossel'];
+const FLOATERS = ['Instagram', 'Threads', 'YouTube Shorts', 'Reels', 'LinkedIn'];
 
 export function Hero() {
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -83,8 +83,9 @@ export function Hero() {
           {/* subheadline — promessa específica (information gain: o ângulo único) */}
           <p className="mt-7 max-w-xl text-base leading-relaxed text-pretty text-muted-foreground sm:text-lg">
             A IA cria <strong className="font-medium text-foreground">e publica</strong> seu
-            conteúdo sozinha — roteiro, narração, legenda, carrossel e reels no seu nicho e na
-            sua voz. Você configura uma vez; ela aparece por você todo dia, no melhor horário.
+            conteúdo sozinha — reels, carrosséis e posts na sua voz, sobre{' '}
+            <strong className="font-medium text-foreground">o que está em alta agora</strong> no
+            seu nicho. Em 5 redes de uma vez, no melhor horário, todos os dias.
           </p>
 
           {/* CTAs */}
