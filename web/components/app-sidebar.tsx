@@ -12,7 +12,6 @@ import {
   Settings,
   Zap,
 } from 'lucide-react';
-import { ThemeToggle } from '@/components/theme-toggle';
 import { SignOutButton } from '@/components/sign-out-button';
 
 // ============================================================
@@ -131,7 +130,6 @@ export function AppSidebar({ userLabel }: AppSidebarProps) {
         </div>
         <div className="flex items-center gap-2">
           <SignOutButton />
-          <ThemeToggle />
         </div>
       </div>
     </aside>

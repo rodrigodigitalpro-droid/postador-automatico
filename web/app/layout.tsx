@@ -1,36 +1,22 @@
 import { ThemeProvider } from 'next-themes';
 import type { Metadata } from 'next';
-import { Fraunces, Geist, Inter, Space_Grotesk } from 'next/font/google';
+import { Inter, Space_Grotesk } from 'next/font/google';
 import './globals.css';
 
-// Tipografia do APP (painel logado): Fraunces (serifada editorial) p/ títulos +
-// Geist p/ corpo. Expostas como CSS vars consumidas em globals.css.
-const fontHeading = Fraunces({
+// Tipografia ÚNICA do produto (W-25 — LP + painel na mesma identidade):
+// Space Grotesk (display geométrica tech) p/ títulos + Inter (sans de
+// dashboard, recursos 'cv05'/'ss01') p/ corpo. Expostas como CSS vars
+// consumidas em globals.css.
+const fontHeading = Space_Grotesk({
   subsets: ['latin'],
   variable: '--font-heading',
-  display: 'swap',
-  style: ['normal', 'italic'],
-});
-
-const fontSans = Geist({
-  subsets: ['latin'],
-  variable: '--font-sans',
-  display: 'swap',
-});
-
-// Tipografia da LANDING PAGE (escopo .lp-premium): Space Grotesk (display
-// geométrica tech) p/ títulos + Inter (sans neutra de dashboard) p/ corpo.
-// Vivem só na LP — o painel mantém Fraunces/Geist.
-const fontLpDisplay = Space_Grotesk({
-  subsets: ['latin'],
-  variable: '--font-lp-display',
   display: 'swap',
   weight: ['500', '600', '700'],
 });
 
-const fontLpBody = Inter({
+const fontSans = Inter({
   subsets: ['latin'],
-  variable: '--font-lp-body',
+  variable: '--font-sans',
   display: 'swap',
 });
 
@@ -49,13 +35,14 @@ export default function RootLayout({
     <html
       lang="pt-BR"
       suppressHydrationWarning
-      className={`${fontHeading.variable} ${fontSans.variable} ${fontLpDisplay.variable} ${fontLpBody.variable}`}
+      className={`${fontHeading.variable} ${fontSans.variable}`}
     >
       <body className="min-h-screen bg-background font-sans antialiased">
+        {/* Produto dark-only "Nebula" (W-25): forcedTheme garante .dark sempre
+            aplicado (tokens Nebula + variantes dark: coerentes). */}
         <ThemeProvider
           attribute="class"
-          defaultTheme="light"
-          enableSystem
+          forcedTheme="dark"
           disableTransitionOnChange
         >
           {children}

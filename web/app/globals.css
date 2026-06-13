@@ -51,97 +51,55 @@
     --radius-4xl: calc(var(--radius) * 2.6);
 }
 
-:root {
-    /* CLARO — "lime spark on warm parchment". Fundo pergaminho quente / creme
-       (off-white quente de baixa croma, matiz quente ~88). Tinta verde-petróleo
-       bem escura, quase-preta quente (alto contraste AA sobre o creme).
-       Superfícies em degraus quentes (background < muted < card limpo).
-       Accent: verde limão-esmeralda vibrante (o "lime spark"). */
-    --background: oklch(0.967 0.018 92);
-    --foreground: oklch(0.215 0.028 152);
-    --card: oklch(0.992 0.011 95);
-    --card-foreground: oklch(0.215 0.028 152);
-    --popover: oklch(0.992 0.011 95);
-    --popover-foreground: oklch(0.215 0.028 152);
-    --primary: oklch(0.27 0.045 158);
-    --primary-foreground: oklch(0.98 0.014 95);
-    --secondary: oklch(0.945 0.018 90);
-    --secondary-foreground: oklch(0.27 0.045 158);
-    --muted: oklch(0.94 0.019 90);
-    --muted-foreground: oklch(0.46 0.025 142);
-    --accent: oklch(0.915 0.05 122);
-    --accent-foreground: oklch(0.27 0.045 158);
-    --destructive: oklch(0.577 0.245 27.325);
-    --border: oklch(0.875 0.022 92);
-    --input: oklch(0.875 0.022 92);
-    --ring: oklch(0.78 0.19 138);
-    /* Brand — verde limão-esmeralda vibrante (lime spark). Mais vivo e mais
-       quente em matiz que o mint anterior; usado em CTAs, eyebrows, sublinhados. */
-    --brand: oklch(0.81 0.205 135);
-    --brand-foreground: oklch(0.24 0.06 150);
-    --brand-muted: oklch(0.9 0.1 128);
-    --iris: oklch(0.62 0.16 168);
-    --chart-1: oklch(0.87 0 0);
-    --chart-2: oklch(0.556 0 0);
-    --chart-3: oklch(0.439 0 0);
-    --chart-4: oklch(0.371 0 0);
-    --chart-5: oklch(0.269 0 0);
-    --radius: 0.625rem;
-    /* SIDEBAR — "console de estúdio": petróleo profundo SEMPRE escuro
-       (independente do tema), com lime spark nos estados ativos. O contraste
-       rail-escuro × conteúdo-pergaminho é a assinatura creator×tech. */
-    --sidebar: oklch(0.165 0.02 158);
-    --sidebar-foreground: oklch(0.88 0.015 100);
-    --sidebar-primary: oklch(0.84 0.2 135);
-    --sidebar-primary-foreground: oklch(0.18 0.05 150);
-    --sidebar-accent: oklch(0.235 0.024 156);
-    --sidebar-accent-foreground: oklch(0.96 0.012 96);
-    --sidebar-border: oklch(1 0 0 / 8%);
-    --sidebar-ring: oklch(0.84 0.2 135);
-}
-
+/* ============================================================
+   TEMA GLOBAL "Nebula" — dark premium ciano + violeta (W-25).
+   Produto INTEIRO (LP + painel) na mesma identidade. App é dark-only
+   (forcedTheme="dark"); :root e .dark carregam os MESMOS valores para
+   robustez. Accents: --brand = ciano (primário), --iris = violeta
+   (secundário). Mapear os tokens faz todo o painel (W-21 Creator Studio)
+   acompanhar sem reescrever tela por tela. Contraste AA/AAA verificado.
+   ============================================================ */
+:root,
 .dark {
-    /* ESCURO — verde-petróleo profundo e quente (não preto puro), creme quente
-       no texto. Secundário ao tema claro, mantido coeso e legível. Degraus de
-       superfície: background < muted < card < secondary. O lime spark aparece
-       luminoso para glow sobre o fundo escuro. */
-    --background: oklch(0.165 0.018 158);
-    --foreground: oklch(0.96 0.012 96);
-    --card: oklch(0.21 0.02 158);
-    --card-foreground: oklch(0.96 0.012 96);
-    --popover: oklch(0.21 0.02 158);
-    --popover-foreground: oklch(0.96 0.012 96);
-    --primary: oklch(0.85 0.2 135);
-    --primary-foreground: oklch(0.18 0.05 150);
-    --secondary: oklch(0.275 0.024 156);
-    --secondary-foreground: oklch(0.96 0.012 96);
-    --muted: oklch(0.25 0.02 156);
-    --muted-foreground: oklch(0.75 0.026 110);
-    --accent: oklch(0.31 0.04 150);
-    --accent-foreground: oklch(0.96 0.012 96);
+    --background: oklch(0.151 0.02 269.2);
+    --foreground: oklch(0.954 0.015 260.7);
+    --card: oklch(0.189 0.028 267.6);
+    --card-foreground: oklch(0.954 0.015 260.7);
+    --popover: oklch(0.225 0.037 267.2);
+    --popover-foreground: oklch(0.954 0.015 260.7);
+    --primary: oklch(0.797 0.134 211.5);
+    --primary-foreground: oklch(0.18 0.04 250);
+    --secondary: oklch(0.225 0.037 267.2);
+    --secondary-foreground: oklch(0.954 0.015 260.7);
+    --muted: oklch(0.189 0.028 267.6);
+    --muted-foreground: oklch(0.715 0.051 265.9);
+    --accent: oklch(0.225 0.037 267.2);
+    --accent-foreground: oklch(0.954 0.015 260.7);
     --destructive: oklch(0.704 0.191 22.216);
-    --border: oklch(0.92 0.05 120 / 12%);
-    --input: oklch(0.92 0.05 120 / 17%);
-    --ring: oklch(0.85 0.2 135);
-    /* Brand — lime luminoso para glow sobre fundo escuro */
-    --brand: oklch(0.86 0.2 135);
-    --brand-foreground: oklch(0.18 0.05 150);
-    --brand-muted: oklch(0.52 0.12 132);
-    --iris: oklch(0.72 0.15 168);
-    --chart-1: oklch(0.87 0 0);
-    --chart-2: oklch(0.556 0 0);
-    --chart-3: oklch(0.439 0 0);
-    --chart-4: oklch(0.371 0 0);
-    --chart-5: oklch(0.269 0 0);
-    /* Sidebar no escuro: um degrau ABAIXO do background (rail mais profundo). */
-    --sidebar: oklch(0.14 0.018 158);
-    --sidebar-foreground: oklch(0.88 0.015 100);
-    --sidebar-primary: oklch(0.86 0.2 135);
-    --sidebar-primary-foreground: oklch(0.18 0.05 150);
-    --sidebar-accent: oklch(0.215 0.022 156);
-    --sidebar-accent-foreground: oklch(0.96 0.012 96);
+    --border: oklch(0.313 0.049 267.5 / 0.55);
+    --input: oklch(0.313 0.049 267.5 / 0.55);
+    --ring: oklch(0.797 0.134 211.5);
+    /* Accents: ciano = primário; violeta (--iris) = secundário. */
+    --brand: oklch(0.797 0.134 211.5);
+    --brand-foreground: oklch(0.18 0.04 250);
+    --brand-muted: oklch(0.657 0.176 286.1);
+    --iris: oklch(0.657 0.176 286.1);
+    /* Charts no ramp Nebula (ciano → violeta → azul → teal). */
+    --chart-1: oklch(0.797 0.134 211.5);
+    --chart-2: oklch(0.657 0.176 286.1);
+    --chart-3: oklch(0.72 0.17 250);
+    --chart-4: oklch(0.78 0.13 195);
+    --chart-5: oklch(0.6 0.13 295);
+    --radius: 0.625rem;
+    /* SIDEBAR — rail um degrau mais profundo que o background, accent ciano. */
+    --sidebar: oklch(0.128 0.02 269.5);
+    --sidebar-foreground: oklch(0.88 0.02 262);
+    --sidebar-primary: oklch(0.797 0.134 211.5);
+    --sidebar-primary-foreground: oklch(0.18 0.04 250);
+    --sidebar-accent: oklch(0.225 0.037 267.2);
+    --sidebar-accent-foreground: oklch(0.954 0.015 260.7);
     --sidebar-border: oklch(1 0 0 / 8%);
-    --sidebar-ring: oklch(0.86 0.2 135);
+    --sidebar-ring: oklch(0.797 0.134 211.5);
 }
 
 @layer base {
@@ -151,6 +109,8 @@
   body {
     @apply bg-background text-foreground;
     overflow-x: clip;
+    /* Inter mais geométrica (alinhada ao tom tech) — produto inteiro. */
+    font-feature-settings: "cv05", "ss01";
     }
   html {
     @apply font-sans;
@@ -172,37 +132,11 @@
    ============================================================ */
 .lp-premium {
   /* Tipografia da LP: display tech + sans de dashboard. */
-  --font-heading: var(--font-lp-display), ui-sans-serif, system-ui, sans-serif;
-  --font-sans: var(--font-lp-body), ui-sans-serif, system-ui, sans-serif;
-
-  /* Superfícies azuladas (nunca cinza neutro nem #000). */
-  --background: oklch(0.151 0.02 269.2);
-  --foreground: oklch(0.954 0.015 260.7);
-  --card: oklch(0.189 0.028 267.6);
-  --card-foreground: oklch(0.954 0.015 260.7);
-  --popover: oklch(0.225 0.037 267.2);
-  --popover-foreground: oklch(0.954 0.015 260.7);
-  --primary: oklch(0.797 0.134 211.5);
-  --primary-foreground: oklch(0.18 0.04 250);
-  --secondary: oklch(0.225 0.037 267.2);
-  --secondary-foreground: oklch(0.954 0.015 260.7);
-  --muted: oklch(0.189 0.028 267.6);
-  --muted-foreground: oklch(0.715 0.051 265.9);
-  --accent: oklch(0.225 0.037 267.2);
-  --accent-foreground: oklch(0.954 0.015 260.7);
-  --border: oklch(0.313 0.049 267.5 / 0.55);
-  --input: oklch(0.313 0.049 267.5 / 0.55);
-  --ring: oklch(0.797 0.134 211.5);
-  /* Accents: ciano = primário (CTA/links/dados); violeta = secundário (--iris). */
-  --brand: oklch(0.797 0.134 211.5);
-  --brand-foreground: oklch(0.18 0.04 250);
-  --brand-muted: oklch(0.657 0.176 286.1);
-  --iris: oklch(0.657 0.176 286.1);
-
+  /* Tokens e fontes agora são GLOBAIS (W-25). O .lp-premium permanece só
+     como escopo dos UTILITÁRIOS exclusivos da LP (bg-nebula, cta-gradient,
+     lp-in, lp-shine, etc.). */
   background-color: var(--background);
   color: var(--foreground);
-  /* Inter mais geométrica (alinhada ao tom tech). */
-  font-feature-settings: "cv05", "ss01";
 }
 
 /* Aurora/mesh do hero e palcos — radiais sutis de ciano/violeta sobre o
