@@ -90,3 +90,47 @@ export async function createCheckoutSession(rawData: unknown): Promise<CreateChe
   // redirect() lança NEXT_REDIRECT — manter FORA do try/catch.
   redirect(checkoutUrl);
 }
+
+export type BillingPortalResult = { success: false; error: string };
+
+/**
+ * BILL-04 — Abre o Stripe Customer Portal para o usuário GERENCIAR a assinatura
+ * (trocar plano, atualizar cartão, CANCELAR). Requer um stripeCustomerId já
+ * existente (criado no primeiro checkout). Em sucesso, redireciona ao portal;
+ * ao terminar, o Stripe devolve para /billing.
+ *
+ * Segurança: userId SEMPRE da sessão; o customer vem do registro local do
+ * próprio usuário (nunca do client) — impossível abrir o portal de outro.
+ */
+export async function createBillingPortalSession(): Promise<BillingPortalResult> {
+  const session = await auth.api.getSession({ headers: await headers() });
+  if (!session?.user?.id) {
+    redirect('/login');
+  }
+
+  const userId = session.user.id;
+  const appUrl = process.env.NEXT_PUBLIC_APP_URL ?? 'http://localhost:3000';
+
+  let portalUrl: string;
+  try {
+    const subscription = await getOrCreateSubscription(userId);
+    if (!subscription.stripeCustomerId) {
+      return {
+        success: false,
+        error: 'Você ainda não tem uma assinatura para gerenciar. Escolha um plano abaixo.',
+      };
+    }
+
+    const portal = await getStripe().billingPortal.sessions.create({
+      customer: subscription.stripeCustomerId,
+      return_url: `${appUrl}/billing`,
+    });
+    portalUrl = portal.url;
+  } catch (err) {
+    console.error('[billing] portal error', err);
+    return { success: false, error: 'Erro ao abrir o portal de assinatura. Tente novamente.' };
+  }
+
+  // redirect() lança NEXT_REDIRECT — manter FORA do try/catch.
+  redirect(portalUrl);
+}

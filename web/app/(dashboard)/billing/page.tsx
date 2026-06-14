@@ -22,6 +22,7 @@ import {
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Badge } from '@/components/ui/badge';
 import { SubscribeButton } from '@/components/subscribe-button';
+import { ManageSubscriptionButton } from '@/components/manage-subscription-button';
 
 const FORMAT_LABELS: Record<ContentFormat, string> = {
   image: 'Imagens',
@@ -41,7 +42,7 @@ const STATUS_LABELS: Record<string, string> = {
 export default async function BillingPage({
   searchParams,
 }: {
-  searchParams: Promise<{ success?: string; canceled?: string }>;
+  searchParams: Promise<{ success?: string; canceled?: string; upgrade?: string }>;
 }) {
   const params = await searchParams;
   // Layout já valida sessão; relê para obter userId de forma autoritativa.
@@ -86,6 +87,14 @@ export default async function BillingPage({
           <AlertDescription>Checkout cancelado. Nenhuma cobrança foi feita.</AlertDescription>
         </Alert>
       )}
+      {/* W-26 — chegou aqui pelo gate de paywall (tentou conectar conta sem plano). */}
+      {params.upgrade === 'connect' && (
+        <Alert className="border-brand/40 bg-brand/[0.06]">
+          <AlertDescription>
+            Assine um plano para conectar suas contas e ativar a publicação automática.
+          </AlertDescription>
+        </Alert>
+      )}
 
       {/* W-07 — lembrete de fim de trial com urgência */}
       {trialEndingSoon && (
@@ -125,6 +134,12 @@ export default async function BillingPage({
             );
           })}
         </CardContent>
+        {/* BILL-04 — autogerenciar/cancelar (só quem já assinou tem customer). */}
+        {subscription.stripeCustomerId && (
+          <CardFooter>
+            <ManageSubscriptionButton />
+          </CardFooter>
+        )}
       </Card>
 
       {/* BILL-02 — os 3 planos compráveis */}
