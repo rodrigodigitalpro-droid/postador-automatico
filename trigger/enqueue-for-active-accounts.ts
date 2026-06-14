@@ -1,8 +1,9 @@
 // trigger/enqueue-for-active-accounts.ts
 import { schedules, logger } from "@trigger.dev/sdk";
-import { and, eq, desc } from "drizzle-orm";
+import { and, eq, desc, inArray } from "drizzle-orm";
 import { db } from "../src/db/client.js";
-import { publications, socialAccounts } from "../src/db/schema.js";
+import { publications, socialAccounts, subscriptions } from "../src/db/schema.js";
+import { hasActiveAccess } from "../src/billing/access.js";
 import { ClientConfigSchema } from "../src/schemas/client-config.js";
 import { accountToClientConfig } from "../src/orchestration/account-to-config.js";
 import {
@@ -57,11 +58,40 @@ export const enqueueForActiveAccountsTask = schedules.task({
       accountsProcessed: accounts.length,
     });
 
+    // ── PAYWALL (W-26): só gera para usuários com plano ATIVO ou trial válido.
+    // "Pausar e preservar": contas de quem não tem plano são puladas (não
+    // geram), mas seguem conectadas — retomam quando o dono assinar.
+    const now = new Date();
+    const ownerIds = [...new Set(accounts.map((a) => a.userId))];
+    const subs = ownerIds.length
+      ? await db
+          .select({
+            userId: subscriptions.userId,
+            status: subscriptions.status,
+            trialEndsAt: subscriptions.trialEndsAt,
+          })
+          .from(subscriptions)
+          .where(inArray(subscriptions.userId, ownerIds))
+      : [];
+    const entitled = new Set(
+      subs.filter((s) => hasActiveAccess(s, now)).map((s) => s.userId)
+    );
+
     let enqueued = 0;
     let skipped = 0;
+    let skippedNoPlan = 0;
 
     for (const account of accounts) {
       try {
+        // PAYWALL: sem plano ativo → não gera (conta preservada).
+        if (!entitled.has(account.userId)) {
+          skippedNoPlan++;
+          logger.info("enqueue-for-active-accounts: pulada (sem plano ativo)", {
+            socialAccountId: account.id,
+          });
+          continue;
+        }
+
         // v4.3 AGENDA: hoje é dia de publicar para esta conta?
         if (!isScheduledDay(account.scheduleDays)) {
           skipped++;
@@ -153,6 +183,7 @@ export const enqueueForActiveAccountsTask = schedules.task({
       accountsProcessed: accounts.length,
       enqueued,
       skipped,
+      skippedNoPlan,
     };
     logger.info("enqueue-for-active-accounts: concluído", result);
     return result;

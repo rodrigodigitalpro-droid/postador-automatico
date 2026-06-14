@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { headers, cookies } from 'next/headers';
 import { randomBytes } from 'node:crypto';
 import { auth } from '@/lib/auth';
+import { getUserAccess } from '@/lib/access';
 
 // Inicia o fluxo OAuth do Instagram (Facebook Login — contas Business/Creator).
 // Exige sessão; gera um `state` CSRF em cookie httpOnly e redireciona ao
@@ -29,6 +30,12 @@ export async function GET(request: NextRequest) {
   const session = await auth.api.getSession({ headers: await headers() });
   if (!session?.user?.id) {
     return NextResponse.redirect(new URL('/login', request.url));
+  }
+
+  // PAYWALL (W-26): conectar conta exige plano ativo/trial válido.
+  const { entitled } = await getUserAccess(session.user.id);
+  if (!entitled) {
+    return NextResponse.redirect(new URL('/billing?upgrade=connect', request.url));
   }
 
   const appId = process.env.META_APP_ID;

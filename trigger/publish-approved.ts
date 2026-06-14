@@ -7,7 +7,9 @@ import {
   publications,
   socialAccounts,
   publicationTargets,
+  subscriptions,
 } from "../src/db/schema.js";
+import { hasActiveAccess } from "../src/billing/access.js";
 import {
   getMetaErrorCode,
   isRateLimitMetaError,
@@ -115,11 +117,48 @@ export const publishApprovedTask = schedules.task({
 
     logger.info("publish-approved: lote reservado", { count: claimed.length });
 
+    // ── PAYWALL (W-26): "pausar e preservar". Publicações de usuários sem
+    // plano ativo voltam para 'approved' (NÃO publicam) e retomam quando o
+    // dono assinar. Evita que um item aprovado durante o trial vaze depois
+    // do vencimento.
+    let pausedNoPlan = 0;
+    const ownerIds = [...new Set(claimed.map((p) => p.userId))];
+    const subs = ownerIds.length
+      ? await db
+          .select({
+            userId: subscriptions.userId,
+            status: subscriptions.status,
+            trialEndsAt: subscriptions.trialEndsAt,
+          })
+          .from(subscriptions)
+          .where(inArray(subscriptions.userId, ownerIds))
+      : [];
+    const entitled = new Set(
+      subs.filter((s) => hasActiveAccess(s, now)).map((s) => s.userId)
+    );
+    const toPublish: typeof claimed = [];
+    for (const pub of claimed) {
+      if (entitled.has(pub.userId)) {
+        toPublish.push(pub);
+      } else {
+        await db
+          .update(publications)
+          .set({ status: "approved" })
+          .where(eq(publications.id, pub.id));
+        pausedNoPlan++;
+      }
+    }
+    if (pausedNoPlan > 0) {
+      logger.info("publish-approved: pausado por falta de plano ativo", {
+        pausedNoPlan,
+      });
+    }
+
     let published = 0;
     let failed = 0;
     let deferred = 0;
 
-    for (const pub of claimed) {
+    for (const pub of toPublish) {
       try {
         // ── v4.2 MULTIPLATAFORMA: fan-out pelos alvos escolhidos na
         // aprovação. Instagram mantém a semântica original (rate-limit
@@ -402,7 +441,14 @@ export const publishApprovedTask = schedules.task({
       failed,
       deferred,
       recovered: stale.length,
+      pausedNoPlan,
     });
-    return { published, failed, deferred, recovered: stale.length };
+    return {
+      published,
+      failed,
+      deferred,
+      recovered: stale.length,
+      pausedNoPlan,
+    };
   },
 });

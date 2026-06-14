@@ -24,6 +24,18 @@ export const users = pgTable("user", {
   email: text("email").notNull(),
 });
 
+// Espelho READ-ONLY de web/db/schema.ts `subscriptions` (W-26 — paywall).
+// O motor só LÊ status/trialEndsAt para decidir elegibilidade (publicar só
+// para quem tem plano ativo OU trial válido). Subconjunto de colunas — não
+// dar drizzle-kit push a partir do motor.
+export const subscriptions = pgTable("subscriptions", {
+  id: text("id").primaryKey(),
+  userId: text("user_id").notNull(),
+  plan: text("plan").notNull().default("trial"),
+  status: text("status").notNull().default("trialing"),
+  trialEndsAt: timestamp("trial_ends_at"),
+});
+
 export const socialAccounts = pgTable(
   "social_accounts",
   {

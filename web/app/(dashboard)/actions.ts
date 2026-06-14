@@ -8,6 +8,7 @@ import { db } from '@/lib/db';
 import { publications, socialAccounts } from '@/db/schema';
 import { eq, and, sql, isNull, lt, or } from 'drizzle-orm';
 import { getOrCreateSubscription } from '@/lib/stripe';
+import { hasActiveAccess, getUserAccess, PAYWALL_MESSAGE } from '@/lib/access';
 import { regenerationLimit, toPlan } from '@/lib/plans';
 import { isPlatform, PLATFORM_LABEL, type Platform } from '@/lib/platforms';
 
@@ -110,6 +111,14 @@ export async function approvePublication(
   const userId = session.user.id;
 
   try {
+    // PAYWALL (W-26): aprovar leva à publicação — exige plano ativo. Sem o
+    // gate aqui, o item aprovado entraria no ciclo do publish-approved só para
+    // ser pausado e revertido a cada rodada (churn). Feedback imediato é melhor.
+    const { entitled } = await getUserAccess(userId);
+    if (!entitled) {
+      return { success: false, error: PAYWALL_MESSAGE };
+    }
+
     await getOwnedPublication(publicationId, userId);
 
     const requested = (platforms ?? []).filter(isPlatform);
@@ -173,6 +182,10 @@ export async function requestRegeneration(publicationId: string): Promise<Reques
     const pub = await getOwnedPublication(publicationId, userId);
 
     const subscription = await getOrCreateSubscription(userId);
+    // PAYWALL (W-26): gerar conteúdo custa IA — exige plano ativo/trial válido.
+    if (!hasActiveAccess(subscription)) {
+      return { success: false, error: PAYWALL_MESSAGE };
+    }
     const limit = regenerationLimit(toPlan(subscription.plan));
     const monthStart = startOfCurrentMonth();
 
@@ -264,6 +277,15 @@ export async function setAutoPublishMode(
   const userId = session.user.id;
 
   try {
+    // PAYWALL (W-26): LIGAR o autopilot (gate/auto) exige plano ativo. Voltar
+    // para 'manual' é sempre permitido (não custa nada / desliga a automação).
+    if (mode !== 'manual') {
+      const { entitled } = await getUserAccess(userId);
+      if (!entitled) {
+        return { success: false, error: PAYWALL_MESSAGE };
+      }
+    }
+
     // Ownership embutido no WHERE (mesmo padrão das demais actions) —
     // impossível alterar conta de outro usuário (IDOR).
     const updated = await db

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { headers, cookies } from 'next/headers';
 import { randomBytes } from 'node:crypto';
 import { auth } from '@/lib/auth';
+import { getUserAccess } from '@/lib/access';
 
 // Inicia o OAuth do THREADS (v4.2 — M-26). Exige o caso de uso "Threads API"
 // adicionado no app Meta (gera THREADS_APP_ID/THREADS_APP_SECRET próprios —
@@ -20,6 +21,12 @@ export async function GET(request: NextRequest) {
   const session = await auth.api.getSession({ headers: await headers() });
   if (!session?.user?.id) {
     return NextResponse.redirect(new URL('/login', request.url));
+  }
+
+  // PAYWALL (W-26): conectar conta exige plano ativo/trial válido.
+  const { entitled } = await getUserAccess(session.user.id);
+  if (!entitled) {
+    return NextResponse.redirect(new URL('/billing?upgrade=connect', request.url));
   }
 
   const appId = process.env.THREADS_APP_ID;

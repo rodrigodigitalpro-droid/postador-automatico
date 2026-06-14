@@ -2,6 +2,14 @@ import { schedules, logger } from "@trigger.dev/sdk";
 import { pipelineRunTask } from "./pipeline-run.js";
 import { ClientConfigSchema } from "../src/schemas/client-config.js";
 
+// ⚠️ FLUXO LEGADO SINGLE-TENANT (pré-SaaS). Lê a config de uma env var
+// `CLIENT_CONFIG_<clientId>` que SÓ o operador do projeto define — não é
+// alcançável por usuários do SaaS. Por isso fica FORA do paywall por
+// assinatura (W-26), que gera o fluxo MULTIUSUÁRIO dirigido pelo banco
+// (enqueue-for-active-accounts + publish-approved). O caminho SaaS é o
+// canônico; este permanece apenas como atalho manual do operador.
+// Se um dia for reaproveitado para clientes, ADICIONAR aqui o gate de
+// elegibilidade (hasActiveAccess) antes de disparar o pipeline.
 export const pipelineSchedulerTask = schedules.task({
   id: "pipeline-scheduler",
   run: async (payload) => {

@@ -10,7 +10,9 @@ import { ConnectInstagramButton } from '@/components/connect-instagram-button';
 import { AutopilotModeCard } from '@/components/autopilot-mode-card';
 import { PageHeader } from '@/components/page-header';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import Link from 'next/link';
 import { getOrCreateSubscription } from '@/lib/stripe';
+import { hasActiveAccess } from '@/lib/access';
 import { regenerationLimit, toPlan } from '@/lib/plans';
 
 export default async function DashboardPage({
@@ -34,6 +36,8 @@ export default async function DashboardPage({
   // Criada no primeiro acesso ao dashboard se ainda não existir.
   const subscription = await getOrCreateSubscription(userId);
   const plan = toPlan(subscription.plan);
+  // W-26 — paywall: sem plano ativo/trial válido, geração e publicação pausam.
+  const entitled = hasActiveAccess(subscription);
 
   // Buscar contas sociais do usuário
   const userSocialAccounts = await db
@@ -76,6 +80,27 @@ export default async function DashboardPage({
         title="Fila de Conteúdo"
         description="Revise e aprove o conteúdo antes de publicar"
       />
+
+      {/* W-26 — paywall: trial vencido / sem plano ativo. Painel segue
+          navegável; geração e publicação automática estão pausadas. */}
+      {!entitled && (
+        <Alert className="border-brand/40 bg-brand/[0.06] [&>svg]:text-brand">
+          <AlertTriangle className="h-4 w-4" />
+          <AlertDescription className="flex flex-wrap items-center gap-3">
+            <span>
+              Seu período de teste terminou (ou não há plano ativo). A geração e a
+              publicação automática estão <strong>pausadas</strong> — suas contas e
+              conteúdo seguem salvos e voltam ao assinar.
+            </span>
+            <Link
+              href="/billing"
+              className="font-semibold text-brand underline underline-offset-2"
+            >
+              Assinar para reativar
+            </Link>
+          </AlertDescription>
+        </Alert>
+      )}
 
       {/* Aviso de conexão do Instagram (?ig=connected após o callback) */}
       {igStatus === 'connected' && (

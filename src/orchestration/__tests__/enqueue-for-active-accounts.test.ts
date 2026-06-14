@@ -5,10 +5,12 @@ import type { SocialAccount } from "../../db/schema.js";
 const { mockLogger, mockTrigger, dbState } = vi.hoisted(() => ({
   mockLogger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
   mockTrigger: vi.fn(),
-  // Estado controlável pelo teste: contas ativas e formatos recentes.
+  // Estado controlável pelo teste: contas ativas, formatos recentes e
+  // assinaturas (W-26 paywall).
   dbState: {
     activeAccounts: [] as SocialAccount[],
     recentFormats: [] as { format: string }[],
+    subscriptions: [] as { userId: string; status: string; trialEndsAt: Date | null }[],
   },
 }));
 
@@ -19,23 +21,27 @@ vi.mock("@trigger.dev/sdk", () => ({
   logger: mockLogger,
 }));
 
-// Mock do client Drizzle: distingue a query de contas (select() sem args) da
-// query de formatos recentes (select({ format }) com orderBy().limit()).
+// Mock do client Drizzle. Três queries:
+//   - contas ativas:      select() sem args   → .from().where() → activeAccounts
+//   - formatos recentes:  select({format})    → .from().where().orderBy().limit() → recentFormats
+//   - assinaturas (W-26): select({userId,...}) → .from().where() (awaitável) → subscriptions
+// O `.where()` das queries com `cols` retorna um objeto que é AO MESMO TEMPO
+// thenable (resolve subscriptions) e encadeável p/ .orderBy().limit() (recentFormats).
 vi.mock("../../db/client.js", () => {
-  const recentBuilder = {
-    from: () => recentBuilder,
-    where: () => recentBuilder,
-    orderBy: () => recentBuilder,
-    limit: () => Promise.resolve(dbState.recentFormats),
+  const whereResult = {
+    orderBy: () => ({ limit: () => Promise.resolve(dbState.recentFormats) }),
+    // Cuidado: este thenable é compartilhado com o caminho recentFormats.
+    // Funciona porque a query de assinaturas é `await`ada direto, enquanto
+    // recentFormats sempre encadeia .orderBy().limit() (não aguarda aqui).
+    then: (resolve: (v: unknown) => void) => resolve(dbState.subscriptions),
   };
+  const colsBuilder = { from: () => ({ where: () => whereResult }) };
   const accountsBuilder = {
-    from: () => ({
-      where: () => Promise.resolve(dbState.activeAccounts),
-    }),
+    from: () => ({ where: () => Promise.resolve(dbState.activeAccounts) }),
   };
   return {
     db: {
-      select: (cols?: unknown) => (cols ? recentBuilder : accountsBuilder),
+      select: (cols?: unknown) => (cols ? colsBuilder : accountsBuilder),
     },
   };
 });
@@ -79,7 +85,12 @@ function makeAccount(overrides: Partial<SocialAccount>): SocialAccount {
 
 // schedules.task retorna o config; chamamos run() diretamente.
 const run = (enqueueForActiveAccountsTask as unknown as {
-  run: () => Promise<{ accountsProcessed: number; enqueued: number; skipped: number }>;
+  run: () => Promise<{
+    accountsProcessed: number;
+    enqueued: number;
+    skipped: number;
+    skippedNoPlan: number;
+  }>;
 }).run;
 
 describe("enqueue-for-active-accounts", () => {
@@ -91,6 +102,10 @@ describe("enqueue-for-active-accounts", () => {
     vi.setSystemTime(new Date("2026-06-10T09:00:00Z"));
     dbState.activeAccounts = [];
     dbState.recentFormats = [];
+    // W-26: por padrão o dono ("user-1") tem plano ativo (não bloqueia).
+    dbState.subscriptions = [
+      { userId: "user-1", status: "active", trialEndsAt: null },
+    ];
     mockTrigger.mockResolvedValue({ id: "run-x" });
   });
 
@@ -106,7 +121,7 @@ describe("enqueue-for-active-accounts", () => {
 
     const result = await run();
 
-    expect(result).toEqual({ accountsProcessed: 2, enqueued: 2, skipped: 0 });
+    expect(result).toEqual({ accountsProcessed: 2, enqueued: 2, skipped: 0, skippedNoPlan: 0 });
     expect(mockTrigger).toHaveBeenCalledTimes(2);
 
     const firstArg = mockTrigger.mock.calls[0][0];
@@ -125,7 +140,7 @@ describe("enqueue-for-active-accounts", () => {
 
     const result = await run();
 
-    expect(result).toEqual({ accountsProcessed: 2, enqueued: 1, skipped: 1 });
+    expect(result).toEqual({ accountsProcessed: 2, enqueued: 1, skipped: 1, skippedNoPlan: 0 });
     expect(mockTrigger).toHaveBeenCalledTimes(1);
     const arg = mockTrigger.mock.calls[0][0];
     expect(arg.clientConfig.socialAccountId).toBe("acc-2");
@@ -153,13 +168,31 @@ describe("enqueue-for-active-accounts", () => {
 
     const result = await run();
 
-    expect(result).toEqual({ accountsProcessed: 2, enqueued: 1, skipped: 1 });
+    expect(result).toEqual({ accountsProcessed: 2, enqueued: 1, skipped: 1, skippedNoPlan: 0 });
     expect(mockTrigger).toHaveBeenCalledTimes(2);
   });
 
   it("sem contas ativas retorna contadores zerados", async () => {
     const result = await run();
-    expect(result).toEqual({ accountsProcessed: 0, enqueued: 0, skipped: 0 });
+    expect(result).toEqual({ accountsProcessed: 0, enqueued: 0, skipped: 0, skippedNoPlan: 0 });
     expect(mockTrigger).not.toHaveBeenCalled();
+  });
+
+  it("W-26: pula conta de usuário sem plano ativo (não gera)", async () => {
+    dbState.activeAccounts = [
+      makeAccount({ id: "acc-1", userId: "user-1" }), // tem plano (default)
+      makeAccount({ id: "acc-2", userId: "user-2", platformAccountId: "ig-2" }), // sem plano
+    ];
+    // user-2 com trial vencido; user-1 ativo (default do beforeEach).
+    dbState.subscriptions = [
+      { userId: "user-1", status: "active", trialEndsAt: null },
+      { userId: "user-2", status: "trialing", trialEndsAt: new Date("2026-06-01T00:00:00Z") },
+    ];
+
+    const result = await run();
+
+    expect(result).toEqual({ accountsProcessed: 2, enqueued: 1, skipped: 0, skippedNoPlan: 1 });
+    expect(mockTrigger).toHaveBeenCalledTimes(1);
+    expect(mockTrigger.mock.calls[0][0].clientConfig.socialAccountId).toBe("acc-1");
   });
 });

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { headers, cookies } from 'next/headers';
 import { randomBytes } from 'node:crypto';
 import { auth } from '@/lib/auth';
+import { getUserAccess } from '@/lib/access';
 
 // Inicia o OAuth do YOUTUBE (v4.2 — M-27) para upload de Shorts. Usa as
 // MESMAS credenciais Google do login do painel; exige (F-13 do fundador):
@@ -26,6 +27,12 @@ export async function GET(request: NextRequest) {
   const session = await auth.api.getSession({ headers: await headers() });
   if (!session?.user?.id) {
     return NextResponse.redirect(new URL('/login', request.url));
+  }
+
+  // PAYWALL (W-26): conectar conta exige plano ativo/trial válido.
+  const { entitled } = await getUserAccess(session.user.id);
+  if (!entitled) {
+    return NextResponse.redirect(new URL('/billing?upgrade=connect', request.url));
   }
 
   const clientId = process.env.GOOGLE_CLIENT_ID;
