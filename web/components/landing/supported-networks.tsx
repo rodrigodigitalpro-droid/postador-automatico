@@ -6,13 +6,18 @@ import { SiInstagram, SiThreads, SiTiktok, SiYoutubeshorts } from 'react-icons/s
 import { FaLinkedinIn } from 'react-icons/fa6';
 
 // ============================================================
-// SupportedNetworks — faixa de PROVA DE INTEGRAÇÃO (W-23).
+// SupportedNetworks — faixa de PROVA DE INTEGRAÇÃO (W-23 + W-27).
 //   Sem vídeo (corrige LCP/banda em tráfego pago mobile): palco
 //   levemente elevado sobre o tema Nebula, com mesh ciano/violeta sutil
-//   e marquee infinito SEM EMENDA das 5 logos OFICIAIS (monocromáticas,
+//   e MARQUEE INFINITO SEM EMENDA das 5 logos OFICIAIS (monocromáticas,
 //   cor da marca no hover). Funciona como trust strip — "publica de
-//   verdade nessas redes". Entrada das logos com stagger; tudo respeita
-//   prefers-reduced-motion (congela visível).
+//   verdade nessas redes".
+//
+//   W-27: cada cópia repete a lista REPEAT× para ficar mais larga que a
+//   tela — assim a esteira PREENCHE a faixa inteira (sem o vão que
+//   aparecia em telas largas), animando ou congelada. O loop continua
+//   sem emenda porque o CSS desloca -50% sobre 2 cópias idênticas.
+//   Entrada com stagger; tudo respeita prefers-reduced-motion.
 // ============================================================
 
 type Network = { name: string; Icon: IconType; brand: string };
@@ -24,6 +29,11 @@ const NETWORKS: readonly Network[] = [
   { name: 'TikTok', Icon: SiTiktok, brand: '#25F4EE' },
   { name: 'LinkedIn', Icon: FaLinkedinIn, brand: '#0A66C2' },
 ] as const;
+
+// Repetições por cópia: ~600px (desktop) × 4 ≈ 2400px > qualquer viewport
+// usual, garantindo que UMA cópia já cubra a faixa toda sem vão.
+const REPEAT = 4;
+const LOOP: readonly Network[] = Array.from({ length: REPEAT }, () => NETWORKS).flat();
 
 export function SupportedNetworks() {
   const sectionRef = useRef<HTMLElement | null>(null);
@@ -83,27 +93,34 @@ export function SupportedNetworks() {
                 aria-hidden={copy === 1}
                 className="flex shrink-0 items-center gap-12 pr-12 sm:gap-20 sm:pr-20"
               >
-                {NETWORKS.map((net, i) => (
-                  <li
-                    key={`${copy}-${net.name}`}
-                    className="net-logo"
-                    style={{ '--logo-delay': `${i * 40}ms` } as React.CSSProperties}
-                  >
-                    <span
-                      className="group inline-flex items-center justify-center text-foreground/70 transition-[color,transform] duration-300 ease-out hover:scale-110 hover:text-[var(--net-brand)]"
-                      style={{ '--net-brand': net.brand } as React.CSSProperties}
-                      title={net.name}
+                {LOOP.map((net, i) => {
+                  // Só a 1ª ocorrência de cada rede na 1ª cópia é anunciada a
+                  // leitores de tela; repetições/2ª cópia são decorativas.
+                  const labeled = copy === 0 && i < NETWORKS.length;
+                  return (
+                    <li
+                      key={`${copy}-${i}-${net.name}`}
+                      className="net-logo"
+                      style={
+                        { '--logo-delay': `${(i % NETWORKS.length) * 40}ms` } as React.CSSProperties
+                      }
                     >
-                      <net.Icon
-                        aria-hidden={copy === 1}
-                        role={copy === 0 ? 'img' : undefined}
-                        aria-label={copy === 0 ? net.name : undefined}
-                        className="size-8 sm:size-10"
-                      />
-                      <span className="sr-only">{net.name}</span>
-                    </span>
-                  </li>
-                ))}
+                      <span
+                        className="group inline-flex items-center justify-center text-foreground/70 transition-[color,transform] duration-300 ease-out hover:scale-110 hover:text-[var(--net-brand)]"
+                        style={{ '--net-brand': net.brand } as React.CSSProperties}
+                        title={net.name}
+                      >
+                        <net.Icon
+                          aria-hidden={!labeled}
+                          role={labeled ? 'img' : undefined}
+                          aria-label={labeled ? net.name : undefined}
+                          className="size-8 sm:size-10"
+                        />
+                        {labeled && <span className="sr-only">{net.name}</span>}
+                      </span>
+                    </li>
+                  );
+                })}
               </ul>
             ))}
           </div>
