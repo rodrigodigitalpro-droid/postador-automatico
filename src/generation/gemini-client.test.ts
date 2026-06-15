@@ -70,12 +70,15 @@ describe("gemini-client", () => {
     );
   });
 
-  it("runs a self-critique refine pass (calls the model twice by default)", async () => {
+  it("runs the M-42 score→critique→rewrite loop (scores and refines)", async () => {
     const { generateContent } = await import("./gemini-client.js");
     await generateContent(fakeConfig);
 
-    // 1 chamada para o rascunho + 1 para o refino
-    expect(mockGenerateContent).toHaveBeenCalledTimes(2);
+    // M-42: além do rascunho, o motor PONTUA (editor-chefe) e REESCREVE.
+    const prompts = mockGenerateContent.mock.calls.map((c) => String(c[0]));
+    expect(prompts.some((p) => p.includes("EDITOR-CHEFE"))).toBe(true); // pontuação
+    expect(prompts.some((p) => p.includes("improve"))).toBe(true); // reescrita
+    expect(mockGenerateContent.mock.calls.length).toBeGreaterThanOrEqual(3);
   });
 
   it("falls back to the draft when the refine pass returns invalid JSON", async () => {

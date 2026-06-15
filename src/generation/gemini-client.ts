@@ -12,6 +12,11 @@ import {
   buildRefineSystemPrompt,
   buildRefineUserPrompt,
 } from "./build-prompt.js";
+import { scoreContentQuality } from "./quality-gate.js";
+import {
+  optimizeContent,
+  DEFAULT_OPTIMIZE_CONFIG,
+} from "./content-optimizer.js";
 
 // gemini-2.5-flash: salto grande de qualidade de copy sobre o flash-lite,
 // mantendo custo baixo / free tier. Override via env para experimentação.
@@ -113,7 +118,8 @@ async function refineContent(
   genAI: GoogleGenerativeAI,
   clientConfig: ClientConfig,
   draft: GeneratedContent,
-  strategyContext?: StrategyContext
+  strategyContext?: StrategyContext,
+  critique?: string
 ): Promise<GeneratedContent> {
   try {
     const model = genAI.getGenerativeModel({
@@ -132,8 +138,12 @@ async function refineContent(
       },
     });
 
-    const result = await model.generateContent(
-      buildRefineUserPrompt(JSON.stringify(draft))
+    // M-42 — o refino agora roda em loop (até 3x/post); cobre cada chamada com o
+    // mesmo backoff de quota do draft inicial para não perder a otimização sob 429.
+    const result = await withQuotaBackoff(() =>
+      model.generateContent(
+        buildRefineUserPrompt(JSON.stringify(draft), critique)
+      )
     );
     const refined = parseGeneratedContent(result.response.text());
 
@@ -142,7 +152,14 @@ async function refineContent(
       return draft;
     }
     return refined;
-  } catch {
+  } catch (err) {
+    // Chamado até 3x/post no loop M-42 — logar (em vez de engolir mudo) ajuda
+    // a diagnosticar degradação recorrente no Trigger.dev.
+    console.warn(
+      `[gemini-client] refino falhou (usando conteúdo anterior): ${
+        err instanceof Error ? err.message : String(err)
+      }`
+    );
     return draft;
   }
 }
@@ -150,7 +167,8 @@ async function refineContent(
 /**
  * Generates Instagram post content via Gemini API.
  * Uses JSON mode (responseMimeType: "application/json") for reliable structured output,
- * followed by an optional self-critique refine pass to maximize engagement quality.
+ * followed (M-42) by an optional iterative "score → critique → rewrite" optimization
+ * loop that keeps the best-scoring version until the quality plateaus.
  *
  * @param clientConfig - Validated ClientConfig object
  * @param recentFormats - Optional list of recent format decisions for diversification
@@ -195,5 +213,25 @@ export async function generateContent(
     return draft;
   }
 
-  return refineContent(genAI, clientConfig, draft, strategyContext);
+  // M-42 — otimização iterativa "nota → crítica → reescrita": pontua o rascunho,
+  // critica e reescreve mantendo SEMPRE a melhor versão, até a nota estabilizar.
+  // Degradação graciosa embutida no optimizeContent (gate indisponível → 1 refino
+  // simples; qualquer erro → melhor conteúdo conhecido).
+  const optimized = await optimizeContent(
+    draft,
+    (content) => scoreContentQuality(content, clientConfig.nicho),
+    (content, critique) =>
+      refineContent(genAI, clientConfig, content, strategyContext, critique),
+    DEFAULT_OPTIMIZE_CONFIG
+  );
+
+  if (optimized.trajectory.length > 1) {
+    console.log(
+      `[gemini-client] otimização de conteúdo: ${optimized.trajectory.join(
+        " → "
+      )} (melhor: ${optimized.score})`
+    );
+  }
+
+  return optimized.content;
 }

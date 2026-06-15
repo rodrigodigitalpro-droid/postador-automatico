@@ -269,6 +269,16 @@ You will receive a draft post as JSON. Critique it silently against these criter
   ).trim();
 }
 
-export function buildRefineUserPrompt(draftJson: string): string {
-  return `Here is the draft post to improve. Rewrite it to clear a premium engagement bar and return the improved JSON only:\n\n${draftJson}`;
+/**
+ * @param critique — opcional (M-42): avaliação do editor-chefe (quality-gate)
+ *   apontando a fraqueza a corrigir PRIMEIRO. Quando presente, a reescrita fica
+ *   cirúrgica sobre o ponto fraco em vez de um "melhore genericamente".
+ */
+export function buildRefineUserPrompt(draftJson: string, critique?: string): string {
+  const critiqueBlock =
+    critique && critique.trim()
+      ? `\n\nO editor-chefe avaliou este rascunho e apontou a(s) fraqueza(s) abaixo. PRIORIZE corrigi-la(s) na reescrita, sem estragar o que já está forte:\n"${critique.trim()}"`
+      : "";
+
+  return `Here is the draft post to improve. Rewrite it to clear a premium engagement bar and return the improved JSON only:${critiqueBlock}\n\n${draftJson}`;
 }
