@@ -80,7 +80,7 @@ describe("renderWeeklyReportHtml", () => {
   it("gera HTML com métricas, handle e link do painel — com escape", () => {
     const html = renderWeeklyReportHtml({
       userName: 'Rodrigo <"Félix">',
-      accountUsername: "herbcitrum.shape",
+      accountUsername: "minha.conta.ia",
       periodLabel: "03/06 – 09/06",
       data: buildWeeklyReportData(
         [pub({ pillar: "Receitas", engagementRate: 0.05, reach: 900 })],
@@ -88,7 +88,7 @@ describe("renderWeeklyReportHtml", () => {
       ),
       dashboardUrl: "https://postador-web.vercel.app/dashboard",
     });
-    expect(html).toContain("@herbcitrum.shape");
+    expect(html).toContain("@minha.conta.ia");
     expect(html).toContain("03/06 – 09/06");
     expect(html).toContain("Receitas");
     expect(html).toContain("https://postador-web.vercel.app/dashboard");
