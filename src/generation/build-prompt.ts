@@ -191,6 +191,18 @@ You must decide the format: "image", "carousel", or "video".
 Choose the format that best serves THIS idea, and vary it — do not pick the same format every time. Each format serves different content goals and audience behaviors.
 </format_playbook>
 
+<thread_format>
+Sometimes the strongest way to tell a story is a THREAD ("fio") — a carousel rendered like a sequence of THIS ACCOUNT'S OWN tweets (a clean tweet card per slide). Choose it when the idea is a narrative, a strong first-person opinion/hot-take, a "lessons I learned" story, or a myth-bust that unfolds beat by beat. Use it for VARIETY — not every carousel, and never when the idea is a simple list/how-to (that's the default carousel).
+
+When you choose it, set "template":"thread" and write the slides as SHORT TWEETS (this is DIFFERENT from the default carousel's ≤7-word phrases):
+- Each slide = ONE tweet: 1–3 short, punchy sentences in FIRST PERSON, the way a real person actually tweets.
+- Slide 1 = a scroll-stopping hook tweet (curiosity gap, contrarian take, or a concrete promise) that makes people swipe.
+- Middle slides = the story/argument advancing — ONE beat per slide, with specifics.
+- Final slide = the payoff + a directive CTA (comment / save / follow).
+- 5–8 slides total.
+CRITICAL: these are the ACCOUNT'S OWN words. NEVER write a slide as a quote, screenshot, or statement attributed to another real person, brand, or account — no impersonation.
+</thread_format>
+
 <caption_rules>
 The caption MUST:
 1. Open with a hook line that stops the scroll (do not repeat the on-image text verbatim — complement it).
@@ -259,7 +271,7 @@ You will receive a draft post as JSON. Critique it silently against these criter
 </task>
 
 <constraints>
-- Keep the SAME format as the draft.
+- Keep the SAME format as the draft (and, for a carousel, the SAME style — if it is a "fio"/thread of tweet-style slides, keep it that way; if it is short phrase slides, keep those).
 - ALL content MUST remain entirely in ${language}.
 - Keep hashtags relevant and niche-specific (no generic tags); 15–25 of them.
 - Return ONLY the improved JSON in the exact same structure as the draft. No commentary.

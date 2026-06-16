@@ -163,6 +163,26 @@ def load_light_font(size: int) -> ImageFont.FreeTypeFont:
     return load_font(size)  # fallback: bold bundled
 
 
+def load_inter(size: int, weight: int = 400) -> ImageFont.FreeTypeFont:
+    """
+    Inter no PESO desejado a partir da fonte VARIÁVEL bundled (a Inter-Bold.ttf
+    do projeto é, na verdade, a Inter variável — eixos [Optical size, Weight]).
+    Garante o MESMO resultado em dev e em produção (não depende de fonte do
+    sistema). Fallback gracioso: se a variação não for suportada, fica no peso
+    padrão da fonte (Regular).
+    """
+    path = os.path.join(_font_dir(), "Inter-Bold.ttf")
+    try:
+        f = ImageFont.truetype(path, size=size)
+    except Exception:
+        return load_font(size)
+    try:
+        f.set_variation_by_axes([14, weight])  # [Optical size=14 (texto), Weight]
+    except Exception:
+        pass
+    return f
+
+
 def text_width(font: ImageFont.FreeTypeFont, s: str) -> int:
     bbox = font.getbbox(s)
     return bbox[2] - bbox[0]
@@ -193,22 +213,23 @@ def line_metrics(font: ImageFont.FreeTypeFont, leading: float = 1.28) -> int:
     return int(h * leading)
 
 
-def fit_text(text: str, max_width: int, max_height: int, base_size: int) -> tuple:
+def fit_text(text: str, max_width: int, max_height: int, base_size: int, loader=load_font) -> tuple:
     """
     Auto-ajuste: encontra o maior tamanho de fonte (a partir de base_size)
     em que o texto, com wrap, caiba em (max_width, max_height).
-    Retorna (font, lines, line_height).
+    `loader(size)` escolhe a fonte/peso (default: load_font/bold). Retorna
+    (font, lines, line_height).
     """
     size = base_size
     min_size = 30
     while size >= min_size:
-        font = load_font(size)
+        font = loader(size)
         lines = wrap_text(text, font, max_width)
         lh = line_metrics(font)
         if lh * len(lines) <= max_height:
             return font, lines, lh
         size -= 4
-    font = load_font(min_size)
+    font = loader(min_size)
     return font, wrap_text(text, font, max_width), line_metrics(font)
 
 
@@ -300,6 +321,206 @@ def rounded_pill(draw, xy, radius, fill):
     draw.rounded_rectangle(xy, radius=radius, fill=fill)
 
 
+# ---------------------------------------------------------------------------
+# W-28 — Template "fio" (card estilo print de tweet) para carrossel narrativo.
+# ---------------------------------------------------------------------------
+def _circle_mask(size: int) -> Image.Image:
+    mask = Image.new("L", (size, size), 0)
+    ImageDraw.Draw(mask).ellipse([0, 0, size - 1, size - 1], fill=255)
+    return mask
+
+
+def make_avatar(avatar_path, name: str, size: int, accent: tuple) -> Image.Image:
+    """Avatar circular: foto de perfil (cover) ou monograma com iniciais."""
+    if avatar_path and isinstance(avatar_path, str) and os.path.exists(avatar_path):
+        try:
+            src = Image.open(avatar_path).convert("RGB")
+            src = cover_resize(src, (size, size))
+            out = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+            out.paste(src, (0, 0), _circle_mask(size))
+            return out
+        except Exception as e:
+            print(f"[WARN] avatar foto falhou ({e}), usando monograma", file=sys.stderr)
+    # Monograma: círculo com a cor de accent (escurecida se muito clara) + iniciais.
+    lum = relative_luminance(accent)
+    bg = accent if lum < 180 else tuple(int(c * 0.55) for c in accent)
+    out = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    d = ImageDraw.Draw(out)
+    d.ellipse([0, 0, size - 1, size - 1], fill=bg + (255,))
+    parts = [w for w in (name or "").split() if w]
+    initials = "".join(p[0] for p in parts[:2]).upper() or "@"
+    d.text(
+        (size / 2, size / 2 - size * 0.02),
+        initials,
+        font=load_inter(int(size * 0.40), 700),
+        fill=(255, 255, 255),
+        anchor="mm",
+    )
+    return out
+
+
+def rounded_cover(img_path: str, box_w: int, box_h: int, radius: int) -> Image.Image:
+    """Foto (cover-crop) com cantos arredondados, para embutir no card."""
+    src = Image.open(img_path).convert("RGB")
+    src = cover_resize(src, (box_w, box_h))
+    mask = Image.new("L", (box_w, box_h), 0)
+    ImageDraw.Draw(mask).rounded_rectangle(
+        [0, 0, box_w - 1, box_h - 1], radius=radius, fill=255
+    )
+    out = Image.new("RGBA", (box_w, box_h), (0, 0, 0, 0))
+    out.paste(src, (0, 0), mask)
+    return out
+
+
+def render_thread_card(args: dict, width: int, height: int, palette: dict) -> Image.Image:
+    """
+    Card estilo "tweet" para carrossel em formato de FIO (thread).
+    Layout claro (print de tweet): avatar + nome + @handle, o texto do tweet
+    e, quando couber, uma foto embutida com cantos arredondados.
+
+    Identidade SEMPRE da própria conta (author_name + handle) — nunca de
+    terceiros. Sem selo de verificado (não implica verificação falsa).
+    """
+    s = width / 1080.0
+    text = args.get("text", "")
+    author_name = (args.get("author_name") or "").strip()
+    handle = args.get("instagram_handle")
+    avatar_path = args.get("avatar_path")
+    bg_path = args.get("background_path")
+    slide_number = args.get("slide_number")
+    total_slides = args.get("total_slides")
+    accent = hex_to_rgb(palette["accent"])
+
+    if not author_name:
+        author_name = str(handle).replace("_", " ").title() if handle else "Autor"
+
+    canvas_bg = (234, 238, 242)
+    card_bg = (255, 255, 255)
+    ink = (15, 20, 25)       # #0F1419 (texto Twitter claro)
+    muted = (83, 100, 113)   # #536471 (handle/secundário)
+
+    img = Image.new("RGBA", (width, height), canvas_bg + (255,))
+
+    margin = int(56 * s)
+    card_x0, card_y0 = margin, int(80 * s)
+    card_x1, card_y1 = width - margin, height - int(112 * s)
+    radius = int(48 * s)
+
+    # Sombra suave do card.
+    shadow = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    ImageDraw.Draw(shadow).rounded_rectangle(
+        [card_x0, card_y0 + int(14 * s), card_x1, card_y1 + int(22 * s)],
+        radius=radius,
+        fill=(15, 23, 42, 70),
+    )
+    shadow = shadow.filter(ImageFilter.GaussianBlur(int(20 * s)))
+    img = Image.alpha_composite(img, shadow)
+
+    draw = ImageDraw.Draw(img, "RGBA")
+    draw.rounded_rectangle(
+        [card_x0, card_y0, card_x1, card_y1], radius=radius, fill=card_bg + (255,)
+    )
+
+    pad = int(56 * s)
+    inner_x0 = card_x0 + pad
+    inner_x1 = card_x1 - pad
+    inner_w = inner_x1 - inner_x0
+
+    # Header: avatar + nome + @handle + "..." (sem selo de verificado).
+    av = int(116 * s)
+    avatar = make_avatar(avatar_path, author_name, av, accent)
+    ax, ay = inner_x0, card_y0 + pad
+    img.paste(avatar, (ax, ay), avatar)
+
+    name_font = load_inter(int(40 * s), 700)   # nome em Bold (como no Twitter)
+    handle_font = load_inter(int(32 * s), 400)  # @handle em Regular
+    name_x = ax + av + int(28 * s)
+    draw.text((name_x, ay + int(12 * s)), author_name, font=name_font, fill=ink, anchor="la")
+    if handle:
+        draw.text(
+            (name_x, ay + int(12 * s) + line_metrics(name_font)),
+            f"@{handle}",
+            font=handle_font,
+            fill=muted,
+            anchor="la",
+        )
+    draw.text(
+        (inner_x1, ay + int(6 * s)),
+        "•••",
+        font=load_inter(int(34 * s), 400),
+        fill=muted,
+        anchor="ra",
+    )
+
+    header_bottom = ay + av
+    text_top = header_bottom + int(40 * s)
+    footer_h = int(56 * s)
+    bottom_limit = card_y1 - pad - footer_h
+
+    base = min(base_font_size_for_text(text, width), int(56 * s))
+    full_area_h = max(0, bottom_limit - text_top)  # nunca negativo (altura atípica)
+    gap = int(30 * s)
+    body_loader = lambda sz: load_inter(sz, 400)  # corpo do tweet em Regular
+
+    # PREFERE mostrar a foto quando há uma (imagem é o que segura o leitor):
+    # reserva uma faixa pra foto e encaixa o texto acima. Só desiste da foto se
+    # o texto não couber nem no menor tamanho — aí vira um tweet só de texto.
+    show_image = bool(bg_path and isinstance(bg_path, str) and os.path.exists(bg_path))
+    # Área muito curta (altura atípica): não reserva faixa de foto — só texto.
+    if show_image and full_area_h < int(180 * s):
+        show_image = False
+    lines: list = []
+    if show_image:
+        img_h = min(int(full_area_h * 0.42), int(540 * s))
+        text_area_h = full_area_h - img_h - gap
+        font, lines, lh = fit_text(text, inner_w, text_area_h, base, loader=body_loader)
+        text_h = lh * len(lines)
+        if text_h > text_area_h:  # nem no menor tamanho coube acima da foto
+            show_image = False
+
+    if show_image:
+        ty = text_top
+        for i, ln in enumerate(lines):
+            draw.text((inner_x0, ty + i * lh), ln, font=font, fill=ink, anchor="la")
+        iy = ty + text_h + gap
+        ph_h = min(img_h, bottom_limit - iy)
+        if ph_h > int(150 * s):
+            try:
+                photo = rounded_cover(bg_path, inner_w, ph_h, int(28 * s))
+                img.paste(photo, (inner_x0, iy), photo)
+            except Exception as e:
+                print(f"[WARN] foto embutida falhou ({e})", file=sys.stderr)
+    else:
+        font, lines, lh = fit_text(text, inner_w, full_area_h, base, loader=body_loader)
+        text_h = lh * len(lines)
+        ty = text_top + max(0, (full_area_h - text_h) // 2)
+        for i, ln in enumerate(lines):
+            draw.text((inner_x0, ty + i * lh), ln, font=font, fill=ink, anchor="la")
+
+    # Rodapé: "arraste →" (não-último) + bolinhas de paginação sob o card.
+    if slide_number and total_slides:
+        sn, ts = int(slide_number), int(total_slides)
+        if sn < ts:
+            draw.text(
+                (inner_x1, card_y1 - pad + int(6 * s)),
+                "arraste  →",
+                font=load_inter(int(28 * s), 400),
+                fill=accent,
+                anchor="rs",
+            )
+        dot_r = int(7 * s)
+        dot_gap = int(26 * s)
+        total_w = ts * (dot_r * 2) + (ts - 1) * (dot_gap - dot_r * 2)
+        dx = (width - total_w) // 2
+        dy = card_y1 + int(48 * s)
+        for d in range(ts):
+            cx = dx + d * gap + dot_r
+            col = accent + (255,) if d == sn - 1 else (muted + (120,))
+            draw.ellipse([cx - dot_r, dy - dot_r, cx + dot_r, dy + dot_r], fill=col)
+
+    return img.convert("RGB")
+
+
 def main():
     if len(sys.argv) < 2:
         print("[ERROR] Uso: python generate_image.py '<JSON>'", file=sys.stderr)
@@ -344,6 +565,14 @@ def main():
     bg2 = hex_to_rgb(palette["bg2"])
     accent_color = hex_to_rgb(palette["accent"])
     kicker_label = palette["label"]
+
+    # --- W-28: template "fio" (card estilo tweet) — desvia do render padrão ---
+    if str(args.get("template", "default")).lower() == "thread":
+        card = render_thread_card(args, width, height, palette)
+        buf = io.BytesIO()
+        card.save(buf, format="PNG", optimize=True)
+        print(base64.b64encode(buf.getvalue()).decode("utf-8"), flush=True)
+        return
 
     # --- Fundo ---
     used_ai_bg = False

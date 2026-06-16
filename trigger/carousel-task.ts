@@ -1,10 +1,15 @@
 // trigger/carousel-task.ts
 import { task, AbortTaskRunError } from "@trigger.dev/sdk";
+import { unlink } from "node:fs/promises";
 import { ClientConfigSchema } from "../src/schemas/client-config.js";
 import { generateImage } from "../src/media/image-generator.js";
 import { assertImageWithinMetaLimits } from "../src/media/meta-limits.js";
 import { uploadToR2 } from "../src/r2-client.js";
 import { makeR2Key } from "../src/media/r2-keys.js";
+import {
+  fetchInstagramProfile,
+  downloadAvatarToTemp,
+} from "../src/publish/instagram-profile.js";
 
 /**
  * carousel-task — Phase 3 Plan 2 task.
@@ -39,6 +44,8 @@ export const carouselTask = task({
     slides: string[];
     clientConfig: unknown;
     returnBuffers?: boolean;
+    /** W-28 — "thread" renderiza cada slide como card de tweet (formato fio). */
+    template?: string;
   }) => {
     // Validar slides — mínimo 2, máximo 10 (threat model: memory exhaustion)
     if (!Array.isArray(payload.slides) || payload.slides.length < 2) {
@@ -63,37 +70,76 @@ export const carouselTask = task({
       `[carousel-task] client=${config.clientId} gerando ${payload.slides.length} slides...`
     );
 
+    // W-28 — formato "fio": resolve a identidade do autor (nome + foto de perfil)
+    // UMA vez para todos os slides. Best-effort: sem token/conta → monograma.
+    const isThread = payload.template === "thread";
+    let authorName: string | undefined;
+    let avatarPath: string | undefined;
+    if (isThread) {
+      const token = config.instagram.accessTokenEnvVar
+        ? process.env[config.instagram.accessTokenEnvVar]
+        : undefined;
+      if (token) {
+        const profile = await fetchInstagramProfile(
+          config.instagram.pageId,
+          token
+        );
+        if (profile) {
+          authorName = profile.name || profile.username;
+          if (profile.profilePictureUrl) {
+            avatarPath = await downloadAvatarToTemp(profile.profilePictureUrl);
+          }
+        }
+      }
+      if (!authorName) authorName = config.instagramHandle;
+      console.log(
+        `[carousel-task] fio: autor=${authorName ?? "?"} avatar=${
+          avatarPath ? "foto" : "monograma"
+        }`
+      );
+    }
+
     const urls: string[] = [];
     const buffers: Buffer[] = [];
 
-    // Gerar cada slide sequencialmente (evitar sobrecarga de memória, per threat model)
-    for (let i = 0; i < payload.slides.length; i++) {
-      const slideBuffer = await generateImage({
-        text: payload.slides[i],
-        width: 1080,
-        height: 1080,
-        niche: config.nicho,
-        instagramHandle: config.instagramHandle,
-        slideNumber: i + 1,
-        totalSlides: payload.slides.length,
-      });
+    try {
+      // Gerar cada slide sequencialmente (evitar sobrecarga de memória, per threat model)
+      for (let i = 0; i < payload.slides.length; i++) {
+        const slideBuffer = await generateImage({
+          text: payload.slides[i],
+          width: 1080,
+          height: 1080,
+          niche: config.nicho,
+          instagramHandle: config.instagramHandle,
+          slideNumber: i + 1,
+          totalSlides: payload.slides.length,
+          template: payload.template,
+          authorName,
+          avatarPath,
+        });
 
-      // M-12: falha LOCAL e clara se a imagem estourar o limite da Meta —
-      // antes de gastar upload e chamada de API.
-      assertImageWithinMetaLimits(slideBuffer, `slide ${i + 1}`);
+        // M-12: falha LOCAL e clara se a imagem estourar o limite da Meta —
+        // antes de gastar upload e chamada de API.
+        assertImageWithinMetaLimits(slideBuffer, `slide ${i + 1}`);
 
-      // ContentType hardcoded "image/png" — nunca derivado de input (threat model: XSS)
-      const key = makeR2Key(config.clientId, "png");
-      const url = await uploadToR2(key, slideBuffer, "image/png");
-      urls.push(url);
+        // ContentType hardcoded "image/png" — nunca derivado de input (threat model: XSS)
+        const key = makeR2Key(config.clientId, "png");
+        const url = await uploadToR2(key, slideBuffer, "image/png");
+        urls.push(url);
 
-      if (payload.returnBuffers) {
-        buffers.push(slideBuffer);
+        if (payload.returnBuffers) {
+          buffers.push(slideBuffer);
+        }
+
+        console.log(
+          `[carousel-task] slide ${i + 1}/${payload.slides.length} uploaded: ${url}`
+        );
       }
-
-      console.log(
-        `[carousel-task] slide ${i + 1}/${payload.slides.length} uploaded: ${url}`
-      );
+    } finally {
+      // Limpa o avatar temporário (se baixado), aconteça o que acontecer.
+      if (avatarPath) {
+        await unlink(avatarPath).catch(() => {});
+      }
     }
 
     // Montar resultado

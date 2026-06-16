@@ -13,6 +13,12 @@ export interface ImageParams {
   instagramHandle?: string;
   slideNumber?: number;
   totalSlides?: number;
+  /** W-28 — molde visual: "default" (texto sobre foto) | "thread" (card de tweet). */
+  template?: string;
+  /** W-28 (thread) — nome de exibição do autor no card (ex.: nome da conta). */
+  authorName?: string;
+  /** W-28 (thread) — caminho local da foto de perfil (avatar). Ausente → monograma. */
+  avatarPath?: string;
 }
 
 /**
@@ -61,6 +67,10 @@ export async function generateImage(params: ImageParams): Promise<Buffer> {
     total_slides: params.totalSlides,
     // Campo OPCIONAL: só presente quando o caminho de IA produziu um arquivo.
     background_path: backgroundPath,
+    // W-28 — molde "fio" (card de tweet). O renderer ignora estes no default.
+    template: params.template,
+    author_name: params.authorName,
+    avatar_path: params.avatarPath,
   };
 
   try {

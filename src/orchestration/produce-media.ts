@@ -34,6 +34,8 @@ export interface ProduceMediaTasks {
   carouselTask: (payload: {
     slides: string[];
     clientConfig: unknown;
+    /** W-28 — molde visual: "default" | "thread" (fio estilo tweet). */
+    template?: string;
   }) => Promise<TaskInvocationResult<{ urls: string[] }>>;
   videoTask: (payload: {
     slides: string[];
@@ -99,6 +101,7 @@ export async function produceMedia(
       const carouselResult = await tasks.carouselTask({
         slides: generatedContent.slides,
         clientConfig: rawClientConfig,
+        template: generatedContent.template,
       });
 
       if (!carouselResult.ok) {

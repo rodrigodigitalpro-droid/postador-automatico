@@ -51,8 +51,11 @@ You MUST respond with ONLY valid JSON matching exactly one of these structures (
 For image format:
 {"format":"image","script":"<one scroll-stopping line to overlay>","caption":"<caption with CTA>","hashtags":["<tag1>","<tag2>",...]}
 
-For carousel format:
+For carousel format (default visual — short punchy slides):
 {"format":"carousel","slides":["<hook slide>","<point>","...","<CTA slide>"],"caption":"<caption with CTA>","hashtags":["<tag1>","<tag2>",...]}
+
+For carousel in THREAD / "fio" style (tweet-card visual — see <thread_format>; each slide is a SHORT TWEET, not a 7-word phrase):
+{"format":"carousel","template":"thread","slides":["<tweet 1 = hook>","<tweet 2>","...","<tweet N = payoff + CTA>"],"caption":"<caption with CTA>","hashtags":["<tag1>","<tag2>",...]}
 
 For video format:
 {"format":"video","script":"<45-90s narration script, written for the ear>","caption":"<caption with CTA>","hashtags":["<tag1>","<tag2>",...]}
@@ -150,6 +153,11 @@ async function refineContent(
     // Segurança: o refino não pode trocar o formato escolhido.
     if (refined.format !== draft.format) {
       return draft;
+    }
+    // W-28: o refino também não pode trocar o template do carrossel
+    // (fio ↔ default) — preserva o do rascunho.
+    if (refined.format === "carousel" && draft.format === "carousel") {
+      refined.template = draft.template;
     }
     return refined;
   } catch (err) {

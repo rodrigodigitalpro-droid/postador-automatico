@@ -68,10 +68,26 @@ describe("produceMedia", () => {
       mediaUrls: ["https://r2.example.com/1.png", "https://r2.example.com/2.png"],
       slides: ["s1", "s2"],
     });
-    expect(tasks.carouselTask).toHaveBeenCalledWith({
-      slides: ["s1", "s2"],
-      clientConfig: baseConfig,
-    });
+    expect(tasks.carouselTask).toHaveBeenCalledWith(
+      expect.objectContaining({ slides: ["s1", "s2"], clientConfig: baseConfig })
+    );
+  });
+
+  it("carousel template 'thread' (W-28) → repassa o template para carouselTask", async () => {
+    const tasks = makeTasks();
+    const content: GeneratedContent = {
+      format: "carousel",
+      template: "thread",
+      slides: ["t1", "t2"],
+      caption: "cap",
+      hashtags: ["h1", "h2", "h3", "h4", "h5"],
+    };
+
+    await produceMedia(content, baseConfig, baseConfig, tasks);
+
+    expect(tasks.carouselTask).toHaveBeenCalledWith(
+      expect.objectContaining({ template: "thread", slides: ["t1", "t2"] })
+    );
   });
 
   it("video → { format: 'reel', mediaUrl, durationMs } (Contract 1) e script→slides (Contract 2)", async () => {

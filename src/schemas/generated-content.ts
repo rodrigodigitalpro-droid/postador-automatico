@@ -18,6 +18,9 @@ export const GeneratedContentSchema = z.discriminatedUnion("format", [
     slides: z.array(z.string().min(1)).min(2).max(10),
     caption: z.string().min(1, "caption é obrigatório"),
     hashtags: z.array(z.string().min(1)).min(5).max(30),
+    // W-28 — molde visual do carrossel: "default" (texto sobre foto) ou
+    // "thread" (card estilo tweet, formato fio). Ausente = "default".
+    template: z.enum(["default", "thread"]).optional(),
   }),
   z.object({
     format: z.literal("video"),

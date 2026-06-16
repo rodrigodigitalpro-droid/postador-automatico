@@ -45,6 +45,31 @@ describe("GeneratedContentSchema", () => {
       });
       expect(result.success).toBe(false);
     });
+
+    it("accepts carousel with template 'thread' (W-28)", () => {
+      const result = GeneratedContentSchema.safeParse({
+        format: "carousel",
+        template: "thread",
+        slides: ["Hook tweet aqui.", "Beat dois.", "Payoff + CTA."],
+        caption: "Legenda com CTA.",
+        hashtags: VALID_HASHTAGS,
+      });
+      expect(result.success).toBe(true);
+      if (result.success && result.data.format === "carousel") {
+        expect(result.data.template).toBe("thread");
+      }
+    });
+
+    it("rejects carousel with unknown template", () => {
+      const result = GeneratedContentSchema.safeParse({
+        format: "carousel",
+        template: "tweet-fake",
+        slides: ["a", "b"],
+        caption: "cap",
+        hashtags: VALID_HASHTAGS,
+      });
+      expect(result.success).toBe(false);
+    });
   });
 
   describe("video variant", () => {
