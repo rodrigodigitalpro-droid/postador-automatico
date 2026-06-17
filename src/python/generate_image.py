@@ -32,6 +32,7 @@ import base64
 import io
 import json
 import os
+import unicodedata
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
 # ---------------------------------------------------------------------------
@@ -105,6 +106,28 @@ PALETTE_DEFAULT = {
     "accent": "#FF7A59",
     "label": "DICA DO DIA",
 }
+
+
+def _strip_accents(s: str) -> str:
+    """Remove acentos para casar nicho com chaves de paleta de forma robusta."""
+    return "".join(
+        c for c in unicodedata.normalize("NFD", s) if unicodedata.category(c) != "Mn"
+    )
+
+
+def select_palette(niche_raw: str) -> dict:
+    """
+    Escolhe a paleta do nicho por substring, IGNORANDO acentos e caixa — ex.:
+    "Inteligência Artificial" casa a chave "inteligencia artificial" (paleta IA
+    ciano). Prefere o match mais específico (chave mais longa). Default se nada casa.
+    """
+    niche_norm = _strip_accents(str(niche_raw).lower())
+    best_key = None
+    for key in PALETTES:
+        if _strip_accents(key) in niche_norm:
+            if best_key is None or len(key) > len(best_key):
+                best_key = key
+    return PALETTES[best_key] if best_key else PALETTE_DEFAULT
 
 
 def hex_to_rgb(hex_color: str) -> tuple:
@@ -540,7 +563,6 @@ def main():
     width = int(args.get("width", 1080))
     height = int(args.get("height", 1080))
     niche_raw = str(args.get("niche", ""))
-    niche = niche_raw.lower()
     instagram_handle = args.get("instagram_handle")
     slide_number = args.get("slide_number")
     total_slides = args.get("total_slides")
@@ -550,16 +572,8 @@ def main():
     is_cover = is_carousel and int(slide_number) == 1
     is_tall = height >= width * 1.4  # stories/reel cover (1080x1920)
 
-    # --- Paleta (match por substring, case-insensitive) ---
-    palette = PALETTE_DEFAULT
-    best_key = None
-    for key in PALETTES:
-        if key in niche:
-            # prefere o match mais específico (chave mais longa)
-            if best_key is None or len(key) > len(best_key):
-                best_key = key
-    if best_key:
-        palette = PALETTES[best_key]
+    # --- Paleta (match por substring, ignorando acentos e caixa) ---
+    palette = select_palette(niche_raw)
 
     bg1 = hex_to_rgb(palette["bg1"])
     bg2 = hex_to_rgb(palette["bg2"])
