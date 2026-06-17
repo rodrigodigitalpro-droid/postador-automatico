@@ -40,6 +40,7 @@ const NICHO_OPTIONS = [
   { value: 'marketing_digital', label: 'Marketing Digital' },
   { value: 'financas', label: 'Finanças Pessoais' },
   { value: 'educacao', label: 'Educação e Cursos' },
+  { value: 'inteligência artificial', label: 'Inteligência Artificial' },
   { value: 'tecnologia', label: 'Tecnologia' },
   { value: 'fotografia', label: 'Fotografia' },
   { value: 'culinaria', label: 'Culinária' },

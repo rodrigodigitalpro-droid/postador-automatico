@@ -1,6 +1,6 @@
 # MELHORIAS — Postador Automático
 
-> **Última atualização:** 2026-06-17 — W-29 (correção do login Google: coluna `account.id_token` faltante quebrava o cadastro social) + M-43 (paleta insensível a acentos) + W-28 (carrossel "fio") implantados; antes: W-27, M-42, I-03, M-41, W-22..W-26
+> **Última atualização:** 2026-06-17 — W-30 (nicho "Inteligência Artificial" no onboarding) + W-29 (login Google: `account.id_token`) + M-43 (paleta insensível a acentos) + W-28 (carrossel "fio") implantados; antes: W-27, M-42, I-03, M-41, W-22..W-26
 > **Fontes:** 3 varreduras de código em paralelo (motor, web, infra/ops) + 3 auditorias da mesma janela de trabalho (segurança, confiabilidade, arquitetura), consolidadas e triadas (~96 achados → catálogo ativo abaixo).
 > **Escopo:** este é o **backlog estratégico** do projeto. A execução detalhada de cada item vira fase no fluxo GSD (`.planning/ROADMAP.md`). Este documento diz *o quê* e *em que ordem*; o GSD diz *como*.
 > **Manutenção:** ver §8 antes de editar.
@@ -291,6 +291,7 @@ Apostas:
 | W-28 | Carrossel formato "fio" (card estilo print de tweet): novo molde no renderizador Pillow (card claro com avatar + nome em Bold + @handle Regular + texto do tweet + foto embutida com cantos arredondados; Inter variável embutida com pesos explícitos → idêntico em dev e produção). A IA escolhe o template "thread" quando o tema combina e escreve os slides como tweets curtos em 1ª pessoa (NUNCA impersonando terceiros). carousel-task busca nome+foto de perfil do IG 1× por carrossel (fallback monograma); avatar temp limpo no finally. Degradação graciosa total; caminho de carrossel default intacto; refino (M-42) preserva o template | 2026-06-15 | — |
 | M-43 | Seleção de paleta de nicho insensível a acentos e caixa (`select_palette` extraída e testável): "Inteligência Artificial" e outros nichos acentuados passam a casar a paleta correta — antes caíam na default porque o nicho tinha acento e a chave não. Garante que o auto-conteúdo saia na COR da marca | 2026-06-16 | — |
 | W-29 | Correção do login social (Google): a tabela `account` não tinha a coluna `id_token` que o Better Auth grava no OAuth → o INSERT da conta falhava deixando usuário órfão e erro "unable_to_create_user". Coluna adicionada (schema + migração 0001 + ALTER aplicado em produção); diagnóstico via consulta read-only ao banco; usuário órfão removido | 2026-06-17 | — |
+| W-30 | Nicho "Inteligência Artificial" adicionado ao onboarding (a lista não o tinha, apesar de ser um nicho central): o valor "inteligência artificial" casa a paleta ciano (via M-43) e gera conteúdo focado em IA — não o "Tecnologia" genérico. Settings usa outra fonte de nicho (verificar paridade depois) | 2026-06-17 | — |
 
 > Os Sprints 1-3 (confiabilidade, segurança, autopilot com curadoria, horário ótimo, relatório semanal, respostas a comentários, funil de conversão) foram concluídos **antes** da criação deste documento e vivem no histórico do git e em `.planning/` — não são listados aqui.
 
