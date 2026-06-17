@@ -11,7 +11,7 @@ import { eq } from 'drizzle-orm';
 const VALID_NICHOS = [
   'saude_bem_estar', 'fitness', 'alimentacao', 'estetica', 'moda',
   'empreendedorismo', 'marketing_digital', 'financas', 'educacao',
-  'tecnologia', 'fotografia', 'culinaria', 'pets', 'viagens', 'outro',
+  'inteligência artificial', 'tecnologia', 'fotografia', 'culinaria', 'pets', 'viagens', 'outro',
 ] as const;
 
 const VALID_TOMS = [
