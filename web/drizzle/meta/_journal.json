@@ -8,6 +8,13 @@
       "when": 1781187328539,
       "tag": "0000_baseline_v4",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1781717293986,
+      "tag": "0001_add_account_id_token",
+      "breakpoints": true
     }
   ]
 }

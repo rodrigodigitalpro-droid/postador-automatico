@@ -61,6 +61,9 @@ export const accounts = pgTable(
       .references(() => users.id, { onDelete: 'cascade' }),
     accessToken: text('access_token'),
     refreshToken: text('refresh_token'),
+    // Better Auth grava o id_token do OAuth (ex.: Google) aqui. Sem esta coluna,
+    // o INSERT do account falhava no login social → "unable_to_create_user".
+    idToken: text('id_token'),
     accessTokenExpiresAt: timestamp('access_token_expires_at'),
     refreshTokenExpiresAt: timestamp('refresh_token_expires_at'),
     scope: text('scope'),
