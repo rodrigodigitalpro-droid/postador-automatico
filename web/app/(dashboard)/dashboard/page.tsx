@@ -8,6 +8,7 @@ import { CheckCircle2, AlertTriangle } from 'lucide-react';
 import { ContentQueue } from '@/components/content-queue';
 import { ConnectInstagramButton } from '@/components/connect-instagram-button';
 import { AutopilotModeCard } from '@/components/autopilot-mode-card';
+import { ReadyStatusPanel } from '@/components/ready-status-panel';
 import { PageHeader } from '@/components/page-header';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import Link from 'next/link';
@@ -139,6 +140,16 @@ export default async function DashboardPage({
         <AutopilotModeCard
           socialAccountId={primaryAccount.id}
           initialMode={primaryAccount.autoPublishMode}
+        />
+      )}
+
+      {/* W-31 — painel de status/tutorial: fecha o vão pós-onboarding (a fila
+          vazia não parece "quebrado"). Só quando configurado e com acesso. */}
+      {primaryAccount && primaryAccount.isActive && entitled && (
+        <ReadyStatusPanel
+          mode={primaryAccount.autoPublishMode}
+          frequencia={primaryAccount.frequencia ?? 7}
+          hasPublications={userPublications.length > 0}
         />
       )}
 
