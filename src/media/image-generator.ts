@@ -19,6 +19,12 @@ export interface ImageParams {
   authorName?: string;
   /** W-28 (thread) — caminho local da foto de perfil (avatar). Ausente → monograma. */
   avatarPath?: string;
+  /**
+   * M-45 — query da foto de fundo derivada do TEMA do post (2-4 palavras EN
+   * geradas pela IA). Quando ausente, a busca cai para a query do nicho — então
+   * a foto deixa de ser genérica e passa a conversar com o conteúdo do post.
+   */
+  imageQuery?: string;
 }
 
 /**
@@ -112,6 +118,9 @@ async function tryFetchPixabayBackground(
   const bytes = await fetchPixabayPhoto(params.niche, {
     index: params.slideNumber ?? 0,
     orientation,
+    // M-45 — busca pela query do TEMA do post; o fetcher cai para o nicho
+    // quando ausente ou sem resultados.
+    query: params.imageQuery,
   });
   if (!bytes || bytes.length === 0) {
     return undefined;
@@ -244,9 +253,10 @@ function pickString(
  * competir com a tipografia renderizada por cima.
  */
 function buildBackgroundPrompt(params: ImageParams): string {
-  const niche = params.niche?.trim() || "conteúdo editorial";
+  // M-45 — o tema do post (imageQuery) manda; sem ele, cai para o nicho.
+  const subject = params.imageQuery?.trim() || params.niche?.trim() || "conteúdo editorial";
   return [
-    `Fundo abstrato e atmosférico para post de Instagram sobre "${niche}".`,
+    `Fundo abstrato e atmosférico para post de Instagram sobre "${subject}".`,
     "Estética editorial premium, profundidade cinematográfica, cores ricas.",
     "Sem texto, sem letras, sem logos, sem pessoas em destaque.",
     "Composição limpa com espaço negativo para sobreposição de texto.",

@@ -34,6 +34,8 @@ export const imageTask = task({
   run: async (payload: {
     script: string;
     clientConfig: unknown;
+    /** M-45 — query da foto de fundo derivada do tema do post (fallback nicho). */
+    imageQuery?: string;
   }) => {
     // Validar script — payload inválido não é retriável
     if (!payload.script || typeof payload.script !== "string") {
@@ -58,6 +60,7 @@ export const imageTask = task({
       height: 1080,
       niche: config.nicho,
       instagramHandle: config.instagramHandle,
+      imageQuery: payload.imageQuery,
     });
 
     // M-12: falha LOCAL e clara se a imagem estourar o limite da Meta.

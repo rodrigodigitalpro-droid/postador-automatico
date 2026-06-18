@@ -40,15 +40,22 @@ interface PixabayHit {
 /**
  * Busca uma foto premium do Pixabay para o nicho.
  *
- * @param niche  nicho do cliente (define a query visual)
+ * @param niche  nicho do cliente (fallback da query visual)
  * @param opts.index   índice (ex.: nº do slide) para escolher fotos DIFERENTES
  *                     entre os resultados — garante variedade visual.
  * @param opts.orientation "vertical" | "horizontal" | "all" (default "all")
+ * @param opts.query   M-45 — query do TEMA do post (vinda da IA). Quando
+ *                     presente, busca por ela em vez do nicho — assim a foto
+ *                     conversa com o conteúdo em vez de ser genérica do nicho.
  * @returns Buffer da imagem ou null (fallback gracioso).
  */
 export async function fetchPixabayPhoto(
   niche: string,
-  opts: { index?: number; orientation?: "vertical" | "horizontal" | "all" } = {}
+  opts: {
+    index?: number;
+    orientation?: "vertical" | "horizontal" | "all";
+    query?: string;
+  } = {}
 ): Promise<Buffer | null> {
   const apiKey = process.env.PIXABAY_API_KEY;
   if (!apiKey) {
@@ -58,7 +65,9 @@ export async function fetchPixabayPhoto(
     return null;
   }
 
-  const query = photoQueryForNiche(niche);
+  // M-45 — o tema do post (query da IA) tem prioridade; sem ele, cai para a
+  // query fixa do nicho (comportamento anterior).
+  const query = opts.query?.trim() || photoQueryForNiche(niche);
   const orientation = opts.orientation ?? "all";
   // M-39: pool FUNDO (80 populares) + memória anti-repetição → o perfil não
   // recicla as mesmas fotos semana após semana.

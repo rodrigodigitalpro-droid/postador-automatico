@@ -47,7 +47,7 @@ const BELEZA = {
   windows: [13.0, 19.0, 21.0],
 };
 const TECH = {
-  videoQuery: "technology computer digital futuristic",
+  videoQuery: "person using technology computer modern",
   musicMood: "electronic" as const,
   windows: [12.0, 19.5],
 };
@@ -105,19 +105,19 @@ const NICHES: Record<string, NicheProfile> = {
   "estética": { photoQuery: "beauty spa skincare elegant", ...BELEZA },
   maquiagem: { photoQuery: "makeup beauty cosmetics", ...BELEZA },
   // Tecnologia / IA
-  tecnologia: { photoQuery: "technology abstract digital futuristic", ...TECH },
-  tech: { photoQuery: "technology abstract digital futuristic", ...TECH },
+  tecnologia: { photoQuery: "person using laptop technology modern", ...TECH },
+  tech: { photoQuery: "person using laptop technology modern", ...TECH },
   programacao: { photoQuery: "code programming computer developer", ...TECH },
   "programação": { photoQuery: "code programming computer developer", ...TECH },
   "inteligencia artificial": {
-    photoQuery: "artificial intelligence technology futuristic",
+    photoQuery: "person using laptop technology workspace",
     ...TECH,
-    videoQuery: "artificial intelligence robot technology data",
+    videoQuery: "person working laptop technology office",
   },
   "inteligência artificial": {
-    photoQuery: "artificial intelligence technology futuristic",
+    photoQuery: "person using laptop technology workspace",
     ...TECH,
-    videoQuery: "artificial intelligence robot technology data",
+    videoQuery: "person working laptop technology office",
   },
   // Educação
   educacao: { photoQuery: "education study books learning", ...EDUCACAO },

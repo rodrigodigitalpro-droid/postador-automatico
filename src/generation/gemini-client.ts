@@ -49,16 +49,18 @@ const JSON_INSTRUCTION = `
 You MUST respond with ONLY valid JSON matching exactly one of these structures (no text outside the JSON):
 
 For image format:
-{"format":"image","script":"<one scroll-stopping line to overlay>","caption":"<caption with CTA>","hashtags":["<tag1>","<tag2>",...]}
+{"format":"image","script":"<one scroll-stopping line to overlay>","caption":"<caption with CTA>","hashtags":["<tag1>","<tag2>",...],"imageQuery":"<2-4 EN keywords for a real, on-topic background photo>"}
 
 For carousel format (default visual — short punchy slides):
-{"format":"carousel","slides":["<hook slide>","<point>","...","<CTA slide>"],"caption":"<caption with CTA>","hashtags":["<tag1>","<tag2>",...]}
+{"format":"carousel","slides":["<hook slide>","<point>","...","<CTA slide>"],"caption":"<caption with CTA>","hashtags":["<tag1>","<tag2>",...],"imageQuery":"<2-4 EN keywords for a real, on-topic background photo>"}
 
 For carousel in THREAD / "fio" style (tweet-card visual — see <thread_format>; each slide is a SHORT TWEET, not a 7-word phrase):
 {"format":"carousel","template":"thread","slides":["<tweet 1 = hook>","<tweet 2>","...","<tweet N = payoff + CTA>"],"caption":"<caption with CTA>","hashtags":["<tag1>","<tag2>",...]}
 
 For video format:
-{"format":"video","script":"<45-90s narration script, written for the ear>","caption":"<caption with CTA>","hashtags":["<tag1>","<tag2>",...]}
+{"format":"video","script":"<45-90s narration script, written for the ear>","caption":"<caption with CTA>","hashtags":["<tag1>","<tag2>",...],"imageQuery":"<2-4 EN keywords for a real, on-topic background photo>"}
+
+The "imageQuery" is 2-4 ENGLISH keywords for the stock-photo search that picks THIS post's background. Make it a REAL, concrete scene tied to the post's subject (e.g. "person planning week calendar", "hands typing laptop cafe", "team meeting whiteboard") — never abstract, never "robot"/"futuristic"/"AI brain". Omit it only for thread/"fio" posts (they use no photo).
 
 Respond with valid JSON only. No markdown code blocks. No explanation.`;
 
@@ -158,6 +160,12 @@ async function refineContent(
     // (fio ↔ default) — preserva o do rascunho.
     if (refined.format === "carousel" && draft.format === "carousel") {
       refined.template = draft.template;
+    }
+    // M-45: o refino reescreve a COPY, não a intenção da foto de fundo. Preserva
+    // o imageQuery do rascunho — senão um round de refino pode descartá-lo
+    // (opcional no schema) e o post cai na foto genérica do nicho.
+    if (draft.imageQuery) {
+      refined.imageQuery = draft.imageQuery;
     }
     return refined;
   } catch (err) {

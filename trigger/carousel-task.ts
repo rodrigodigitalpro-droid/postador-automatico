@@ -46,6 +46,8 @@ export const carouselTask = task({
     returnBuffers?: boolean;
     /** W-28 — "thread" renderiza cada slide como card de tweet (formato fio). */
     template?: string;
+    /** M-45 — query da foto de fundo derivada do tema do post (fallback nicho). */
+    imageQuery?: string;
   }) => {
     // Validar slides — mínimo 2, máximo 10 (threat model: memory exhaustion)
     if (!Array.isArray(payload.slides) || payload.slides.length < 2) {
@@ -116,6 +118,7 @@ export const carouselTask = task({
           template: payload.template,
           authorName,
           avatarPath,
+          imageQuery: payload.imageQuery,
         });
 
         // M-12: falha LOCAL e clara se a imagem estourar o limite da Meta —

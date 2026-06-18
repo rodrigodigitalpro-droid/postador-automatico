@@ -52,6 +52,8 @@ export const videoTask = task({
     clientConfig: unknown;
     /** Buffers base64 de slides ja gerados pelo carousel-task (opcional, per D-09) */
     preRenderedSlides?: string[];
+    /** M-45 — query da foto de fundo derivada do tema do post (fallback nicho). */
+    imageQuery?: string;
   }) => {
     // === Validacao ===
 
@@ -119,6 +121,7 @@ export const videoTask = task({
           instagramHandle: config.instagramHandle,
           slideNumber: i + 1,
           totalSlides: payload.slides.length,
+          imageQuery: payload.imageQuery,
         });
         slideBuffers.push(buf);
       }

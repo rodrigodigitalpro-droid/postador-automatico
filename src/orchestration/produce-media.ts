@@ -30,16 +30,22 @@ export interface ProduceMediaTasks {
   imageTask: (payload: {
     script: string;
     clientConfig: unknown;
+    /** M-45 — query da foto de fundo derivada do tema do post. */
+    imageQuery?: string;
   }) => Promise<TaskInvocationResult<{ url: string }>>;
   carouselTask: (payload: {
     slides: string[];
     clientConfig: unknown;
     /** W-28 — molde visual: "default" | "thread" (fio estilo tweet). */
     template?: string;
+    /** M-45 — query da foto de fundo derivada do tema do post. */
+    imageQuery?: string;
   }) => Promise<TaskInvocationResult<{ urls: string[] }>>;
   videoTask: (payload: {
     slides: string[];
     clientConfig: unknown;
+    /** M-45 — query da foto de fundo derivada do tema do post. */
+    imageQuery?: string;
   }) => Promise<TaskInvocationResult<{ url: string; durationMs: number }>>;
 }
 
@@ -76,6 +82,7 @@ export async function produceMedia(
       const imageResult = await tasks.imageTask({
         script: generatedContent.script,
         clientConfig: rawClientConfig,
+        imageQuery: generatedContent.imageQuery,
       });
 
       if (!imageResult.ok) {
@@ -102,6 +109,7 @@ export async function produceMedia(
         slides: generatedContent.slides,
         clientConfig: rawClientConfig,
         template: generatedContent.template,
+        imageQuery: generatedContent.imageQuery,
       });
 
       if (!carouselResult.ok) {
@@ -134,6 +142,7 @@ export async function produceMedia(
       const videoResult = await tasks.videoTask({
         slides,
         clientConfig: rawClientConfig,
+        imageQuery: generatedContent.imageQuery,
       });
 
       if (!videoResult.ok) {

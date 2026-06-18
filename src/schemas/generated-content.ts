@@ -12,6 +12,9 @@ export const GeneratedContentSchema = z.discriminatedUnion("format", [
     script: z.string().min(1, "script é obrigatório para image"),
     caption: z.string().min(1, "caption é obrigatório"),
     hashtags: z.array(z.string().min(1)).min(5).max(30),
+    // M-45 — palavras-chave (EN, 2-4) do TEMA do post para buscar a foto de
+    // fundo no Pixabay. Opcional; ausente → cai para a query do nicho.
+    imageQuery: z.string().max(120).optional(),
   }),
   z.object({
     format: z.literal("carousel"),
@@ -21,12 +24,16 @@ export const GeneratedContentSchema = z.discriminatedUnion("format", [
     // W-28 — molde visual do carrossel: "default" (texto sobre foto) ou
     // "thread" (card estilo tweet, formato fio). Ausente = "default".
     template: z.enum(["default", "thread"]).optional(),
+    // M-45 — palavras-chave do tema p/ a foto de fundo (ver variant image).
+    imageQuery: z.string().max(120).optional(),
   }),
   z.object({
     format: z.literal("video"),
     script: z.string().min(1, "script é obrigatório para video"),
     caption: z.string().min(1, "caption é obrigatório"),
     hashtags: z.array(z.string().min(1)).min(5).max(30),
+    // M-45 — palavras-chave do tema p/ a foto de fundo (ver variant image).
+    imageQuery: z.string().max(120).optional(),
   }),
 ]);
 

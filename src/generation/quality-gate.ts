@@ -28,8 +28,10 @@ export const QUALITY_GATE_THRESHOLD = Number(
 const GATE_MODEL = process.env.GEMINI_MODEL ?? "gemini-2.5-flash";
 
 /**
- * Prompt do avaliador. Critérios espelham o quality bar da geração
- * (hook, especificidade, anti-slop, voz humana, CTA) — pontuados.
+ * Prompt do avaliador. Critérios espelham o quality bar da geração, com viés
+ * de CRESCIMENTO (hook que para o scroll, especificidade, anti-slop, voz
+ * humana, CTA de save/share/comment/follow) — pontuados. O `notes` é
+ * ACIONÁVEL: vira a crítica que orienta a reescrita do refino (M-42).
  * Temperatura 0 no chamador para máxima consistência entre execuções.
  */
 export function buildQualityGatePrompt(
@@ -41,13 +43,13 @@ export function buildQualityGatePrompt(
       ? `SLIDES:\n${(content.slides ?? []).map((s, i) => `${i + 1}. ${s}`).join("\n")}`
       : `SCRIPT/TEXTO PRINCIPAL:\n${content.script ?? "(vazio)"}`;
 
-  return `Você é um EDITOR-CHEFE rigoroso de uma agência premium de social media. Avalie o post de Instagram abaixo (nicho: ${niche}) e atribua uma NOTA DE 0 A 100, somando os critérios:
+  return `Você é um EDITOR-CHEFE rigoroso de uma agência premium de social media, obcecado por CRESCIMENTO de audiência (alcance vem de salvamentos, compartilhamentos e comentários — não de venda). Avalie o post de Instagram abaixo (nicho: ${niche}) e atribua uma NOTA DE 0 A 100, somando os critérios:
 
-1. HOOK (0-30): a primeira linha/slide para o scroll? Promessa específica, curiosidade ou quebra de padrão? Anúncio genérico de tópico = nota baixa.
-2. ESPECIFICIDADE (0-20): números concretos, prazos, exemplos vívidos? Conselho genérico que serviria em qualquer nicho = nota baixa.
+1. HOOK (0-30): a primeira linha/slide para o scroll? Aplique o TESTE DO HOOK — precisa acertar pelo menos 2 de 4: (a) número específico, (b) coisa concreta nomeada (ferramenta, app, lugar, pessoa, marca), (c) tensão/curiosidade real que puxa a próxima linha, (d) detalhe tão específico do nicho que não serviria em outro. Acertou 0 ou 1, ou é anúncio genérico de tópico = nota baixa.
+2. ESPECIFICIDADE (0-20): tem ao menos UM artefato concreto (número real, ferramenta/exemplo nomeado, passo preciso)? Conselho genérico que serviria em qualquer nicho = nota baixa.
 3. ANTI-SLOP (0-15): livre de clichês de IA ("desbloqueie", "eleve", "no mundo de hoje", "mergulhe")? Cada clichê derruba pontos.
 4. VOZ HUMANA (0-20): soa como uma pessoa falando (frases curtas, ritmo, "você")? Tom de panfleto corporativo = nota baixa.
-5. CTA (0-15): a legenda termina com chamada DIRETIVA e específica ao nicho + convite a comentar?
+5. CTA DE CRESCIMENTO (0-15): a legenda termina com chamada DIRETIVA que gera SALVAMENTO, COMPARTILHAMENTO, COMENTÁRIO ou SEGUIDA? Incentivo vago = nota baixa; virar pitch de venda (sem ser post de fundo de funil) PERDE pontos.
 
 CONTEÚDO A AVALIAR:
 FORMATO: ${content.format}
@@ -59,7 +61,7 @@ ${content.caption}
 HASHTAGS: ${content.hashtags.join(" ")}
 
 Responda APENAS com JSON válido (sem markdown):
-{"score": <0-100>, "notes": "<1-2 frases em pt-BR justificando a nota, citando o critério mais forte e o mais fraco>"}`;
+{"score": <0-100>, "notes": "<1-2 frases em pt-BR ACIONÁVEIS: aponte a MAIOR fraqueza e o conserto concreto (ex.: 'hook fraco — abra com um número específico'; 'sem artefato — cite a ferramenta'). Este texto vira a instrução de reescrita, então diga O QUE mudar, não só a nota.>"}`;
 }
 
 /**
