@@ -1,0 +1,110 @@
+// trigger/regenerate-for-account.ts
+import { task, logger, AbortTaskRunError } from "@trigger.dev/sdk";
+import { desc, eq } from "drizzle-orm";
+import { db } from "../src/db/client.js";
+import { publications, socialAccounts } from "../src/db/schema.js";
+import { ClientConfigSchema } from "../src/schemas/client-config.js";
+import { accountToClientConfig } from "../src/orchestration/account-to-config.js";
+import { parseDefaultPlatforms } from "../src/scheduling/schedule-plan.js";
+import { enqueueContentTask } from "./enqueue-content.js";
+
+/** Quantos formatos recentes considerar para diversificar a geração. */
+const RECENT_FORMATS_LIMIT = 5;
+
+/**
+ * regenerate-for-account — botão "Regenerar" do painel (W-34).
+ *
+ * O painel (web) NÃO tem o SDK do Trigger nem a lógica de montar o ClientConfig
+ * (que mora no motor, lê o schema e os defaults). Então o painel dispara ESTA
+ * task via REST API com um payload mínimo — `{ socialAccountId }` — e a task:
+ *   1. carrega a conta, valida o dono (defesa em profundidade),
+ *   2. monta o ClientConfig (accountToClientConfig — a MESMA função do cron),
+ *   3. dispara `enqueue-content` SEM scheduledFor → gera UM post novo agora
+ *      (entra na fila com o status do modo autopilot da conta).
+ *
+ * É de propósito "fire-and-forget": dispara o enqueue e retorna. O post novo
+ * aparece na fila pelo refresh automático do dashboard (~1 min depois).
+ *
+ * O paywall e o limite mensal de regenerações já são checados no painel antes
+ * de chamar esta task (a action requestRegeneration).
+ *
+ * Payload:
+ *   socialAccountId: string — conta para a qual gerar (obrigatório)
+ *   userId?: string — quando presente, exige que a conta pertença a ele
+ *
+ * Returns: { enqueued: true; runId: string }
+ */
+export const regenerateForAccountTask = task({
+  id: "regenerate-for-account",
+  retry: {
+    maxAttempts: 2,
+    factor: 2,
+    minTimeoutInMs: 2000,
+    maxTimeoutInMs: 10000,
+    randomize: true,
+  },
+  run: async (payload: { socialAccountId: string; userId?: string }) => {
+    if (!payload.socialAccountId) {
+      throw new AbortTaskRunError(
+        "regenerate-for-account requer socialAccountId"
+      );
+    }
+
+    const [account] = await db
+      .select()
+      .from(socialAccounts)
+      .where(eq(socialAccounts.id, payload.socialAccountId))
+      .limit(1);
+
+    if (!account) {
+      throw new AbortTaskRunError("conta social não encontrada");
+    }
+
+    // Defesa em profundidade: se o chamador informou o dono, a conta tem que ser dele.
+    if (payload.userId && account.userId !== payload.userId) {
+      throw new AbortTaskRunError("conta social não pertence ao usuário");
+    }
+
+    const { config, skipReason } = accountToClientConfig(account);
+    if (!config) {
+      throw new AbortTaskRunError(
+        `conta inválida para geração: ${skipReason ?? "motivo desconhecido"}`
+      );
+    }
+
+    const parsed = ClientConfigSchema.safeParse(config);
+    if (!parsed.success) {
+      throw new AbortTaskRunError(
+        `ClientConfig inválido: ${parsed.error.message}`
+      );
+    }
+
+    // recentFormats: hint de diversificação (últimas publicações da conta) —
+    // mesmo critério do cron, para o post regenerado não repetir o formato.
+    const recent = await db
+      .select({ format: publications.format })
+      .from(publications)
+      .where(eq(publications.socialAccountId, account.id))
+      .orderBy(desc(publications.createdAt))
+      .limit(RECENT_FORMATS_LIMIT);
+    const recentFormats = recent.map((r) => r.format);
+
+    const targetPlatforms = parseDefaultPlatforms(account.defaultPlatforms);
+
+    // Dispara UMA geração imediata. Sem scheduledFor: o post entra na fila
+    // agora (status decidido pelo modo autopilot dentro do enqueue-content).
+    const handle = await enqueueContentTask.trigger({
+      clientConfig: parsed.data,
+      recentFormats,
+      targetPlatforms,
+    });
+
+    logger.info("regenerate-for-account: geração disparada", {
+      socialAccountId: account.id,
+      userId: account.userId,
+      enqueueRunId: handle.id,
+    });
+
+    return { enqueued: true as const, runId: handle.id };
+  },
+});

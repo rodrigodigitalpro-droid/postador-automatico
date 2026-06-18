@@ -11,6 +11,7 @@ import { getOrCreateSubscription } from '@/lib/stripe';
 import { hasActiveAccess, getUserAccess, PAYWALL_MESSAGE } from '@/lib/access';
 import { regenerationLimit, toPlan } from '@/lib/plans';
 import { isPlatform, PLATFORM_LABEL, type Platform } from '@/lib/platforms';
+import { triggerTask } from '@/lib/trigger';
 
 // ============================================================
 // HELPERS
@@ -230,11 +231,40 @@ export async function requestRegeneration(publicationId: string): Promise<Reques
       };
     }
 
-    // Passo 3 — Marcar publicação como 'pending' (gerando).
+    // Passo 3 — Dispara a geração REAL no motor (W-34). O painel não monta o
+    // ClientConfig (lógica do motor); só informa a conta e o dono. A task
+    // regenerate-for-account monta o config e enfileira UM post novo.
+    const trigger = await triggerTask('regenerate-for-account', {
+      socialAccountId: pub.socialAccountId,
+      userId,
+    });
+
+    if (!trigger.ok) {
+      // A geração não foi disparada: devolve a regeneração consumida (não cobra
+      // por uma tentativa que não saiu) e mantém o post atual intacto.
+      await db
+        .update(socialAccounts)
+        .set({
+          regenerationsUsedThisMonth: sql`GREATEST(${socialAccounts.regenerationsUsedThisMonth} - 1, 0)`,
+        })
+        .where(
+          and(
+            eq(socialAccounts.id, pub.socialAccountId),
+            eq(socialAccounts.userId, userId),
+          ),
+        );
+      return {
+        success: false,
+        error: `Não foi possível iniciar a geração: ${trigger.error}`,
+      };
+    }
+
+    // Passo 4 — "des-aprova" o post atual (não deve publicar enquanto o usuário
+    // reavalia). O post NOVO entra na fila pelo refresh automático (~1 min).
     await db
       .update(publications)
       .set({ status: 'pending', updatedAt: new Date() })
-      .where(eq(publications.id, publicationId));
+      .where(and(eq(publications.id, publicationId), eq(publications.userId, userId)));
 
     return { success: true, used: updated[0]!.regenerationsUsedThisMonth, limit };
   } catch (err) {

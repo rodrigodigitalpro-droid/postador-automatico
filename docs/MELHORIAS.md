@@ -1,6 +1,6 @@
 # MELHORIAS — Postador Automático
 
-> **Última atualização:** 2026-06-18 — M-44 (copy orientada a crescimento) + M-45 (fotos relevantes ao tema do post) + W-33 (Fila atualiza sozinha, sem F5) + W-32 (botão Desconectar rede) + W-31 (painel de status na Fila) + W-30 (nicho IA) + W-29 (login Google) + M-43 (paleta) + W-28 (carrossel "fio"); antes: W-27, M-42, I-03, M-41, W-22..W-26
+> **Última atualização:** 2026-06-18 — W-34 (botão Regenerar funcional, web→Trigger) + M-44 (copy orientada a crescimento) + M-45 (fotos relevantes ao tema do post) + W-33 (Fila atualiza sozinha, sem F5) + W-32 (botão Desconectar rede) + W-31 (painel de status na Fila) + W-30 (nicho IA) + W-29 (login Google) + M-43 (paleta) + W-28 (carrossel "fio"); antes: W-27, M-42, I-03, M-41, W-22..W-26
 > **Fontes:** 3 varreduras de código em paralelo (motor, web, infra/ops) + 3 auditorias da mesma janela de trabalho (segurança, confiabilidade, arquitetura), consolidadas e triadas (~96 achados → catálogo ativo abaixo).
 > **Escopo:** este é o **backlog estratégico** do projeto. A execução detalhada de cada item vira fase no fluxo GSD (`.planning/ROADMAP.md`). Este documento diz *o quê* e *em que ordem*; o GSD diz *como*.
 > **Manutenção:** ver §8 antes de editar.
@@ -44,6 +44,7 @@ Estas ações **não são executáveis por sessões de IA** — dependem de pain
 | F-14 | Criar conta em provedor de avatar (HeyGen recomendado: API + verificação de consentimento), gravar o vídeo de consentimento com o próprio rosto, criar o avatar e fornecer `HEYGEN_API_KEY` + avatar id | Apresentador clone (M-35) | pendente |
 | F-15 | No ElevenLabs: clonar a própria voz (1-2 min de áudio limpo) e fornecer `ELEVENLABS_API_KEY` + voice id no env do motor (TTS premium já suporta) | Voz do clone (M-35) + narração premium dos reels | pendente |
 | F-16 | Popular a biblioteca de trilhas no R2: em `pixabay.com/music`, baixar 4-6 faixas por mood e subir no bucket nas pastas `music/energetic/`, `music/uplifting/`, `music/chill/`, `music/cinematic/`, `music/dark/`, `music/electronic/`, `music/acoustic/` (formato .mp3; licença Pixabay Content License = uso comercial OK sem atribuição). Priorize energetic/uplifting/chill/electronic (cobrem os nichos atuais) | **Música de fundo dos reels** (M-41) — sem isso os vídeos saem só com narração | pendente |
+| F-17 | Definir `TRIGGER_SECRET_KEY` (a chave de PRODUÇÃO do Trigger.dev, prefixo `tr_prod_`) no env da Vercel — Settings → Environment Variables, escopo Production | **Botão "Regenerar"** (W-34) — sem ela o painel não consegue pedir um post novo ao motor (mostra erro claro) | pendente |
 
 ---
 
@@ -167,7 +168,6 @@ Stories diários · Cross-post para Facebook (mesma API) · Persistência do onb
 
 | ID | Item | Imp. | Esf. | Prio. | Ciclo | Status |
 |----|------|------|------|-------|-------|--------|
-| W-34 | Botão "Regenerar" dispara geração REAL (web→Trigger.dev): hoje `requestRegeneration` só marca status='pending' e incrementa o contador, nunca chama o motor — o post nunca é refeito. Exige `TRIGGER_SECRET_KEY` (prod) no Vercel + caminho que dispare a geração por conta. Queixa do fundador | A | M | P1 | — | pendente |
 | W-08 | Persistir progresso do onboarding (rascunho em banco/sessão) — hoje fechar o navegador perde tudo | M | M | P2 | — | pendente |
 | W-09 | Drag-and-drop no calendário para reagendar (biblioteca já instalada, não integrada) | M | G | P2 | — | pendente |
 | W-10 | Gráficos nos insights (funil visual, evolução do engajamento) | M | M | P2 | — | pendente |
@@ -298,6 +298,7 @@ Apostas:
 | W-33 | Fila de Conteúdo atualiza em tempo quase real (`AutoRefresh`): chama `router.refresh()` a cada ~20s (pausa com aba oculta, re-busca ao focar) — o post gerado pelo motor aparece sozinho, sem o usuário dar F5. Pedido do fundador | 2026-06-18 | — |
 | M-44 | Copy reposicionada de venda/direct-response para CRESCIMENTO de audiência: HOOK TEST (≥2 de 4: número/coisa nomeada/tensão/detalhe do nicho), especificidade obrigatória (1 artefato concreto por post) e CTA de save/share/comment/follow (venda só em fundo de funil) — no prompt de geração, no de refino e na régua do gate, cujo `notes` virou acionável e alimenta a reescrita do M-42. Queixa do fundador (copy fraca) | 2026-06-18 | — |
 | M-45 | Fotos de fundo relevantes ao tema (não mais genéricas): nichos IA/tech buscam pessoas usando tecnologia (não robôs/futurista) e a IA emite um `imageQuery` por post, encadeado até o Pixabay (fallback p/ a query do nicho; preservado no refino) — a foto passa a conversar com o conteúdo do post. Queixa do fundador (imagens de robôs/genéricas) | 2026-06-18 | — |
+| W-34 | Botão "Regenerar" passa a CRIAR um post novo de verdade (web→Trigger.dev): nova task `regenerate-for-account` monta o ClientConfig motor-side (reusa `accountToClientConfig` do cron) e dispara `enqueue-content`; a action `requestRegeneration` chama a REST API do Trigger (helper `web/lib/trigger.ts`, `server-only`), com rollback do contador se o disparo falhar. Mantém o post antigo (des-aprovado) — nunca perde conteúdo. Ativa quando o fundador definir `TRIGGER_SECRET_KEY` no Vercel (F-17). Queixa do fundador | 2026-06-18 | — |
 
 > Os Sprints 1-3 (confiabilidade, segurança, autopilot com curadoria, horário ótimo, relatório semanal, respostas a comentários, funil de conversão) foram concluídos **antes** da criação deste documento e vivem no histórico do git e em `.planning/` — não são listados aqui.
 
