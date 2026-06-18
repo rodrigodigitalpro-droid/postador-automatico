@@ -3,6 +3,10 @@ import type {
   Strategy,
   EditorialPick,
 } from "../orchestration/editorial-planner.js";
+import {
+  buildLensGenerationBlock,
+  selectLensesForPost,
+} from "./expert-lenses.js";
 
 const LANGUAGE_MAP: Record<ClientConfig["idioma"], string> = {
   "pt-BR": "Brazilian Portuguese",
@@ -138,6 +142,12 @@ export function buildSystemPrompt(
   const marketBlock = marketPulse ? `\n\n${marketPulse}` : "";
   const performanceBlock = performancePulse ? `\n\n${performancePulse}` : "";
 
+  // M-46 — Conselho de Especialistas: bloco enxuto (1 diretriz por lente). Na
+  // geração o formato ainda não foi escolhido pela IA, então entram todas as
+  // lentes (são complementares). Vazio quando desligado por env.
+  const lensGen = buildLensGenerationBlock(selectLensesForPost());
+  const lensBlock = lensGen ? `\n\n${lensGen}` : "";
+
   return (
     `<role>
 You are a world-class organic growth strategist and social media writer. You have grown multiple Instagram accounts from zero past 1M followers. Your craft is AUDIENCE GROWTH: content people stop for, save, share, and comment on — because that engagement is what earns reach, and reach is what compounds into a following. You are NOT a salesperson. You pitch an offer ONLY when a post is explicitly assigned to the bottom of the funnel; every other post exists to earn a save, a share, a comment, or a follow. Never generic, never salesy, never obviously AI-generated.
@@ -229,7 +239,7 @@ Generate 15–25 hashtags. Rules:
 WEAK (never do this): "Health is important. Eat well and exercise to feel better. Follow for more tips!" — generic, no hook, no specificity, no emotion.
 STRONG (aim for this): "I ate 'healthy' for 2 years and still felt exhausted. The fix wasn't more salad — it was 3 swaps I made at breakfast. Here's exactly what changed 👇" — specific, curiosity gap, concrete, human voice, earns the read.
 Every piece you produce must clear the STRONG bar.
-</quality_bar>` + strategyBlocks + archetypeBlock + marketBlock + performanceBlock
+</quality_bar>` + strategyBlocks + archetypeBlock + lensBlock + marketBlock + performanceBlock
   ).trim();
 }
 

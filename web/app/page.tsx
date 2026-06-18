@@ -2,11 +2,14 @@ import Link from 'next/link';
 import {
   ArrowRight,
   BarChart3,
+  BookOpen,
   CalendarClock,
   Check,
   ClipboardList,
   Clock3,
+  Feather,
   FileText,
+  Fingerprint,
   Frown,
   Lock,
   MessageCircle,
@@ -15,6 +18,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Smile,
+  Sparkles,
   Target,
   TrendingUp,
   UserSearch,
@@ -90,6 +94,14 @@ const DIFERENCIAIS = [
   'Fecha o ciclo: o que as métricas mostram volta para a próxima estratégia.',
   'Você controla o nível de automação por nota de qualidade, sem perder o comando.',
   'Responde comentários e mantém a presença viva entre as publicações.',
+] as const;
+
+// ---- Conselho de Especialistas (M-46) — copy SEGURA: métodos, não endosso ----
+const COUNCIL = [
+  { icon: Feather, title: 'Copy & Hooks', description: 'Ganchos que param o scroll e cada linha puxando a próxima — com prova concreta, não promessa vazia.' },
+  { icon: BookOpen, title: 'Storytelling', description: 'História com começo, virada e desfecho que prende do primeiro slide ao último — não lista genérica.' },
+  { icon: Fingerprint, title: 'Marca & Voz', description: 'Voz consistente e reconhecível: dá pra saber que é seu mesmo sem ver o @.' },
+  { icon: TrendingUp, title: 'Crescimento', description: 'Conteúdo feito pra salvar, comentar e compartilhar — engajamento que vira audiência.' },
 ] as const;
 
 // ---- Benefícios ----
@@ -406,6 +418,63 @@ export default function LandingPage() {
               </Reveal>
             ))}
           </div>
+        </section>
+
+        {/* ===================== CONSELHO DE ESPECIALISTAS (M-46) ===================== */}
+        <section className="mx-auto w-full max-w-6xl px-4 py-20 sm:px-6 sm:py-28">
+          <Reveal>
+            <div className="border-gradient relative overflow-hidden rounded-[2.25rem] bg-card/60 px-6 py-14 sm:px-12 sm:py-16">
+              <div
+                aria-hidden
+                className="pointer-events-none absolute -right-16 -top-16 size-72 rounded-full bg-brand/15 blur-3xl"
+              />
+              <div
+                aria-hidden
+                className="pointer-events-none absolute -bottom-20 left-[10%] size-64 rounded-full bg-iris/15 blur-3xl"
+              />
+
+              <div className="relative mx-auto max-w-2xl text-center">
+                <Badge variant="outline" className="eyebrow-dot mb-4 border-border/70 bg-card/40">
+                  O motor por dentro
+                </Badge>
+                <h2 className="font-heading text-3xl font-bold tracking-tight text-balance sm:text-4xl">
+                  Seu conteúdo escrito pelos{' '}
+                  <span className="text-gradient-brand">métodos das maiores mentes</span> da criação
+                </h2>
+                <p className="mt-4 text-muted-foreground text-pretty">
+                  Nada de &ldquo;IA genérica&rdquo;. Cada post passa por um conselho de especialistas
+                  — copy, storytelling, marca e crescimento — construído sobre os frameworks
+                  consagrados que formaram os maiores criadores e marcas do mundo. O motor escreve,
+                  se autocritica na régua de cada especialista e reescreve até passar.
+                </p>
+              </div>
+
+              <div className="relative mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                {COUNCIL.map((node, i) => (
+                  <Reveal key={node.title} delay={(i % 4) * 70}>
+                    <div className="flex h-full flex-col gap-3 rounded-2xl border border-border/70 bg-card/60 p-6">
+                      <span className="flex size-10 items-center justify-center rounded-xl bg-brand/12 text-brand">
+                        <node.icon className="size-5" />
+                      </span>
+                      <h3 className="font-heading text-base font-semibold text-foreground">
+                        {node.title}
+                      </h3>
+                      <p className="text-sm leading-relaxed text-muted-foreground">
+                        {node.description}
+                      </p>
+                    </div>
+                  </Reveal>
+                ))}
+              </div>
+
+              <div className="relative mt-9 flex justify-center">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-brand/30 bg-brand/10 px-3.5 py-1.5 text-xs font-medium text-brand">
+                  <Sparkles className="size-3.5" />
+                  Conselho de Especialistas · escreve → critica → reescreve sozinho
+                </span>
+              </div>
+            </div>
+          </Reveal>
         </section>
 
         {/* ===================== MODOS DE OPERAÇÃO ===================== */}

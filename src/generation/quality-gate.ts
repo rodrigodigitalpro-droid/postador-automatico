@@ -11,6 +11,12 @@
 // por acidente nem derruba o enqueue.
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import type { GeneratedContent } from "../schemas/generated-content.js";
+import {
+  selectLensesForPost,
+  buildLensCritiqueBlock,
+  lensesEnabled,
+  type LensId,
+} from "./expert-lenses.js";
 
 /** Veredito do gate. */
 export interface QualityVerdict {
@@ -36,12 +42,21 @@ const GATE_MODEL = process.env.GEMINI_MODEL ?? "gemini-2.5-flash";
  */
 export function buildQualityGatePrompt(
   content: GeneratedContent,
-  niche: string
+  niche: string,
+  activeLenses: LensId[] = []
 ): string {
   const body =
     content.format === "carousel"
       ? `SLIDES:\n${(content.slides ?? []).map((s, i) => `${i + 1}. ${s}`).join("\n")}`
       : `SCRIPT/TEXTO PRINCIPAL:\n${content.script ?? "(vazio)"}`;
+
+  // M-46 — Conselho de Especialistas: as checagens das lentes do formato entram
+  // aqui; a fraqueza mais grave que elas apontarem (e o conserto) deve cair no
+  // `notes`, que é o que orienta a reescrita do refino (M-42).
+  const lensChecks = buildLensCritiqueBlock(activeLenses);
+  const lensSection = lensChecks
+    ? `\n\nCONSELHO DE ESPECIALISTAS — avalie TAMBÉM por estas lentes. Identifique a ÚNICA fraqueza mais grave dentre TODAS as lentes (com o conserto concreto) e coloque-a no "notes" — NÃO liste várias, escolha só a pior (é ela que vira a instrução de reescrita):\n${lensChecks}\n`
+    : "";
 
   return `Você é um EDITOR-CHEFE rigoroso de uma agência premium de social media, obcecado por CRESCIMENTO de audiência (alcance vem de salvamentos, compartilhamentos e comentários — não de venda). Avalie o post de Instagram abaixo (nicho: ${niche}) e atribua uma NOTA DE 0 A 100, somando os critérios:
 
@@ -59,7 +74,7 @@ LEGENDA:
 ${content.caption}
 
 HASHTAGS: ${content.hashtags.join(" ")}
-
+${lensSection}
 Responda APENAS com JSON válido (sem markdown):
 {"score": <0-100>, "notes": "<1-2 frases em pt-BR ACIONÁVEIS: aponte a MAIOR fraqueza e o conserto concreto (ex.: 'hook fraco — abra com um número específico'; 'sem artefato — cite a ferramenta'). Este texto vira a instrução de reescrita, então diga O QUE mudar, não só a nota.>"}`;
 }
@@ -122,8 +137,16 @@ export async function scoreContentQuality(
       },
     });
 
+    // M-46 — lentes relevantes ao formato (carrossel "fio" pesa storytelling).
+    const lenses = lensesEnabled()
+      ? selectLensesForPost(
+          content.format,
+          content.format === "carousel" ? content.template : undefined
+        )
+      : [];
+
     const result = await model.generateContent(
-      buildQualityGatePrompt(content, niche)
+      buildQualityGatePrompt(content, niche, lenses)
     );
     return parseQualityVerdict(result.response.text());
   } catch (err) {
