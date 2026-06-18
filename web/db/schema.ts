@@ -459,7 +459,10 @@ export type PublicationStatus =
   | 'approved'
   | 'publishing'
   | 'published'
-  | 'failed';
+  | 'failed'
+  // W-36 — placeholder durável: o post está sendo regenerado IN-PLACE (o motor
+  // reescreve a mesma linha). Vira 'pending'/'approved' quando termina.
+  | 'regenerating';
 export type Subscription = typeof subscriptions.$inferSelect;
 export type NewSubscription = typeof subscriptions.$inferInsert;
 export type BrandStrategy = typeof brandStrategies.$inferSelect;

@@ -22,6 +22,7 @@ const STATUS_LABEL: Record<PublicationStatus, string> = {
   publishing: 'Publicando...',
   published: 'Publicado',
   failed: 'Falhou',
+  regenerating: 'Gerando...',
 };
 
 // Verde=published, vermelho=failed, amarelo=pending/draft (e demais).
@@ -32,6 +33,7 @@ const STATUS_VARIANT: Record<PublicationStatus, 'secondary' | 'default' | 'outli
   publishing: 'default',
   published: 'default',
   failed: 'destructive',
+  regenerating: 'secondary',
 };
 
 // Classes de cor por status (mapeamento explícito de cores pedido na spec).
@@ -42,6 +44,7 @@ const STATUS_CLASS: Record<PublicationStatus, string> = {
   publishing: 'bg-blue-500/15 text-blue-700 dark:text-blue-400',
   published: 'bg-green-500/15 text-green-700 dark:text-green-400',
   failed: 'bg-red-500/15 text-red-700 dark:text-red-400',
+  regenerating: 'bg-yellow-500/15 text-yellow-700 dark:text-yellow-400',
 };
 
 const FORMAT_LABEL: Record<string, string> = {

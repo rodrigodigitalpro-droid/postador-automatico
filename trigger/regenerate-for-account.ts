@@ -1,6 +1,6 @@
 // trigger/regenerate-for-account.ts
 import { task, logger, AbortTaskRunError } from "@trigger.dev/sdk";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { db } from "../src/db/client.js";
 import { publications, socialAccounts } from "../src/db/schema.js";
 import { ClientConfigSchema } from "../src/schemas/client-config.js";
@@ -43,7 +43,12 @@ export const regenerateForAccountTask = task({
     maxTimeoutInMs: 10000,
     randomize: true,
   },
-  run: async (payload: { socialAccountId: string; userId?: string }) => {
+  run: async (payload: {
+    socialAccountId: string;
+    userId?: string;
+    /** W-36 — quando presente, REESCREVE este post (in-place) em vez de criar outro. */
+    publicationId?: string;
+  }) => {
     if (!payload.socialAccountId) {
       throw new AbortTaskRunError(
         "regenerate-for-account requer socialAccountId"
@@ -93,18 +98,44 @@ export const regenerateForAccountTask = task({
 
     // Dispara UMA geração imediata. Sem scheduledFor: o post entra na fila
     // agora (status decidido pelo modo autopilot dentro do enqueue-content).
-    const handle = await enqueueContentTask.trigger({
+    // W-36 — com publicationId, reescreve o MESMO post (in-place). Usamos
+    // triggerAndWait pra saber se a geração falhou e, nesse caso, destravar o
+    // card (status volta de 'regenerating' pra 'pending', conteúdo antigo intacto).
+    const result = await enqueueContentTask.triggerAndWait({
       clientConfig: parsed.data,
       recentFormats,
       targetPlatforms,
+      replacePublicationId: payload.publicationId,
     });
 
-    logger.info("regenerate-for-account: geração disparada", {
+    if (!result.ok) {
+      logger.error("regenerate-for-account: enqueue-content falhou", {
+        socialAccountId: account.id,
+        error: result.error,
+      });
+      if (payload.publicationId) {
+        // Defesa em profundidade: filtra também pelo dono quando informado.
+        await db
+          .update(publications)
+          .set({ status: "pending", updatedAt: new Date() })
+          .where(
+            payload.userId
+              ? and(
+                  eq(publications.id, payload.publicationId),
+                  eq(publications.userId, payload.userId)
+                )
+              : eq(publications.id, payload.publicationId)
+          );
+      }
+      throw new Error(`enqueue-content falhou: ${JSON.stringify(result.error)}`);
+    }
+
+    logger.info("regenerate-for-account: regeneração concluída", {
       socialAccountId: account.id,
       userId: account.userId,
-      enqueueRunId: handle.id,
+      publicationId: payload.publicationId ?? null,
     });
 
-    return { enqueued: true as const, runId: handle.id };
+    return { enqueued: true as const };
   },
 });

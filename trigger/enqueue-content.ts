@@ -1,7 +1,7 @@
 // trigger/enqueue-content.ts
 import { task, logger, AbortTaskRunError } from "@trigger.dev/sdk";
 import { randomUUID } from "crypto";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { ClientConfigSchema } from "../src/schemas/client-config.js";
 import { produceMedia } from "../src/orchestration/produce-media.js";
 import { buildPublicationRow } from "../src/orchestration/publication-row.js";
@@ -52,6 +52,12 @@ export const enqueueContentTask = task({
       scheduledFor?: string;
       /** v4.3 — redes-padrão do autopilot para ESTE post (null → instagram). */
       targetPlatforms?: string[];
+      /**
+       * W-36 — regeneração IN-PLACE: quando presente, REESCREVE esta publicação
+       * (UPDATE na mesma linha) em vez de inserir uma nova. Usado pelo botão
+       * Regenerar via regenerate-for-account.
+       */
+      replacePublicationId?: string;
     },
     { ctx }
   ) => {
@@ -114,7 +120,8 @@ export const enqueueContentTask = task({
       ? new Date(payload.scheduledFor)
       : null;
 
-    const publicationId = randomUUID();
+    // W-36 — na regeneração in-place reaproveitamos o id do post existente.
+    const publicationId = payload.replacePublicationId ?? randomUUID();
 
     // Fase 4: se a estratégia tem URL de destino, gera link rastreável (UTMs +
     // short code) para medir conversão. best-effort — nunca derruba o enqueue.
@@ -195,13 +202,36 @@ export const enqueueContentTask = task({
       targetPlatforms: payload.targetPlatforms ?? null,
     });
 
-    await db.insert(publications).values(row);
+    if (payload.replacePublicationId) {
+      // W-36 — regeneração IN-PLACE: troca conteúdo/mídia/status da MESMA linha.
+      // Preserva id, dono e createdAt (a posição do post na fila não muda).
+      const updateFields: Partial<typeof row> = { ...row };
+      delete updateFields.id;
+      delete updateFields.userId;
+      delete updateFields.socialAccountId;
+      delete updateFields.createdAt;
+      // updatedAt fresco (o `now` do row foi fixado antes da geração, que pode
+      // ter levado minutos) — reflete o momento real da reescrita.
+      updateFields.updatedAt = new Date();
+      await db
+        .update(publications)
+        .set(updateFields)
+        .where(
+          and(
+            eq(publications.id, payload.replacePublicationId),
+            eq(publications.userId, clientConfig.userId)
+          )
+        );
+    } else {
+      await db.insert(publications).values(row);
+    }
 
     logger.info("enqueue-content: publicação enfileirada", {
       publicationId: row.id,
       format: produced.format,
       status,
       autoPublishMode: mode,
+      replaced: Boolean(payload.replacePublicationId),
     });
 
     return { publicationId: row.id, format: produced.format };

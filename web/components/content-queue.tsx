@@ -15,7 +15,8 @@ interface ContentQueueProps {
   connectedPlatforms?: string[];
 }
 
-const PENDING_STATUSES: PublicationStatus[] = ['draft', 'pending'];
+// 'regenerating' (W-36) fica na aba Pendentes — é um post em revisão sendo refeito.
+const PENDING_STATUSES: PublicationStatus[] = ['draft', 'pending', 'regenerating'];
 const APPROVED_STATUSES: PublicationStatus[] = ['approved'];
 
 function EmptyState({ message, submessage }: { message: string; submessage: string }) {

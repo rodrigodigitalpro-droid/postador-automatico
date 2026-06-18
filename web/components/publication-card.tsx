@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useTransition, useOptimistic, useMemo } from 'react';
+import React, { useState, useTransition, useOptimistic, useMemo, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import {
@@ -68,6 +68,7 @@ const STATUS_LABEL: Record<PublicationStatus, string> = {
   publishing: 'Publicando...',
   published: 'Publicado',
   failed: 'Falhou',
+  regenerating: 'Gerando...',
 };
 
 const STATUS_VARIANT: Record<PublicationStatus, 'secondary' | 'default' | 'outline' | 'destructive'> = {
@@ -77,7 +78,12 @@ const STATUS_VARIANT: Record<PublicationStatus, 'secondary' | 'default' | 'outli
   publishing: 'default',
   published: 'outline',
   failed: 'destructive',
+  regenerating: 'secondary',
 };
+
+// W-36 — se um post ficar travado em 'regenerating' (run morto/timeout no
+// motor), destrava o card depois disto pro usuário poder tentar de novo.
+const REGEN_TIMEOUT_MS = 25 * 60 * 1000;
 
 const FORMAT_LABEL: Record<string, string> = {
   image: 'Imagem',
@@ -155,6 +161,27 @@ export function PublicationCard({
   const isAtLimit = regenerationLimit !== Infinity && regenerationsUsed >= regenerationLimit;
   const remaining = regenerationLimit === Infinity ? Infinity : regenerationLimit - regenerationsUsed;
   const isEditable = optimistic.status === 'draft' || optimistic.status === 'pending';
+
+  // W-36 — estado de "gerando" DURÁVEL: vem do servidor (status='regenerating'),
+  // não só do clique local — então sobrevive a F5 e some sozinho quando o motor
+  // termina (status volta pra pending/approved). Guarda de timeout destrava um
+  // post que ficou preso (run morto no motor).
+  const regenStale =
+    optimistic.status === 'regenerating' &&
+    (!publication.updatedAt ||
+      Date.now() - new Date(publication.updatedAt).getTime() > REGEN_TIMEOUT_MS);
+  const isRegenerating =
+    (mode === 'regenerating' || optimistic.status === 'regenerating') && !regenStale;
+  // Status mostrado no badge (post preso → trata como 'pending' pra não mentir "Gerando").
+  const displayStatus: PublicationStatus = regenStale ? 'pending' : optimistic.status;
+
+  // Quando o motor termina (servidor deixa de ser 'regenerating'), volta o card
+  // pro modo normal — o novo conteúdo já chega nas props pelo auto-refresh.
+  useEffect(() => {
+    if (mode === 'regenerating' && publication.status !== 'regenerating') {
+      setMode('view');
+    }
+  }, [publication.status, mode]);
 
   // ---- EDIT MODE HANDLERS ----
 
@@ -255,9 +282,11 @@ export function PublicationCard({
         setActionError(result.error);
         toast.error(result.error);
       } else {
-        updateOptimistic({ status: 'pending', caption: optimistic.caption });
-        setMode('view');
-        toast.success('Regeneração iniciada — o novo conteúdo chega em alguns minutos.');
+        // W-36 — marca como 'regenerating' (placeholder durável); o motor
+        // reescreve este mesmo post. mode fica 'regenerating' (sem piscar) e o
+        // useEffect volta pro normal quando o servidor terminar.
+        updateOptimistic({ status: 'regenerating', caption: optimistic.caption });
+        toast.success('Regeneração iniciada — o post novo chega no lugar em alguns minutos.');
         router.refresh();
       }
     });
@@ -272,7 +301,7 @@ export function PublicationCard({
       <div className="rounded-lg border bg-card p-4 flex flex-col md:flex-row gap-4">
 
         {/* ---- ZONA DE MÍDIA / PREVIEW ---- */}
-        {mode === 'regenerating' ? (
+        {isRegenerating ? (
           <div className="w-full h-[160px] md:w-[120px] md:h-[120px] flex-shrink-0 rounded-md overflow-hidden bg-muted">
             <Skeleton className="w-full h-full" />
           </div>
@@ -313,8 +342,8 @@ export function PublicationCard({
 
           {/* Badge row */}
           <div className="flex items-center gap-2 flex-wrap">
-            <Badge variant={mode === 'regenerating' ? 'secondary' : STATUS_VARIANT[optimistic.status as PublicationStatus]}>
-              {mode === 'regenerating' ? 'Gerando...' : STATUS_LABEL[optimistic.status as PublicationStatus]}
+            <Badge variant={isRegenerating ? 'secondary' : STATUS_VARIANT[displayStatus]}>
+              {isRegenerating ? 'Gerando...' : STATUS_LABEL[displayStatus]}
             </Badge>
             <Badge variant="outline">
               {FORMAT_LABEL[publication.format] ?? publication.format}
@@ -344,7 +373,7 @@ export function PublicationCard({
                 <span className="font-normal">Hashtags: </span>{publication.hashtags ?? ''}
               </div>
             </>
-          ) : mode === 'regenerating' ? (
+          ) : isRegenerating ? (
             <>
               <Skeleton className="h-4 w-3/4 rounded" />
               <Skeleton className="h-4 w-1/2 rounded" />
@@ -396,11 +425,10 @@ export function PublicationCard({
                 )}
               </Button>
             </div>
-          ) : mode === 'regenerating' ? (
-            <div className="flex items-center gap-2 mt-auto pt-2">
-              <Button variant="outline" size="sm" disabled><Pencil className="size-3 mr-1" />Editar</Button>
-              <Button variant="outline" size="sm" disabled><RefreshCw className="size-3 mr-1" />Regenerar</Button>
-              <Button variant="default" size="sm" disabled><Check className="size-3 mr-1" />Aprovar</Button>
+          ) : isRegenerating ? (
+            <div className="flex items-center gap-2 mt-auto pt-2 text-sm text-muted-foreground">
+              <Loader2 className="size-4 animate-spin" />
+              Gerando um post novo no lugar deste — chega em alguns minutos.
             </div>
           ) : optimistic.status === 'approved' ? (
             <div className="flex items-center gap-2 text-sm text-muted-foreground mt-auto pt-2">

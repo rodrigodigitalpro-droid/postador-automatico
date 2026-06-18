@@ -182,6 +182,12 @@ export async function requestRegeneration(publicationId: string): Promise<Reques
   try {
     const pub = await getOwnedPublication(publicationId, userId);
 
+    // W-36 — idempotência: se já está regenerando, não dispara de novo nem
+    // consome outra geração (protege contra clique duplo / requests concorrentes).
+    if (pub.status === 'regenerating') {
+      return { success: false, error: 'Este post já está sendo regenerado — aguarde concluir.' };
+    }
+
     const subscription = await getOrCreateSubscription(userId);
     // PAYWALL (W-26): gerar conteúdo custa IA — exige plano ativo/trial válido.
     if (!hasActiveAccess(subscription)) {
@@ -231,17 +237,31 @@ export async function requestRegeneration(publicationId: string): Promise<Reques
       };
     }
 
-    // Passo 3 — Dispara a geração REAL no motor (W-34). O painel não monta o
-    // ClientConfig (lógica do motor); só informa a conta e o dono. A task
-    // regenerate-for-account monta o config e enfileira UM post novo.
+    // Passo 3 — Marca o post como 'regenerating' (W-36): placeholder durável no
+    // card (sobrevive a F5) e trava o botão até o novo conteúdo entrar. Feito
+    // ANTES do disparo pra a UI já refletir mesmo se o usuário recarregar.
+    const priorStatus = pub.status;
+    await db
+      .update(publications)
+      .set({ status: 'regenerating', updatedAt: new Date() })
+      .where(and(eq(publications.id, publicationId), eq(publications.userId, userId)));
+
+    // Passo 4 — Dispara a regeneração IN-PLACE no motor (W-34/W-36). O painel não
+    // monta o ClientConfig (lógica do motor); só informa conta, dono e o post a
+    // reescrever. A task regenerate-for-account reescreve ESTE mesmo post.
     const trigger = await triggerTask('regenerate-for-account', {
       socialAccountId: pub.socialAccountId,
       userId,
+      publicationId,
     });
 
     if (!trigger.ok) {
-      // A geração não foi disparada: devolve a regeneração consumida (não cobra
-      // por uma tentativa que não saiu) e mantém o post atual intacto.
+      // Disparo falhou: reverte o status e devolve a regeneração consumida (não
+      // cobra por uma tentativa que não saiu nem deixa o card preso em "Gerando").
+      await db
+        .update(publications)
+        .set({ status: priorStatus, updatedAt: new Date() })
+        .where(and(eq(publications.id, publicationId), eq(publications.userId, userId)));
       await db
         .update(socialAccounts)
         .set({
@@ -258,13 +278,6 @@ export async function requestRegeneration(publicationId: string): Promise<Reques
         error: `Não foi possível iniciar a geração: ${trigger.error}`,
       };
     }
-
-    // Passo 4 — "des-aprova" o post atual (não deve publicar enquanto o usuário
-    // reavalia). O post NOVO entra na fila pelo refresh automático (~1 min).
-    await db
-      .update(publications)
-      .set({ status: 'pending', updatedAt: new Date() })
-      .where(and(eq(publications.id, publicationId), eq(publications.userId, userId)));
 
     return { success: true, used: updated[0]!.regenerationsUsedThisMonth, limit };
   } catch (err) {
