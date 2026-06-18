@@ -164,6 +164,7 @@ Stories diários · Cross-post para Facebook (mesma API) · Persistência do onb
 |----|------|------|------|-------|-------|--------|
 | W-05 | Experiência multi-conta: fase 1 — dashboard filtra pela conta ativa; fase 2 — seletor de contas no cabeçalho | M | M | P2 | — | pendente |
 | W-20 | Página `/notifications` (central de avisos; rota já prevista no middleware — o aviso de conexão em risco já existe no dashboard) | M | M | P2 | — | pendente |
+| W-37 | **"Comentário → DM automática"** (estilo ManyChat, lead-magnet): pessoa comenta uma palavra-chave num post → webhook `comments` → o app envia DM via Private Reply (`POST /{ig}/messages`) com link/material; opcional responder o comentário publicamente ("te mandei na DM"). Cresce engajamento + captura lead. Reusa webhook + Graph API + ideia de auto-resposta a comentários. Regras: só posts próprios, janela de 7 dias, 1 DM/comentário, rate ~750/h. **DEPENDE de App Review da Meta (F-6) + permissões `instagram_*_manage_comments`/`manage_messages` + app em Live.** Follow→DM é IMPOSSÍVEL (Instagram não tem evento de "seguiu" nem permite DM não solicitada — só bot, que arrisca ban). Usar CTA natural ("comenta sua dúvida") em vez de palavra-chave seca (anti engagement-bait). | A | M | P2 | — | pendente |
 
 **UX e conversão**
 
