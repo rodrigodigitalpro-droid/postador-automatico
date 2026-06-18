@@ -9,6 +9,7 @@ import { ContentQueue } from '@/components/content-queue';
 import { ConnectInstagramButton } from '@/components/connect-instagram-button';
 import { AutopilotModeCard } from '@/components/autopilot-mode-card';
 import { ReadyStatusPanel } from '@/components/ready-status-panel';
+import { AutoRefresh } from '@/components/auto-refresh';
 import { PageHeader } from '@/components/page-header';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import Link from 'next/link';
@@ -75,6 +76,9 @@ export default async function DashboardPage({
 
   return (
     <div className="space-y-6">
+      {/* W-33 — atualiza a fila sozinha (sem F5) quando o motor gera um post. */}
+      <AutoRefresh />
+
       {/* Cabeçalho da página */}
       <PageHeader
         eyebrow="Creator Studio"

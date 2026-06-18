@@ -1,6 +1,6 @@
 # MELHORIAS — Postador Automático
 
-> **Última atualização:** 2026-06-18 — W-32 (botão Desconectar rede em Configurações) + W-31 (painel de status na Fila) + W-30 (nicho IA no onboarding) + W-29 (login Google) + M-43 (paleta) + W-28 (carrossel "fio"); antes: W-27, M-42, I-03, M-41, W-22..W-26
+> **Última atualização:** 2026-06-18 — W-33 (Fila atualiza sozinha, sem F5) + W-32 (botão Desconectar rede) + W-31 (painel de status na Fila) + W-30 (nicho IA) + W-29 (login Google) + M-43 (paleta) + W-28 (carrossel "fio"); antes: W-27, M-42, I-03, M-41, W-22..W-26
 > **Fontes:** 3 varreduras de código em paralelo (motor, web, infra/ops) + 3 auditorias da mesma janela de trabalho (segurança, confiabilidade, arquitetura), consolidadas e triadas (~96 achados → catálogo ativo abaixo).
 > **Escopo:** este é o **backlog estratégico** do projeto. A execução detalhada de cada item vira fase no fluxo GSD (`.planning/ROADMAP.md`). Este documento diz *o quê* e *em que ordem*; o GSD diz *como*.
 > **Manutenção:** ver §8 antes de editar.
@@ -294,6 +294,7 @@ Apostas:
 | W-30 | Nicho "Inteligência Artificial" adicionado ao onboarding (a lista não o tinha, apesar de ser um nicho central): o valor "inteligência artificial" casa a paleta ciano (via M-43) e gera conteúdo focado em IA — não o "Tecnologia" genérico. Settings usa outra fonte de nicho (verificar paridade depois) | 2026-06-17 | — |
 | W-31 | Painel de status + tutorial na Fila de Conteúdo (`ReadyStatusPanel`): fecha o "vão pós-onboarding" (fila vazia parecia "quebrado/incompleto"). Mostra autopilot ATIVO, modo, frequência, QUANDO o conteúdo é gerado (~6h Brasília) e "como funciona em 3 passos"; explica a fila vazia. Pedido do fundador (usuário se sentia perdido sem saber se estava configurado/rodando) | 2026-06-17 | — |
 | W-32 | Botão "Desconectar" por rede em Configurações (`ConnectionsCard` + action `disconnectSocialAccount`): o usuário não tinha como desconectar/trocar a conta pela UI (ficava preso à conexão atual). Confirmação em 2 cliques; remove a conexão (cascade) e o "Conectar" reaparece. Pedido do fundador (conectou a conta errada e não conseguia trocar) | 2026-06-18 | — |
+| W-33 | Fila de Conteúdo atualiza em tempo quase real (`AutoRefresh`): chama `router.refresh()` a cada ~20s (pausa com aba oculta, re-busca ao focar) — o post gerado pelo motor aparece sozinho, sem o usuário dar F5. Pedido do fundador | 2026-06-18 | — |
 
 > Os Sprints 1-3 (confiabilidade, segurança, autopilot com curadoria, horário ótimo, relatório semanal, respostas a comentários, funil de conversão) foram concluídos **antes** da criação deste documento e vivem no histórico do git e em `.planning/` — não são listados aqui.
 
