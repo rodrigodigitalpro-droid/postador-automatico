@@ -35,11 +35,14 @@ export interface ImageParams {
  * 03-RESEARCH.md (Pattern 2).
  *
  * Caminho opcional de fundo por IA (GATED por env, com fallback gracioso):
- *   Se IMAGE_PROVIDER === "ai" e AI_IMAGE_API_URL + AI_IMAGE_API_KEY existirem,
- *   tentamos gerar um fundo via API genérica (adapter), baixá-lo para um arquivo
- *   temporário e passá-lo ao python via o campo OPCIONAL `background_path`.
- *   Em QUALQUER falha (env ausente, rede, timeout, formato inesperado) caímos
- *   graciosamente para o render premium 100% Pillow — nunca derruba a geração.
+ *   IMAGE_PROVIDER="ai"       → fundo por IA em todos os slides
+ *   IMAGE_PROVIDER="ai-cover" → fundo por IA só na CAPA (slide 1/imagem única);
+ *                               demais slides usam Pixabay (M-47, controla custo)
+ *   Provedor: Gemini reusando GEMINI_API_KEY (default) OU um endpoint próprio
+ *   (AI_IMAGE_API_URL + AI_IMAGE_API_KEY). O fundo vai ao python via o campo
+ *   OPCIONAL `background_path`. Em QUALQUER falha (env ausente, rede, timeout,
+ *   modelo 404, sem imagem) cai para Pixabay e, por fim, para o gradiente
+ *   Pillow — nunca derruba a geração.
  *
  * @throws Error se o script retornar stdout vazio (indica falha no script)
  */
@@ -47,19 +50,23 @@ export async function generateImage(params: ImageParams): Promise<Buffer> {
   const width = params.width ?? 1080;
   const height = params.height ?? 1080;
 
-  // Seleção do FUNDO do slide (com fallback gracioso para o gradiente Pillow):
-  //   IMAGE_PROVIDER === "ai"      → fundo gerado por IA (API genérica)
-  //   IMAGE_PROVIDER === "none"    → desliga foto (só gradiente)
-  //   caso contrário, se há PIXABAY_API_KEY → FOTO premium do Pixabay (default)
-  // O modo Pixabay é o caminho premium padrão: foto editorial por slide
-  // (variedade via slideNumber) + overlay escuro garantem o visual de agência.
+  // Seleção do FUNDO do slide (fallback gracioso → gradiente Pillow):
+  //   IMAGE_PROVIDER="ai"        → fundo por IA em TODOS os slides
+  //   IMAGE_PROVIDER="ai-cover"  → fundo por IA só na CAPA (slide 1 / imagem única)
+  //                                — M-47: chama a atenção sem o custo de IA em todos
+  //   IMAGE_PROVIDER="none"      → só gradiente
+  //   default                    → FOTO Pixabay (caminho premium padrão)
+  const provider = process.env.IMAGE_PROVIDER;
+  // Imagem única não tem slideNumber → é a própria capa.
+  const isCover = (params.slideNumber ?? 1) === 1;
+  const wantsAi = provider === "ai" || (provider === "ai-cover" && isCover);
+
   let backgroundPath: string | undefined;
-  if (process.env.IMAGE_PROVIDER === "ai") {
+  if (wantsAi) {
     backgroundPath = await tryGenerateAiBackground(params, width, height);
-  } else if (
-    process.env.IMAGE_PROVIDER !== "none" &&
-    process.env.PIXABAY_API_KEY
-  ) {
+  }
+  // Fallback (e caminho dos slides não-capa no modo ai-cover): foto do Pixabay.
+  if (!backgroundPath && provider !== "none" && process.env.PIXABAY_API_KEY) {
     backgroundPath = await tryFetchPixabayBackground(params, width, height);
   }
 
@@ -140,63 +147,127 @@ async function tryFetchPixabayBackground(
 }
 
 /**
- * Tenta gerar um fundo via API de imagem por IA e salvá-lo num arquivo temporário.
- * Retorna o caminho do arquivo em sucesso, ou `undefined` em qualquer falha
- * (fallback gracioso para o render Pillow premium).
+ * Gera um fundo por IA e o salva num arquivo temporário. Retorna o caminho em
+ * sucesso, ou `undefined` em QUALQUER falha (fallback gracioso → Pixabay/gradiente).
  *
- * Env vars (documentadas no relatório, NÃO commitadas em .env.local):
- *   IMAGE_PROVIDER     "ai" ativa este caminho (qualquer outro valor = Pillow puro)
- *   AI_IMAGE_API_URL   endpoint POST que recebe { prompt, width, height }
- *   AI_IMAGE_API_KEY   bearer token enviado em Authorization
- *   AI_IMAGE_TIMEOUT_MS (opcional) timeout em ms (default 20000)
+ * Dois caminhos:
+ *   1. Adapter genérico — se o fundador configurou um endpoint próprio
+ *      (AI_IMAGE_API_URL + AI_IMAGE_API_KEY).
+ *   2. PADRÃO (M-47) — Gemini/Google, reusando a GEMINI_API_KEY que o motor já
+ *      usa (sem chave nova). Modelo via AI_IMAGE_MODEL (default gemini-2.5-flash-image).
+ * Timeout via AI_IMAGE_TIMEOUT_MS (default 30000).
  */
 async function tryGenerateAiBackground(
   params: ImageParams,
   width: number,
   height: number
 ): Promise<string | undefined> {
-  const apiUrl = process.env.AI_IMAGE_API_URL;
-  const apiKey = process.env.AI_IMAGE_API_KEY;
-  if (!apiUrl || !apiKey) {
+  const prompt = buildBackgroundPrompt(params);
+  let bytes: Buffer | undefined;
+  try {
+    if (process.env.AI_IMAGE_API_URL && process.env.AI_IMAGE_API_KEY) {
+      bytes = await tryGenericAiImage(prompt);
+    } else if (process.env.GEMINI_API_KEY) {
+      bytes = await tryGeminiImage(prompt, width, height);
+    }
+  } catch (err) {
+    console.error(
+      `[image-generator] geração de imagem por IA falhou, usando fallback: ${
+        err instanceof Error ? err.message : String(err)
+      }`
+    );
     return undefined;
   }
+  if (!bytes || bytes.length === 0) return undefined;
+  try {
+    const filePath = join(tmpdir(), `ai-bg-${randomUUID()}.img`);
+    await writeFile(filePath, bytes);
+    return filePath;
+  } catch {
+    return undefined;
+  }
+}
 
-  const timeoutMs = Number(process.env.AI_IMAGE_TIMEOUT_MS ?? 20000);
+/**
+ * M-47 — gera a imagem via Gemini (modelo nativo de imagem), reusando a
+ * GEMINI_API_KEY. Retorna os bytes (PNG/JPEG) ou `undefined`. Lança em erro de
+ * rede/HTTP — o chamador trata como fallback.
+ */
+async function tryGeminiImage(
+  prompt: string,
+  width: number,
+  height: number
+): Promise<Buffer | undefined> {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) return undefined;
+  const model = process.env.AI_IMAGE_MODEL ?? "gemini-2.5-flash-image";
+  const aspect = height >= width * 1.4 ? "vertical 9:16" : "square 1:1";
+  const timeoutMs = Number(process.env.AI_IMAGE_TIMEOUT_MS ?? 30000);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
-
   try {
-    const prompt = buildBackgroundPrompt(params);
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+        model
+      )}:generateContent`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: `${prompt} ${aspect} composition.` }] }],
+          generationConfig: { responseModalities: ["TEXT", "IMAGE"] },
+        }),
+        signal: controller.signal,
+      }
+    );
+    if (!res.ok) {
+      throw new Error(`Gemini image respondeu ${res.status}`);
+    }
+    const data = (await res.json()) as {
+      candidates?: {
+        content?: {
+          parts?: Array<{
+            inlineData?: { data?: string };
+            inline_data?: { data?: string };
+          }>;
+        };
+      }[];
+    };
+    const parts = data.candidates?.[0]?.content?.parts ?? [];
+    for (const p of parts) {
+      const b64 = p.inlineData?.data ?? p.inline_data?.data;
+      if (b64) return Buffer.from(b64, "base64");
+    }
+    return undefined;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Adapter genérico (endpoint próprio do fundador): POST { prompt } e extrai a
+ * imagem da resposta. Lança em erro de rede/HTTP — o chamador trata como fallback.
+ */
+async function tryGenericAiImage(prompt: string): Promise<Buffer | undefined> {
+  const apiUrl = process.env.AI_IMAGE_API_URL!;
+  const apiKey = process.env.AI_IMAGE_API_KEY!;
+  const timeoutMs = Number(process.env.AI_IMAGE_TIMEOUT_MS ?? 30000);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
     const res = await fetch(apiUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Authorization: `Bearer ${apiKey}`,
       },
-      body: JSON.stringify({ prompt, width, height }),
+      body: JSON.stringify({ prompt }),
       signal: controller.signal,
     });
-
     if (!res.ok) {
       throw new Error(`AI image API respondeu ${res.status}`);
     }
-
-    const bytes = await extractImageBytes(res);
-    if (!bytes || bytes.length === 0) {
-      throw new Error("AI image API retornou imagem vazia");
-    }
-
-    const filePath = join(tmpdir(), `ai-bg-${randomUUID()}.img`);
-    await writeFile(filePath, bytes);
-    return filePath;
-  } catch (err) {
-    // Fallback gracioso: log em stderr e segue com Pillow premium.
-    console.error(
-      `[image-generator] caminho de IA falhou, usando Pillow premium: ${
-        err instanceof Error ? err.message : String(err)
-      }`
-    );
-    return undefined;
+    return await extractImageBytes(res);
   } finally {
     clearTimeout(timer);
   }
@@ -253,12 +324,14 @@ function pickString(
  * competir com a tipografia renderizada por cima.
  */
 function buildBackgroundPrompt(params: ImageParams): string {
-  // M-45 — o tema do post (imageQuery) manda; sem ele, cai para o nicho.
-  const subject = params.imageQuery?.trim() || params.niche?.trim() || "conteúdo editorial";
+  // M-45/M-47 — o tema do post (imageQuery) manda; sem ele, cai para o nicho.
+  const subject =
+    params.imageQuery?.trim() || params.niche?.trim() || "tecnologia e IA no dia a dia";
   return [
-    `Fundo abstrato e atmosférico para post de Instagram sobre "${subject}".`,
-    "Estética editorial premium, profundidade cinematográfica, cores ricas.",
-    "Sem texto, sem letras, sem logos, sem pessoas em destaque.",
-    "Composição limpa com espaço negativo para sobreposição de texto.",
+    `Imagem de CAPA editorial para um post de Instagram sobre "${subject}".`,
+    "Cena concreta e on-topic que PARA o scroll: render 3D limpo OU foto cinematográfica de alto contraste, vibrante e moderna.",
+    "Cores ricas, foco claro no assunto, profundidade.",
+    "SEM nenhum texto, letra, número, logo ou marca-d'água na imagem.",
+    "Deixe espaço negativo (área mais limpa/escura) para sobrepor um título grande por cima.",
   ].join(" ");
 }
