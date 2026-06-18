@@ -2,6 +2,7 @@
 
 import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
+import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 import { eq, and } from 'drizzle-orm';
 import { auth } from '@/lib/auth';
@@ -9,6 +10,40 @@ import { db } from '@/lib/db';
 import { socialAccounts, subscriptions, users, linkClicks } from '@/db/schema';
 import { getStripe } from '@/lib/stripe';
 import { isPlatform, PLATFORM_LABEL, PLATFORM_AUTOMATION } from '@/lib/platforms';
+
+// ============================================================
+// W-32 — Desconectar uma rede social (controle do usuário).
+// Remove a conexão da rede (ownership embutido no WHERE — sem IDOR);
+// o cascade leva publicações/dados ligados. Depois o botão "Conectar"
+// reaparece, permitindo (re)conectar a conta correta.
+// ============================================================
+export type DisconnectResult = { success: true } | { success: false; error: string };
+
+export async function disconnectSocialAccount(platform: string): Promise<DisconnectResult> {
+  const session = await auth.api.getSession({ headers: await headers() });
+  if (!session?.user?.id) {
+    redirect('/login');
+  }
+  const userId = session.user.id;
+
+  if (!isPlatform(platform)) {
+    return { success: false, error: 'Plataforma inválida' };
+  }
+
+  try {
+    await db
+      .delete(socialAccounts)
+      .where(and(eq(socialAccounts.userId, userId), eq(socialAccounts.platform, platform)));
+    revalidatePath('/settings');
+    revalidatePath('/dashboard');
+    return { success: true };
+  } catch (err) {
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'Erro ao desconectar',
+    };
+  }
+}
 
 // ============================================================
 // W-01 — atualizar configurações da conta social pós-onboarding

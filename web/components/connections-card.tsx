@@ -8,6 +8,7 @@ import {
   CardTitle,
 } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
+import { DisconnectButton } from '@/components/disconnect-button';
 import {
   SUPPORTED_PLATFORMS,
   PLATFORM_LABEL,
@@ -78,9 +79,12 @@ export function ConnectionsCard({ connections }: ConnectionsCardProps) {
                 )}
 
                 {connected && (
-                  <Badge variant="secondary" className="ml-auto text-[10px]">
-                    ativa
-                  </Badge>
+                  <span className="ml-auto flex items-center gap-3">
+                    <Badge variant="secondary" className="text-[10px]">
+                      ativa
+                    </Badge>
+                    <DisconnectButton platform={p} />
+                  </span>
                 )}
               </li>
             );
