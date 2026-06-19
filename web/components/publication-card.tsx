@@ -13,7 +13,7 @@ import {
 } from '@/lib/platforms';
 import {
   Pencil, RefreshCw, Check, CheckCircle, AlertCircle,
-  ImageOff, Calendar, Loader2, Trash2,
+  Calendar, Loader2, Trash2,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -29,6 +29,7 @@ import {
 import { updateCaption, approvePublication, requestRegeneration, deletePublication } from '@/app/(dashboard)/actions';
 import { CarouselPreview } from '@/components/carousel-preview';
 import { CarouselImagePreview } from '@/components/carousel-image-preview';
+import { ImagePreview } from '@/components/image-preview';
 import type { Publication, PublicationStatus } from '@/db/schema';
 
 // Faz o parse seguro do JSON de slides (coluna text). Retorna [] em caso de
@@ -344,20 +345,8 @@ export function PublicationCard({
             />
           </div>
         ) : (
-          <div className="w-full h-[160px] md:w-[120px] md:h-[120px] flex-shrink-0 rounded-md overflow-hidden bg-muted flex items-center justify-center flex-col gap-1">
-            {publication.mediaUrl ? (
-              <img
-                src={publication.mediaUrl}
-                className="w-full h-full object-cover"
-                alt="Preview do conteúdo"
-              />
-            ) : (
-              <>
-                <ImageOff className="size-8 text-muted-foreground" />
-                <span className="text-xs text-muted-foreground text-center">Sem imagem</span>
-              </>
-            )}
-          </div>
+          // W-40 — imagem única clicável (lightbox para ampliar antes de aprovar).
+          <ImagePreview url={publication.mediaUrl} />
         )}
 
         {/* ---- ZONA DE CONTEÚDO ---- */}
