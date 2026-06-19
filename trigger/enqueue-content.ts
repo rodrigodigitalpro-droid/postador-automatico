@@ -154,33 +154,38 @@ export const enqueueContentTask = task({
     let qualityScore: number | null = null;
     let qualityNotes: string | null = null;
 
-    const [account] = await db
-      .select({ autoPublishMode: socialAccounts.autoPublishMode })
-      .from(socialAccounts)
-      .where(eq(socialAccounts.id, clientConfig.socialAccountId))
-      .limit(1);
-    const mode = account?.autoPublishMode ?? "manual";
+    // M-49 — regeneração (replacePublicationId) SEMPRE volta como 'pending': o
+    // usuário pediu pra REVISAR o resultado, então nunca publica sozinho (pula o
+    // autopilot e ainda economiza a chamada do gate).
+    if (!payload.replacePublicationId) {
+      const [account] = await db
+        .select({ autoPublishMode: socialAccounts.autoPublishMode })
+        .from(socialAccounts)
+        .where(eq(socialAccounts.id, clientConfig.socialAccountId))
+        .limit(1);
+      const mode = account?.autoPublishMode ?? "manual";
 
-    if (mode === "auto") {
-      status = "approved";
-    } else if (mode === "gate") {
-      const verdict = await scoreContentQuality(
-        generatedContent,
-        clientConfig.nicho
-      );
-      if (verdict) {
-        qualityScore = verdict.score;
-        qualityNotes = verdict.notes;
-        if (verdict.score >= QUALITY_GATE_THRESHOLD) {
-          status = "approved";
+      if (mode === "auto") {
+        status = "approved";
+      } else if (mode === "gate") {
+        const verdict = await scoreContentQuality(
+          generatedContent,
+          clientConfig.nicho
+        );
+        if (verdict) {
+          qualityScore = verdict.score;
+          qualityNotes = verdict.notes;
+          if (verdict.score >= QUALITY_GATE_THRESHOLD) {
+            status = "approved";
+          }
         }
+        logger.info("enqueue-content: quality gate avaliado", {
+          score: qualityScore,
+          threshold: QUALITY_GATE_THRESHOLD,
+          decision: status,
+          gateAvailable: verdict !== null,
+        });
       }
-      logger.info("enqueue-content: quality gate avaliado", {
-        score: qualityScore,
-        threshold: QUALITY_GATE_THRESHOLD,
-        decision: status,
-        gateAvailable: verdict !== null,
-      });
     }
 
     const row = buildPublicationRow({
@@ -230,7 +235,6 @@ export const enqueueContentTask = task({
       publicationId: row.id,
       format: produced.format,
       status,
-      autoPublishMode: mode,
       replaced: Boolean(payload.replacePublicationId),
     });
 

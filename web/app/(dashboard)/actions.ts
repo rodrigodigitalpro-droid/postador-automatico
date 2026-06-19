@@ -287,6 +287,40 @@ export async function requestRegeneration(publicationId: string): Promise<Reques
 }
 
 // ============================================================
+// ACTION: deletePublication (W-38) — excluir um post da fila por escolha do usuário
+// ============================================================
+
+export type DeletePublicationResult =
+  | { success: true }
+  | { success: false; error: string };
+
+export async function deletePublication(
+  publicationId: string,
+): Promise<DeletePublicationResult> {
+  const session = await auth.api.getSession({ headers: await headers() });
+  if (!session?.user?.id) {
+    redirect('/login');
+  }
+  const userId = session.user.id;
+
+  try {
+    // Valida posse antes de excluir (lança se não for do usuário).
+    await getOwnedPublication(publicationId, userId);
+    // Remove a publicação (FKs filhas têm onDelete cascade). Filtra também por
+    // userId — defesa em profundidade.
+    await db
+      .delete(publications)
+      .where(and(eq(publications.id, publicationId), eq(publications.userId, userId)));
+    return { success: true };
+  } catch (err) {
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'Erro desconhecido',
+    };
+  }
+}
+
+// ============================================================
 // ACTION: setAutoPublishMode (v4.0 Sprint 2 — autopilot)
 // Define como o conteúdo gerado entra na fila:
 //   'manual' → aprovação humana (default)

@@ -13,7 +13,7 @@ import {
 } from '@/lib/platforms';
 import {
   Pencil, RefreshCw, Check, CheckCircle, AlertCircle,
-  ImageOff, Calendar, Loader2,
+  ImageOff, Calendar, Loader2, Trash2,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -26,7 +26,7 @@ import {
   AlertDialogTitle, AlertDialogDescription, AlertDialogAction, AlertDialogCancel,
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
-import { updateCaption, approvePublication, requestRegeneration } from '@/app/(dashboard)/actions';
+import { updateCaption, approvePublication, requestRegeneration, deletePublication } from '@/app/(dashboard)/actions';
 import { CarouselPreview } from '@/components/carousel-preview';
 import { CarouselImagePreview } from '@/components/carousel-image-preview';
 import type { Publication, PublicationStatus } from '@/db/schema';
@@ -134,6 +134,8 @@ export function PublicationCard({
   const [regenDialogOpen, setRegenDialogOpen] = useState(false);
   // v4.2 — seletor de plataformas na aprovação.
   const [approveDialogOpen, setApproveDialogOpen] = useState(false);
+  // W-38 — confirmação inline (2 cliques) do botão Excluir.
+  const [deleteConfirming, setDeleteConfirming] = useState(false);
   const [selectedPlatforms, setSelectedPlatforms] = useState<Set<Platform>>(
     () => new Set<Platform>(['instagram']),
   );
@@ -287,6 +289,27 @@ export function PublicationCard({
         // useEffect volta pro normal quando o servidor terminar.
         updateOptimistic({ status: 'regenerating', caption: optimistic.caption });
         toast.success('Regeneração iniciada — o post novo chega no lugar em alguns minutos.');
+        router.refresh();
+      }
+    });
+  }
+
+  // ---- DELETE HANDLER (W-38) ----
+  // 2 cliques (confirmação inline, sem dialog) pra evitar exclusão acidental.
+  function handleDeleteClick() {
+    if (!deleteConfirming) {
+      setDeleteConfirming(true);
+      return;
+    }
+    setDeleteConfirming(false);
+    setActionError(null);
+    startTransition(async () => {
+      const result = await deletePublication(publication.id);
+      if (!result.success) {
+        setActionError(result.error);
+        toast.error(result.error);
+      } else {
+        toast.success('Post excluído.');
         router.refresh();
       }
     });
@@ -564,6 +587,28 @@ export function PublicationCard({
               </div>
             </>
           )}
+
+          {/* W-38 — Excluir: sempre disponível, exceto durante geração/publicação
+              ou se já publicado. 2 cliques confirmam (evita exclusão acidental). */}
+          {!isRegenerating &&
+            optimistic.status !== 'publishing' &&
+            optimistic.status !== 'published' && (
+              <div className="flex justify-end pt-1">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={handleDeleteClick}
+                  onBlur={() => setDeleteConfirming(false)}
+                  disabled={isPending}
+                  className={`h-7 px-2 text-xs hover:text-destructive ${
+                    deleteConfirming ? 'text-destructive font-medium' : 'text-muted-foreground'
+                  }`}
+                >
+                  <Trash2 className="size-3 mr-1" />
+                  {deleteConfirming ? 'Confirmar exclusão?' : 'Excluir'}
+                </Button>
+              </div>
+            )}
         </div>
       </div>
     </TooltipProvider>
