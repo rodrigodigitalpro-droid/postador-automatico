@@ -45,6 +45,138 @@ function getGeminiClient(): GoogleGenerativeAI {
   return new GoogleGenerativeAI(apiKey);
 }
 
+// ============================================================
+// TALKING-HEAD (W-41) — transcrição com timestamps por palavra via Gemini.
+// O motor NÃO usa faster-whisper (Python pesado): pede ao Gemini (modelo de
+// áudio) os timestamps por palavra direto da mídia inline (base64). É o insumo
+// da legenda KARAOKÊ e dos cortes da EDL em buildTalkingHeadVideo.
+// ============================================================
+
+/** Modelo de transcrição (override por env). gemini-2.5-flash aceita áudio/vídeo inline. */
+const TRANSCRIBE_MODEL = process.env.GEMINI_TRANSCRIBE_MODEL ?? "gemini-2.5-flash";
+
+/** Uma palavra com seus timestamps em SEGUNDOS (start/end). */
+export interface TranscribedWord {
+  word: string;
+  start: number;
+  end: number;
+}
+
+export interface TranscriptionResult {
+  words: TranscribedWord[];
+  /** Texto completo (palavras concatenadas) — útil para derivar prompts de b-roll. */
+  text: string;
+}
+
+/**
+ * Extrai o maior bloco `{...}` plausível de uma resposta possivelmente suja
+ * (markdown fence, texto antes/depois). Retorna a string JSON ou null.
+ */
+function extractLargestJsonBlock(raw: string): string | null {
+  const text = raw.trim().replace(/^```(?:json)?\n?/, "").replace(/\n?```$/, "");
+  // Tentativa direta primeiro (resposta limpa).
+  const first = text.indexOf("{");
+  const last = text.lastIndexOf("}");
+  if (first === -1 || last === -1 || last <= first) return null;
+  return text.slice(first, last + 1);
+}
+
+/**
+ * Transcreve áudio/vídeo retornando timestamps POR PALAVRA via Gemini.
+ *
+ * Envia a mídia inline (base64) e pede JSON {words:[{word,start,end}]} em
+ * segundos. Parse robusto: tenta JSON.parse direto, depois extrai o maior bloco
+ * `{...}`. Filtra palavras sem texto ou com timestamps inválidos.
+ *
+ * @param mediaBuffer - bytes do áudio ou vídeo (o vídeo do rosto enviado pelo usuário)
+ * @param mimeType - ex.: "video/mp4", "audio/mpeg"
+ * @returns { words, text } — words ordenadas por start; text = palavras concatenadas
+ * @throws Error se a API falhar ou se nenhuma palavra válida for extraída
+ */
+export async function transcribeAudioWithTimestamps(
+  mediaBuffer: Buffer,
+  mimeType: string
+): Promise<TranscriptionResult> {
+  const genAI = getGeminiClient();
+  const model = genAI.getGenerativeModel({
+    model: TRANSCRIBE_MODEL,
+    generationConfig: {
+      responseMimeType: "application/json",
+      temperature: 0, // transcrição é determinística — sem criatividade
+    },
+  });
+
+  const prompt =
+    "Transcreva o ÁUDIO desta mídia em português do Brasil com timestamps POR PALAVRA. " +
+    "Responda APENAS JSON válido, sem markdown, exatamente neste formato: " +
+    '{"words":[{"word":"<palavra>","start":<segundos>,"end":<segundos>}]} . ' +
+    "Os campos start e end são números em SEGUNDOS (decimais), relativos ao início da mídia. " +
+    "Inclua TODAS as palavras faladas na ordem em que ocorrem. Não agrupe; uma entrada por palavra. " +
+    "Não adicione pontuação isolada como palavra. Não escreva nada fora do JSON.";
+
+  const result = await withQuotaBackoff(() =>
+    model.generateContent([
+      { text: prompt },
+      {
+        inlineData: {
+          mimeType,
+          data: mediaBuffer.toString("base64"),
+        },
+      },
+    ])
+  );
+
+  const rawText = result.response.text();
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawText.trim());
+  } catch {
+    const block = extractLargestJsonBlock(rawText);
+    if (!block) {
+      throw new Error(
+        `Gemini transcribe retornou JSON inválido: ${rawText.slice(0, 200)}`
+      );
+    }
+    try {
+      parsed = JSON.parse(block);
+    } catch {
+      throw new Error(
+        `Gemini transcribe: bloco JSON irrecuperável: ${block.slice(0, 200)}`
+      );
+    }
+  }
+
+  const rawWords =
+    (parsed as { words?: unknown })?.words ??
+    (Array.isArray(parsed) ? parsed : null);
+  if (!Array.isArray(rawWords)) {
+    throw new Error("Gemini transcribe: campo 'words' ausente ou não é array");
+  }
+
+  const words: TranscribedWord[] = [];
+  for (const w of rawWords) {
+    if (!w || typeof w !== "object") continue;
+    const rec = w as Record<string, unknown>;
+    const word = typeof rec.word === "string" ? rec.word.trim() : "";
+    const start = Number(rec.start);
+    const end = Number(rec.end);
+    if (!word) continue;
+    if (!Number.isFinite(start) || !Number.isFinite(end)) continue;
+    if (end < start) continue;
+    words.push({ word, start, end });
+  }
+
+  if (words.length === 0) {
+    throw new Error("Gemini transcribe: nenhuma palavra válida na resposta");
+  }
+
+  // Garante ordem cronológica (a EDL e a legenda assumem words ordenadas).
+  words.sort((a, b) => a.start - b.start);
+
+  return { words, text: words.map((w) => w.word).join(" ") };
+}
+
 const JSON_INSTRUCTION = `
 You MUST respond with ONLY valid JSON matching exactly one of these structures (no text outside the JSON):
 
@@ -56,6 +188,9 @@ For carousel format (default visual — short punchy slides):
 
 For carousel in THREAD / "fio" style (tweet-card visual — see <thread_format>; each slide is a SHORT TWEET, not a 7-word phrase):
 {"format":"carousel","template":"thread","slides":["<tweet 1 = hook>","<tweet 2>","...","<tweet N = payoff + CTA>"],"caption":"<caption with CTA>","hashtags":["<tag1>","<tag2>",...]}
+
+For carousel in DRAMATIC style (bold magazine-cover visual — see <dramatic_format>; positional "::" convention):
+{"format":"carousel","template":"dramatic","slides":["<cover = dramatic headline, no ::>","<Title::One-sentence subtitle>","<Title::One-sentence subtitle>","<2-3 reflective sentences, no ::>","<Question-offer::KEYWORD::reward sentence>"],"caption":"<caption with CTA>","hashtags":["<tag1>","<tag2>",...],"imageQuery":"<2-4 EN keywords for a real, on-topic background photo>"}
 
 For video format:
 {"format":"video","script":"<45-90s narration script, written for the ear>","caption":"<caption with CTA>","hashtags":["<tag1>","<tag2>",...],"imageQuery":"<2-4 EN keywords for a real, on-topic background photo>"}

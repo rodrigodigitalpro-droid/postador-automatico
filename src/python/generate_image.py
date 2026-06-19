@@ -167,6 +167,19 @@ def load_font(size: int) -> ImageFont.FreeTypeFont:
     return ImageFont.load_default()
 
 
+def load_archivo(size: int) -> ImageFont.FreeTypeFont:
+    """
+    Archivo Black (bundled) — display "poster" CAIXA-ALTA do template 'dramatic'
+    (estilo @modocaverna). Fallback gracioso para load_font (Inter-Bold) quando
+    a fonte bundled não estiver disponível, preservando portabilidade dev↔Trigger.
+    """
+    archivo_path = os.path.join(_font_dir(), "ArchivoBlack-Regular.ttf")
+    try:
+        return ImageFont.truetype(archivo_path, size=size)
+    except Exception:
+        return load_font(size)
+
+
 def load_light_font(size: int) -> ImageFont.FreeTypeFont:
     """
     Fonte de peso REGULAR para elementos secundários (rodapé, indicadores).
@@ -548,6 +561,313 @@ def render_thread_card(args: dict, width: int, height: int, palette: dict) -> Im
     return img.convert("RGB")
 
 
+# ---------------------------------------------------------------------------
+# Template "dramatic" (estilo @modocaverna) — capa com manchete gigante Archivo
+# Black CAIXA-ALTA ancorada embaixo, slides numerados com barra de accent, slide
+# de texto fundo branco e CTA com palavra em caixa violeta. Protótipo aprovado:
+# Desktop/reel-teste/carousel/carousel_render.py (1080x1350). Aqui o motor é
+# QUADRADO (1080x1080): todas as coordenadas Y são FATORES de `height` (não
+# valores fixos de 1350) para adaptar proporcionalmente.
+#
+# Convenção (sem alterar o schema slides:string[] — cada slide é uma STRING em
+# `text`); o layout é decidido por POSIÇÃO + delimitador "::":
+#   slide_number == 1                  → CAPA   (text = manchete)
+#   slide_number == total_slides       → CTA    (text = "Pergunta::PALAVRA::resto")
+#   slide_number == total_slides - 1   → TEXTO  (fundo branco, parágrafos)
+#   demais                             → NUMERADO ("Título::Subtítulo"; nº = sn-1)
+# ---------------------------------------------------------------------------
+DRAMATIC_ACCENT = (34, 211, 238)   # ciano (marca)
+DRAMATIC_HILITE = (124, 58, 237)   # violeta (destaque do CTA)
+DRAMATIC_WHITE = (255, 255, 255)
+DRAMATIC_NEAR_BLACK = (17, 18, 20)
+DRAMATIC_INK = (24, 24, 27)
+
+
+def _dramatic_measure(draw, text, fnt):
+    b = draw.textbbox((0, 0), text, font=fnt)
+    return b[2] - b[0], b[3] - b[1]
+
+
+def _dramatic_wrap(draw, text, fnt, max_w):
+    words = text.split()
+    lines, cur = [], ""
+    for w_ in words:
+        cand = (cur + " " + w_).strip()
+        if _dramatic_measure(draw, cand, fnt)[0] <= max_w or not cur:
+            cur = cand
+        else:
+            lines.append(cur)
+            cur = w_
+    if cur:
+        lines.append(cur)
+    return lines if lines else [text]
+
+
+def _dramatic_fit(draw, text, loader, max_w, max_h, start_size, min_size=30, leading=1.06):
+    """Reduz a fonte até o bloco caber em max_w x max_h. Retorna (fnt, lines, line_h)."""
+    size = start_size
+    while size >= min_size:
+        fnt = loader(size)
+        lines = _dramatic_wrap(draw, text, fnt, max_w)
+        asc, desc = fnt.getmetrics()
+        line_h = int((asc + desc) * leading)
+        if len(lines) * line_h <= max_h:
+            return fnt, lines, line_h
+        size -= 2
+    fnt = loader(min_size)
+    asc, desc = fnt.getmetrics()
+    return fnt, _dramatic_wrap(draw, text, fnt, max_w), int((asc + desc) * leading)
+
+
+def _dramatic_draw_lines(draw, lines, fnt, x, y, line_h, fill, align="left", center_w=None):
+    for ln in lines:
+        if align == "center" and center_w is not None:
+            lw = _dramatic_measure(draw, ln, fnt)[0]
+            lx = x + (center_w - lw) // 2
+        else:
+            lx = x
+        draw.text((lx, y), ln, font=fnt, fill=fill)
+        y += line_h
+    return y
+
+
+def _dramatic_bottom_gradient(width, height, start_y, end_y, max_a=238):
+    """RGBA preta: alpha 0 acima de start_y, sobe até max_a em end_y, max_a abaixo."""
+    overlay = Image.new("L", (width, height), 0)
+    od = ImageDraw.Draw(overlay)
+    for yy in range(height):
+        if yy <= start_y:
+            a = 0
+        elif yy >= end_y:
+            a = max_a
+        else:
+            a = int(max_a * (yy - start_y) / (end_y - start_y))
+        od.line([(0, yy), (width, yy)], fill=a)
+    g = Image.new("RGBA", (width, height), (8, 9, 12, 0))
+    g.putalpha(overlay)
+    return g
+
+
+def _dramatic_brand(draw, cx, y, handle, scale=1.0, light=True):
+    """Spark losango ciano + @handle centralizado em cx."""
+    txt = f"@{handle}" if handle else "@"
+    fnt = load_light_font(int(30 * scale))
+    tw = _dramatic_measure(draw, txt, fnt)[0]
+    r = int(11 * scale)
+    gap = int(14 * scale)
+    total = r * 2 + gap + tw
+    x0 = cx - total // 2
+    midy = y + int(16 * scale)
+    draw.polygon(
+        [(x0 + r, midy - r), (x0 + 2 * r, midy), (x0 + r, midy + r), (x0, midy)],
+        fill=DRAMATIC_ACCENT,
+    )
+    col = DRAMATIC_WHITE if light else DRAMATIC_INK
+    draw.text((x0 + 2 * r + gap, y), txt, font=fnt, fill=col)
+
+
+def _dramatic_pill(draw, cx, y, text, fnt, pad_x=34, pad_y=18, fill=DRAMATIC_WHITE,
+                   fg=DRAMATIC_NEAR_BLACK, radius=40):
+    tw, th = _dramatic_measure(draw, text, fnt)
+    w = tw + pad_x * 2
+    h = th + pad_y * 2
+    x0 = cx - w // 2
+    draw.rounded_rectangle([x0, y, x0 + w, y + h], radius=radius, fill=fill)
+    draw.text((x0 + pad_x, y + pad_y - 2), text, font=fnt, fill=fg)
+    return h
+
+
+def _dramatic_base(width, height, bg_path, palette):
+    """Fundo dos slides com foto: usa a imagem IA (cover) ou cai para gradiente do nicho."""
+    if bg_path and isinstance(bg_path, str) and os.path.exists(bg_path):
+        try:
+            return cover_resize(Image.open(bg_path).convert("RGB"), (width, height)).convert("RGBA")
+        except Exception as e:
+            print(f"[WARN] dramatic background_path falhou ({e}), usando gradiente", file=sys.stderr)
+    bg1 = hex_to_rgb(palette["bg1"])
+    bg2 = hex_to_rgb(palette["bg2"])
+    return draw_gradient((width, height), bg1, bg2).convert("RGBA")
+
+
+def _dramatic_cover(width, height, headline, bg_path, handle, palette):
+    M = int(84 * width / 1080.0)
+    base = _dramatic_base(width, height, bg_path, palette)
+    base = Image.alpha_composite(
+        base,
+        _dramatic_bottom_gradient(width, height, int(height * 0.415), int(height * 0.763), 246),
+    )
+    d = ImageDraw.Draw(base)
+    fnt, lines, lh = _dramatic_fit(
+        d, headline.upper(), load_archivo, width - 2 * M, int(height * 0.42),
+        int(86 * width / 1080.0), int(44 * width / 1080.0), 1.04
+    )
+    block_h = len(lines) * lh
+    y = int(height * 0.881) - block_h
+    _dramatic_draw_lines(d, lines, fnt, M, y, lh, DRAMATIC_WHITE)
+    _dramatic_brand(d, width // 2, y - int(70 * width / 1080.0), handle, light=True)
+    _dramatic_pill(d, width // 2, int(height * 0.924), "Deslize para o lado  →",
+                   load_light_font(int(30 * width / 1080.0)))
+    return base.convert("RGB")
+
+
+def _dramatic_numbered(width, height, number, title, subtitle, bg_path, handle, palette):
+    M = int(84 * width / 1080.0)
+    base = _dramatic_base(width, height, bg_path, palette)
+    base = Image.alpha_composite(
+        base,
+        _dramatic_bottom_gradient(width, height, int(height * 0.474), int(height * 0.770), 240),
+    )
+    d = ImageDraw.Draw(base)
+    head = f"{number}  {title.upper()}" if title else str(number)
+    fnt, lines, lh = _dramatic_fit(
+        d, head, load_archivo, width - 2 * M, int(height * 0.27),
+        int(64 * width / 1080.0), int(40 * width / 1080.0), 1.05
+    )
+    sfnt = load_light_font(int(39 * width / 1080.0))
+    slines = _dramatic_wrap(d, subtitle, sfnt, width - 2 * M) if subtitle else []
+    sasc, sdesc = sfnt.getmetrics()
+    slh = int((sasc + sdesc) * 1.22)
+    gap = int(26 * width / 1080.0)
+    total = len(lines) * lh + (gap + len(slines) * slh if slines else 0)
+    y = int(height * 0.900) - total
+    d.rounded_rectangle(
+        [M, y - int(34 * width / 1080.0), M + int(70 * width / 1080.0), y - int(24 * width / 1080.0)],
+        radius=int(6 * width / 1080.0), fill=DRAMATIC_ACCENT,
+    )
+    y = _dramatic_draw_lines(d, lines, fnt, M, y, lh, DRAMATIC_WHITE)
+    if slines:
+        y += gap
+        _dramatic_draw_lines(d, slines, sfnt, M, y, slh, (232, 234, 238))
+    _dramatic_brand(d, width - int(215 * width / 1080.0), int(70 * width / 1080.0),
+                    handle, scale=0.92, light=True)
+    return base.convert("RGB")
+
+
+def _dramatic_text(width, height, text, handle):
+    M = int(84 * width / 1080.0)
+    base = Image.new("RGB", (width, height), DRAMATIC_WHITE)
+    d = ImageDraw.Draw(base)
+    # Quebra o texto em parágrafos: 1º vira "lead" (bold grande), os demais "body".
+    parts = [p.strip() for p in (text or "").split("\n") if p.strip()]
+    if len(parts) <= 1:
+        chunks = [s.strip() for s in (text or "").split(". ") if s.strip()]
+        parts = []
+        if chunks:
+            parts.append(chunks[0] + ("." if not chunks[0].endswith(".") else ""))
+            if len(chunks) > 1:
+                rest = ". ".join(chunks[1:])
+                parts.append(rest + ("." if not rest.endswith(".") else ""))
+    blocks = []
+    for i, p in enumerate(parts):
+        blocks.append((p, "lead" if i == 0 else "body"))
+    y = int(height * 0.111)
+    for txt, kind in blocks:
+        if kind == "lead":
+            fnt = load_archivo(int(56 * width / 1080.0)); fill = DRAMATIC_INK; lead = 1.12; gp = int(40 * width / 1080.0)
+        else:
+            fnt = load_light_font(int(41 * width / 1080.0)); fill = (44, 46, 52); lead = 1.34; gp = int(34 * width / 1080.0)
+        lines = _dramatic_wrap(d, txt, fnt, width - 2 * M)
+        asc, desc = fnt.getmetrics()
+        lh = int((asc + desc) * lead)
+        y = _dramatic_draw_lines(d, lines, fnt, M, y, lh, fill)
+        y += gp
+    _dramatic_brand(d, width // 2, int(height * 0.926), handle, light=False)
+    return base
+
+
+def _dramatic_cta(width, height, headline, accent_word, before, after, handle):
+    M = int(84 * width / 1080.0)
+    base = Image.new("RGB", (width, height), DRAMATIC_WHITE)
+    d = ImageDraw.Draw(base)
+    _dramatic_brand(d, width // 2, int(height * 0.111), handle, scale=1.15, light=False)
+    fnt, lines, lh = _dramatic_fit(
+        d, headline, load_archivo, width - 2 * M, int(height * 0.31),
+        int(60 * width / 1080.0), int(40 * width / 1080.0), 1.12
+    )
+    y = int(height * 0.267)
+    y = _dramatic_draw_lines(d, lines, fnt, M, y, lh, DRAMATIC_INK)
+    y += int(60 * width / 1080.0)
+    cfnt = load_light_font(int(46 * width / 1080.0))
+    bw = _dramatic_measure(d, before, cfnt)[0]
+    awn = _dramatic_measure(d, accent_word, cfnt)[0]
+    pad = int(22 * width / 1080.0)
+    box_w = awn + pad * 2
+    gap = int(16 * width / 1080.0)
+    total = bw + gap + box_w
+    x = (width - total) // 2
+    th = _dramatic_measure(d, before, cfnt)[1]
+    cy = y
+    d.text((x, cy), before, font=cfnt, fill=DRAMATIC_INK)
+    bx = x + bw + gap
+    d.rounded_rectangle(
+        [bx, cy - int(8 * width / 1080.0), bx + box_w, cy + th + int(18 * width / 1080.0)],
+        radius=int(16 * width / 1080.0), fill=DRAMATIC_HILITE,
+    )
+    d.text((bx + pad, cy), accent_word, font=cfnt, fill=DRAMATIC_WHITE)
+    if after:
+        y2 = cy + th + int(50 * width / 1080.0)
+        afnt = load_light_font(int(44 * width / 1080.0))
+        alines = _dramatic_wrap(d, after, afnt, width - 2 * M)
+        aasc, adesc = afnt.getmetrics()
+        alh = int((aasc + adesc) * 1.3)
+        _dramatic_draw_lines(d, alines, afnt, M, y2, alh, (44, 46, 52),
+                             align="center", center_w=width - 2 * M)
+    return base
+
+
+def render_dramatic(args: dict, width: int, height: int, palette: dict) -> Image.Image:
+    """
+    Carrossel "dramatic" (estilo @modocaverna). Decide o layout por POSIÇÃO do
+    slide + delimitador "::" (ver convenção no cabeçalho da seção). Capa e slides
+    numerados usam `background_path` (foto IA) quando disponível; senão, gradiente
+    do nicho. Slide de texto e CTA são fundo branco.
+    """
+    text = (args.get("text", "") or "").replace("**", "").replace("*", "").replace("`", "")
+    handle = args.get("instagram_handle")
+    bg_path = args.get("background_path")
+    sn = int(args.get("slide_number") or 1)
+    ts = int(args.get("total_slides") or 1)
+
+    # CAPA
+    if sn == 1:
+        return _dramatic_cover(width, height, text, bg_path, handle, palette)
+
+    # CTA (último slide)
+    if sn == ts:
+        segs = [s.strip() for s in text.split("::")]
+        if len(segs) >= 2:
+            headline = segs[0]
+            accent_word = segs[1]
+            after = segs[2] if len(segs) >= 3 else ""
+        else:
+            headline = segs[0] if segs else text
+            accent_word = ""
+            after = ""
+        if not accent_word:
+            # CTA simples: só a manchete, sem caixa violeta.
+            base = Image.new("RGB", (width, height), DRAMATIC_WHITE)
+            d = ImageDraw.Draw(base)
+            M = int(84 * width / 1080.0)
+            _dramatic_brand(d, width // 2, int(height * 0.111), handle, scale=1.15, light=False)
+            fnt, lines, lh = _dramatic_fit(
+                d, headline, load_archivo, width - 2 * M, int(height * 0.45),
+                int(60 * width / 1080.0), int(40 * width / 1080.0), 1.12
+            )
+            _dramatic_draw_lines(d, lines, fnt, M, int(height * 0.30), lh, DRAMATIC_INK)
+            return base
+        return _dramatic_cta(width, height, headline, accent_word, "Comente", after, handle)
+
+    # SLIDE DE TEXTO (penúltimo)
+    if sn == ts - 1:
+        return _dramatic_text(width, height, text, handle)
+
+    # SLIDE NUMERADO (demais) — número exibido = sn - 1
+    parts = text.split("::", 1)
+    title = parts[0].strip()
+    subtitle = parts[1].strip() if len(parts) > 1 else ""
+    return _dramatic_numbered(width, height, sn - 1, title, subtitle, bg_path, handle, palette)
+
+
 def main():
     if len(sys.argv) < 2:
         print("[ERROR] Uso: python generate_image.py '<JSON>'", file=sys.stderr)
@@ -589,6 +909,14 @@ def main():
         card = render_thread_card(args, width, height, palette)
         buf = io.BytesIO()
         card.save(buf, format="PNG", optimize=True)
+        print(base64.b64encode(buf.getvalue()).decode("utf-8"), flush=True)
+        return
+
+    # --- Template "dramatic" (estilo @modocaverna) — desvia do render padrão ---
+    if str(args.get("template", "default")).lower() == "dramatic":
+        img = render_dramatic(args, width, height, palette)
+        buf = io.BytesIO()
+        img.save(buf, format="PNG", optimize=True)
         print(base64.b64encode(buf.getvalue()).decode("utf-8"), flush=True)
         return
 

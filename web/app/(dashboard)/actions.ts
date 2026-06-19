@@ -577,8 +577,9 @@ export async function createVideoPost(
       });
       const hashtagStr = hashtags.map((h) => (h.startsWith('#') ? h : `#${h}`)).join(' ');
 
+      const publicationId = randomUUID();
       await db.insert(publications).values({
-        id: randomUUID(),
+        id: publicationId,
         userId,
         socialAccountId: account.id,
         format: 'reel',
@@ -587,6 +588,28 @@ export async function createVideoPost(
         mediaUrl: videoUrl,
         status: 'pending',
       });
+
+      // W-41 — modo TALKING-HEAD: dispara a edição do reel (transcrição +
+      // b-roll por IA + EDL + legenda karaokê) na nuvem. A task atualiza a
+      // mediaUrl desta publication com o reel EDITADO ao terminar, mantendo
+      // status 'pending' pra revisão. Gate por env VIDEO_TALKINGHEAD (default
+      // ON); com "off" o post fica com o vídeo cru (comportamento atual).
+      // Fire-and-forget: falha no disparo NÃO derruba a criação do post —
+      // o usuário ainda tem o vídeo cru na fila.
+      if (process.env.VIDEO_TALKINGHEAD !== 'off') {
+        const dispatch = await triggerTask('video-talkinghead-task', {
+          publicationId,
+          userVideoUrl: videoUrl,
+          clientConfig: {
+            clientId: `saas-${account.id.replace(/[^a-zA-Z0-9_-]/g, '-')}`,
+            nicho: account.nicho,
+          },
+        });
+        if (!dispatch.ok) {
+          console.warn(`[createVideoPost] talking-head não disparou: ${dispatch.error}`);
+        }
+      }
+
       return { success: true };
     } catch (genErr) {
       // Falhou depois de consumir a cota → devolve.

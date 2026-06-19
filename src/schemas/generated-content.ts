@@ -21,9 +21,11 @@ export const GeneratedContentSchema = z.discriminatedUnion("format", [
     slides: z.array(z.string().min(1)).min(2).max(10),
     caption: z.string().min(1, "caption é obrigatório"),
     hashtags: z.array(z.string().min(1)).min(5).max(30),
-    // W-28 — molde visual do carrossel: "default" (texto sobre foto) ou
-    // "thread" (card estilo tweet, formato fio). Ausente = "default".
-    template: z.enum(["default", "thread"]).optional(),
+    // W-28 — molde visual do carrossel: "default" (texto sobre foto),
+    // "thread" (card estilo tweet, formato fio) ou "dramatic" (estilo
+    // @modocaverna: capa com manchete gigante, slides numerados, CTA com
+    // palavra-chave em caixa). Ausente = "default".
+    template: z.enum(["default", "thread", "dramatic"]).optional(),
     // M-45 — palavras-chave do tema p/ a foto de fundo (ver variant image).
     imageQuery: z.string().max(120).optional(),
   }),

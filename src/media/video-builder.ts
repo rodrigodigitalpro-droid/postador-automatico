@@ -628,6 +628,397 @@ export function buildSubtitleFilters(segments: NarrationSegment[]): string {
   return filters.join(",");
 }
 
+// ============================================================
+// TALKING-HEAD (W-41) — reel a partir de um VÍDEO DO ROSTO do usuário.
+//
+// Replica a EDL aprovada do protótipo (reel-teste/compose.py):
+//   - 8 blocos contíguos cobrindo o vídeo, alternando 3 modos:
+//       face  = rosto cheio 1080x1920 (mesmo timecode → lip sync)
+//       split = b-roll 1080x960 (zoompan/Ken Burns) EM CIMA + rosto 1080x960
+//               EMBAIXO (mesmo timecode) + divisória branca em y=958
+//       full  = b-roll cheio 1080x1920 com zoompan
+//   - ÁUDIO REAL do vídeo do rosto (sem TTS). Música opcional com ducking.
+//   - legenda KARAOKÊ amarela (0xFFE500), CAIXA ALTA, fontsize 54, centralizada
+//     (y=(h-text_h)/2), SEM caixa, borderw 6 preto + sombra; chunks de 3
+//     palavras com os timestamps REAIS. SEM manchete de abertura.
+// ============================================================
+
+/** Pausa (s) entre palavras que conta como limite de corte natural na EDL. */
+const TH_PAUSE_GAP_SEC = 0.35;
+/** Duração mínima (s) de um bloco da EDL — evita cortes nervosos. */
+const TH_MIN_SEGMENT_SEC = 2.0;
+/** Número de blocos da EDL (espelha os 8 do protótipo). */
+const TH_SEGMENT_COUNT = 8;
+
+type ThMode = "face" | "split" | "full";
+
+interface ThSegment {
+  mode: ThMode;
+  t0: number;
+  t1: number;
+  /** Índice 0-based do b-roll (no array brollBuffers) para split/full. */
+  brollIndex?: number;
+}
+
+export interface TalkingHeadParams {
+  /** Caminho do vídeo do rosto em disco (use isto OU faceVideoBuffer). */
+  faceVideoPath?: string;
+  /** Buffer do vídeo do rosto (gravado em disco se faceVideoPath ausente). */
+  faceVideoBuffer?: Buffer;
+  /** 1 PNG por BLOCO de b-roll (split/full). Pode ser menor que o nº de blocos. */
+  brollBuffers: Buffer[];
+  /** Timestamps por palavra (segundos) — legenda karaokê e cortes da EDL. */
+  words: TranscribedWord[];
+  /** Trilha opcional (ducking via sidechaincompress). Null = só o áudio do rosto. */
+  musicBuffer?: Buffer | null;
+  /** ID único para nomes de arquivo temp. */
+  jobId: string;
+}
+
+/** Palavra com timestamps em segundos (espelha gemini-client.TranscribedWord). */
+export interface TranscribedWord {
+  word: string;
+  start: number;
+  end: number;
+}
+
+const TH_SENT_END = [".", "!", "?"];
+
+/**
+ * Constrói filtros drawtext da legenda KARAOKÊ a partir dos words com
+ * timestamps REAIS. Amarelo 0xFFE500, CAIXA ALTA, fontsize 54, centralizada
+ * (y=(h-text_h)/2), SEM caixa, borderw 6 + sombra. Chunks de 3 palavras ou fim
+ * de frase (igual ao caption_filters do compose.py). PURA.
+ */
+export function buildKaraokeCaptionFilters(words: TranscribedWord[]): string {
+  const fontClause = captionFontClause();
+  const chunks: TranscribedWord[][] = [];
+  let cur: TranscribedWord[] = [];
+  for (const w of words) {
+    cur.push(w);
+    const tok = w.word.replace(/["”’]+$/, "");
+    const endsSentence = TH_SENT_END.some((p) => tok.endsWith(p));
+    if (cur.length >= WORDS_PER_CHUNK || endsSentence) {
+      chunks.push(cur);
+      cur = [];
+    }
+  }
+  if (cur.length) chunks.push(cur);
+
+  const filters: string[] = [];
+  for (const ch of chunks) {
+    const text = ch.map((w) => w.word).join(" ");
+    const start = ch[0].start;
+    const end = ch[ch.length - 1].end;
+    const escaped = escapeDrawtext(text.toUpperCase());
+    filters.push(
+      `drawtext=${fontClause}text='${escaped}':fontsize=54:fontcolor=0xFFE500:` +
+        `borderw=6:bordercolor=black:shadowcolor=black@0.55:shadowx=3:shadowy=3:` +
+        `x=(w-text_w)/2:y=(h-text_h)/2:enable='between(t\\,${start}\\,${end})'`
+    );
+  }
+  return filters.join(",");
+}
+
+/**
+ * Deriva a EDL (blocos contíguos cobrindo [0, duration]) a partir dos limites
+ * de frase/pausa dos words. Alterna face/split/full com o rosto presente na
+ * MAIORIA (face + split = rosto na tela). PURA e determinística.
+ *
+ * Estratégia: encontra candidatos de corte (fim de frase ou pausa > gap),
+ * escolhe ~TH_SEGMENT_COUNT cortes bem espaçados, e atribui modos num padrão
+ * que espelha o protótipo (começa/termina em face; intercala split; um full no
+ * meio). b-roll é atribuído sequencialmente aos blocos split/full.
+ */
+export function planTalkingHeadEdl(
+  words: TranscribedWord[],
+  duration: number,
+  brollCount: number
+): ThSegment[] {
+  if (duration <= 0) return [];
+
+  // Candidatos de corte: fim de frase OU pausa longa entre palavras.
+  const candidates: number[] = [];
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    const tok = w.word.replace(/["”’]+$/, "");
+    const endsSentence = TH_SENT_END.some((p) => tok.endsWith(p));
+    const next = words[i + 1];
+    const pause = next ? next.start - w.end : 0;
+    if (endsSentence || pause >= TH_PAUSE_GAP_SEC) {
+      const cut = next ? (w.end + next.start) / 2 : w.end;
+      if (cut > TH_MIN_SEGMENT_SEC && cut < duration - TH_MIN_SEGMENT_SEC) {
+        candidates.push(Number(cut.toFixed(3)));
+      }
+    }
+  }
+
+  // Alvo de cortes: TH_SEGMENT_COUNT-1, mas no máximo o que a duração comporta.
+  const maxByDuration = Math.max(
+    0,
+    Math.floor(duration / TH_MIN_SEGMENT_SEC) - 1
+  );
+  const targetCuts = Math.min(TH_SEGMENT_COUNT - 1, maxByDuration);
+
+  // Seleção espaçada: escolhe os candidatos mais próximos de marcos uniformes,
+  // respeitando distância mínima entre cortes.
+  const cuts: number[] = [];
+  if (candidates.length > 0 && targetCuts > 0) {
+    for (let k = 1; k <= targetCuts; k++) {
+      const ideal = (duration * k) / (targetCuts + 1);
+      let best = candidates[0];
+      let bestDist = Infinity;
+      for (const c of candidates) {
+        const d = Math.abs(c - ideal);
+        if (d < bestDist) {
+          bestDist = d;
+          best = c;
+        }
+      }
+      const last = cuts.length ? cuts[cuts.length - 1] : 0;
+      if (best - last >= TH_MIN_SEGMENT_SEC && best < duration - TH_MIN_SEGMENT_SEC) {
+        cuts.push(best);
+      }
+    }
+  }
+
+  // Fallback: se a transcrição não deu cortes naturais suficientes, corta
+  // uniformemente (a EDL precisa de variação visual mesmo sem pontuação).
+  if (cuts.length === 0 && duration > TH_MIN_SEGMENT_SEC * 2) {
+    const n = Math.min(targetCuts, Math.max(1, Math.round(duration / 5)));
+    for (let k = 1; k <= n; k++) {
+      cuts.push(Number(((duration * k) / (n + 1)).toFixed(3)));
+    }
+  }
+
+  // Limites dos blocos.
+  const bounds = [0, ...cuts, duration];
+  const segs: ThSegment[] = [];
+  let brollUsed = 0;
+  const segCount = bounds.length - 1;
+  // Modo por posição: 1º e último = face; um "full" perto do meio; demais split.
+  const fullIdx = segCount >= 5 ? Math.floor(segCount / 2) : -1;
+  for (let i = 0; i < segCount; i++) {
+    const t0 = bounds[i];
+    const t1 = bounds[i + 1];
+    let mode: ThMode;
+    if (i === 0 || i === segCount - 1) {
+      mode = "face";
+    } else if (i === fullIdx && brollUsed < brollCount) {
+      mode = "full";
+    } else if (brollUsed < brollCount) {
+      mode = "split";
+    } else {
+      mode = "face";
+    }
+    const seg: ThSegment = { mode, t0, t1 };
+    if (mode === "split" || mode === "full") {
+      seg.brollIndex = brollUsed % Math.max(1, brollCount);
+      brollUsed++;
+    }
+    segs.push(seg);
+  }
+  return segs;
+}
+
+/**
+ * Monta o reel TALKING-HEAD 9:16 (1080x1920) a partir do vídeo do rosto +
+ * b-roll por IA + legenda karaokê, replicando a EDL do protótipo. Áudio = áudio
+ * REAL do vídeo do rosto; música opcional com ducking. Retorna Buffer do MP4.
+ */
+export async function buildTalkingHeadVideo(
+  params: TalkingHeadParams
+): Promise<Buffer> {
+  const { brollBuffers, words, musicBuffer = null, jobId } = params;
+  const tmpDir = os.tmpdir();
+
+  if (!params.faceVideoPath && !params.faceVideoBuffer) {
+    throw new Error("buildTalkingHeadVideo: faceVideoPath ou faceVideoBuffer obrigatório");
+  }
+  if (!Array.isArray(words) || words.length === 0) {
+    throw new Error("buildTalkingHeadVideo: words (transcrição) vazio");
+  }
+
+  // Materializa o vídeo do rosto se veio como Buffer.
+  let facePath = params.faceVideoPath ?? "";
+  let faceIsTemp = false;
+  const brollPaths: string[] = [];
+  const musicPath = musicBuffer ? path.join(tmpDir, `thmusic-${jobId}.mp3`) : null;
+  const audioMixPath = path.join(tmpDir, `thmix-${jobId}.aac`);
+  const outputPath = path.join(tmpDir, `threel-${jobId}.mp4`);
+
+  try {
+    if (!facePath && params.faceVideoBuffer) {
+      facePath = path.join(tmpDir, `thface-${jobId}.mp4`);
+      await fs.writeFile(facePath, params.faceVideoBuffer);
+      faceIsTemp = true;
+    }
+
+    for (let i = 0; i < brollBuffers.length; i++) {
+      const p = path.join(tmpDir, `thbroll-${jobId}-${i}.png`);
+      await fs.writeFile(p, brollBuffers[i]);
+      brollPaths.push(p);
+    }
+    if (musicBuffer && musicPath) {
+      await fs.writeFile(musicPath, musicBuffer);
+    }
+
+    // Duração real do vídeo do rosto (ffprobe) — base da EDL.
+    const duration = await probeDurationSec(facePath);
+    if (!Number.isFinite(duration) || duration < MIN_DURATION_MS / 1000) {
+      throw new Error(`Vídeo do rosto muito curto (${duration}s)`);
+    }
+    if (duration > MAX_DURATION_MS / 1000) {
+      throw new Error(`Vídeo do rosto muito longo (${duration}s, máx 90s)`);
+    }
+
+    const segs = planTalkingHeadEdl(words, duration, brollPaths.length);
+    if (segs.length === 0) {
+      throw new Error("buildTalkingHeadVideo: EDL vazia");
+    }
+
+    // Quantas cópias do rosto precisamos (face + bot de cada split).
+    const faceUses = segs.filter(
+      (s) => s.mode === "face" || s.mode === "split"
+    ).length;
+
+    // === Mixagem de áudio: áudio do rosto (+ música com ducking) ===
+    // O áudio do rosto é o input 0 do passe de áudio; música é input 1.
+    if (musicPath) {
+      await runFfmpeg((cmd) =>
+        cmd
+          .input(facePath)
+          .input(musicPath)
+          .complexFilter([
+            "[0:a]aformat=sample_rates=44100:channel_layouts=stereo,asplit=2[voice][sc]",
+            "[1:a]aformat=sample_rates=44100:channel_layouts=stereo,volume=0.5[mus]",
+            "[mus][sc]sidechaincompress=threshold=0.03:ratio=12:attack=15:release=350[duck]",
+            "[voice][duck]amix=inputs=2:duration=first:dropout_transition=2,volume=1.2[out]",
+          ])
+          .outputOptions(["-map [out]", "-c:a aac", "-b:a 192k"])
+          .output(audioMixPath)
+      );
+    } else {
+      await runFfmpeg((cmd) =>
+        cmd
+          .input(facePath)
+          .outputOptions(["-map 0:a", "-c:a aac", "-b:a 192k"])
+          .output(audioMixPath)
+      );
+    }
+
+    // === Filtergraph de vídeo (replica build_graph do compose.py) ===
+    const faceLabels = Array.from({ length: faceUses }, (_, i) => `f${i}`);
+    const filters: string[] = [];
+    // input 0 = rosto; split em N cópias (uma por uso).
+    if (faceUses === 1) {
+      filters.push(`[0:v]null[${faceLabels[0]}]`);
+    } else {
+      filters.push(`[0:v]split=${faceUses}[${faceLabels.join("][")}]`);
+    }
+
+    let faceCursor = 0;
+    // input do b-roll i no ffmpeg = brollIndex + 1 (input 0 é o rosto).
+    for (let i = 0; i < segs.length; i++) {
+      const seg = segs[i];
+      const t0 = seg.t0.toFixed(3);
+      const t1 = seg.t1.toFixed(3);
+      const dFrames = Math.max(1, Math.round((seg.t1 - seg.t0) * 30));
+      if (seg.mode === "face") {
+        const fl = faceLabels[faceCursor++];
+        filters.push(
+          `[${fl}]trim=${t0}:${t1},setpts=PTS-STARTPTS,` +
+            `scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,` +
+            `setsar=1,fps=30,format=yuv420p[seg${i}]`
+        );
+      } else if (seg.mode === "full") {
+        const bi = (seg.brollIndex ?? 0) + 1;
+        filters.push(
+          `[${bi}:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,` +
+            `zoompan=z='min(zoom+0.0010\\,1.15)':d=${dFrames}:` +
+            `x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':fps=30:s=1080x1920,` +
+            `setsar=1,format=yuv420p[seg${i}]`
+        );
+      } else {
+        // split: b-roll em cima (zoompan) + rosto embaixo (mesmo timecode).
+        const bi = (seg.brollIndex ?? 0) + 1;
+        const fl = faceLabels[faceCursor++];
+        filters.push(
+          `[${bi}:v]scale=1080:960:force_original_aspect_ratio=increase,crop=1080:960,` +
+            `zoompan=z='min(zoom+0.0008\\,1.12)':d=${dFrames}:` +
+            `x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':fps=30:s=1080x960,` +
+            `setsar=1,format=yuv420p[top${i}]`
+        );
+        filters.push(
+          `[${fl}]trim=${t0}:${t1},setpts=PTS-STARTPTS,` +
+            `scale=1080:960:force_original_aspect_ratio=increase,crop=1080:960,` +
+            `setsar=1,fps=30,format=yuv420p[bot${i}]`
+        );
+        filters.push(
+          `[top${i}][bot${i}]vstack=inputs=2,` +
+            `drawbox=x=0:y=958:w=1080:h=4:color=white@0.85:t=fill,` +
+            `setsar=1,format=yuv420p[seg${i}]`
+        );
+      }
+    }
+    const concatInputs = segs.map((_, i) => `[seg${i}]`).join("");
+    filters.push(`${concatInputs}concat=n=${segs.length}:v=1:a=0[vcat]`);
+    const caption = buildKaraokeCaptionFilters(words);
+    filters.push(caption ? `[vcat]${caption}[vout]` : `[vcat]null[vout]`);
+
+    await runFfmpeg((cmd) => {
+      let c = cmd.input(facePath); // input 0
+      for (const bp of brollPaths) c = c.input(bp); // inputs 1..N (imagens)
+      c = c.input(audioMixPath); // input N+1 = áudio mixado
+      const audioInputIdx = brollPaths.length + 1;
+      return c
+        .complexFilter(filters)
+        .outputOptions([
+          "-map [vout]",
+          `-map ${audioInputIdx}:a`,
+          "-c:v libx264",
+          "-preset fast",
+          "-crf 20",
+          "-pix_fmt yuv420p",
+          "-movflags +faststart",
+          "-r 30",
+          "-c:a copy",
+          "-shortest",
+        ])
+        .output(outputPath);
+    });
+
+    const videoBuffer = await fs.readFile(outputPath);
+    if (videoBuffer.length > MAX_SIZE_BYTES) {
+      throw new Error(
+        `Video excede 100MB: ${(videoBuffer.length / 1024 / 1024).toFixed(1)}MB`
+      );
+    }
+    return videoBuffer;
+  } finally {
+    const allTempFiles = [...brollPaths, audioMixPath, outputPath];
+    if (faceIsTemp) allTempFiles.push(facePath);
+    if (musicPath) allTempFiles.push(musicPath);
+    await Promise.allSettled(
+      allTempFiles.map((f) => fs.unlink(f).catch(() => {}))
+    );
+  }
+}
+
+/** Mede a duração (segundos) de uma mídia via ffprobe (fluent-ffmpeg). */
+function probeDurationSec(filePath: string): Promise<number> {
+  return new Promise((resolve, reject) => {
+    ffmpegLib.ffprobe(filePath, (err, data) => {
+      if (err) {
+        reject(new Error(`ffprobe falhou: ${err.message}`));
+        return;
+      }
+      const d = data?.format?.duration;
+      resolve(typeof d === "number" ? d : Number(d));
+    });
+  });
+}
+
 /**
  * Wrapper para rodar fluent-ffmpeg como Promise.
  */

@@ -193,7 +193,7 @@ async function tryGenerateAiBackground(
  * GEMINI_API_KEY. Retorna os bytes (PNG/JPEG) ou `undefined`. Lança em erro de
  * rede/HTTP — o chamador trata como fallback.
  */
-async function tryGeminiImage(
+export async function tryGeminiImage(
   prompt: string,
   width: number,
   height: number

@@ -219,6 +219,17 @@ When you choose it, set "template":"thread" and write the slides as SHORT TWEETS
 CRITICAL: these are the ACCOUNT'S OWN words. NEVER write a slide as a quote, screenshot, or statement attributed to another real person, brand, or account — no impersonation.
 </thread_format>
 
+<dramatic_format>
+Another high-impact carousel style is "dramatic" (bold editorial / magazine-cover look — giant uppercase headline over a photo, then numbered insight slides). Choose it when the idea is a punchy LIST / HOW-TO / "X reasons" / "X tools" that benefits from a strong cinematic cover and a clear comment-bait CTA. Use it for VARIETY — not every carousel; never for a narrative first-person story (that's "thread").
+
+When you choose it, set "template":"dramatic" and write the slides with this EXACT positional convention (the renderer decides each slide's layout by its POSITION and the "::" delimiter — do NOT add labels or numbers yourself):
+- Slide 1 (COVER) = a short, dramatic, scroll-stopping HEADLINE (≤ 12 words). One impactful line. No "::". It is rendered HUGE in uppercase over the photo.
+- Middle slides (NUMBERED) = "Short title::One-sentence subtitle". Title ≤ 6 words (the punchy claim); subtitle = ONE concrete sentence that pays it off. Exactly ONE "::" per middle slide. The renderer auto-numbers these (1, 2, 3...).
+- Second-to-last slide (TEXT) = a short, reflective build-up on a clean background: 2–3 short sentences (no "::"). This is the emotional turn before the CTA.
+- Last slide (CTA) = "Question-offer::KEYWORD::rest". Format: a desire-driven question or offer, then "::", then the single ALL-CAPS keyword the reader should comment, then "::", then the reward sentence. Example: "Quer as 5 IAs que eu uso todo dia?::IA::e eu te mando a lista no seu direct". The renderer prints "Comente KEYWORD" with the keyword in a highlighted box.
+Total 5–8 slides. Keep every line tight — the visual is bold and minimal, so no paragraphs except the second-to-last slide.
+</dramatic_format>
+
 <caption_rules>
 The caption MUST:
 1. Open with a hook line that stops the scroll (do not repeat the on-image text verbatim — complement it).
