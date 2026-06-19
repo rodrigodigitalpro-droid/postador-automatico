@@ -48,6 +48,8 @@ export const regenerateForAccountTask = task({
     userId?: string;
     /** W-36 — quando presente, REESCREVE este post (in-place) em vez de criar outro. */
     publicationId?: string;
+    /** W-39 — geração sob demanda: força 'pending' (não auto-publica). */
+    forcePending?: boolean;
   }) => {
     if (!payload.socialAccountId) {
       throw new AbortTaskRunError(
@@ -106,6 +108,7 @@ export const regenerateForAccountTask = task({
       recentFormats,
       targetPlatforms,
       replacePublicationId: payload.publicationId,
+      forcePending: payload.forcePending,
     });
 
     if (!result.ok) {

@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { Inbox } from 'lucide-react';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { PublicationCard } from '@/components/publication-card';
+import { GenerateNowButton } from '@/components/generate-now-button';
 import type { Publication, PublicationStatus } from '@/db/schema';
 
 interface ContentQueueProps {
@@ -79,11 +80,15 @@ export function ContentQueue({
       value={activeTab}
       onValueChange={(v) => setActiveTab(v as typeof activeTab)}
     >
-      <TabsList>
-        <TabsTrigger value="pending">Pendentes</TabsTrigger>
-        <TabsTrigger value="approved">Aprovados</TabsTrigger>
-        <TabsTrigger value="all">Todos</TabsTrigger>
-      </TabsList>
+      <div className="flex items-center justify-between gap-3 flex-wrap">
+        <TabsList>
+          <TabsTrigger value="pending">Pendentes</TabsTrigger>
+          <TabsTrigger value="approved">Aprovados</TabsTrigger>
+          <TabsTrigger value="all">Todos</TabsTrigger>
+        </TabsList>
+        {/* W-39 — gerar 1 post sob demanda (fila vazia / quando quiser) */}
+        <GenerateNowButton />
+      </div>
 
       <TabsContent value="pending">
         {renderList(

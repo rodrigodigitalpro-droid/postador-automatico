@@ -58,6 +58,12 @@ export const enqueueContentTask = task({
        * Regenerar via regenerate-for-account.
        */
       replacePublicationId?: string;
+      /**
+       * W-39 — geração sob demanda ("Gerar agora"): força status 'pending'
+       * (pula o autopilot) pra o usuário SEMPRE revisar o que pediu, nunca
+       * publicar sozinho.
+       */
+      forcePending?: boolean;
     },
     { ctx }
   ) => {
@@ -154,10 +160,10 @@ export const enqueueContentTask = task({
     let qualityScore: number | null = null;
     let qualityNotes: string | null = null;
 
-    // M-49 — regeneração (replacePublicationId) SEMPRE volta como 'pending': o
-    // usuário pediu pra REVISAR o resultado, então nunca publica sozinho (pula o
-    // autopilot e ainda economiza a chamada do gate).
-    if (!payload.replacePublicationId) {
+    // M-49/W-39 — regeneração (replacePublicationId) e geração sob demanda
+    // (forcePending) SEMPRE voltam como 'pending': o usuário pediu pra REVISAR,
+    // então nunca publica sozinho (pula o autopilot e economiza a chamada do gate).
+    if (!payload.replacePublicationId && !payload.forcePending) {
       const [account] = await db
         .select({ autoPublishMode: socialAccounts.autoPublishMode })
         .from(socialAccounts)

@@ -287,6 +287,101 @@ export async function requestRegeneration(publicationId: string): Promise<Reques
 }
 
 // ============================================================
+// ACTION: generateNow (W-39) — gerar 1 post sob demanda (fila vazia / on-demand)
+// ============================================================
+
+export async function generateNow(): Promise<RequestRegenerationResult> {
+  const session = await auth.api.getSession({ headers: await headers() });
+  if (!session?.user?.id) {
+    redirect('/login');
+  }
+  const userId = session.user.id;
+
+  try {
+    // Conta social ativa do usuário (primeira ativa).
+    const [account] = await db
+      .select()
+      .from(socialAccounts)
+      .where(and(eq(socialAccounts.userId, userId), eq(socialAccounts.isActive, true)))
+      .limit(1);
+    if (!account) {
+      return { success: false, error: 'Conecte uma conta do Instagram primeiro.' };
+    }
+
+    const subscription = await getOrCreateSubscription(userId);
+    if (!hasActiveAccess(subscription)) {
+      return { success: false, error: PAYWALL_MESSAGE };
+    }
+    const limit = regenerationLimit(toPlan(subscription.plan));
+    const monthStart = startOfCurrentMonth();
+
+    // Reset condicional + incremento atômico com checagem de limite (mesma
+    // mecânica de requestRegeneration — gerar custa IA, então é metrado).
+    await db
+      .update(socialAccounts)
+      .set({ regenerationsUsedThisMonth: 0, regenerationsResetAt: monthStart })
+      .where(
+        and(
+          eq(socialAccounts.id, account.id),
+          eq(socialAccounts.userId, userId),
+          or(
+            isNull(socialAccounts.regenerationsResetAt),
+            lt(socialAccounts.regenerationsResetAt, monthStart),
+          ),
+        ),
+      );
+
+    const updated = await db
+      .update(socialAccounts)
+      .set({ regenerationsUsedThisMonth: sql`${socialAccounts.regenerationsUsedThisMonth} + 1` })
+      .where(
+        and(
+          eq(socialAccounts.id, account.id),
+          eq(socialAccounts.userId, userId),
+          limit === Infinity ? undefined : lt(socialAccounts.regenerationsUsedThisMonth, limit),
+        ),
+      )
+      .returning({ regenerationsUsedThisMonth: socialAccounts.regenerationsUsedThisMonth });
+
+    if (updated.length === 0) {
+      return {
+        success: false,
+        error: 'Limite de gerações atingido para este mês',
+        limitReached: true,
+      };
+    }
+
+    // Dispara uma geração NOVA (sem publicationId = post novo, não in-place).
+    // forcePending: sempre volta como 'pending' pra revisão — nunca auto-publica.
+    const trigger = await triggerTask('regenerate-for-account', {
+      socialAccountId: account.id,
+      userId,
+      forcePending: true,
+    });
+
+    if (!trigger.ok) {
+      await db
+        .update(socialAccounts)
+        .set({
+          regenerationsUsedThisMonth: sql`GREATEST(${socialAccounts.regenerationsUsedThisMonth} - 1, 0)`,
+        })
+        .where(and(eq(socialAccounts.id, account.id), eq(socialAccounts.userId, userId)));
+      return {
+        success: false,
+        error: `Não foi possível iniciar a geração: ${trigger.error}`,
+      };
+    }
+
+    return { success: true, used: updated[0]!.regenerationsUsedThisMonth, limit };
+  } catch (err) {
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'Erro desconhecido',
+    };
+  }
+}
+
+// ============================================================
 // ACTION: deletePublication (W-38) — excluir um post da fila por escolha do usuário
 // ============================================================
 
