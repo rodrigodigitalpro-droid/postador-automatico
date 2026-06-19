@@ -1,0 +1,121 @@
+import { headers } from 'next/headers';
+import { redirect } from 'next/navigation';
+import Link from 'next/link';
+import { AlertTriangle } from 'lucide-react';
+import { auth } from '@/lib/auth';
+import { db } from '@/lib/db';
+import { socialAccounts, videoScripts } from '@/db/schema';
+import { eq, and, desc } from 'drizzle-orm';
+import { PageHeader } from '@/components/page-header';
+import { ConnectInstagramButton } from '@/components/connect-instagram-button';
+import { CreditBudgetCard } from '@/components/credit-budget-card';
+import { GenerateScriptButton } from '@/components/generate-script-button';
+import { ScriptList, type ScriptItem } from '@/components/script-list';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { getOrCreateSubscription } from '@/lib/stripe';
+import { hasActiveAccess } from '@/lib/access';
+import { getCreditAccounting } from '@/app/(dashboard)/actions';
+
+// M-53 — página "Roteiros": Roteirista credit-aware. Lista os roteiros gerados,
+// mostra os créditos restantes do mês e permite gerar um roteiro novo / ajustar
+// o teto mensal de créditos.
+
+/** Converte uma linha de video_scripts no shape esperado pela lista. */
+function toScriptItem(row: typeof videoScripts.$inferSelect): ScriptItem {
+  let parsed: { scenes?: unknown; tools?: unknown } = {};
+  try {
+    parsed = JSON.parse(row.payload) as typeof parsed;
+  } catch {
+    parsed = {};
+  }
+  const scenes = Array.isArray(parsed.scenes)
+    ? (parsed.scenes as ScriptItem['scenes'])
+    : [];
+  const tools = Array.isArray(parsed.tools)
+    ? (parsed.tools as ScriptItem['tools'])
+    : [];
+  return {
+    id: row.id,
+    topic: row.topic,
+    sceneCount: row.sceneCount,
+    sceneDurationS: row.sceneDurationS,
+    creditsEstimated: row.creditsEstimated,
+    createdAt: row.createdAt.toISOString(),
+    scenes,
+    tools,
+  };
+}
+
+export default async function RoteirosPage() {
+  const session = (await auth.api.getSession({ headers: await headers() }))!;
+  const userId = session.user.id;
+
+  const subscription = await getOrCreateSubscription(userId);
+  const entitled = hasActiveAccess(subscription);
+
+  const [account] = await db
+    .select()
+    .from(socialAccounts)
+    .where(and(eq(socialAccounts.userId, userId), eq(socialAccounts.isActive, true)))
+    .limit(1);
+
+  const scriptRows = await db
+    .select()
+    .from(videoScripts)
+    .where(eq(videoScripts.userId, userId))
+    .orderBy(desc(videoScripts.createdAt));
+  const scripts = scriptRows.map(toScriptItem);
+
+  const accounting = account
+    ? await getCreditAccounting(userId, account)
+    : null;
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        eyebrow="Creator Studio"
+        title="Roteiros"
+        description="Roteiros de vídeo (avatar) dimensionados pelos seus créditos do mês"
+      >
+        {account && entitled && <GenerateScriptButton />}
+      </PageHeader>
+
+      {!entitled && (
+        <Alert className="border-brand/40 bg-brand/[0.06] [&>svg]:text-brand">
+          <AlertTriangle className="h-4 w-4" />
+          <AlertDescription className="flex flex-wrap items-center gap-3">
+            <span>
+              Seu período de teste terminou (ou não há plano ativo). A geração de
+              roteiros está <strong>pausada</strong>.
+            </span>
+            <Link
+              href="/billing"
+              className="font-semibold text-brand underline underline-offset-2"
+            >
+              Assinar para reativar
+            </Link>
+          </AlertDescription>
+        </Alert>
+      )}
+
+      {!account && (
+        <div className="flex justify-center">
+          <ConnectInstagramButton />
+        </div>
+      )}
+
+      {account && accounting && (
+        <CreditBudgetCard
+          socialAccountId={account.id}
+          monthlyBudget={accounting.monthlyBudget}
+          spent={accounting.spent}
+          remaining={accounting.remaining}
+          scriptsThisMonth={accounting.scriptsThisMonth}
+          videosPerMonth={accounting.videosPerMonth}
+        />
+      )}
+
+      <ScriptList scripts={scripts} />
+    </div>
+  );
+}

@@ -64,6 +64,10 @@ export const socialAccounts = pgTable(
       .default(0)
       .notNull(),
     regenerationsResetAt: timestamp("regenerations_reset_at"),
+    // M-53 (Roteirista) — orçamento de créditos do Omni Flash (espelha web).
+    // Nullable; defaults em código (DEFAULT_MONTHLY_CREDIT_BUDGET / _VIDEOS_PER_MONTH).
+    monthlyCreditBudget: integer("monthly_credit_budget"),
+    videosPerMonth: integer("videos_per_month"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at")
       .defaultNow()
@@ -277,6 +281,28 @@ export const commentReplies = pgTable(
   ]
 );
 
+// M-53 — roteiros de vídeo (espelha web/db/schema.ts). O motor ESCREVE aqui
+// (video-script-task) e LÊ para a contabilidade de créditos do mês civil.
+export const videoScripts = pgTable(
+  "video_scripts",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id").notNull(),
+    socialAccountId: text("social_account_id"),
+    topic: text("topic").notNull(),
+    sceneCount: integer("scene_count").notNull(),
+    sceneDurationS: integer("scene_duration_s").notNull(),
+    creditsEstimated: integer("credits_estimated").notNull(),
+    payload: text("payload").notNull(),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+  },
+  (t) => [
+    index("video_scripts_user_id_idx").on(t.userId),
+    index("video_scripts_social_account_id_idx").on(t.socialAccountId),
+    index("video_scripts_user_created_idx").on(t.userId, t.createdAt),
+  ]
+);
+
 // Tipos inferidos
 export type SocialAccount = typeof socialAccounts.$inferSelect;
 export type NewSocialAccount = typeof socialAccounts.$inferInsert;
@@ -288,3 +314,5 @@ export type MarketIntel = typeof marketIntel.$inferSelect;
 export type NewMarketIntel = typeof marketIntel.$inferInsert;
 export type LinkClick = typeof linkClicks.$inferSelect;
 export type NewLinkClick = typeof linkClicks.$inferInsert;
+export type VideoScript = typeof videoScripts.$inferSelect;
+export type NewVideoScript = typeof videoScripts.$inferInsert;

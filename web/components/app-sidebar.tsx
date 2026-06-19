@@ -6,6 +6,7 @@ import {
   LayoutDashboard,
   Target,
   CalendarDays,
+  Clapperboard,
   BarChart3,
   History,
   CreditCard,
@@ -30,6 +31,7 @@ const SECTIONS: Array<{
     items: [
       { href: '/dashboard', label: 'Fila de conteúdo', icon: LayoutDashboard },
       { href: '/strategy', label: 'Estratégia', icon: Target },
+      { href: '/roteiros', label: 'Roteiros', icon: Clapperboard },
       { href: '/calendar', label: 'Calendário', icon: CalendarDays },
     ],
   },

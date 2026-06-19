@@ -130,6 +130,14 @@ export const socialAccounts = pgTable(
     isActive: boolean('is_active').default(true).notNull(),
     regenerationsUsedThisMonth: integer('regenerations_used_this_month').default(0).notNull(),
     regenerationsResetAt: timestamp('regenerations_reset_at'),
+    // ── M-53 (Roteirista credit-aware) — orçamento de créditos do Omni Flash ──
+    // monthlyCreditBudget: teto de créditos/mês para gerar roteiros de vídeo.
+    //   Nullable; default em código = 1000 (DEFAULT_MONTHLY_CREDIT_BUDGET).
+    // videosPerMonth: quantos vídeos de avatar o usuário pretende fazer no mês
+    //   (~2-3 reels/semana ≈ 10). Divide o orçamento restante entre os vídeos
+    //   que faltam fazer. Default em código = 10 (DEFAULT_VIDEOS_PER_MONTH).
+    monthlyCreditBudget: integer('monthly_credit_budget'),
+    videosPerMonth: integer('videos_per_month'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at')
       .defaultNow()
@@ -338,6 +346,42 @@ export const commentReplies = pgTable(
 );
 
 // ============================================================
+// M-53 — ROTEIROS DE VÍDEO (video_scripts)
+// Cada linha é um roteiro gerado pelo Roteirista credit-aware (Omni Flash).
+// payload guarda o objeto VideoScript completo (cenas + ferramentas) como
+// JSON string. creditsEstimated alimenta a contabilidade mensal de créditos
+// (remaining = monthlyCreditBudget - soma do mês civil atual).
+// ============================================================
+
+export const videoScripts = pgTable(
+  'video_scripts',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    // Nullable: o roteiro pode ser gerado sem amarrar a uma conta específica.
+    socialAccountId: text('social_account_id').references(
+      () => socialAccounts.id,
+      { onDelete: 'set null' },
+    ),
+    topic: text('topic').notNull(),
+    sceneCount: integer('scene_count').notNull(),
+    sceneDurationS: integer('scene_duration_s').notNull(),
+    creditsEstimated: integer('credits_estimated').notNull(),
+    // JSON string do objeto VideoScript completo (cenas + ferramentas).
+    payload: text('payload').notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+  },
+  (t) => [
+    index('video_scripts_user_id_idx').on(t.userId),
+    index('video_scripts_social_account_id_idx').on(t.socialAccountId),
+    // Cobre a contabilidade de créditos do mês civil (por usuário + data).
+    index('video_scripts_user_created_idx').on(t.userId, t.createdAt),
+  ],
+);
+
+// ============================================================
 // TABELA DE BILLING (subscriptions) — Fase 11
 // Um usuário tem uma subscription (índice unique em userId).
 // ============================================================
@@ -477,3 +521,5 @@ export type MarketIntel = typeof marketIntel.$inferSelect;
 export type NewMarketIntel = typeof marketIntel.$inferInsert;
 export type LinkClick = typeof linkClicks.$inferSelect;
 export type NewLinkClick = typeof linkClicks.$inferInsert;
+export type VideoScript = typeof videoScripts.$inferSelect;
+export type NewVideoScript = typeof videoScripts.$inferInsert;

@@ -5,8 +5,8 @@ import { redirect } from 'next/navigation';
 import { z } from 'zod';
 import { auth } from '@/lib/auth';
 import { db } from '@/lib/db';
-import { publications, socialAccounts } from '@/db/schema';
-import { eq, and, sql, isNull, lt, or } from 'drizzle-orm';
+import { publications, socialAccounts, videoScripts } from '@/db/schema';
+import { eq, and, sql, isNull, lt, or, gte } from 'drizzle-orm';
 import { getOrCreateSubscription } from '@/lib/stripe';
 import { hasActiveAccess, getUserAccess, PAYWALL_MESSAGE } from '@/lib/access';
 import { regenerationLimit, toPlan } from '@/lib/plans';
@@ -724,5 +724,152 @@ export async function setAutoPublishMode(
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Erro desconhecido';
     return { success: false, error: message };
+  }
+}
+
+// ============================================================
+// M-53 — ROTEIRISTA credit-aware
+// ============================================================
+
+/** Default em código do orçamento mensal de créditos (Omni Flash). */
+export const DEFAULT_MONTHLY_CREDIT_BUDGET = 1000;
+/** Default em código de vídeos/mês (~2-3 reels de avatar/semana). */
+export const DEFAULT_VIDEOS_PER_MONTH = 10;
+
+export type CreditAccounting = {
+  monthlyBudget: number;
+  videosPerMonth: number;
+  /** Σ creditsEstimated dos roteiros do mês civil atual. */
+  spent: number;
+  /** monthlyBudget − spent (nunca negativo). */
+  remaining: number;
+  /** Quantos roteiros já foram gerados no mês civil. */
+  scriptsThisMonth: number;
+};
+
+/**
+ * Contabilidade de créditos do mês civil atual para uma conta.
+ * remaining = monthlyCreditBudget − Σ(creditsEstimated dos roteiros do mês).
+ */
+export async function getCreditAccounting(
+  userId: string,
+  account: { monthlyCreditBudget: number | null; videosPerMonth: number | null },
+): Promise<CreditAccounting> {
+  const monthlyBudget = account.monthlyCreditBudget ?? DEFAULT_MONTHLY_CREDIT_BUDGET;
+  const videosPerMonth = account.videosPerMonth ?? DEFAULT_VIDEOS_PER_MONTH;
+  const monthStart = startOfCurrentMonth();
+
+  const [agg] = await db
+    .select({
+      spent: sql<number>`COALESCE(SUM(${videoScripts.creditsEstimated}), 0)`,
+      count: sql<number>`COUNT(*)`,
+    })
+    .from(videoScripts)
+    .where(and(eq(videoScripts.userId, userId), gte(videoScripts.createdAt, monthStart)));
+
+  const spent = Number(agg?.spent ?? 0);
+  const scriptsThisMonth = Number(agg?.count ?? 0);
+
+  return {
+    monthlyBudget,
+    videosPerMonth,
+    spent,
+    remaining: Math.max(0, monthlyBudget - spent),
+    scriptsThisMonth,
+  };
+}
+
+export type GenerateScriptResult =
+  | { success: true }
+  | { success: false; error: string };
+
+/**
+ * Dispara a geração de UM roteiro de vídeo sob demanda (botão "Gerar roteiro
+ * agora"). A task video-script-task calcula o orçamento por vídeo a partir dos
+ * créditos restantes e salva o roteiro. Fire-and-forget: o roteiro aparece na
+ * lista em alguns minutos (a página relê ao recarregar).
+ */
+export async function generateScriptNow(): Promise<GenerateScriptResult> {
+  const session = await auth.api.getSession({ headers: await headers() });
+  if (!session?.user?.id) {
+    redirect('/login');
+  }
+  const userId = session.user.id;
+
+  try {
+    const [account] = await db
+      .select()
+      .from(socialAccounts)
+      .where(and(eq(socialAccounts.userId, userId), eq(socialAccounts.isActive, true)))
+      .limit(1);
+    if (!account) {
+      return { success: false, error: 'Conecte uma conta do Instagram primeiro.' };
+    }
+
+    const subscription = await getOrCreateSubscription(userId);
+    if (!hasActiveAccess(subscription)) {
+      return { success: false, error: PAYWALL_MESSAGE };
+    }
+
+    // Guarda de orçamento: sem créditos restantes no mês, não dispara.
+    const accounting = await getCreditAccounting(userId, account);
+    if (accounting.remaining <= 0) {
+      return {
+        success: false,
+        error: 'Orçamento de créditos do mês esgotado. Ajuste o teto mensal abaixo ou aguarde o próximo mês.',
+      };
+    }
+
+    const trigger = await triggerTask('video-script-task', {
+      socialAccountId: account.id,
+      userId,
+    });
+    if (!trigger.ok) {
+      return { success: false, error: `Não foi possível iniciar o roteiro: ${trigger.error}` };
+    }
+
+    return { success: true };
+  } catch (err) {
+    return { success: false, error: err instanceof Error ? err.message : 'Erro desconhecido' };
+  }
+}
+
+const updateCreditBudgetSchema = z.object({
+  socialAccountId: z.string().min(1),
+  monthlyCreditBudget: z.coerce.number().int().min(60).max(100000),
+});
+
+export type UpdateCreditBudgetResult =
+  | { success: true }
+  | { success: false; error: string };
+
+/** Ajusta o teto mensal de créditos (Omni Flash) de uma conta. */
+export async function updateCreditBudget(rawData: unknown): Promise<UpdateCreditBudgetResult> {
+  const session = await auth.api.getSession({ headers: await headers() });
+  if (!session?.user?.id) {
+    redirect('/login');
+  }
+  const userId = session.user.id;
+
+  const parsed = updateCreditBudgetSchema.safeParse(rawData);
+  if (!parsed.success) {
+    return { success: false, error: parsed.error.errors[0]?.message ?? 'Dados inválidos' };
+  }
+
+  try {
+    const updated = await db
+      .update(socialAccounts)
+      .set({ monthlyCreditBudget: parsed.data.monthlyCreditBudget, updatedAt: new Date() })
+      .where(
+        and(eq(socialAccounts.id, parsed.data.socialAccountId), eq(socialAccounts.userId, userId)),
+      )
+      .returning({ id: socialAccounts.id });
+
+    if (updated.length === 0) {
+      return { success: false, error: 'Conta não encontrada ou acesso negado' };
+    }
+    return { success: true };
+  } catch (err) {
+    return { success: false, error: err instanceof Error ? err.message : 'Erro desconhecido' };
   }
 }
