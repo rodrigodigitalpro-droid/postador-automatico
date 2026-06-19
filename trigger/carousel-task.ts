@@ -1,11 +1,15 @@
 // trigger/carousel-task.ts
 import { task, AbortTaskRunError } from "@trigger.dev/sdk";
 import { unlink } from "node:fs/promises";
+import { eq } from "drizzle-orm";
 import { ClientConfigSchema } from "../src/schemas/client-config.js";
 import { generateImage } from "../src/media/image-generator.js";
 import { assertImageWithinMetaLimits } from "../src/media/meta-limits.js";
 import { uploadToR2 } from "../src/r2-client.js";
 import { makeR2Key } from "../src/media/r2-keys.js";
+import { db } from "../src/db/client.js";
+import { socialAccounts } from "../src/db/schema.js";
+import { decryptToken } from "../src/crypto/token-crypto.js";
 import {
   fetchInstagramProfile,
   downloadAvatarToTemp,
@@ -78,9 +82,29 @@ export const carouselTask = task({
     let authorName: string | undefined;
     let avatarPath: string | undefined;
     if (isThread) {
-      const token = config.instagram.accessTokenEnvVar
-        ? process.env[config.instagram.accessTokenEnvVar]
-        : undefined;
+      // O token fica no BANCO (criptografado) no fluxo SaaS; o env var só existe
+      // no modo single-client. Tenta o banco primeiro (decripta), cai pro env.
+      // Sem isso, o avatar do fio sempre caía no monograma no SaaS.
+      let token: string | undefined;
+      if (config.socialAccountId) {
+        try {
+          const [acc] = await db
+            .select({ accessToken: socialAccounts.accessToken })
+            .from(socialAccounts)
+            .where(eq(socialAccounts.id, config.socialAccountId))
+            .limit(1);
+          if (acc?.accessToken) token = decryptToken(acc.accessToken);
+        } catch (e) {
+          console.warn(
+            `[carousel-task] token do banco falhou p/ avatar do fio: ${
+              e instanceof Error ? e.message : String(e)
+            }`
+          );
+        }
+      }
+      if (!token && config.instagram.accessTokenEnvVar) {
+        token = process.env[config.instagram.accessTokenEnvVar];
+      }
       if (token) {
         const profile = await fetchInstagramProfile(
           config.instagram.pageId,

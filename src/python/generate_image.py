@@ -405,7 +405,9 @@ def render_thread_card(args: dict, width: int, height: int, palette: dict) -> Im
     terceiros. Sem selo de verificado (não implica verificação falsa).
     """
     s = width / 1080.0
-    text = args.get("text", "")
+    # Limpa markdown (a IA às vezes escreve *ênfase* — o Instagram/o card mostram
+    # os símbolos literalmente). Belt: o prompt também proíbe markdown.
+    text = (args.get("text", "") or "").replace("**", "").replace("*", "").replace("`", "")
     author_name = (args.get("author_name") or "").strip()
     handle = args.get("instagram_handle")
     avatar_path = args.get("avatar_path")
@@ -456,7 +458,7 @@ def render_thread_card(args: dict, width: int, height: int, palette: dict) -> Im
     img.paste(avatar, (ax, ay), avatar)
 
     name_font = load_inter(int(40 * s), 700)   # nome em Bold (como no Twitter)
-    handle_font = load_inter(int(32 * s), 400)  # @handle em Regular
+    handle_font = load_light_font(int(32 * s))  # @handle em Regular (fonte de sistema confiável)
     name_x = ax + av + int(28 * s)
     draw.text((name_x, ay + int(12 * s)), author_name, font=name_font, fill=ink, anchor="la")
     if handle:
@@ -483,7 +485,9 @@ def render_thread_card(args: dict, width: int, height: int, palette: dict) -> Im
     base = min(base_font_size_for_text(text, width), int(56 * s))
     full_area_h = max(0, bottom_limit - text_top)  # nunca negativo (altura atípica)
     gap = int(30 * s)
-    body_loader = lambda sz: load_inter(sz, 400)  # corpo do tweet em Regular
+    # Corpo do tweet em REGULAR de verdade: o set_variation_by_axes do Inter não
+    # aplica peso 400 no runtime do Trigger (saía em Bold). Fonte de sistema regular.
+    body_loader = load_light_font
 
     # PREFERE mostrar a foto quando há uma (imagem é o que segura o leitor):
     # reserva uma faixa pra foto e encaixa o texto acima. Só desiste da foto se

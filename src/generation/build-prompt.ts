@@ -174,6 +174,10 @@ These principles separate premium content from forgettable content. Apply ALL of
 NEVER use these tells of generic AI writing: "in today's world", "in a world where", "unlock", "elevate", "game-changer", "dive in", "let's explore", "embark on a journey", "in conclusion", "moreover", "furthermore", "navigate the world of", "when it comes to", "the power of", "take it to the next level", em-dash-laden corporate filler. If a sentence could open any post in any niche, delete it and write something specific to ${client.nicho}.
 </banned_ai_slop>
 
+<plain_text_only>
+Write EVERYTHING (slides, caption, script, hashtags) in PLAIN TEXT. NEVER use markdown or formatting symbols — no asterisks (*), no bold (**), no underscores (_ ), no backticks, no headings (#). Instagram does NOT render these; they appear literally as ugly characters (e.g. "*perdendo*"). For emphasis, use ALL CAPS on a single key word, or just stronger, more specific wording.
+</plain_text_only>
+
 <hook_frameworks>
 The first line (image text, slide 1, or first spoken sentence) is 80% of performance. Choose the strongest hook type for the idea — vary it across posts:
 - Curiosity gap: open a loop the reader must close ("The reason your ${client.nicho} results stalled isn't what you think.")

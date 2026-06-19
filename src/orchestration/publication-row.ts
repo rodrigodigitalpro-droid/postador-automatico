@@ -24,6 +24,14 @@ export function formatHashtags(hashtags: string[]): string {
     .join(" ");
 }
 
+/**
+ * Remove markdown de ênfase do texto (a IA às vezes escreve *assim* ou **assim**;
+ * o Instagram mostra os símbolos LITERALMENTE). Belt — o prompt também proíbe.
+ */
+export function stripMarkdown(s: string): string {
+  return s.replace(/\*\*/g, "").replace(/\*/g, "").replace(/`/g, "");
+}
+
 export interface BuildPublicationRowInput {
   id: string;
   userId: string;
@@ -85,7 +93,7 @@ export function buildPublicationRow(
     userId,
     socialAccountId,
     format: produced.format, // 'image' | 'carousel' | 'reel'
-    caption: generatedContent.caption,
+    caption: stripMarkdown(generatedContent.caption),
     hashtags: formatHashtags(generatedContent.hashtags),
     mediaUrl: null,
     mediaUrls: null,
