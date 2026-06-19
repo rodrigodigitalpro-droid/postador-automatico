@@ -5,6 +5,7 @@ import { Inbox } from 'lucide-react';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { PublicationCard } from '@/components/publication-card';
 import { GenerateNowButton } from '@/components/generate-now-button';
+import { UploadVideoButton } from '@/components/upload-video-button';
 import type { Publication, PublicationStatus } from '@/db/schema';
 
 interface ContentQueueProps {
@@ -86,8 +87,11 @@ export function ContentQueue({
           <TabsTrigger value="approved">Aprovados</TabsTrigger>
           <TabsTrigger value="all">Todos</TabsTrigger>
         </TabsList>
-        {/* W-39 — gerar 1 post sob demanda (fila vazia / quando quiser) */}
-        <GenerateNowButton />
+        {/* W-39/W-41 — gerar 1 post sob demanda OU enviar seu próprio vídeo (rosto) */}
+        <div className="flex items-center gap-2">
+          <UploadVideoButton />
+          <GenerateNowButton />
+        </div>
       </div>
 
       <TabsContent value="pending">
