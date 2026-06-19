@@ -41,10 +41,13 @@ export default async function AdminPage({
   const offset = page * PAGE_SIZE;
 
   // Filtro opcional de busca por nome/e-mail (ILIKE, case-insensitive).
+  // Escapa metacaracteres LIKE (\ % _) pra busca literal — sem wildcard injection.
+  const escapeLike = (s: string) => s.replace(/[\\%_]/g, (c) => `\\${c}`);
+  const q = escapeLike(rawQuery);
   const searchFilter = rawQuery
     ? or(
-        ilike(users.name, `%${rawQuery}%`),
-        ilike(users.email, `%${rawQuery}%`),
+        ilike(users.name, `%${q}%`),
+        ilike(users.email, `%${q}%`),
       )
     : undefined;
 

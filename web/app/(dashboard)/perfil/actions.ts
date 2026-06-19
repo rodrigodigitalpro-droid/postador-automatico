@@ -156,7 +156,8 @@ export async function updateProfile(rawData: unknown): Promise<UpdateProfileResu
     revalidatePath('/perfil');
     return { success: true };
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Erro desconhecido';
-    return { success: false, error: message };
+    // Não vaza detalhe interno do banco pro cliente; loga server-side.
+    console.error('[updateProfile] falha ao salvar:', err);
+    return { success: false, error: 'Erro ao salvar o perfil. Tente novamente.' };
   }
 }
