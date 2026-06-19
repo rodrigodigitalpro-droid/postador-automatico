@@ -37,7 +37,10 @@ function envInt(key: string, fallback: number): number {
  * valores inválidos caem no default em vez de desligar o loop silenciosamente.
  */
 export const DEFAULT_OPTIMIZE_CONFIG: OptimizeConfig = {
-  maxRounds: envInt("CONTENT_OPTIMIZE_ROUNDS", 3),
+  // M-48 — default 1 (era 3): no plano grátis do Trigger, 3 rounds deixavam a
+  // geração lenta (~8 min). 1 round ainda passa pelo conselho/refino uma vez.
+  // Subir via env CONTENT_OPTIMIZE_ROUNDS=2/3 quando a qualidade for prioridade > velocidade.
+  maxRounds: envInt("CONTENT_OPTIMIZE_ROUNDS", 1),
   margin: envInt("CONTENT_OPTIMIZE_MARGIN", 2),
   patience: envInt("CONTENT_OPTIMIZE_PATIENCE", 1),
 };
