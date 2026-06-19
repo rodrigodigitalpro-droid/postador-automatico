@@ -56,17 +56,29 @@ export class MetaApiClient {
 
   /**
    * Publica Reel.
-   * Step 1: POST /{ig-user-id}/media (media_type=REELS, video_url)
+   * Step 1: POST /{ig-user-id}/media (media_type=REELS, video_url[, cover_url])
    * Step 2: Poll GET /{container-id}?fields=status_code até FINISHED
    * Step 3: POST /{ig-user-id}/media_publish (creation_id)
+   *
+   * W-41 — `coverUrl` (opcional): capa/thumbnail do reel. A Graph API de REELS
+   * aceita `cover_url` no container. Quando ausente/null, o container é criado
+   * exatamente como antes (sem cover_url) — fallback gracioso.
    */
-  async publishReel(videoUrl: string, caption: string): Promise<string> {
-    // Step 1: Criar container
-    const containerId = await this.createMediaContainer({
+  async publishReel(
+    videoUrl: string,
+    caption: string,
+    coverUrl?: string | null
+  ): Promise<string> {
+    // Step 1: Criar container (inclui cover_url só quando há capa).
+    const containerParams: Record<string, string> = {
       media_type: "REELS",
       video_url: videoUrl,
       caption,
-    });
+    };
+    if (coverUrl) {
+      containerParams.cover_url = coverUrl;
+    }
+    const containerId = await this.createMediaContainer(containerParams);
 
     // Step 2: Poll até FINISHED (usa retry.onThrow do Trigger.dev)
     await retry.onThrow(

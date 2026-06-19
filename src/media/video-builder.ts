@@ -632,15 +632,18 @@ export function buildSubtitleFilters(segments: NarrationSegment[]): string {
 // TALKING-HEAD (W-41) — reel a partir de um VÍDEO DO ROSTO do usuário.
 //
 // Replica a EDL aprovada do protótipo (reel-teste/compose.py):
-//   - 8 blocos contíguos cobrindo o vídeo, alternando 3 modos:
+//   - 8 blocos contíguos cobrindo o vídeo, alternando 4 modos:
 //       face  = rosto cheio 1080x1920 (mesmo timecode → lip sync)
 //       split = b-roll 1080x960 (zoompan/Ken Burns) EM CIMA + rosto 1080x960
 //               EMBAIXO (mesmo timecode) + divisória branca em y=958
 //       full  = b-roll cheio 1080x1920 com zoompan
+//       pip   = b-roll cheio 1080x1920 (zoompan) ATRÁS + avatar do rosto
+//               430x764 com borda branca 5px no canto inf-esq (overlay 48,1090)
 //   - ÁUDIO REAL do vídeo do rosto (sem TTS). Música opcional com ducking.
-//   - legenda KARAOKÊ amarela (0xFFE500), CAIXA ALTA, fontsize 54, centralizada
-//     (y=(h-text_h)/2), SEM caixa, borderw 6 preto + sombra; chunks de 3
-//     palavras com os timestamps REAIS. SEM manchete de abertura.
+//   - legenda KARAOKÊ amarela (0xFFE500), CAIXA ALTA, fontsize 54, SEM caixa,
+//     borderw 6 preto + sombra; chunks de 3 palavras com os timestamps REAIS.
+//     RODÍZIO de altura por estrutura (caption_y do protótipo): face/full →
+//     y=h*0.80; split → centro; pip → y=h*0.40. SEM manchete de abertura.
 // ============================================================
 
 /** Pausa (s) entre palavras que conta como limite de corte natural na EDL. */
@@ -650,13 +653,13 @@ const TH_MIN_SEGMENT_SEC = 2.0;
 /** Número de blocos da EDL (espelha os 8 do protótipo). */
 const TH_SEGMENT_COUNT = 8;
 
-type ThMode = "face" | "split" | "full";
+type ThMode = "face" | "split" | "full" | "pip";
 
 interface ThSegment {
   mode: ThMode;
   t0: number;
   t1: number;
-  /** Índice 0-based do b-roll (no array brollBuffers) para split/full. */
+  /** Índice 0-based do b-roll (no array brollBuffers) para split/full/pip. */
   brollIndex?: number;
 }
 
@@ -685,12 +688,46 @@ export interface TranscribedWord {
 const TH_SENT_END = [".", "!", "?"];
 
 /**
- * Constrói filtros drawtext da legenda KARAOKÊ a partir dos words com
- * timestamps REAIS. Amarelo 0xFFE500, CAIXA ALTA, fontsize 54, centralizada
- * (y=(h-text_h)/2), SEM caixa, borderw 6 + sombra. Chunks de 3 palavras ou fim
- * de frase (igual ao caption_filters do compose.py). PURA.
+ * Altura (expressão Y do drawtext) da legenda por ESTRUTURA do bloco — espelha
+ * `caption_y(mode)` do protótipo: nunca tapa o rosto/cena.
+ *   face/full → y=h*0.80      (rosto inteiro / b-roll cheio → embaixo)
+ *   pip       → y=h*0.40      (avatar no canto inf-esq → legenda em cima)
+ *   split     → y=(h-text_h)/2 (centro, entre b-roll em cima e rosto embaixo)
+ * PURA.
  */
-export function buildKaraokeCaptionFilters(words: TranscribedWord[]): string {
+function captionYExpr(mode: ThMode): string {
+  if (mode === "face" || mode === "full") return "h*0.80";
+  if (mode === "pip") return "h*0.40";
+  return "(h-text_h)/2";
+}
+
+/**
+ * Modo do bloco da EDL que CONTÉM o instante t (espelha `mode_at(t)` do
+ * protótipo). Sem EDL (ou t fora de qualquer bloco) cai para "split" (centro),
+ * preservando o comportamento histórico de legenda centralizada. PURA.
+ */
+function modeAt(segs: ThSegment[] | undefined, t: number): ThMode {
+  if (!segs || segs.length === 0) return "split";
+  for (const s of segs) {
+    if (t >= s.t0 && t < s.t1) return s.mode;
+  }
+  return segs[segs.length - 1].mode;
+}
+
+/**
+ * Constrói filtros drawtext da legenda KARAOKÊ a partir dos words com
+ * timestamps REAIS. Amarelo 0xFFE500, CAIXA ALTA, fontsize 54, SEM caixa,
+ * borderw 6 + sombra. Chunks de 3 palavras ou fim de frase (igual ao
+ * caption_filters do compose.py).
+ *
+ * RODÍZIO por estrutura: a altura Y de cada chunk vem do MODO do bloco da EDL
+ * que CONTÉM o start do chunk (`captionYExpr(modeAt(segs, start))`). Sem `segs`,
+ * todos os chunks caem no centro (comportamento histórico). PURA.
+ */
+export function buildKaraokeCaptionFilters(
+  words: TranscribedWord[],
+  segs?: ThSegment[]
+): string {
   const fontClause = captionFontClause();
   const chunks: TranscribedWord[][] = [];
   let cur: TranscribedWord[] = [];
@@ -710,11 +747,12 @@ export function buildKaraokeCaptionFilters(words: TranscribedWord[]): string {
     const text = ch.map((w) => w.word).join(" ");
     const start = ch[0].start;
     const end = ch[ch.length - 1].end;
+    const yExpr = captionYExpr(modeAt(segs, start));
     const escaped = escapeDrawtext(text.toUpperCase());
     filters.push(
       `drawtext=${fontClause}text='${escaped}':fontsize=54:fontcolor=0xFFE500:` +
         `borderw=6:bordercolor=black:shadowcolor=black@0.55:shadowx=3:shadowy=3:` +
-        `x=(w-text_w)/2:y=(h-text_h)/2:enable='between(t\\,${start}\\,${end})'`
+        `x=(w-text_w)/2:y=${yExpr}:enable='between(t\\,${start}\\,${end})'`
     );
   }
   return filters.join(",");
@@ -727,8 +765,9 @@ export function buildKaraokeCaptionFilters(words: TranscribedWord[]): string {
  *
  * Estratégia: encontra candidatos de corte (fim de frase ou pausa > gap),
  * escolhe ~TH_SEGMENT_COUNT cortes bem espaçados, e atribui modos num padrão
- * que espelha o protótipo (começa/termina em face; intercala split; um full no
- * meio). b-roll é atribuído sequencialmente aos blocos split/full.
+ * que espelha o protótipo (começa/termina em face; intercala split; um full e
+ * um pip no meio quando há b-roll suficiente). b-roll é atribuído
+ * sequencialmente aos blocos split/full/pip.
  */
 export function planTalkingHeadEdl(
   words: TranscribedWord[],
@@ -796,8 +835,15 @@ export function planTalkingHeadEdl(
   const segs: ThSegment[] = [];
   let brollUsed = 0;
   const segCount = bounds.length - 1;
-  // Modo por posição: 1º e último = face; um "full" perto do meio; demais split.
+  // Modo por posição (espelha o protótipo): 1º e último = face; um "full" perto
+  // do meio; um "pip" entre os splits quando há b-roll de sobra; demais split.
   const fullIdx = segCount >= 5 ? Math.floor(segCount / 2) : -1;
+  // pip exige ≥6 blocos (variedade real) E b-roll suficiente p/ não roubar o
+  // full/splits. Colocado logo após o full (1 bloco pip entre os splits).
+  const pipIdx =
+    segCount >= 6 && brollCount >= 4 && fullIdx + 1 < segCount - 1
+      ? fullIdx + 1
+      : -1;
   for (let i = 0; i < segCount; i++) {
     const t0 = bounds[i];
     const t1 = bounds[i + 1];
@@ -806,13 +852,15 @@ export function planTalkingHeadEdl(
       mode = "face";
     } else if (i === fullIdx && brollUsed < brollCount) {
       mode = "full";
+    } else if (i === pipIdx && brollUsed < brollCount) {
+      mode = "pip";
     } else if (brollUsed < brollCount) {
       mode = "split";
     } else {
       mode = "face";
     }
     const seg: ThSegment = { mode, t0, t1 };
-    if (mode === "split" || mode === "full") {
+    if (mode === "split" || mode === "full" || mode === "pip") {
       seg.brollIndex = brollUsed % Math.max(1, brollCount);
       brollUsed++;
     }
@@ -877,9 +925,10 @@ export async function buildTalkingHeadVideo(
       throw new Error("buildTalkingHeadVideo: EDL vazia");
     }
 
-    // Quantas cópias do rosto precisamos (face + bot de cada split).
+    // Quantas cópias do rosto precisamos: face (cheio), bot de cada split e
+    // avatar de cada pip — todos consomem 1 stream do rosto.
     const faceUses = segs.filter(
-      (s) => s.mode === "face" || s.mode === "split"
+      (s) => s.mode === "face" || s.mode === "split" || s.mode === "pip"
     ).length;
 
     // === Mixagem de áudio: áudio do rosto (+ música com ducking) ===
@@ -939,6 +988,26 @@ export async function buildTalkingHeadVideo(
             `x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':fps=30:s=1080x1920,` +
             `setsar=1,format=yuv420p[seg${i}]`
         );
+      } else if (seg.mode === "pip") {
+        // pip: b-roll cheio (zoompan) ATRÁS + avatar do rosto 430x764 com
+        // borda branca 5px (via pad=440:774:5:5) no canto inf-esq (overlay
+        // 48,1090). Espelha o ramo "pip" do build_graph do protótipo.
+        const bi = (seg.brollIndex ?? 0) + 1;
+        const fl = faceLabels[faceCursor++];
+        filters.push(
+          `[${bi}:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,` +
+            `zoompan=z='min(zoom+0.0010\\,1.15)':d=${dFrames}:` +
+            `x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':fps=30:s=1080x1920,` +
+            `setsar=1,format=yuv420p[bg${i}]`
+        );
+        filters.push(
+          `[${fl}]trim=${t0}:${t1},setpts=PTS-STARTPTS,` +
+            `scale=430:764:force_original_aspect_ratio=increase,crop=430:764,` +
+            `setsar=1,fps=30,pad=440:774:5:5:white,format=yuv420p[av${i}]`
+        );
+        filters.push(
+          `[bg${i}][av${i}]overlay=48:1090,setsar=1,format=yuv420p[seg${i}]`
+        );
       } else {
         // split: b-roll em cima (zoompan) + rosto embaixo (mesmo timecode).
         const bi = (seg.brollIndex ?? 0) + 1;
@@ -963,7 +1032,8 @@ export async function buildTalkingHeadVideo(
     }
     const concatInputs = segs.map((_, i) => `[seg${i}]`).join("");
     filters.push(`${concatInputs}concat=n=${segs.length}:v=1:a=0[vcat]`);
-    const caption = buildKaraokeCaptionFilters(words);
+    // RODÍZIO de altura por estrutura: a EDL determina o Y de cada chunk.
+    const caption = buildKaraokeCaptionFilters(words, segs);
     filters.push(caption ? `[vcat]${caption}[vout]` : `[vcat]null[vout]`);
 
     await runFfmpeg((cmd) => {

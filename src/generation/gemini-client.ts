@@ -177,6 +177,72 @@ export async function transcribeAudioWithTimestamps(
   return { words, text: words.map((w) => w.word).join(" ") };
 }
 
+/**
+ * W-41 (talking-head) — gera uma MANCHETE-GANCHO curta (≤12 palavras, CAIXA
+ * ALTA, sem pontuação final) a partir da transcrição do reel, para a CAPA
+ * dramática. Resume a 1ª ideia do roteiro num gancho de capa de revista.
+ *
+ * Degradação graciosa: em QUALQUER falha (sem chave, rede, vazio) cai para uma
+ * manchete derivada localmente da própria transcrição (1ª frase truncada) —
+ * NUNCA lança. Retorna sempre uma string não-vazia em caixa alta.
+ */
+export async function generateReelHeadline(transcript: string): Promise<string> {
+  const fallback = localHeadlineFallback(transcript);
+  const clean = (transcript ?? "").trim();
+  if (!clean || !process.env.GEMINI_API_KEY) return fallback;
+
+  try {
+    const genAI = getGeminiClient();
+    const model = genAI.getGenerativeModel({
+      model: MODEL,
+      generationConfig: { temperature: 0.7 },
+    });
+    const prompt =
+      "Você é editor de capas virais. A partir da transcrição abaixo de um reel, " +
+      "escreva UMA manchete-gancho curta em português do Brasil que pare o scroll. " +
+      "Regras: NO MÁXIMO 12 palavras, CAIXA ALTA, sem aspas, sem emoji, sem hashtag, " +
+      "sem pontuação final. Responda APENAS com a manchete, nada mais.\n\n" +
+      `Transcrição:\n"""${clean.slice(0, 1200)}"""`;
+    const result = await withQuotaBackoff(() => model.generateContent(prompt));
+    const headline = normalizeHeadline(result.response.text());
+    return headline || fallback;
+  } catch (err) {
+    console.warn(
+      `[gemini-client] manchete da capa falhou, usando fallback local: ${
+        err instanceof Error ? err.message : String(err)
+      }`
+    );
+    return fallback;
+  }
+}
+
+/** Normaliza a saída do modelo em manchete: 1ª linha, sem markdown/aspas/pontuação final, caixa alta, ≤12 palavras. */
+function normalizeHeadline(raw: string): string {
+  const firstLine = (raw ?? "")
+    .trim()
+    .replace(/^```[a-z]*\n?/i, "")
+    .replace(/\n?```$/i, "")
+    .split(/\r?\n/)[0]
+    .replace(/^["'“”]+|["'“”]+$/g, "")
+    .replace(/\*\*|\*|`/g, "")
+    .trim();
+  if (!firstLine) return "";
+  const words = firstLine.split(/\s+/).filter(Boolean).slice(0, 12);
+  return words
+    .join(" ")
+    .toUpperCase()
+    .replace(/[.!?…,;:\s]+$/u, "")
+    .trim();
+}
+
+/** Manchete derivada da própria transcrição quando a IA não está disponível. */
+function localHeadlineFallback(transcript: string): string {
+  const clean = (transcript ?? "").trim().replace(/\s+/g, " ");
+  if (!clean) return "ASSISTA ATÉ O FIM";
+  const sentence = clean.split(/(?<=[.!?])\s/)[0] || clean;
+  return normalizeHeadline(sentence) || "ASSISTA ATÉ O FIM";
+}
+
 const JSON_INSTRUCTION = `
 You MUST respond with ONLY valid JSON matching exactly one of these structures (no text outside the JSON):
 

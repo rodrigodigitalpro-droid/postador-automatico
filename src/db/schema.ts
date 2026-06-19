@@ -89,6 +89,9 @@ export const publications = pgTable(
     // URLs das mídias produzidas (JSON array de strings). Carousel usa esta
     // coluna para guardar as URLs de cada imagem. image/reel usam mediaUrl.
     mediaUrls: text("media_urls"),
+    // W-41 (talking-head) — CAPA/thumbnail do reel. Nullable; passada como
+    // cover_url no createMediaContainer do REELS (fallback gracioso se nula).
+    coverUrl: text("cover_url"),
     // Textos dos slides do carrossel (JSON array de strings). Só em carousel.
     slides: text("slides"),
     status: text("status").notNull().default("draft"),

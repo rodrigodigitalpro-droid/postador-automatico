@@ -14,7 +14,11 @@
 export interface MetaPublisher {
   publishImage(imageUrl: string, caption: string): Promise<string>;
   publishCarousel(imageUrls: string[], caption: string): Promise<string>;
-  publishReel(videoUrl: string, caption: string): Promise<string>;
+  publishReel(
+    videoUrl: string,
+    caption: string,
+    coverUrl?: string | null
+  ): Promise<string>;
 }
 
 /** Linha de publicação relevante para publicar (subset). */
@@ -25,6 +29,8 @@ export interface PublishablePublication {
   hashtags: string | null;
   mediaUrl: string | null;
   mediaUrls: string | null;
+  /** W-41 — capa/thumbnail do reel (cover_url do REELS). Opcional/nullable. */
+  coverUrl?: string | null;
 }
 
 /**
@@ -81,7 +87,11 @@ export async function publishApprovedPublication(
       if (!pub.mediaUrl) {
         throw new Error(`publicação ${pub.id} (reel) sem mediaUrl`);
       }
-      return client.publishReel(pub.mediaUrl, fullCaption);
+      // W-41 — passa cover_url SÓ quando há capa (mantém compat. retroativa:
+      // sem capa, a chamada é idêntica ao comportamento anterior).
+      return pub.coverUrl
+        ? client.publishReel(pub.mediaUrl, fullCaption, pub.coverUrl)
+        : client.publishReel(pub.mediaUrl, fullCaption);
     }
     default:
       throw new Error(

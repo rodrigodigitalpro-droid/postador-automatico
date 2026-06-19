@@ -98,7 +98,15 @@ export const publishTask = task({
           );
           break;
         case "reel":
-          mediaId = await client.publishReel(validPayload.mediaUrl, fullCaption);
+          // W-41 — passa cover_url SÓ quando o payload trouxer a capa; sem ela,
+          // a chamada é idêntica ao comportamento anterior (fallback gracioso).
+          mediaId = validPayload.coverUrl
+            ? await client.publishReel(
+                validPayload.mediaUrl,
+                fullCaption,
+                validPayload.coverUrl
+              )
+            : await client.publishReel(validPayload.mediaUrl, fullCaption);
           break;
       }
     } catch (error) {

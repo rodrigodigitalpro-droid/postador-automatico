@@ -1,11 +1,17 @@
 // trigger/video-talkinghead-task.ts
 import { task, logger, AbortTaskRunError } from "@trigger.dev/sdk";
 import { randomUUID } from "crypto";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { writeFile, unlink } from "node:fs/promises";
 import { eq, and } from "drizzle-orm";
 import { db } from "../src/db/client.js";
 import { publications } from "../src/db/schema.js";
-import { transcribeAudioWithTimestamps } from "../src/generation/gemini-client.js";
-import { tryGeminiImage } from "../src/media/image-generator.js";
+import {
+  transcribeAudioWithTimestamps,
+  generateReelHeadline,
+} from "../src/generation/gemini-client.js";
+import { tryGeminiImage, generateImage } from "../src/media/image-generator.js";
 import { buildTalkingHeadVideo } from "../src/media/video-builder.js";
 import { fetchBackgroundMusic } from "../src/media/music-fetcher.js";
 import { getCachedMusicTrend } from "../src/intelligence/market-intel.js";
@@ -140,13 +146,29 @@ export const videoTalkingHeadTask = task({
       mb: (videoBuffer.length / 1024 / 1024).toFixed(1),
     });
 
+    // === Step 5b: CAPA/thumbnail dramática (gated por TALKINGHEAD_COVER) ===
+    // Manchete-gancho (IA) + imagem dramática de fundo (IA) → render da CAPA
+    // 1080x1920 via render_dramatic (slide 1/2) → upload R2. Fallback gracioso:
+    // QUALQUER falha aqui apenas pula a capa (coverUrl=null) sem derrubar o reel.
+    let coverUrl: string | null = null;
+    const coverEnabled = !["off", "0", "false"].includes(
+      (process.env.TALKINGHEAD_COVER ?? "on").toLowerCase()
+    );
+    if (coverEnabled) {
+      coverUrl = await buildReelCover({
+        transcript: transcription.text,
+        nicho,
+        clientId,
+      });
+    }
+
     // === Step 6: upload + atualizar a publication (mantém 'pending') ===
     const key = makeR2Key(clientId.replace(/[^a-zA-Z0-9_-]/g, "-"), "mp4");
     const url = await uploadToR2(key, videoBuffer, "video/mp4");
 
     await db
       .update(publications)
-      .set({ mediaUrl: url, updatedAt: new Date() })
+      .set({ mediaUrl: url, coverUrl, updatedAt: new Date() })
       .where(
         and(
           eq(publications.id, payload.publicationId),
@@ -193,5 +215,81 @@ function buildBrollPrompt(phrase: string, niche: string): string {
     `Cinematic photograph, photorealistic, dramatic moody lighting, high detail.`,
     `On-topic scene illustrating: "${phrase}" (context: ${niche}).`,
     `Vertical 9:16 composition. No text, no letters, no words, no logos, no watermark.`,
+  ].join(" ");
+}
+
+/**
+ * W-41 — gera a CAPA/thumbnail dramática do reel (manchete-gancho IA sobre uma
+ * imagem dramática IA), 1080x1920, e faz upload para o R2. Retorna a URL ou
+ * `null` em QUALQUER falha (fallback gracioso — a capa é opcional e jamais
+ * derruba o reel). Reusa render_dramatic (template "dramatic", slide 1/2) via
+ * generateImage, espelhando o gen_thumb.py do protótipo.
+ */
+async function buildReelCover(opts: {
+  transcript: string;
+  nicho: string;
+  clientId: string;
+}): Promise<string | null> {
+  let bgPath: string | undefined;
+  try {
+    // 1) manchete-gancho curta (IA, com fallback local embutido).
+    const headline = await generateReelHeadline(opts.transcript);
+
+    // 2) imagem dramática de fundo (IA, vertical, "no text"). Sem imagem, a
+    //    capa cai para o gradiente do nicho dentro do render_dramatic.
+    try {
+      const bg = await tryGeminiImage(buildCoverBgPrompt(opts.nicho), 1080, 1920);
+      if (bg && bg.length > 0) {
+        bgPath = join(tmpdir(), `thcover-bg-${randomUUID()}.img`);
+        await writeFile(bgPath, bg);
+      }
+    } catch (err) {
+      logger.warn("video-talkinghead: imagem da capa falhou (segue sem fundo IA)", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+
+    // 3) render da CAPA via render_dramatic (slide 1 de 2 = cover).
+    const coverBuffer = await generateImage({
+      text: headline,
+      width: 1080,
+      height: 1920,
+      niche: opts.nicho,
+      slideNumber: 1,
+      totalSlides: 2,
+      template: "dramatic",
+      backgroundPath: bgPath,
+    });
+    if (!coverBuffer || coverBuffer.length === 0) return null;
+
+    // 4) upload da capa para o R2.
+    const coverKey = makeR2Key(
+      `${opts.clientId.replace(/[^a-zA-Z0-9_-]/g, "-")}-cover`,
+      "png"
+    );
+    const url = await uploadToR2(coverKey, coverBuffer, "image/png");
+    logger.info("video-talkinghead: capa gerada", { url });
+    return url;
+  } catch (err) {
+    logger.warn("video-talkinghead: capa indisponível (seguindo sem cover_url)", {
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return null;
+  } finally {
+    if (bgPath) await unlink(bgPath).catch(() => {});
+  }
+}
+
+/**
+ * Prompt da imagem DRAMÁTICA de fundo da capa (cinematográfica, vertical 9:16,
+ * "no text"). Espelha o prompt do gen_thumb.py do protótipo, parametrizado pelo
+ * nicho. A manchete é desenhada POR CIMA pelo render_dramatic (Archivo Black).
+ */
+function buildCoverBgPrompt(niche: string): string {
+  return [
+    "Dramatic cinematic vertical 9:16 photograph, photorealistic, no text, no letters, no words.",
+    `Intense, high-contrast scene about "${niche}": a serious human face half-lit in cool dramatic light,`,
+    "moody high-tech atmosphere, shallow depth of field, high detail, scroll-stopping.",
+    "Leave the lower area darker for a large headline overlay. No logos, no watermark.",
   ].join(" ");
 }

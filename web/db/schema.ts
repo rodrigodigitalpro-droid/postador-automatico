@@ -160,6 +160,11 @@ export const publications = pgTable(
     // Nullable: só populado quando format === 'carousel' (precisamos das URLs
     // de cada imagem do carrossel para publicar). image/reel usam mediaUrl (single).
     mediaUrls: text('media_urls'),
+    // W-41 (talking-head) — CAPA/thumbnail do reel (manchete dramática sobre
+    // imagem IA), 1080x1920. Nullable: só populado quando a flag TALKINGHEAD_COVER
+    // está ON e a capa foi gerada com sucesso. Passada como cover_url no
+    // createMediaContainer do REELS (fallback gracioso quando ausente).
+    coverUrl: text('cover_url'),
     // Textos dos slides do carrossel, serializados como JSON array de strings.
     // Nullable: só populado quando format === 'carousel'.
     slides: text('slides'),

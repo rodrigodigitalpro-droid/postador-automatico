@@ -20,6 +20,9 @@ export const PublishPayloadSchema = z.discriminatedUnion("format", [
     mediaUrl: z.string().url(),
     caption: z.string().max(2200),
     hashtags: z.array(z.string()).max(30),
+    // W-41 — capa/thumbnail do reel (cover_url do REELS). Opcional: sem ela, a
+    // publicação se comporta como hoje (sem cover_url).
+    coverUrl: z.string().url().optional(),
     clientConfig: z.unknown(),
   }),
 ]);

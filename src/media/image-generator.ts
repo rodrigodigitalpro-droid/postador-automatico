@@ -25,6 +25,13 @@ export interface ImageParams {
    * a foto deixa de ser genérica e passa a conversar com o conteúdo do post.
    */
   imageQuery?: string;
+  /**
+   * W-41 — caminho local de uma imagem de fundo JÁ PRONTA (ex.: a imagem
+   * dramática da capa do reel). Quando presente, é passada direto ao python
+   * (background_path) e a seleção interna de fundo (IA/Pixabay) é PULADA. O
+   * chamador é dono do arquivo (esta função NÃO o apaga).
+   */
+  backgroundPath?: string;
 }
 
 /**
@@ -61,12 +68,19 @@ export async function generateImage(params: ImageParams): Promise<Buffer> {
   const isCover = (params.slideNumber ?? 1) === 1;
   const wantsAi = provider === "ai" || (provider === "ai-cover" && isCover);
 
-  let backgroundPath: string | undefined;
-  if (wantsAi) {
+  // W-41 — fundo já pronto fornecido pelo chamador: usa direto e NÃO o apaga
+  // (o caller é dono). Pula toda a seleção interna de fundo.
+  const callerProvidedBg = params.backgroundPath;
+  let backgroundPath: string | undefined = callerProvidedBg;
+  if (!backgroundPath && wantsAi) {
     backgroundPath = await tryGenerateAiBackground(params, width, height);
   }
   // Fallback (e caminho dos slides não-capa no modo ai-cover): foto do Pixabay.
-  if (!backgroundPath && provider !== "none" && process.env.PIXABAY_API_KEY) {
+  if (
+    !backgroundPath &&
+    provider !== "none" &&
+    process.env.PIXABAY_API_KEY
+  ) {
     backgroundPath = await tryFetchPixabayBackground(params, width, height);
   }
 
@@ -100,8 +114,9 @@ export async function generateImage(params: ImageParams): Promise<Buffer> {
 
     return Buffer.from(base64Data, "base64");
   } finally {
-    // Limpa o arquivo temporário do fundo de IA, se houver.
-    if (backgroundPath) {
+    // Limpa o arquivo temporário do fundo de IA, se houver — MAS nunca o fundo
+    // fornecido pelo chamador (W-41), que é dono do arquivo.
+    if (backgroundPath && backgroundPath !== callerProvidedBg) {
       await unlink(backgroundPath).catch(() => {});
     }
   }
