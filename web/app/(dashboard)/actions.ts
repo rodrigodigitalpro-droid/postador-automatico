@@ -13,6 +13,7 @@ import { regenerationLimit, toPlan } from '@/lib/plans';
 import { isPlatform, PLATFORM_LABEL, type Platform } from '@/lib/platforms';
 import { triggerTask } from '@/lib/trigger';
 import { presignVideoUpload } from '@/lib/r2-presign';
+import { DEFAULT_MONTHLY_CREDIT_BUDGET, DEFAULT_VIDEOS_PER_MONTH } from '@/lib/credits';
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import { randomUUID } from 'crypto';
 
@@ -731,10 +732,8 @@ export async function setAutoPublishMode(
 // M-53 — ROTEIRISTA credit-aware
 // ============================================================
 
-/** Default em código do orçamento mensal de créditos (Omni Flash). */
-export const DEFAULT_MONTHLY_CREDIT_BUDGET = 1000;
-/** Default em código de vídeos/mês (~2-3 reels de avatar/semana). */
-export const DEFAULT_VIDEOS_PER_MONTH = 10;
+// Defaults movidos para @/lib/credits (arquivo "use server" não pode exportar
+// constantes — só funções async; isso quebrava o next build).
 
 export type CreditAccounting = {
   monthlyBudget: number;
