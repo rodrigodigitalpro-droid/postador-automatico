@@ -23,5 +23,7 @@ export const config = {
     "/calendar/:path*",
     "/billing/:path*",
     "/history/:path*",
+    "/perfil/:path*",
+    "/admin/:path*",
   ],
 };

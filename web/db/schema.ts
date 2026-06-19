@@ -15,20 +15,25 @@ import {
 // colunas sem verificar a documentação do Better Auth.
 // ============================================================
 
-export const users = pgTable('user', {
-  id: text('id').primaryKey(),
-  name: text('name').notNull(),
-  email: text('email').notNull().unique(),
-  emailVerified: boolean('email_verified').default(false).notNull(),
-  image: text('image'),
-  // Adicionado na Fase 8 — espelha additionalFields.onboardingCompleted do Better Auth
-  onboardingCompleted: boolean('onboarding_completed').default(false).notNull(),
-  createdAt: timestamp('created_at').defaultNow().notNull(),
-  updatedAt: timestamp('updated_at')
-    .defaultNow()
-    .$onUpdate(() => new Date())
-    .notNull(),
-});
+export const users = pgTable(
+  'user',
+  {
+    id: text('id').primaryKey(),
+    name: text('name').notNull(),
+    email: text('email').notNull().unique(),
+    emailVerified: boolean('email_verified').default(false).notNull(),
+    image: text('image'),
+    // Adicionado na Fase 8 — espelha additionalFields.onboardingCompleted do Better Auth
+    onboardingCompleted: boolean('onboarding_completed').default(false).notNull(),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at')
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  // W-42 — ordenação do painel Admin (ORDER BY created_at DESC + paginação).
+  (t) => [index('users_created_at_idx').on(t.createdAt)],
+);
 
 export const sessions = pgTable(
   'session',

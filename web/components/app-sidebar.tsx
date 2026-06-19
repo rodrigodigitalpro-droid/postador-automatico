@@ -11,6 +11,8 @@ import {
   History,
   CreditCard,
   Settings,
+  UserRound,
+  ShieldCheck,
   Zap,
 } from 'lucide-react';
 import { SignOutButton } from '@/components/sign-out-button';
@@ -45,6 +47,7 @@ const SECTIONS: Array<{
   {
     label: 'Conta',
     items: [
+      { href: '/perfil', label: 'Perfil', icon: UserRound },
       { href: '/billing', label: 'Planos', icon: CreditCard },
       { href: '/settings', label: 'Configurações', icon: Settings },
     ],
@@ -54,11 +57,29 @@ const SECTIONS: Array<{
 interface AppSidebarProps {
   /** Nome ou e-mail exibido no rodapé do rail. */
   userLabel: string;
+  /** URL da foto de perfil (users.image); ausente = mostra monograma. */
+  userImage?: string | null;
+  /**
+   * Renderiza o link "Admin" — APENAS cosmético. A trava real é o
+   * requireAdmin() na rota /admin (allowlist de env, server-only).
+   */
+  isAdmin?: boolean;
 }
 
-export function AppSidebar({ userLabel }: AppSidebarProps) {
+export function AppSidebar({ userLabel, userImage, isAdmin }: AppSidebarProps) {
   const pathname = usePathname();
   const initial = (userLabel.trim()[0] ?? '?').toUpperCase();
+
+  // Seções fixas + (cosmético) seção Interno só para admins.
+  const sections = isAdmin
+    ? [
+        ...SECTIONS,
+        {
+          label: 'Interno',
+          items: [{ href: '/admin', label: 'Admin', icon: ShieldCheck }],
+        },
+      ]
+    : SECTIONS;
 
   return (
     <aside className="hidden w-64 shrink-0 border-r border-sidebar-border bg-sidebar text-sidebar-foreground md:flex md:flex-col">
@@ -79,7 +100,7 @@ export function AppSidebar({ userLabel }: AppSidebarProps) {
 
       {/* Navegação por seções */}
       <nav className="flex-1 space-y-5 overflow-y-auto px-3">
-        {SECTIONS.map((section) => (
+        {sections.map((section) => (
           <div key={section.label}>
             <p className="px-3 pb-1.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-sidebar-foreground/45">
               {section.label}
@@ -125,9 +146,18 @@ export function AppSidebar({ userLabel }: AppSidebarProps) {
       {/* Rodapé: usuário + ações */}
       <div className="space-y-3 border-t border-sidebar-border px-4 py-4">
         <div className="flex items-center gap-2.5 px-1">
-          <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-brand to-iris text-[11px] font-bold text-sidebar-primary-foreground">
-            {initial}
-          </span>
+          {userImage ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={userImage}
+              alt=""
+              className="size-7 shrink-0 rounded-full object-cover"
+            />
+          ) : (
+            <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-brand to-iris text-[11px] font-bold text-sidebar-primary-foreground">
+              {initial}
+            </span>
+          )}
           <p className="truncate text-xs text-sidebar-foreground/70">{userLabel}</p>
         </div>
         <div className="flex items-center gap-2">
