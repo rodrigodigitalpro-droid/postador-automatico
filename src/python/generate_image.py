@@ -977,17 +977,10 @@ def main():
     kicker_font = load_font(int(26 * (width / 1080.0)))
     kx = margin
     ky = margin
-    # barra de accent + label
+    # Rótulo de nicho ("IA") REMOVIDO do topo a pedido do fundador.
+    # Mantemos bar_h apenas para posicionar o indicador de página (NN/NN) e o
+    # selo de capa — sem desenhar a barra de accent nem o texto do nicho.
     bar_h = int(line_metrics(kicker_font) * 0.9)
-    draw.rectangle([kx, ky, kx + int(8 * (width / 1080.0)), ky + bar_h], fill=accent_color)
-    label_txt = kicker_label.upper()
-    draw.text(
-        (kx + int(22 * (width / 1080.0)), ky + bar_h // 2),
-        label_txt,
-        font=kicker_font,
-        fill=accent_color,
-        anchor="lm",
-    )
 
     # --- Aspas decorativas grandes (sutil, accent translúcido) ---
     if show_quote:
