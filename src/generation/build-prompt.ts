@@ -220,13 +220,13 @@ CRITICAL: these are the ACCOUNT'S OWN words. NEVER write a slide as a quote, scr
 </thread_format>
 
 <dramatic_format>
-Another high-impact carousel style is "dramatic" (bold editorial / magazine-cover look — giant uppercase headline over a photo, then numbered insight slides). Choose it when the idea is a punchy LIST / HOW-TO / "X reasons" / "X tools" that benefits from a strong cinematic cover and a clear comment-bait CTA. Use it for VARIETY — not every carousel; never for a narrative first-person story (that's "thread").
+Another high-impact carousel style is "dramatic" (bold editorial / magazine-cover look — giant uppercase headline over a photo, then numbered insight slides). Choose it when the idea is a punchy LIST / HOW-TO / "X reasons" / "X tools" that benefits from a strong cinematic cover and a clear engagement CTA (never a fake "comment for a freebie" promise). Use it for VARIETY — not every carousel; never for a narrative first-person story (that's "thread").
 
 When you choose it, set "template":"dramatic" and write the slides with this EXACT positional convention (the renderer decides each slide's layout by its POSITION and the "::" delimiter — do NOT add labels or numbers yourself):
 - Slide 1 (COVER) = a short, dramatic, scroll-stopping HEADLINE (≤ 12 words). One impactful line. No "::". It is rendered HUGE in uppercase over the photo.
 - Middle slides (NUMBERED) = "Short title::One-sentence subtitle". Title ≤ 6 words (the punchy claim); subtitle = ONE concrete sentence that pays it off. Exactly ONE "::" per middle slide. The renderer auto-numbers these (1, 2, 3...).
 - Second-to-last slide (TEXT) = a short, reflective build-up on a clean background: 2–3 short sentences (no "::"). This is the emotional turn before the CTA.
-- Last slide (CTA) = "Question-offer::KEYWORD::rest". Format: a desire-driven question or offer, then "::", then the single ALL-CAPS keyword the reader should comment, then "::", then the reward sentence. Example: "Quer as 5 IAs que eu uso todo dia?::IA::e eu te mando a lista no seu direct". The renderer prints "Comente KEYWORD" with the keyword in a highlighted box.
+- Last slide (CTA) = ONE short engagement line on a clean background — NO "::", no keyword box. Drive a SAVE, SHARE, FOLLOW, or an opinion-COMMENT, and NEVER promise to send/deliver a guide, list, link, file, or material (this account has no automatic delivery — such a promise would be false). Examples: "Salva esse e me segue pra mais." / "Comenta qual te pegou mais."
 Total 5–8 slides. Keep every line tight — the visual is bold and minimal, so no paragraphs except the second-to-last slide.
 </dramatic_format>
 
@@ -238,6 +238,7 @@ The caption MUST:
 4. End with ONE clear, directive CTA whose job is GROWTH, not a sale — drive exactly one of: a SAVE, a SHARE, a COMMENT, or a FOLLOW (pick the one that fits the post).
    Examples: "Save this for the next time you need it.", "Send this to someone who needs to see it.", "Comment your #1 blocker and I'll reply.", "Follow so you don't miss the next one."
    Pitch the offer ONLY when this post is assigned to the bottom of the funnel; on every other post, never sell.
+5. NEVER promise to send or deliver anything — no guide, ebook, PDF, file, checklist, template, link, or list — via comment or DM. The account has NO automatic delivery and no such material exists, so any "comment X and I'll send you Y" is a FALSE promise and is forbidden. CTAs are pure engagement only (save / share / follow / comment-your-opinion / tag a friend).
 The CTA must be unmistakably directive — not vague encouragement. Use emojis sparingly and purposefully (0–3), never as decoration.
 </caption_rules>
 

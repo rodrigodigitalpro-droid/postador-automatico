@@ -256,7 +256,7 @@ For carousel in THREAD / "fio" style (tweet-card visual — see <thread_format>;
 {"format":"carousel","template":"thread","slides":["<tweet 1 = hook>","<tweet 2>","...","<tweet N = payoff + CTA>"],"caption":"<caption with CTA>","hashtags":["<tag1>","<tag2>",...]}
 
 For carousel in DRAMATIC style (bold magazine-cover visual — see <dramatic_format>; positional "::" convention):
-{"format":"carousel","template":"dramatic","slides":["<cover = dramatic headline, no ::>","<Title::One-sentence subtitle>","<Title::One-sentence subtitle>","<2-3 reflective sentences, no ::>","<Question-offer::KEYWORD::reward sentence>"],"caption":"<caption with CTA>","hashtags":["<tag1>","<tag2>",...],"imageQuery":"<2-4 EN keywords for a real, on-topic background photo>"}
+{"format":"carousel","template":"dramatic","slides":["<cover = dramatic headline, no ::>","<Title::One-sentence subtitle>","<Title::One-sentence subtitle>","<2-3 reflective sentences, no ::>","<engagement CTA line, no ::, NEVER promise to send links/guide/material via comment or DM>"],"caption":"<caption with CTA>","hashtags":["<tag1>","<tag2>",...],"imageQuery":"<2-4 EN keywords for a real, on-topic background photo>"}
 
 For video format:
 {"format":"video","script":"<45-90s narration script, written for the ear>","caption":"<caption with CTA>","hashtags":["<tag1>","<tag2>",...],"imageQuery":"<2-4 EN keywords for a real, on-topic background photo>"}
