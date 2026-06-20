@@ -200,12 +200,13 @@ ${research}
 """
 
 Escreva um roteiro de vídeo com EXATAMENTE ${sceneCount} CENAS de ${durationS}s cada (~${wordTarget} palavras de FALA por cena).
-Estrutura obrigatória (método de gancho + valor em série + ímã de captura):
+Estrutura obrigatória (método de gancho + valor em série + CTA de engajamento honesto — SEM isca/"ímã de captura"; a conta NÃO entrega material por DM):
 - Cena 1 = GANCHO forte + promessa ("anota essas 3").
 - Cenas do meio = NOMEAR e explicar o diferencial de cada uma das 3 ferramentas (1 cena por ferramenta).
 - Penúltima = PAYOFF (recapitula o valor: o que a pessoa ganha).
 - Última = CTA de ENGAJAMENTO PURO: peça pra comentar qual das 3 a pessoa vai testar primeiro, salvar e seguir. NUNCA prometa enviar os links/material por DM ou comentário — a conta NÃO entrega automático, isso seria promessa FALSA. As 3 ferramentas JÁ foram nomeadas no vídeo (esse é o valor; quem quiser é só buscar pelo nome).
 Entrega valor ANTES do CTA (conteúdo educativo que segura até o fim).
+COPY CONCRETA, não genérica: use resultados específicos e número/tempo quando der (ex.: "escreve um e-mail em 10 segundos", "cria uma arte sem saber design"). EVITE clichês de hype ("incrível", "game changer", "mudar seu jogo", "magia", "vai explodir", "cérebro extra") — credibilidade vale mais que empolgação.
 
 IDENTIDADE VISUAL TRAVADA (idêntica em todas as cenas, pro Flow gerar a mesma pessoa/cena):
 homem, barba curta, CAMISETA PRETA LISA, home office moderno (estante desfocada, plantas, luz quente ao fundo),
