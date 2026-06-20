@@ -46,6 +46,8 @@ export interface ProduceMediaTasks {
     clientConfig: unknown;
     /** M-45 — query da foto de fundo derivada do tema do post. */
     imageQuery?: string;
+    /** M-54 — frase-âncora do hook (TARJA VERMELHA 0-3s) gerada pela IA. */
+    hookFrase?: string;
   }) => Promise<TaskInvocationResult<{ url: string; durationMs: number }>>;
 }
 
@@ -143,6 +145,9 @@ export async function produceMedia(
         slides,
         clientConfig: rawClientConfig,
         imageQuery: generatedContent.imageQuery,
+        // M-54 — frase-âncora do hook (TARJA VERMELHA 0-3s). Ausente → o
+        // video-task cai na 1ª frase do roteiro (fallback).
+        hookFrase: generatedContent.hookFrase,
       });
 
       if (!videoResult.ok) {

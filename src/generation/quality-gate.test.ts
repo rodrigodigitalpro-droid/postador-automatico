@@ -79,6 +79,23 @@ describe("buildQualityGatePrompt", () => {
     expect(p).toContain('"score"');
     expect(p).toContain('"notes"');
   });
+
+  it("injeta o CHECKLIST DA DOUTRINA só para reel/video (M-54)", () => {
+    const video = {
+      format: "video",
+      script: "Roteiro do reel aqui",
+      caption: "Legenda",
+      hashtags: ["#ia"],
+    } as GeneratedContent;
+    const pVideo = buildQualityGatePrompt(video, "ia");
+    expect(pVideo).toContain("CHECKLIST DA DOUTRINA");
+    expect(pVideo).toContain("FOLLOW PRECOCE");
+    expect(pVideo).toContain("NEWSJACKING");
+
+    // Carrossel NÃO recebe o checklist de reel.
+    const pCarousel = buildQualityGatePrompt(carousel, "x");
+    expect(pCarousel).not.toContain("CHECKLIST DA DOUTRINA");
+  });
 });
 
 describe("QUALITY_GATE_THRESHOLD", () => {

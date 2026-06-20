@@ -199,10 +199,15 @@ You must decide the format: "image", "carousel", or "video".
   • Middle slides = ONE concrete idea each (a step, tip, number, or mini-insight), written as a tight phrase of ≤ 7 words ideal, 12 words max. No full sentences stacked together, no sub-bullets inside a slide. If it needs a comma-spliced second clause, split it into two slides instead.
   • Final slide = a short, explicit CTA (≤ 10 words) + a reason to SAVE or SHARE.
   • Put the depth and nuance in the CAPTION, not on the slides. The slides tease; the caption delivers.
-- video: a narrated reel script (60–90 seconds spoken — the highest-engagement Reels duration per 2026 benchmarks), written FOR THE EAR.
-  • HEADLINE RULE: the FIRST sentence is also displayed on screen as a big NEWSPAPER-STYLE HEADLINE over the opening scene. Write it as a short, declarative, factual statement (≤ 14 words) that works in WRITING — no questions, no "você sabia", no clickbait lies. Example shape: "Advogadas tentaram enganar a IA de um tribunal brasileiro".
-  • First 3 seconds = a verbal hook that creates tension or promise.
-  • Structure: hook → value (concrete steps or a mini-story) → CTA.
+- video: a narrated reel script (60–150 seconds spoken — long enough to STACK value, per the @odanilogato doutrina and 2026 retention benchmarks), written FOR THE EAR.
+  • HOOK ANCHOR (hookFrase): produce a separate "hookFrase" — a 5–9 word ANCHOR PHRASE in ALL CAPS (a promise, a shock, or a question) that is rendered as a bold RED BANNER over the first 3 seconds. It must pass the HOOK TEST. Example shapes: "ANOTA ESTAS 7 IAS GRATUITAS", "VOCÊ ESTÁ USANDO O CHATGPT ERRADO". No final punctuation, no quotes, no emoji.
+  • DOUTRINA STRUCTURE (write the "script" with these beats, in this order):
+    1. OPEN LOOP in the first seconds — promise a payoff that only lands at the end ("fica até o fim que a última é a melhor").
+    2. CREDENTIAL + EARLY FOLLOW (~15–25s, BEFORE the payoff) — one line of why you're worth listening to, then ask the follow right there ("se você curte IA descomplicada, me segue que eu posto isso todo dia").
+    3. STACKING: 6–12 items, ONE idea each, each with a concrete PROOF (a number, a named tool, a precise step). This is the save-worthy "lista salvável".
+    4. INTERACTION COMMAND inside the body ("salva esse pra não perder", "pausa e anota", "manda pra quem precisa").
+    5. DOUBLE FINAL CTA — (a) follow ("me segue, posto todo dia") + (b) link in bio, with urgency. Link-in-bio is HONEST and allowed. NEVER promise to send material by DM or comment (the account has no automatic delivery — that would be a false promise).
+  • First 3 seconds = a verbal hook (matching hookFrase) that creates tension or promise.
   • Short spoken sentences. Conversational. No on-screen-only formatting.
 Choose the format that best serves THIS idea, and vary it — do not pick the same format every time. Each format serves different content goals and audience behaviors.
 </format_playbook>

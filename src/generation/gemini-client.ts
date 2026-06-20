@@ -258,8 +258,8 @@ For carousel in THREAD / "fio" style (tweet-card visual — see <thread_format>;
 For carousel in DRAMATIC style (bold magazine-cover visual — see <dramatic_format>; positional "::" convention):
 {"format":"carousel","template":"dramatic","slides":["<cover = dramatic headline, no ::>","<Title::One-sentence subtitle>","<Title::One-sentence subtitle>","<2-3 reflective sentences, no ::>","<engagement CTA line, no ::, NEVER promise to send links/guide/material via comment or DM>"],"caption":"<caption with CTA>","hashtags":["<tag1>","<tag2>",...],"imageQuery":"<2-4 EN keywords for a real, on-topic background photo>"}
 
-For video format:
-{"format":"video","script":"<45-90s narration script, written for the ear>","caption":"<caption with CTA>","hashtags":["<tag1>","<tag2>",...],"imageQuery":"<2-4 EN keywords for a real, on-topic background photo>"}
+For video format (@odanilogato doutrina — see <format_playbook> video beats):
+{"format":"video","hookFrase":"<5-9 word ALL-CAPS anchor phrase for the RED HOOK BANNER (promise/shock/question, no final punctuation)>","script":"<60-150s narration: open loop → credential+early follow (~15-25s) → 6-12 stacked items with proof → interaction command → double final CTA (follow + link in bio), written for the ear>","caption":"<caption with CTA>","hashtags":["<tag1>","<tag2>",...],"imageQuery":"<2-4 EN keywords for a real, on-topic background photo>"}
 
 The "imageQuery" is 2-4 ENGLISH keywords for the stock-photo search that picks THIS post's background. Make it a REAL, concrete scene tied to the post's subject (e.g. "person planning week calendar", "hands typing laptop cafe", "team meeting whiteboard") — never abstract, never "robot"/"futuristic"/"AI brain". Omit it only for thread/"fio" posts (they use no photo).
 
@@ -367,6 +367,16 @@ async function refineContent(
     // (opcional no schema) e o post cai na foto genérica do nicho.
     if (draft.imageQuery) {
       refined.imageQuery = draft.imageQuery;
+    }
+    // M-54: preserva a frase-âncora do HOOK (TARJA VERMELHA) do rascunho se o
+    // refino a descartar — senão o reel cai no fallback da 1ª frase do roteiro.
+    if (
+      draft.format === "video" &&
+      refined.format === "video" &&
+      draft.hookFrase &&
+      !refined.hookFrase
+    ) {
+      refined.hookFrase = draft.hookFrase;
     }
     return refined;
   } catch (err) {

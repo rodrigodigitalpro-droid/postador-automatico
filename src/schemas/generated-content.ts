@@ -36,6 +36,10 @@ export const GeneratedContentSchema = z.discriminatedUnion("format", [
     hashtags: z.array(z.string().min(1)).min(5).max(30),
     // M-45 — palavras-chave do tema p/ a foto de fundo (ver variant image).
     imageQuery: z.string().max(120).optional(),
+    // M-54 — doutrina @odanilogato: frase-âncora do HOOK (5-9 palavras, caixa
+    // alta) renderizada como TARJA VERMELHA nos 0-3s do reel. Opcional —
+    // ausente → o builder cai na 1ª frase do roteiro (fallback, nunca vazio).
+    hookFrase: z.string().max(120).optional(),
   }),
 ]);
 

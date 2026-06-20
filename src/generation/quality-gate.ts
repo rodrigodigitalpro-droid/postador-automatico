@@ -58,6 +58,22 @@ export function buildQualityGatePrompt(
     ? `\n\nCONSELHO DE ESPECIALISTAS — avalie TAMBÉM por estas lentes. Identifique a ÚNICA fraqueza mais grave dentre TODAS as lentes (com o conserto concreto) e coloque-a no "notes" — NÃO liste várias, escolha só a pior (é ela que vira a instrução de reescrita):\n${lensChecks}\n`
     : "";
 
+  // M-54 — CHECKLIST DA DOUTRINA @odanilogato: só para reel/video. Reprova
+  // (baixa a nota) se faltar qualquer item; a falha mais grave vai pro `notes`
+  // e alimenta o refino M-42. Para outros formatos, fica vazio.
+  const reelSection =
+    content.format === "video"
+      ? `\n\nCHECKLIST DA DOUTRINA (REEL — penalize a nota por CADA item que faltar; coloque o pior no "notes"):\n` +
+        `- HOOK: há uma frase-âncora forte (promessa/choque/pergunta) nos 3 primeiros segundos?\n` +
+        `- LEGENDA: o roteiro é falado o vídeo TODO (sem trechos mudos longos)?\n` +
+        `- CORPO: empilha PELO MENOS 5 itens/ideias com prova (número, ferramenta, passo)?\n` +
+        `- FOLLOW PRECOCE: pede pra seguir cedo (~25s), antes do payoff?\n` +
+        `- INTERAÇÃO: tem comando de interação no corpo (salva/pausa/compartilha)?\n` +
+        `- CTA FINAL: fecha com seguir + link na bio (CTA duplo honesto, sem promessa de envio por DM)?\n` +
+        `- DURAÇÃO: o roteiro rende 60-150s falados?\n` +
+        `- NEWSJACKING: está ancorado em algo novo/atual (lançamento, notícia, tendência)?\n`
+      : "";
+
   return `Você é um EDITOR-CHEFE rigoroso de uma agência premium de social media, obcecado por CRESCIMENTO de audiência (alcance vem de salvamentos, compartilhamentos e comentários — não de venda). Avalie o post de Instagram abaixo (nicho: ${niche}) e atribua uma NOTA DE 0 A 100, somando os critérios:
 
 1. HOOK (0-30): a primeira linha/slide para o scroll? Aplique o TESTE DO HOOK — precisa acertar pelo menos 2 de 4: (a) número específico, (b) coisa concreta nomeada (ferramenta, app, lugar, pessoa, marca), (c) tensão/curiosidade real que puxa a próxima linha, (d) detalhe tão específico do nicho que não serviria em outro. Acertou 0 ou 1, ou é anúncio genérico de tópico = nota baixa.
@@ -74,7 +90,7 @@ LEGENDA:
 ${content.caption}
 
 HASHTAGS: ${content.hashtags.join(" ")}
-${lensSection}
+${lensSection}${reelSection}
 Responda APENAS com JSON válido (sem markdown):
 {"score": <0-100>, "notes": "<1-2 frases em pt-BR ACIONÁVEIS: aponte a MAIOR fraqueza e o conserto concreto (ex.: 'hook fraco — abra com um número específico'; 'sem artefato — cite a ferramenta'). Este texto vira a instrução de reescrita, então diga O QUE mudar, não só a nota.>"}`;
 }

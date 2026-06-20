@@ -161,6 +161,11 @@ export interface ScriptTool {
 export interface VideoScript {
   /** Tema/tendência escolhida. */
   topic: string;
+  /**
+   * M-54 (doutrina @odanilogato) — frase-âncora do HOOK: 5-9 palavras, CAIXA
+   * ALTA, promessa/choque/pergunta. Vira a TARJA VERMELHA dos 0-3s do reel.
+   */
+  hookFrase: string;
   /** Formato editorial usado (ferramentas | tutorial | erro | mito | noticia). */
   format: ScriptFormat;
   /** Nº de cenas. */
@@ -313,14 +318,28 @@ const RESEARCH_FALLBACK: Record<ScriptFormat, (niche: string) => string> = {
     `NOTÍCIA: um lançamento ou novidade recente de IA relevante para ${niche}. Dê contexto suficiente para o criador opinar.`,
 };
 
+/**
+ * M-54 — beats da DOUTRINA @odanilogato comuns a TODOS os formatos. Reforçam
+ * retenção (loop aberto), crescimento (follow precoce + credencial), salvamento
+ * (comando de interação) e o CTA DUPLO honesto (seguir + link na bio).
+ */
+const DOUTRINA_BEATS = [
+  "BEATS DA DOUTRINA (aplicar em TODO formato, encaixados nas falas das cenas):",
+  '- LOOP ABERTO já na Cena 1 (role "gancho"): prometa um payoff que só fecha no fim ("fica até o fim que a última é a melhor").',
+  '- CREDENCIAL + FOLLOW PRECOCE em uma cena do MEIO logo no começo (~15-25s, ANTES do payoff): 1 linha de por que te ouvir + peça o follow ali mesmo ("se você curte isso, me segue que eu posto todo dia").',
+  "- EMPILHAMENTO: cada cena do meio entrega 1 item/ideia com PROVA concreta (número, ferramenta nomeada ou passo preciso) — é a lista salvável.",
+  '- COMANDO DE INTERAÇÃO no corpo ("salva esse pra não perder", "pausa e anota", "manda pra quem precisa").',
+  '- CTA FINAL DUPLO na Cena "cta": (a) seguir ("me segue, posto todo dia") + (b) LINK NA BIO com urgência. Link-na-bio é HONESTO e permitido; NUNCA prometa enviar material por DM/comentário.',
+].join("\n");
+
 /** Descrição da estrutura por formato (MELHORIA 1) — usada no prompt. */
 const FORMAT_STRUCTURE: Record<ScriptFormat, string> = {
   ferramentas: [
-    "FORMATO = FERRAMENTAS:",
-    '- Cena 1 (role "gancho") = GANCHO afiado + promessa ("anota essas 3").',
-    '- Cenas do meio (role "ferramenta", 1 por cena) = NOMEAR e explicar o diferencial CONCRETO de cada uma das 3 ferramentas REAIS da pesquisa.',
-    '- Penúltima (role "payoff") = recapitula o valor (o que a pessoa ganha).',
-    '- Última (role "cta") = CTA de engajamento: comente qual das 3 vai testar primeiro, salve e siga.',
+    "FORMATO = FERRAMENTAS (LISTA SALVÁVEL — empilhe os itens):",
+    '- Cena 1 (role "gancho") = GANCHO afiado + promessa + LOOP ABERTO ("anota porque a última é a melhor").',
+    '- Cenas do meio (role "ferramenta", 1 por cena) = NOMEAR e explicar o diferencial CONCRETO de UMA ferramenta REAL por cena (empilhe 6 a 12 itens quando o nº de cenas permitir — quanto mais itens salváveis, melhor).',
+    '- Penúltima (role "payoff") = recapitula o valor (o que a pessoa ganha) + fecha o loop aberto.',
+    '- Última (role "cta") = CTA DUPLO: seguir ("posto isso todo dia") + link na bio; e comente qual vai testar primeiro, salve.',
     "As ferramentas JÁ foram nomeadas no vídeo — esse é o valor; quem quiser é só buscar pelo nome.",
   ].join("\n"),
   tutorial: [
@@ -407,7 +426,11 @@ Escreva um roteiro de vídeo com EXATAMENTE ${sceneCount} CENAS de ${durationS}s
 ESTRUTURA OBRIGATÓRIA DESTE ROTEIRO:
 ${FORMAT_STRUCTURE[format]}
 
-Regra comum a TODOS os formatos: entregue valor ANTES do CTA (conteúdo que segura até o fim) e o CTA é de ENGAJAMENTO PURO. NUNCA prometa enviar links/material por DM ou comentário — a conta NÃO entrega automático (isso seria promessa FALSA). SEM isca/"ímã de captura".
+${DOUTRINA_BEATS}
+
+FRASE-ÂNCORA DO HOOK ("hookFrase"): produza TAMBÉM uma frase de 5 a 9 palavras, em CAIXA ALTA, que seja PROMESSA, CHOQUE ou PERGUNTA e passe no HOOK TEST. Ela vira a TARJA VERMELHA dos 0-3s do reel. Sem pontuação final, sem aspas, sem emoji. Ex.: "ANOTA ESTAS 7 IAS GRATUITAS", "VOCÊ ESTÁ USANDO O CHATGPT ERRADO".
+
+Regra comum a TODOS os formatos: o CTA de engajamento (seguir/salvar/comentar) é OBRIGATÓRIO e o LINK NA BIO é permitido (honesto). NUNCA prometa enviar links/material por DM ou comentário — a conta NÃO entrega automático (isso seria promessa FALSA). SEM isca/"ímã de captura".
 
 GANCHO AFIADO (Cena 1) — REGRA RÍGIDA (HOOK TEST):
 A fala da Cena 1 deve abrir com NÚMERO, TENSÃO ou afirmação ESPECÍFICA — nunca uma pergunta genérica de sim/não ("Quer ser produtivo?"). Ela precisa passar no HOOK TEST: conter PELO MENOS 2 destes 4 elementos → (a) um NÚMERO, (b) uma COISA NOMEADA (ferramenta/produto/lugar concreto), (c) TENSÃO (um problema/erro/risco), (d) DETALHE DE NICHO específico. Ex.: "Você perde 2 horas por dia fazendo isto na mão" (número + tensão), não "Quer economizar tempo?".
@@ -425,6 +448,7 @@ ${TOOLS_INSTRUCTION[format]}
 Responda APENAS JSON válido (sem markdown, sem texto fora do JSON) neste formato EXATO:
 {
   "topic": "<tema/assunto em uma frase>",
+  "hookFrase": "<frase-âncora do hook: 5-9 palavras, CAIXA ALTA, promessa/choque/pergunta, sem pontuação final>",
   "scenes": [
     {
       "role": "<um dos rótulos da estrutura acima>",
@@ -493,6 +517,29 @@ function normalizeRole(value: unknown, format: ScriptFormat): SceneRole {
 /** String segura (trim) com fallback. */
 function str(value: unknown, fallback = ""): string {
   return typeof value === "string" && value.trim() ? value.trim() : fallback;
+}
+
+/**
+ * M-54 — normaliza a frase-âncora do HOOK: CAIXA ALTA, sem aspas/markdown, sem
+ * pontuação final, no máx. ~9 palavras. Fallback: deriva da 1ª fala do roteiro.
+ * Nunca devolve vazio (a tarja vermelha precisa de texto).
+ */
+function normalizeHookFrase(value: unknown, fallbackText: string): string {
+  const raw = str(value);
+  const source = raw || fallbackText;
+  const cleaned = source
+    .replace(/^["'“”]+|["'“”]+$/g, "")
+    .replace(/\*\*|\*|`/g, "")
+    .trim();
+  if (!cleaned) return "FICA ATÉ O FIM";
+  const words = cleaned.split(/\s+/).filter(Boolean).slice(0, 9);
+  return (
+    words
+      .join(" ")
+      .toUpperCase()
+      .replace(/[.!?…,;:\s]+$/u, "")
+      .trim() || "FICA ATÉ O FIM"
+  );
 }
 
 /**
@@ -565,6 +612,8 @@ function toVideoScript(
   const sceneCount = scenes.length;
   return {
     topic: str(obj.topic, topicFallback),
+    // M-54: frase-âncora do hook (fallback: 1ª fala do roteiro).
+    hookFrase: normalizeHookFrase(obj.hookFrase, scenes[0]?.fala ?? ""),
     format,
     sceneCount,
     sceneDurationS: durationS,

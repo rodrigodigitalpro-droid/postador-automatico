@@ -11,7 +11,7 @@ import { getCachedMusicTrend } from "../src/intelligence/market-intel.js";
 import {
   buildVideo,
   buildBrollVideo,
-  toHeadline,
+  toRedHook,
 } from "../src/media/video-builder.js";
 import { uploadToR2 } from "../src/r2-client.js";
 import { makeR2Key } from "../src/media/r2-keys.js";
@@ -54,6 +54,12 @@ export const videoTask = task({
     preRenderedSlides?: string[];
     /** M-45 — query da foto de fundo derivada do tema do post (fallback nicho). */
     imageQuery?: string;
+    /**
+     * M-54 (doutrina @odanilogato) — frase-âncora do HOOK gerada pela IA
+     * (caixa alta, 5-9 palavras). Vira a TARJA VERMELHA dos 0-3s. Ausente/vazio
+     * → cai na 1ª frase do roteiro (fallback) — nunca fica sem hook.
+     */
+    hookFrase?: string;
   }) => {
     // === Validacao ===
 
@@ -153,9 +159,17 @@ export const videoTask = task({
     // qualquer falha. Desligável com VIDEO_STYLE=slideshow.
     console.log("[video-task] montando video...");
     const jobId = randomUUID().replace(/-/g, "");
-    // M-37 — a 1ª frase do roteiro vira a MANCHETE de abertura (o prompt de
-    // geração instrui essa frase a funcionar como manchete escrita).
-    const headline = toHeadline(payload.slides[0]);
+    // M-54 — HOOK VERMELHO (doutrina @odanilogato): a frase-âncora gerada pela
+    // IA (payload.hookFrase) vira a TARJA VERMELHA dos 0-3s. Fallback: a 1ª
+    // frase do roteiro (primeiro slide) — nunca fica sem hook. toRedHook
+    // normaliza (caixa alta, sem pontuação, truncado) e devolve null se vazio.
+    const hookFrase =
+      toRedHook(payload.hookFrase) ?? toRedHook(payload.slides[0]);
+    if (!payload.hookFrase) {
+      console.log(
+        "[video-task] hookFrase ausente — usando 1ª frase do roteiro como hook"
+      );
+    }
     let videoBuffer: Buffer;
 
     const brollEnabled =
@@ -188,7 +202,7 @@ export const videoTask = task({
             narrationSegments,
             musicBuffer,
             jobId,
-            headline,
+            hookFrase,
           });
         } catch (err) {
           console.warn(
@@ -201,7 +215,7 @@ export const videoTask = task({
             narrationSegments,
             musicBuffer,
             jobId: `${jobId}f`,
-            headline,
+            hookFrase,
           });
         }
       } else {
@@ -210,7 +224,7 @@ export const videoTask = task({
           narrationSegments,
           musicBuffer,
           jobId,
-          headline,
+          hookFrase,
         });
       }
     } else {
@@ -219,6 +233,7 @@ export const videoTask = task({
         narrationSegments,
         musicBuffer,
         jobId,
+        hookFrase,
       });
     }
 

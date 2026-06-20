@@ -27,8 +27,12 @@ export interface VideoBuilderParams {
   musicBuffer: Buffer | null;
   /** ID unico para nomes de arquivo temp */
   jobId: string;
-  /** M-37 — manchete de abertura (texto grandão 0-3s). Null = sem manchete. */
-  headline?: string | null;
+  /**
+   * M-54 (doutrina @odanilogato) — frase-âncora do HOOK (TARJA VERMELHA 0-3s).
+   * Substitui a manchete branca nos reels. Vazio → o chamador deve passar a 1ª
+   * frase do roteiro como fallback (nunca fica sem hook).
+   */
+  hookFrase?: string | null;
 }
 
 /**
@@ -47,7 +51,7 @@ export async function buildVideo(params: VideoBuilderParams): Promise<Buffer> {
     narrationSegments,
     musicBuffer,
     jobId,
-    headline = null,
+    hookFrase = null,
   } = params;
   const tmpDir = os.tmpdir();
 
@@ -80,6 +84,7 @@ export async function buildVideo(params: VideoBuilderParams): Promise<Buffer> {
     ? path.join(tmpDir, `music-${jobId}.mp3`)
     : null;
   const mixedAudioPath = path.join(tmpDir, `mixed-${jobId}.aac`);
+  const sfxAudioPath = path.join(tmpDir, `sfx-${jobId}.aac`);
   const outputPath = path.join(tmpDir, `video-${jobId}.mp4`);
 
   try {
@@ -158,6 +163,19 @@ export async function buildVideo(params: VideoBuilderParams): Promise<Buffer> {
       );
     }
 
+    // === Fase 4b: SFX sintéticos (M-54, gated por REEL_SFX) ===
+    // Impacto no hook + whoosh nas trocas de slide + riser antes do CTA. Em
+    // qualquer falha (ou REEL_SFX off) retorna o próprio mixedAudioPath.
+    const { cutsSec, totalSec, ctaStartSec } =
+      sfxTimeline(narrationSegments);
+    const finalAudioPath = await applyReelSfx({
+      inputAudioPath: mixedAudioPath,
+      outputAudioPath: sfxAudioPath,
+      cutsSec,
+      totalSec,
+      ctaStartSec,
+    });
+
     // === Fase 5: Montar video final ===
     // Per D-14: legendas animadas palavra-a-palavra (estilo karaoke) via drawtext
 
@@ -168,16 +186,22 @@ export async function buildVideo(params: VideoBuilderParams): Promise<Buffer> {
     // IMPORTANTE: passar via .videoFilters() e NÃO embutir "-vf <valor>" em
     // outputOptions — o fluent-ffmpeg quebra strings de outputOptions em espaços,
     // e o texto das legendas contém espaços, corrompendo a lista de argumentos.
-    const headlineFilters = buildHeadlineFilters(headline);
+    // M-54: a TARJA VERMELHA do hook substitui a manchete branca nos 0-3s.
+    // CRÍTICO: `fps=30` ANTES dos drawtext. No concat demuxer cada still é UM
+    // único frame (PTS no início do slot), então o `t` do drawtext não avança
+    // dentro do still e o `enable='between(t,0.2,3)'` do hook NUNCA dispararia
+    // (PTS=0 < 0.2). O fps=30 expande o still em frames com `t` crescente antes
+    // do drawtext — o hook (e a legenda) passam a aparecer corretamente.
+    const hookFilters = buildRedHookFilters(hookFrase);
     const videoFilter =
-      `scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black,${drawtextFilters}` +
-      (headlineFilters ? `,${headlineFilters}` : "");
+      `scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black,fps=30,${drawtextFilters}` +
+      (hookFilters ? `,${hookFilters}` : "");
 
     await runFfmpeg((cmd) => {
       const c = cmd
         .input(concatPath)
         .inputOptions(["-f concat", "-safe 0"])
-        .input(mixedAudioPath)
+        .input(finalAudioPath)
         .videoCodec("libx264")
         .videoFilters(videoFilter)
         .outputOptions([
@@ -212,6 +236,7 @@ export async function buildVideo(params: VideoBuilderParams): Promise<Buffer> {
       narrationPath,
       narrationConcatPath,
       mixedAudioPath,
+      sfxAudioPath,
       outputPath,
     ];
     if (musicPath) allTempFiles.push(musicPath);
@@ -243,8 +268,11 @@ export interface BrollVideoParams {
   narrationSegments: NarrationSegment[];
   musicBuffer: Buffer | null;
   jobId: string;
-  /** M-37 — manchete de abertura (texto grandão 0-3s). Null = sem manchete. */
-  headline?: string | null;
+  /**
+   * M-54 (doutrina @odanilogato) — frase-âncora do HOOK (TARJA VERMELHA 0-3s).
+   * Substitui a manchete branca nos reels. Ver VideoBuilderParams.hookFrase.
+   */
+  hookFrase?: string | null;
 }
 
 /**
@@ -260,7 +288,7 @@ export async function buildBrollVideo(
     narrationSegments,
     musicBuffer,
     jobId,
-    headline = null,
+    hookFrase = null,
   } = params;
   const tmpDir = os.tmpdir();
 
@@ -292,6 +320,7 @@ export async function buildBrollVideo(
     ? path.join(tmpDir, `bmusic-${jobId}.mp3`)
     : null;
   const mixedAudioPath = path.join(tmpDir, `bmixed-${jobId}.aac`);
+  const sfxAudioPath = path.join(tmpDir, `bsfx-${jobId}.aac`);
   const outputPath = path.join(tmpDir, `breel-${jobId}.mp4`);
 
   try {
@@ -356,6 +385,16 @@ export async function buildBrollVideo(
       );
     }
 
+    // === Fase 3b: SFX sintéticos (M-54, gated por REEL_SFX) ===
+    const { cutsSec, totalSec, ctaStartSec } = sfxTimeline(narrationSegments);
+    const finalAudioPath = await applyReelSfx({
+      inputAudioPath: mixedAudioPath,
+      outputAudioPath: sfxAudioPath,
+      cutsSec,
+      totalSec,
+      ctaStartSec,
+    });
+
     // === Fase 4: montagem das cenas + legendas num único passe ===
     const n = narrationSegments.length;
     const filters: string[] = [];
@@ -385,8 +424,8 @@ export async function buildBrollVideo(
     filters.push(`${concatInputs}concat=n=${n}:v=1:a=0[vcat]`);
 
     const subs = buildSubtitleFilters(narrationSegments);
-    // M-37: manchete por cima das legendas (zonas distintas: 24% vs 68%).
-    const overlay = [subs, buildHeadlineFilters(headline)]
+    // M-54: hook vermelho por cima das legendas (zonas distintas: 20% vs 80%).
+    const overlay = [subs, buildRedHookFilters(hookFrase)]
       .filter(Boolean)
       .join(",");
     filters.push(overlay ? `[vcat]${overlay}[vout]` : `[vcat]null[vout]`);
@@ -405,7 +444,7 @@ export async function buildBrollVideo(
           ]);
         }
       }
-      c = c.input(mixedAudioPath);
+      c = c.input(finalAudioPath);
       return c
         .complexFilter(filters)
         .outputOptions([
@@ -437,6 +476,7 @@ export async function buildBrollVideo(
       narrationPath,
       narrationConcatPath,
       mixedAudioPath,
+      sfxAudioPath,
       outputPath,
     ];
     if (musicPath) allTempFiles.push(musicPath);
@@ -519,6 +559,81 @@ export function buildHeadlineFilters(headline: string | null | undefined): strin
     .join(",");
 }
 
+// ============================================================
+// M-54 — HOOK VERMELHO (doutrina @odanilogato): TARJA vermelha nos 0-3s.
+// Substitui a manchete branca (buildHeadlineFilters) nos reels automáticos.
+// Texto da frase-âncora do hook: BRANCO, CAIXA ALTA, bold, sobre uma TARJA
+// vermelha (box=1 boxcolor=red@0.9 boxborderw grande), centralizado no terço
+// superior, visível entre 0.2s e 3.0s. Se hookFrase vier vazio, o chamador
+// passa um fallback (1ª frase do roteiro) — nunca fica sem hook.
+// ============================================================
+
+/** Duração do hook vermelho na tela (segundos). */
+const RED_HOOK_SECONDS = 3.0;
+/** Máx. de caracteres por linha do hook (fonte grande). */
+const RED_HOOK_LINE_CHARS = 18;
+const RED_HOOK_MAX_LINES = 3;
+
+/**
+ * Normaliza a frase-âncora do hook: caixa alta, sem pontuação final, espaços
+ * colapsados, truncada com reticências se exceder o espaço da tarja. PURA.
+ */
+export function toRedHook(text: string | null | undefined): string | null {
+  const clean = (text ?? "").trim().replace(/\s+/g, " ");
+  if (!clean) return null;
+  const upper = clean.toUpperCase().replace(/[.!?…]+$/, "");
+  const maxChars = RED_HOOK_LINE_CHARS * RED_HOOK_MAX_LINES;
+  if (upper.length <= maxChars) return upper;
+  const cut = upper.slice(0, maxChars - 1);
+  const lastSpace = cut.lastIndexOf(" ");
+  return `${cut.slice(0, lastSpace > maxChars * 0.6 ? lastSpace : maxChars - 1).trimEnd()}…`;
+}
+
+/** Quebra o hook em linhas de até RED_HOOK_LINE_CHARS. PURA. */
+export function wrapRedHookLines(hook: string): string[] {
+  const words = hook.split(" ");
+  const lines: string[] = [];
+  let current = "";
+  for (const w of words) {
+    const candidate = current ? `${current} ${w}` : w;
+    if (candidate.length <= RED_HOOK_LINE_CHARS || !current) {
+      current = candidate;
+    } else {
+      lines.push(current);
+      current = w;
+    }
+  }
+  if (current) lines.push(current);
+  return lines.slice(0, RED_HOOK_MAX_LINES);
+}
+
+/**
+ * Filtros drawtext do HOOK VERMELHO (1 por linha, terço superior-central,
+ * visível de 0.2s a RED_HOOK_SECONDS). Texto branco caixa-alta sobre tarja
+ * vermelha. Retorna "" para hook vazio. PURA.
+ */
+export function buildRedHookFilters(hookFrase: string | null | undefined): string {
+  const normalized = toRedHook(hookFrase);
+  if (!normalized) return "";
+  const lines = wrapRedHookLines(normalized);
+  const fontClause = captionFontClause();
+
+  const fontSize = 66;
+  const lineStep = 84;
+  const startYExpr = (i: number) => `h*0.20+${i * lineStep}`;
+
+  return lines
+    .map((line, i) => {
+      const escaped = escapeDrawtext(line);
+      return (
+        `drawtext=${fontClause}text='${escaped}':fontsize=${fontSize}:fontcolor=white:` +
+        `borderw=4:bordercolor=black@0.9:box=1:boxcolor=red@0.9:boxborderw=22:` +
+        `x=(w-text_w)/2:y=${startYExpr(i)}:enable='between(t\\,0.2\\,${RED_HOOK_SECONDS})'`
+      );
+    })
+    .join(",");
+}
+
 /** Numero maximo de palavras por chunk de legenda (estilo reels palavra-a-palavra). */
 const WORDS_PER_CHUNK = 3;
 
@@ -581,9 +696,11 @@ function chunkText(text: string, wordsPerChunk = WORDS_PER_CHUNK): string[] {
  * e distribuido proporcionalmente ao numero de palavras de cada chunk, de modo que os
  * chunks trocam no ritmo aproximado da narracao.
  *
- * Visual premium (Per D-14): fonte grande e bold, centralizada na faixa central-inferior
- * segura (~68% da altura), com caixa de fundo semi-transparente + contorno para legibilidade
- * total sobre qualquer fundo. Sem truncamento — o chunking resolve o comprimento.
+ * M-54 (doutrina @odanilogato) — LEGENDA AMARELA UNIVERSAL: os reels automáticos
+ * (buildVideo/buildBrollVideo) agora usam o MESMO estilo aprovado do talking-head
+ * (buildKaraokeCaptionFilters): AMARELA 0xFFE500, CAIXA ALTA, fontsize 56, borderw 6
+ * preto + sombra, SEM caixa. A sincronia proporcional por palavras é preservada.
+ * Posição na faixa central-inferior segura (~80% da altura), abaixo do hook vermelho.
  */
 export function buildSubtitleFilters(segments: NarrationSegment[]): string {
   let currentTimeMs = 0;
@@ -616,11 +733,14 @@ export function buildSubtitleFilters(segments: NarrationSegment[]): string {
           : (chunkStartMs + chunkDurationMs) / 1000;
       chunkStartMs += chunkDurationMs;
 
-      const escapedText = escapeDrawtext(chunks[i]);
+      // M-54: CAIXA ALTA + amarelo karaokê (estilo-alvo do talking-head). Sem box.
+      const escapedText = escapeDrawtext(chunks[i].toUpperCase());
 
-      // fonte grande bold + caixa de fundo semi-transparente + contorno; y a ~68% da altura.
+      // amarelo 0xFFE500, fontsize 56, borderw 6 preto + sombra; y a ~80% da altura.
       filters.push(
-        `drawtext=${fontClause}text='${escapedText}':fontsize=68:fontcolor=white:borderw=6:bordercolor=black@0.9:box=1:boxcolor=black@0.6:boxborderw=20:x=(w-text_w)/2:y=h*0.68:enable='between(t\\,${startSec}\\,${endSec})'`
+        `drawtext=${fontClause}text='${escapedText}':fontsize=56:fontcolor=0xFFE500:` +
+          `borderw=6:bordercolor=black:shadowcolor=black@0.55:shadowx=3:shadowy=3:` +
+          `x=(w-text_w)/2:y=h*0.80:enable='between(t\\,${startSec}\\,${endSec})'`
       );
     }
   }
@@ -1072,6 +1192,161 @@ export async function buildTalkingHeadVideo(
     await Promise.allSettled(
       allTempFiles.map((f) => fs.unlink(f).catch(() => {}))
     );
+  }
+}
+
+// ============================================================
+// M-54 — SFX SINTÉTICOS (doutrina @odanilogato): impacto no hook, whoosh nas
+// trocas de cena/itens e riser curto antes do CTA. TUDO gerado via ffmpeg (sem
+// assets externos) e mixado em volume BAIXO sobre o áudio final — não atrapalha
+// a narração. GATED por env REEL_SFX (default "off"); fallback gracioso: se o
+// passe de SFX falhar por qualquer motivo, o reel sai com o áudio original.
+// ============================================================
+
+/** SFX ligado? default OFF (seguro). Liga com REEL_SFX=on|1|true. */
+function reelSfxEnabled(): boolean {
+  return ["on", "1", "true", "yes"].includes(
+    (process.env.REEL_SFX ?? "off").toLowerCase()
+  );
+}
+
+/**
+ * Deriva a timeline de SFX a partir dos segmentos de narração: os cortes são as
+ * fronteiras ENTRE segmentos (troca de slide/item), o total é a soma das durações
+ * e o início do CTA é o começo do ÚLTIMO segmento (a última cena = payoff/CTA).
+ * PURA.
+ */
+function sfxTimeline(segments: NarrationSegment[]): {
+  cutsSec: number[];
+  totalSec: number;
+  ctaStartSec: number;
+} {
+  const cutsSec: number[] = [];
+  let accMs = 0;
+  let ctaStartMs = 0;
+  for (let i = 0; i < segments.length; i++) {
+    if (i > 0) cutsSec.push(accMs / 1000); // fronteira antes do segmento i
+    if (i === segments.length - 1) ctaStartMs = accMs; // início do último
+    accMs += segments[i].durationMs;
+  }
+  return {
+    cutsSec,
+    totalSec: accMs / 1000,
+    ctaStartSec: ctaStartMs / 1000,
+  };
+}
+
+/** Volume do bed de SFX sobre a narração (baixo — não compete com a fala). */
+const SFX_BED_VOLUME = 0.18;
+
+/**
+ * Constrói as fontes de SFX sintéticas (aevalsrc) posicionadas no tempo via
+ * adelay. PURA — retorna { inputs, mix } para montar o complexFilter:
+ *   - impacto (~0.2s): pulso grave de decaimento rápido no início (hook).
+ *   - whoosh: ruído filtrado com envelope curto em cada troca de cena/item.
+ *   - riser: sweep ascendente nos ~0.6s antes do CTA (último corte).
+ *
+ * @param cutsSec instantes (s) das trocas de cena/itens (>0 e < total).
+ * @param totalSec duração total do áudio (s).
+ * @param ctaStartSec início do bloco final/CTA (s) — base do riser.
+ */
+function buildSfxLayers(
+  cutsSec: number[],
+  totalSec: number,
+  ctaStartSec: number
+): { sources: string[]; mixLabels: string[] } {
+  const sources: string[] = [];
+  const mixLabels: string[] = [];
+  let idx = 0;
+
+  // Impacto no hook (~0.2s): senoide grave 90Hz com decaimento exponencial.
+  const impactLabel = `sfx${idx++}`;
+  sources.push(
+    `aevalsrc='sin(2*PI*90*t)*exp(-t*16)':d=0.5:s=44100,` +
+      `adelay=200|200,volume=0.9[${impactLabel}]`
+  );
+  mixLabels.push(impactLabel);
+
+  // Whoosh em cada corte: ruído branco filtrado (passa-banda) com envelope curto.
+  for (const cut of cutsSec) {
+    if (!Number.isFinite(cut) || cut <= 0.3 || cut >= totalSec - 0.2) continue;
+    const delayMs = Math.round(cut * 1000);
+    const label = `sfx${idx++}`;
+    sources.push(
+      `anoisesrc=d=0.35:c=white:a=0.5:r=44100,` +
+        `highpass=f=600,lowpass=f=5000,` +
+        `afade=t=in:st=0:d=0.08,afade=t=out:st=0.15:d=0.2,` +
+        `aformat=channel_layouts=stereo,adelay=${delayMs}|${delayMs},volume=0.5[${label}]`
+    );
+    mixLabels.push(label);
+  }
+
+  // Riser antes do CTA: sweep ascendente de ~0.6s terminando no início do CTA.
+  const riserDur = 0.6;
+  const riserStart = Math.max(0.2, ctaStartSec - riserDur);
+  if (riserStart < totalSec - 0.2) {
+    const delayMs = Math.round(riserStart * 1000);
+    const label = `sfx${idx++}`;
+    sources.push(
+      `aevalsrc='sin(2*PI*(300+700*t/0.6)*t)*(t/0.6)':d=${riserDur}:s=44100,` +
+        `aformat=channel_layouts=stereo,adelay=${delayMs}|${delayMs},volume=0.4[${label}]`
+    );
+    mixLabels.push(label);
+  }
+
+  return { sources, mixLabels };
+}
+
+/**
+ * Aplica os SFX sintéticos sobre o áudio mixado. Retorna o caminho do áudio com
+ * SFX, ou o PRÓPRIO inputAudioPath se REEL_SFX estiver off ou em qualquer falha
+ * (degradação graciosa — o reel nunca quebra por causa do SFX).
+ */
+async function applyReelSfx(params: {
+  inputAudioPath: string;
+  outputAudioPath: string;
+  cutsSec: number[];
+  totalSec: number;
+  ctaStartSec: number;
+}): Promise<string> {
+  const { inputAudioPath, outputAudioPath, cutsSec, totalSec, ctaStartSec } =
+    params;
+  if (!reelSfxEnabled()) return inputAudioPath;
+
+  try {
+    const { sources, mixLabels } = buildSfxLayers(
+      cutsSec,
+      totalSec,
+      ctaStartSec
+    );
+    if (mixLabels.length === 0) return inputAudioPath;
+
+    // [0:a] = áudio original; aevalsrc/anoisesrc não são inputs reais (geram em
+    // filtro), então o único input do ffmpeg é o áudio mixado.
+    const sfxBedInputs = mixLabels.map((l) => `[${l}]`).join("");
+    const filter = [
+      ...sources,
+      `${sfxBedInputs}amix=inputs=${mixLabels.length}:duration=longest:normalize=0[bed]`,
+      `[bed]volume=${SFX_BED_VOLUME}[bedlow]`,
+      `[0:a][bedlow]amix=inputs=2:duration=first:dropout_transition=0,` +
+        `aformat=sample_rates=44100:channel_layouts=stereo[outsfx]`,
+    ];
+
+    await runFfmpeg((cmd) =>
+      cmd
+        .input(inputAudioPath)
+        .complexFilter(filter)
+        .outputOptions(["-map [outsfx]", "-c:a aac", "-b:a 192k"])
+        .output(outputAudioPath)
+    );
+    return outputAudioPath;
+  } catch (err) {
+    console.warn(
+      `[video-builder] SFX falhou (reel sai sem SFX): ${
+        err instanceof Error ? err.message : String(err)
+      }`
+    );
+    return inputAudioPath;
   }
 }
 
