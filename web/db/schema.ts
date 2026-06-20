@@ -371,11 +371,20 @@ export const videoScripts = pgTable(
       { onDelete: 'set null' },
     ),
     topic: text('topic').notNull(),
+    // Roteirista v2 — formato editorial usado (rotação determinística na task):
+    // 'ferramentas' | 'tutorial' | 'erro' | 'mito' | 'noticia'. Default cobre
+    // linhas legadas (todas eram "ferramentas").
+    format: text('format').default('ferramentas').notNull(),
     sceneCount: integer('scene_count').notNull(),
     sceneDurationS: integer('scene_duration_s').notNull(),
     creditsEstimated: integer('credits_estimated').notNull(),
     // JSON string do objeto VideoScript completo (cenas + ferramentas).
     payload: text('payload').notNull(),
+    // ── Roteirista v2 (MELHORIA 4) — contador de créditos "esperto" ──
+    // used: marca quando o roteiro foi de fato USADO (virou vídeo). SÓ roteiros
+    //   used=true descontam o orçamento mensal. usedAt: quando foi marcado.
+    used: boolean('used').default(false).notNull(),
+    usedAt: timestamp('used_at'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
   (t) => [

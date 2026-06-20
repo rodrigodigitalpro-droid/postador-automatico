@@ -290,10 +290,16 @@ export const videoScripts = pgTable(
     userId: text("user_id").notNull(),
     socialAccountId: text("social_account_id"),
     topic: text("topic").notNull(),
+    // Roteirista v2 — formato editorial (espelha web; default cobre legados).
+    format: text("format").default("ferramentas").notNull(),
     sceneCount: integer("scene_count").notNull(),
     sceneDurationS: integer("scene_duration_s").notNull(),
     creditsEstimated: integer("credits_estimated").notNull(),
     payload: text("payload").notNull(),
+    // Roteirista v2 (MELHORIA 4) — contador "esperto": só used=true desconta
+    // o orçamento mensal de créditos (espelha web/db/schema.ts).
+    used: boolean("used").default(false).notNull(),
+    usedAt: timestamp("used_at"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },
   (t) => [

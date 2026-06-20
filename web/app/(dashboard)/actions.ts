@@ -738,17 +738,32 @@ export async function setAutoPublishMode(
 export type CreditAccounting = {
   monthlyBudget: number;
   videosPerMonth: number;
-  /** Σ creditsEstimated dos roteiros do mês civil atual. */
+  /**
+   * Σ creditsEstimated dos roteiros do mês civil que foram MARCADOS COMO USADOS
+   * (used = true). Roteiros gerados-e-não-usados NÃO descontam o orçamento.
+   */
   spent: number;
   /** monthlyBudget − spent (nunca negativo). */
   remaining: number;
-  /** Quantos roteiros já foram gerados no mês civil. */
+  /** Total de roteiros GERADOS no mês civil (usados ou não) — exibição. */
+  generatedThisMonth: number;
+  /** Quantos roteiros foram MARCADOS COMO USADOS no mês civil. */
+  usedThisMonth: number;
+  /**
+   * Mantido por compat. retroativa com chamadas existentes: igual a
+   * generatedThisMonth (total gerado no mês).
+   * @deprecated use generatedThisMonth / usedThisMonth.
+   */
   scriptsThisMonth: number;
 };
 
 /**
- * Contabilidade de créditos do mês civil atual para uma conta.
- * remaining = monthlyCreditBudget − Σ(creditsEstimated dos roteiros do mês).
+ * Contabilidade de créditos do mês civil atual para uma conta (contador
+ * "esperto", Roteirista v2): o orçamento é descontado SOMENTE pelos roteiros
+ * marcados como USADOS (used = true).
+ *   spent     = Σ(creditsEstimated) dos roteiros do mês com used = true
+ *   remaining = monthlyCreditBudget − spent
+ * generatedThisMonth (total) e usedThisMonth ficam separados para exibição.
  */
 export async function getCreditAccounting(
   userId: string,
@@ -760,21 +775,26 @@ export async function getCreditAccounting(
 
   const [agg] = await db
     .select({
-      spent: sql<number>`COALESCE(SUM(${videoScripts.creditsEstimated}), 0)`,
-      count: sql<number>`COUNT(*)`,
+      // spent só conta os USADOS; generatedCount é o total gerado no mês.
+      spent: sql<number>`COALESCE(SUM(CASE WHEN ${videoScripts.used} THEN ${videoScripts.creditsEstimated} ELSE 0 END), 0)`,
+      usedCount: sql<number>`COALESCE(SUM(CASE WHEN ${videoScripts.used} THEN 1 ELSE 0 END), 0)`,
+      generatedCount: sql<number>`COUNT(*)`,
     })
     .from(videoScripts)
     .where(and(eq(videoScripts.userId, userId), gte(videoScripts.createdAt, monthStart)));
 
   const spent = Number(agg?.spent ?? 0);
-  const scriptsThisMonth = Number(agg?.count ?? 0);
+  const usedThisMonth = Number(agg?.usedCount ?? 0);
+  const generatedThisMonth = Number(agg?.generatedCount ?? 0);
 
   return {
     monthlyBudget,
     videosPerMonth,
     spent,
     remaining: Math.max(0, monthlyBudget - spent),
-    scriptsThisMonth,
+    generatedThisMonth,
+    usedThisMonth,
+    scriptsThisMonth: generatedThisMonth,
   };
 }
 
@@ -868,6 +888,53 @@ export async function updateCreditBudget(rawData: unknown): Promise<UpdateCredit
       return { success: false, error: 'Conta não encontrada ou acesso negado' };
     }
     return { success: true };
+  } catch (err) {
+    return { success: false, error: err instanceof Error ? err.message : 'Erro desconhecido' };
+  }
+}
+
+const markScriptUsedSchema = z.object({
+  scriptId: z.string().min(1),
+  used: z.boolean(),
+});
+
+export type MarkScriptUsedResult =
+  | { success: true; used: boolean }
+  | { success: false; error: string };
+
+/**
+ * Marca/desmarca um roteiro como USADO (MELHORIA 4). Só roteiros used=true
+ * descontam o orçamento de créditos do mês. Ownership embutido no WHERE
+ * (userId = sessão) — impossível alterar roteiro de outro usuário (IDOR).
+ */
+export async function markScriptUsed(rawData: unknown): Promise<MarkScriptUsedResult> {
+  const session = await auth.api.getSession({ headers: await headers() });
+  if (!session?.user?.id) {
+    redirect('/login');
+  }
+  const userId = session.user.id;
+
+  const parsed = markScriptUsedSchema.safeParse(rawData);
+  if (!parsed.success) {
+    return { success: false, error: parsed.error.errors[0]?.message ?? 'Dados inválidos' };
+  }
+
+  try {
+    const updated = await db
+      .update(videoScripts)
+      .set({
+        used: parsed.data.used,
+        usedAt: parsed.data.used ? new Date() : null,
+      })
+      .where(
+        and(eq(videoScripts.id, parsed.data.scriptId), eq(videoScripts.userId, userId)),
+      )
+      .returning({ id: videoScripts.id });
+
+    if (updated.length === 0) {
+      return { success: false, error: 'Roteiro não encontrado ou acesso negado' };
+    }
+    return { success: true, used: parsed.data.used };
   } catch (err) {
     return { success: false, error: err instanceof Error ? err.message : 'Erro desconhecido' };
   }

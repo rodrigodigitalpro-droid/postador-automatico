@@ -37,9 +37,11 @@ function toScriptItem(row: typeof videoScripts.$inferSelect): ScriptItem {
   return {
     id: row.id,
     topic: row.topic,
+    format: row.format,
     sceneCount: row.sceneCount,
     sceneDurationS: row.sceneDurationS,
     creditsEstimated: row.creditsEstimated,
+    used: row.used,
     createdAt: row.createdAt.toISOString(),
     scenes,
     tools,
@@ -110,7 +112,8 @@ export default async function RoteirosPage() {
           monthlyBudget={accounting.monthlyBudget}
           spent={accounting.spent}
           remaining={accounting.remaining}
-          scriptsThisMonth={accounting.scriptsThisMonth}
+          generatedThisMonth={accounting.generatedThisMonth}
+          usedThisMonth={accounting.usedThisMonth}
           videosPerMonth={accounting.videosPerMonth}
         />
       )}

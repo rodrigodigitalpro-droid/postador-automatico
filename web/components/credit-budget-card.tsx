@@ -24,7 +24,10 @@ interface CreditBudgetCardProps {
   monthlyBudget: number;
   spent: number;
   remaining: number;
-  scriptsThisMonth: number;
+  /** Total de roteiros GERADOS no mês (usados ou não). */
+  generatedThisMonth: number;
+  /** Roteiros MARCADOS COMO USADOS no mês (só esses descontam o orçamento). */
+  usedThisMonth: number;
   videosPerMonth: number;
 }
 
@@ -33,7 +36,8 @@ export function CreditBudgetCard({
   monthlyBudget,
   spent,
   remaining,
-  scriptsThisMonth,
+  generatedThisMonth,
+  usedThisMonth,
   videosPerMonth,
 }: CreditBudgetCardProps) {
   const router = useRouter();
@@ -70,7 +74,8 @@ export function CreditBudgetCard({
           Créditos do mês (Omni Flash)
         </CardTitle>
         <CardDescription>
-          O Roteirista dimensiona a duração e o número de cenas pelos créditos restantes.
+          O Roteirista dimensiona a duração e o número de cenas pelos créditos restantes —
+          contando só roteiros marcados como usados.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -85,8 +90,13 @@ export function CreditBudgetCard({
           </div>
           <Progress value={usedPct} />
           <p className="text-xs text-muted-foreground">
-            {spent.toLocaleString('pt-BR')} usados em {scriptsThisMonth}{' '}
-            {scriptsThisMonth === 1 ? 'roteiro' : 'roteiros'} este mês · meta de {videosPerMonth} vídeos/mês
+            {spent.toLocaleString('pt-BR')} créditos descontados de {usedThisMonth}{' '}
+            {usedThisMonth === 1 ? 'roteiro usado' : 'roteiros usados'} ·{' '}
+            {generatedThisMonth} {generatedThisMonth === 1 ? 'gerado' : 'gerados'} este mês ·
+            meta de {videosPerMonth} vídeos/mês
+          </p>
+          <p className="text-[11px] text-muted-foreground">
+            Só roteiros marcados como <strong>usados</strong> descontam o orçamento.
           </p>
         </div>
 

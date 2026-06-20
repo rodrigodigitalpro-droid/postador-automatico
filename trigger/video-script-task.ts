@@ -10,6 +10,7 @@ import {
   DEFAULT_MONTHLY_CREDIT_BUDGET,
   DEFAULT_VIDEOS_PER_MONTH,
   MIN_PER_VIDEO_BUDGET,
+  SCRIPT_FORMATS,
 } from "../src/generation/script-writer.js";
 
 // ============================================================
@@ -75,10 +76,13 @@ export const videoScriptTask = task({
     const videosPerMonth = account.videosPerMonth ?? DEFAULT_VIDEOS_PER_MONTH;
     const monthStart = startOfCurrentMonth();
 
-    // Σ créditos + contagem dos roteiros JÁ feitos neste mês civil (por usuário).
+    // Contabilidade "esperta" (Roteirista v2): só roteiros USADOS (used=true)
+    // descontam o orçamento. count = total GERADO no mês (alimenta a rotação de
+    // formato); usedCount = usados no mês (alimenta o orçamento por vídeo).
     const [agg] = await db
       .select({
-        spent: sql<number>`COALESCE(SUM(${videoScripts.creditsEstimated}), 0)`,
+        spent: sql<number>`COALESCE(SUM(CASE WHEN ${videoScripts.used} THEN ${videoScripts.creditsEstimated} ELSE 0 END), 0)`,
+        usedCount: sql<number>`COALESCE(SUM(CASE WHEN ${videoScripts.used} THEN 1 ELSE 0 END), 0)`,
         count: sql<number>`COUNT(*)`,
       })
       .from(videoScripts)
@@ -90,10 +94,12 @@ export const videoScriptTask = task({
       );
 
     const spent = Number(agg?.spent ?? 0);
+    const usedThisMonth = Number(agg?.usedCount ?? 0);
     const doneThisMonth = Number(agg?.count ?? 0);
 
     const remaining = Math.max(0, monthlyBudget - spent);
-    const videosLeft = Math.max(1, videosPerMonth - doneThisMonth);
+    // perVideoBudget = remaining / (videosPerMonth − usadosNoMes), piso MIN.
+    const videosLeft = Math.max(1, videosPerMonth - usedThisMonth);
     const perVideoBudget = Math.max(
       MIN_PER_VIDEO_BUDGET,
       Math.floor(remaining / videosLeft)
@@ -101,14 +107,22 @@ export const videoScriptTask = task({
 
     const plan = planScenes(perVideoBudget);
 
+    // ── ROTAÇÃO DETERMINÍSTICA DE FORMATO (Roteirista v2) ──
+    // formatos[scriptsThisMonth % 5] cicla ferramentas→tutorial→erro→mito→noticia
+    // a cada roteiro gerado no mês, garantindo variedade. Usa doneThisMonth (o
+    // total já gerado neste mês civil) como índice — o PRÓXIMO roteiro é este.
+    const format = SCRIPT_FORMATS[doneThisMonth % SCRIPT_FORMATS.length];
+
     logger.info("video-script-task: orçamento calculado", {
       socialAccountId: account.id,
       monthlyBudget,
       spent,
       remaining,
       doneThisMonth,
+      usedThisMonth,
       videosLeft,
       perVideoBudget,
+      format,
       sceneCount: plan.sceneCount,
       sceneDurationS: plan.sceneDurationS,
       creditsEstimated: plan.creditsEstimated,
@@ -121,6 +135,7 @@ export const videoScriptTask = task({
       niche,
       budgetCredits: perVideoBudget,
       instagramHandle,
+      format,
     });
 
     const id = randomUUID();
@@ -129,6 +144,7 @@ export const videoScriptTask = task({
       userId: account.userId,
       socialAccountId: account.id,
       topic: script.topic,
+      format: script.format,
       sceneCount: script.sceneCount,
       sceneDurationS: script.sceneDurationS,
       creditsEstimated: script.creditsEstimated,
@@ -138,6 +154,7 @@ export const videoScriptTask = task({
     logger.info("video-script-task: roteiro salvo", {
       id,
       topic: script.topic,
+      format: script.format,
       sceneCount: script.sceneCount,
       creditsEstimated: script.creditsEstimated,
     });
@@ -145,6 +162,7 @@ export const videoScriptTask = task({
     return {
       id,
       topic: script.topic,
+      format: script.format,
       sceneCount: script.sceneCount,
       creditsEstimated: script.creditsEstimated,
     };

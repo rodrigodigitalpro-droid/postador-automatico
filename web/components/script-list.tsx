@@ -1,8 +1,9 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useTransition } from 'react';
+import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
-import { Check, Copy, Film } from 'lucide-react';
+import { Check, CheckCircle2, Copy, Film, Loader2 } from 'lucide-react';
 import {
   Card,
   CardContent,
@@ -12,6 +13,7 @@ import {
 } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
+import { markScriptUsed } from '@/app/(dashboard)/actions';
 
 // M-53 — lista de roteiros gerados pelo Roteirista. Cada roteiro mostra o tema,
 // os créditos estimados e as N cenas (FALA + "prompt pronto pro Flow"), com
@@ -35,9 +37,11 @@ type Tool = { name: string; url: string };
 export type ScriptItem = {
   id: string;
   topic: string;
+  format: string;
   sceneCount: number;
   sceneDurationS: number;
   creditsEstimated: number;
+  used: boolean;
   createdAt: string;
   scenes: Scene[];
   tools: Tool[];
@@ -46,8 +50,18 @@ export type ScriptItem = {
 const ROLE_LABEL: Record<string, string> = {
   gancho: 'Gancho',
   ferramenta: 'Ferramenta',
+  passo: 'Passo',
+  ponto: 'Ponto',
   payoff: 'Payoff',
   cta: 'CTA',
+};
+
+const FORMAT_LABEL: Record<string, string> = {
+  ferramentas: 'Ferramentas',
+  tutorial: 'Tutorial',
+  erro: 'Erro comum',
+  mito: 'Mito x verdade',
+  noticia: 'Notícia',
 };
 
 /** Botão de copiar com feedback visual (vira check por 1.5s). */
@@ -81,10 +95,51 @@ function CopyButton({
   );
 }
 
+/**
+ * Toggle "Marcar como usado" / "Usado ✓" (MELHORIA 4). Quando marcado, o
+ * roteiro passa a descontar o orçamento de créditos do mês.
+ */
+function UsedToggle({ scriptId, used }: { scriptId: string; used: boolean }) {
+  const router = useRouter();
+  const [pending, startTransition] = useTransition();
+
+  function handleToggle() {
+    const next = !used;
+    startTransition(async () => {
+      const result = await markScriptUsed({ scriptId, used: next });
+      if (!result.success) {
+        toast.error(result.error);
+      } else {
+        toast.success(next ? 'Marcado como usado.' : 'Desmarcado.');
+        router.refresh();
+      }
+    });
+  }
+
+  return (
+    <Button
+      variant={used ? 'default' : 'outline'}
+      size="sm"
+      onClick={handleToggle}
+      disabled={pending}
+    >
+      {pending ? (
+        <Loader2 className="size-3.5 animate-spin" />
+      ) : used ? (
+        <CheckCircle2 className="size-3.5" />
+      ) : (
+        <Check className="size-3.5" />
+      )}
+      {used ? 'Usado' : 'Marcar como usado'}
+    </Button>
+  );
+}
+
 /** Monta o texto completo do roteiro (para "copiar tudo"). */
 function buildFullText(script: ScriptItem): string {
   const lines: string[] = [
     `# ${script.topic}`,
+    `Formato: ${FORMAT_LABEL[script.format] ?? script.format}`,
     `${script.sceneCount} cenas × ${script.sceneDurationS}s — ${script.creditsEstimated} créditos`,
     '',
   ];
@@ -121,14 +176,23 @@ function ScriptCard({ script }: { script: ScriptItem }) {
           {script.topic}
         </CardTitle>
         <CardDescription className="flex flex-wrap items-center gap-2">
+          <Badge variant="default">
+            {FORMAT_LABEL[script.format] ?? script.format}
+          </Badge>
           <Badge variant="secondary">
             {script.sceneCount} cenas × {script.sceneDurationS}s
           </Badge>
           <Badge variant="outline">{script.creditsEstimated} créditos</Badge>
+          {script.used && (
+            <Badge variant="secondary" className="gap-1">
+              <CheckCircle2 className="size-3" /> Usado
+            </Badge>
+          )}
           <span className="text-xs text-muted-foreground">{created}</span>
         </CardDescription>
-        <div className="col-start-2 row-span-2 row-start-1 self-start justify-self-end">
+        <div className="col-start-2 row-span-2 row-start-1 flex flex-col items-end gap-2 self-start justify-self-end">
           <CopyButton text={buildFullText(script)} label="Copiar tudo" variant="outline" />
+          <UsedToggle scriptId={script.id} used={script.used} />
         </div>
       </CardHeader>
       <CardContent className="space-y-3">
