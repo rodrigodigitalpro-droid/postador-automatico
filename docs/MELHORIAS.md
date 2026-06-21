@@ -1,6 +1,6 @@
 # MELHORIAS — Postador Automático
 
-> **Última atualização:** 2026-06-18 — W-41 (Enviar meu vídeo: rosto + legenda por IA) + W-40 (ampliar imagem antes de aprovar) + W-39 (botão "Gerar conteúdo agora") + M-50 (card "fio": sem markdown + fonte regular + foto real do perfil) + W-38 (botão Excluir) + M-49 (regenerar volta como pendente, sem auto-publicar) + M-48 (geração mais rápida) + M-47 (capa do post gerada por IA, estilo @renatoasse) + W-36 (Regenerar in-place com feedback durável) + M-46 (Conselho de Especialistas no motor) + W-35 (seção do Conselho na LP) + W-34 (botão Regenerar funcional, web→Trigger) + M-44 (copy orientada a crescimento) + M-45 (fotos relevantes ao tema do post) + W-33 (Fila atualiza sozinha, sem F5) + W-32 (botão Desconectar rede) + W-31 (painel de status na Fila) + W-30 (nicho IA) + W-29 (login Google) + M-43 (paleta) + W-28 (carrossel "fio"); antes: W-27, M-42, I-03, M-41, W-22..W-26
+> **Última atualização:** 2026-06-21 — M-55 (remoção de marca d'água do Flow, gated off) + M-54 SFX on; antes: W-41, W-40, W-39, M-50, W-38, M-49, M-48, M-47, W-36, M-46, W-35, W-34, M-44, M-45, W-33, W-32, W-31, W-30, W-29, M-43, W-28, W-27, M-42, I-03, M-41, W-22..W-26
 > **Fontes:** 3 varreduras de código em paralelo (motor, web, infra/ops) + 3 auditorias da mesma janela de trabalho (segurança, confiabilidade, arquitetura), consolidadas e triadas (~96 achados → catálogo ativo abaixo).
 > **Escopo:** este é o **backlog estratégico** do projeto. A execução detalhada de cada item vira fase no fluxo GSD (`.planning/ROADMAP.md`). Este documento diz *o quê* e *em que ordem*; o GSD diz *como*.
 > **Manutenção:** ver §8 antes de editar.
@@ -116,6 +116,7 @@ Stories diários · Cross-post para Facebook (mesma API) · Persistência do onb
 |----|------|------|------|-------|-------|--------|
 | M-21 | Pipeline de Stories (formato 9:16 curto, validador de duração, agendamento diário) | A | G | P2 | — | pendente |
 | M-24 | Movimento ken-burns em cenas estáticas (polish além do fade-in já entregue) | B | M | P3 | — | pendente |
+| M-55 | **Remoção de marca d'água do Flow** — apaga o logo ✦ do Google Flow do canto inferior direito do clipe de avatar ANTES da edição (face/split/PIP herdam a fonte limpa, então cobre todos os layouts com uma passada). Filtro `delogo` do ffmpeg (CPU-only, zero dependência nova), calibrado no clipe real (frações 0.769/0.861/0.133/0.081); usa a resolução real do clipe via ffprobe. **Gated por `FLOW_WATERMARK_REMOVAL` (default OFF)** — decisão de produto: não auto-remover marca do Google pra todo usuário (risco de ToS do negócio se virar SaaS). Status: construído + calibrado, aguardando ativação | M | P | P2 | — | construído (gated off) |
 
 **Multiplataforma** (priorizada por benchmarks de engajamento 2025/2026 — Socialinsider, Rival IQ, Buffer, SociaVault; detalhes no §5)
 
@@ -239,6 +240,7 @@ Apostas:
 - **Experimentação de variações de abertura:** gerar duas variações da primeira linha do conteúdo da marca, medir engajamento orgânico e realimentar o gerador.
 - **Biblioteca de templates visuais por nicho:** ampliar o renderizador de imagem com famílias de layout selecionáveis pela estratégia.
 - **Formato "reel sem narração surfando som em alta":** a única forma de usar o áudio viral REAL — reel voiceless (cards de texto + b-roll) finalizado MANUALMENTE no app com o trend do momento (a API só entrega catálogo autorizado, não os hits). Contraria a doutrina narração-first; experimento pontual, não esteira automática.
+- **Upload múltiplo de clipes do Flow:** o Postador recebe os clipes separados, remove o ✦ de cada um (M-55) e junta sozinho — elimina o stitching manual e garante a remoção mesmo com framing/resolução variável entre clipes.
 
 ## §6. Itens Descartados ou Consolidados
 

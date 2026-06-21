@@ -1015,11 +1015,81 @@ export async function buildTalkingHeadVideo(
   const audioMixPath = path.join(tmpDir, `thmix-${jobId}.aac`);
   const outputPath = path.join(tmpDir, `threel-${jobId}.mp4`);
 
+  // Caminho do clipe do rosto APÓS remoção de marca d'água (pode ser igual a facePath).
+  // Inicializado após materializar o Buffer no try.
+  let faceForEdl = "";
+
   try {
     if (!facePath && params.faceVideoBuffer) {
       facePath = path.join(tmpDir, `thface-${jobId}.mp4`);
       await fs.writeFile(facePath, params.faceVideoBuffer);
       faceIsTemp = true;
+    }
+
+    // === Pré-processamento opcional: remoção da marca d'água do Flow ✦ ===
+    // Ativado por FLOW_WATERMARK_REMOVAL=on. Degradação graciosa: qualquer
+    // falha (inclusive no probe de dimensões) mantém o clipe original sem
+    // quebrar o reel.
+    faceForEdl = facePath;
+    let wmInfo: ReturnType<typeof flowWatermarkFilter> = null;
+    if (flowWatermarkEnabled()) {
+      try {
+        const { width: faceW, height: faceH } = await probeVideoDimensions(facePath);
+        wmInfo = flowWatermarkFilter(faceW, faceH);
+      } catch (dimErr) {
+        console.warn(
+          `[video-builder] Probe de dimensões falhou, pulando remoção de marca d'água: ${
+            dimErr instanceof Error ? dimErr.message : String(dimErr)
+          }`
+        );
+      }
+    }
+    if (wmInfo) {
+      const wmOutputPath = path.join(tmpDir, `thface-nowm-${jobId}.mp4`);
+      try {
+        if (wmInfo.method === "blur") {
+          // blur usa filter_complex (dois streams do mesmo input) com label [wm_out].
+          await runFfmpeg((cmd) =>
+            cmd
+              .input(facePath)
+              .complexFilter([wmInfo.filter])
+              .outputOptions([
+                "-map [wm_out]",
+                "-c:v libx264",
+                "-preset fast",
+                "-crf 20",
+                "-pix_fmt yuv420p",
+                "-c:a copy",
+              ])
+              .output(wmOutputPath)
+          );
+        } else {
+          // delogo e box: filtro de vídeo simples.
+          await runFfmpeg((cmd) =>
+            cmd
+              .input(facePath)
+              .videoFilters(wmInfo.filter)
+              .outputOptions([
+                "-c:v libx264",
+                "-preset fast",
+                "-crf 20",
+                "-pix_fmt yuv420p",
+                "-c:a copy",
+              ])
+              .output(wmOutputPath)
+          );
+        }
+        faceForEdl = wmOutputPath;
+        console.info(`[video-builder] Marca d'água removida (${wmInfo.method}): ${wmOutputPath}`);
+      } catch (wmErr) {
+        console.warn(
+          `[video-builder] Remoção de marca d'água falhou, usando clipe original: ${
+            wmErr instanceof Error ? wmErr.message : String(wmErr)
+          }`
+        );
+        // wmOutputPath pode ter ficado incompleto; não adicionar ao cleanup.
+        faceForEdl = facePath;
+      }
     }
 
     for (let i = 0; i < brollBuffers.length; i++) {
@@ -1032,7 +1102,8 @@ export async function buildTalkingHeadVideo(
     }
 
     // Duração real do vídeo do rosto (ffprobe) — base da EDL.
-    const duration = await probeDurationSec(facePath);
+    // Usa faceForEdl (clipe com marca removida se disponível, ou original).
+    const duration = await probeDurationSec(faceForEdl);
     if (!Number.isFinite(duration) || duration < MIN_DURATION_MS / 1000) {
       throw new Error(`Vídeo do rosto muito curto (${duration}s)`);
     }
@@ -1052,11 +1123,11 @@ export async function buildTalkingHeadVideo(
     ).length;
 
     // === Mixagem de áudio: áudio do rosto (+ música com ducking) ===
-    // O áudio do rosto é o input 0 do passe de áudio; música é input 1.
+    // Usa faceForEdl para extrair o áudio (o clipe pré-processado mantém o áudio original).
     if (musicPath) {
       await runFfmpeg((cmd) =>
         cmd
-          .input(facePath)
+          .input(faceForEdl)
           .input(musicPath)
           .complexFilter([
             "[0:a]aformat=sample_rates=44100:channel_layouts=stereo,asplit=2[voice][sc]",
@@ -1070,7 +1141,7 @@ export async function buildTalkingHeadVideo(
     } else {
       await runFfmpeg((cmd) =>
         cmd
-          .input(facePath)
+          .input(faceForEdl)
           .outputOptions(["-map 0:a", "-c:a aac", "-b:a 192k"])
           .output(audioMixPath)
       );
@@ -1079,7 +1150,7 @@ export async function buildTalkingHeadVideo(
     // === Filtergraph de vídeo (replica build_graph do compose.py) ===
     const faceLabels = Array.from({ length: faceUses }, (_, i) => `f${i}`);
     const filters: string[] = [];
-    // input 0 = rosto; split em N cópias (uma por uso).
+    // input 0 = rosto (com marca removida); split em N cópias (uma por uso).
     if (faceUses === 1) {
       filters.push(`[0:v]null[${faceLabels[0]}]`);
     } else {
@@ -1157,7 +1228,7 @@ export async function buildTalkingHeadVideo(
     filters.push(caption ? `[vcat]${caption}[vout]` : `[vcat]null[vout]`);
 
     await runFfmpeg((cmd) => {
-      let c = cmd.input(facePath); // input 0
+      let c = cmd.input(faceForEdl); // input 0 (rosto, com marca removida se aplicável)
       for (const bp of brollPaths) c = c.input(bp); // inputs 1..N (imagens)
       c = c.input(audioMixPath); // input N+1 = áudio mixado
       const audioInputIdx = brollPaths.length + 1;
@@ -1188,6 +1259,8 @@ export async function buildTalkingHeadVideo(
   } finally {
     const allTempFiles = [...brollPaths, audioMixPath, outputPath];
     if (faceIsTemp) allTempFiles.push(facePath);
+    // Se a marca d'água foi removida, faceForEdl aponta para um temp diferente de facePath.
+    if (faceForEdl && faceForEdl !== facePath) allTempFiles.push(faceForEdl);
     if (musicPath) allTempFiles.push(musicPath);
     await Promise.allSettled(
       allTempFiles.map((f) => fs.unlink(f).catch(() => {}))
@@ -1351,6 +1424,33 @@ export async function applyReelSfx(params: {
   }
 }
 
+/**
+ * Retorna as dimensões reais (width × height) do primeiro stream de vídeo via
+ * ffprobe. Rejeita se o probe falhar ou nenhum stream de vídeo for encontrado.
+ */
+export function probeVideoDimensions(
+  filePath: string
+): Promise<{ width: number; height: number }> {
+  return new Promise((resolve, reject) => {
+    ffmpegLib.ffprobe(filePath, (err, data) => {
+      if (err) {
+        reject(new Error(`ffprobe dimensões falhou: ${err.message}`));
+        return;
+      }
+      const videoStream = data?.streams?.find(
+        (s) => s.codec_type === "video" && s.width && s.height
+      );
+      if (!videoStream || !videoStream.width || !videoStream.height) {
+        reject(
+          new Error(`ffprobe: stream de vídeo com dimensões não encontrado em ${filePath}`)
+        );
+        return;
+      }
+      resolve({ width: videoStream.width, height: videoStream.height });
+    });
+  });
+}
+
 /** Mede a duração (segundos) de uma mídia via ffprobe (fluent-ffmpeg). */
 function probeDurationSec(filePath: string): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -1363,6 +1463,164 @@ function probeDurationSec(filePath: string): Promise<number> {
       resolve(typeof d === "number" ? d : Number(d));
     });
   });
+}
+
+// ============================================================
+// REMOÇÃO DE MARCA D'ÁGUA DE CANTO (Flow ✦ watermark)
+//
+// O Google Flow coloca um logo "✦" no CANTO INFERIOR DIREITO dos clipes
+// de avatar gerados. Esta seção provê:
+//   - buildCornerLogoFilter  — PURA; calcula filtro ffmpeg sem tocar em disco.
+//   - flowWatermarkEnabled   — lê FLOW_WATERMARK_REMOVAL env (default "off").
+//   - flowWatermarkFilter    — monta o filtro com as configurações de env.
+//
+// IMPORTANTE: a posição é FIXA e deve ser calibrada com um clipe real usando
+// o harness _watermark-calib.harness.test.ts antes de ligar em produção.
+// O ffmpeg NÃO detecta o logo automaticamente.
+//
+// Integração gated: ligado em buildTalkingHeadVideo somente quando
+// FLOW_WATERMARK_REMOVAL=on. Degradação graciosa: qualquer falha na
+// aplicação do filtro é ignorada e o clipe original é usado.
+// ============================================================
+
+/** Região fracionária que delimita a área de remoção (0-1 relativo ao frame). */
+export interface WatermarkRegion {
+  /** Fração X do canto esquerdo da caixa (ex.: 0.80 = 80% da largura). */
+  xFrac: number;
+  /** Fração Y do topo da caixa (ex.: 0.86 = 86% da altura). */
+  yFrac: number;
+  /** Fração da largura da caixa (ex.: 0.19 = 19% da largura do frame). */
+  wFrac: number;
+  /** Fração da altura da caixa (ex.: 0.13 = 13% da altura do frame). */
+  hFrac: number;
+}
+
+/** Métodos de remoção suportados. */
+export type WatermarkMethod = "delogo" | "blur" | "box";
+
+/**
+ * Defaults calibrados no clipe real do fundador (720×1280):
+ * caixa 554/1102/96/104 → frações independentes de resolução.
+ * Válidos também em 1080×1920 e qualquer resolução 9:16.
+ */
+const FLOW_WATERMARK_REGION_DEFAULT: WatermarkRegion = {
+  xFrac: 0.769,
+  yFrac: 0.861,
+  wFrac: 0.133,
+  hFrac: 0.081,
+};
+
+/**
+ * Calcula o filtro ffmpeg para remover/cobrir o logo de canto.
+ * PURA — não acessa disco, env ou ffmpeg.
+ *
+ * Comportamento por method:
+ *   "delogo" — usa o filtro nativo delogo do ffmpeg. IMPORTANTE: o delogo
+ *     precisa de pixels EXTERNOS à caixa para reconstruir a imagem, portanto
+ *     a caixa NÃO pode tocar a borda do frame. Se a região calculada encostar
+ *     na borda direita ou inferior, ela é recuada 2px automaticamente. Atenção:
+ *     se o logo estiver realmente na borda extrema (x+w = width), o delogo pode
+ *     produzir artefatos — prefira "blur" ou "box" nesses casos.
+ *   "blur" — recorta a região, aplica boxblur e sobrepõe de volta via
+ *     filter_complex. É o método mais robusto quando a mão do apresentador
+ *     passa sobre o logo (o blur não cria borda dura).
+ *   "box" — preenche a caixa com preto sólido via drawbox. Mais simples e
+ *     rápido, mas deixa uma caixa preta visível.
+ *
+ * @param width    Largura do frame em pixels.
+ * @param height   Altura do frame em pixels.
+ * @param region   Frações relativas da caixa (padrão = Flow ✦ inferior-direito).
+ * @param method   Método de remoção (padrão = "delogo").
+ * @returns        String de filtro ffmpeg pronta para uso em -vf ou complexFilter.
+ */
+export function buildCornerLogoFilter(
+  width: number,
+  height: number,
+  region: WatermarkRegion = FLOW_WATERMARK_REGION_DEFAULT,
+  method: WatermarkMethod = "delogo"
+): string {
+  // Converter frações para pixels inteiros.
+  let x = Math.round(region.xFrac * width);
+  let y = Math.round(region.yFrac * height);
+  let w = Math.round(region.wFrac * width);
+  let h = Math.round(region.hFrac * height);
+
+  // Clamp: caixa deve estar dentro do frame.
+  x = Math.max(0, Math.min(x, width - 1));
+  y = Math.max(0, Math.min(y, height - 1));
+  w = Math.max(1, Math.min(w, width - x));
+  h = Math.max(1, Math.min(h, height - y));
+
+  if (method === "delogo") {
+    // delogo precisa de banda externa: recuar 2px da borda direita/inferior.
+    // Sem essa margem, o ffmpeg reporta erro "Cannot read information outside
+    // the image" quando x+w == width ou y+h == height.
+    const rightEdge = x + w;
+    const bottomEdge = y + h;
+    if (rightEdge >= width) {
+      const excess = rightEdge - (width - 2);
+      x = Math.max(0, x - excess);
+      w = Math.min(w, width - x - 2);
+    }
+    if (bottomEdge >= height) {
+      const excess = bottomEdge - (height - 2);
+      y = Math.max(0, y - excess);
+      h = Math.min(h, height - y - 2);
+    }
+    return `delogo=x=${x}:y=${y}:w=${w}:h=${h}`;
+  }
+
+  if (method === "box") {
+    return `drawbox=x=${x}:y=${y}:w=${w}:h=${h}:color=black@1:t=fill`;
+  }
+
+  // method === "blur" (default): recorta a região, borra e sobrepõe de volta.
+  // Retorna a string de filter_complex com label de saída [wm_out].
+  // O chamador deve usar .complexFilter([filter]) e mapear [wm_out] na saída.
+  return `[0:v]crop=${w}:${h}:${x}:${y},boxblur=12:2[wm_blur];[0:v][wm_blur]overlay=${x}:${y}[wm_out]`;
+}
+
+/** Remoção de marca d'água ligada? Lê FLOW_WATERMARK_REMOVAL (default "off"). */
+export function flowWatermarkEnabled(): boolean {
+  return ["on", "1", "true", "yes"].includes(
+    (process.env.FLOW_WATERMARK_REMOVAL ?? "off").toLowerCase()
+  );
+}
+
+/**
+ * Monta o filtro de remoção de marca d'água a partir das envs de configuração.
+ * Lê:
+ *   FLOW_WATERMARK_METHOD  — "delogo" | "blur" | "box" (default "delogo")
+ *   FLOW_WATERMARK_XFRAC   — fração X (default 0.769)
+ *   FLOW_WATERMARK_YFRAC   — fração Y (default 0.861)
+ *   FLOW_WATERMARK_WFRAC   — fração largura (default 0.133)
+ *   FLOW_WATERMARK_HFRAC   — fração altura (default 0.081)
+ *
+ * Retorna null se FLOW_WATERMARK_REMOVAL não estiver ligado.
+ */
+export function flowWatermarkFilter(
+  width: number,
+  height: number
+): { method: WatermarkMethod; filter: string } | null {
+  if (!flowWatermarkEnabled()) return null;
+
+  const method = (
+    process.env.FLOW_WATERMARK_METHOD ?? "delogo"
+  ).toLowerCase() as WatermarkMethod;
+  const safeMethod: WatermarkMethod =
+    method === "blur" || method === "box" ? method : "delogo";
+
+  const region: WatermarkRegion = {
+    xFrac: parseFloat(process.env.FLOW_WATERMARK_XFRAC ?? "0.769"),
+    yFrac: parseFloat(process.env.FLOW_WATERMARK_YFRAC ?? "0.861"),
+    wFrac: parseFloat(process.env.FLOW_WATERMARK_WFRAC ?? "0.133"),
+    hFrac: parseFloat(process.env.FLOW_WATERMARK_HFRAC ?? "0.081"),
+  };
+
+  return {
+    method: safeMethod,
+    filter: buildCornerLogoFilter(width, height, region, safeMethod),
+  };
 }
 
 /**
