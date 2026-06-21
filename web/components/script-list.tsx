@@ -160,9 +160,9 @@ function buildFullText(script: ScriptItem): string {
       lines.push('Prompt completo (cole no Flow):');
       lines.push(s.flowPrompt);
     } else {
-      // Cenas 2..N: referenciar a cena anterior e colar só a fala.
+      // Cenas 2..N: referenciar a cena anterior e colar a fala com prefixo.
       lines.push('Selecione a cena anterior como referência e cole só a fala:');
-      lines.push(`"${s.fala}"`);
+      lines.push(s.flowPrompt);
     }
     lines.push('');
   });
@@ -243,16 +243,16 @@ function ScriptCard({ script }: { script: ScriptItem }) {
                 </div>
               </>
             ) : (
-              // Cenas 2..N: referenciar a cena anterior e colar só a fala.
+              // Cenas 2..N: referenciar a cena anterior e colar a fala com prefixo.
               <>
                 <div className="rounded-md bg-background/60 p-2">
                   <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
                     Selecione a cena anterior como referência e cole só a fala
                   </p>
-                  <p className="text-xs text-muted-foreground">{scene.fala}</p>
+                  <p className="text-xs text-muted-foreground">{scene.flowPrompt}</p>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
-                  <CopyButton text={scene.fala} label="Copiar fala" />
+                  <CopyButton text={scene.flowPrompt} label="Copiar fala" />
                 </div>
               </>
             )}

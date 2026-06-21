@@ -26,7 +26,7 @@ vi.mock("@google/generative-ai", () => ({
 }));
 
 const FULL_FLOW_PROMPT =
-  'man, short beard, plain black t-shirt, modern home office, lapel microphone, vertical 9:16, says in Portuguese: "anota estas 3 IAs gratuitas que economizam horas"';
+  'man, short beard, plain black t-shirt, modern home office, lapel microphone, vertical 9:16. FALA EXATA EM PORTUGUÊS DO BRASIL E SEM LEGENDA: "anota estas 3 IAs gratuitas que economizam horas"';
 
 function fakeScriptJson(sceneCount: number): string {
   const scenes = Array.from({ length: sceneCount }, (_, i) => {
@@ -54,8 +54,8 @@ function fakeScriptJson(sceneCount: number): string {
       iluminacao: "Luz quente ao fundo",
       mic: "lapela",
       broll: "Screen-recording do app",
-      // Cenas 2..N: flowPrompt SÓ COM A FALA (sem avatar/cenário).
-      flowPrompt: `"fala da cena ${i + 1} com puro valor conectado na próxima"`,
+      // Cenas 2..N: flowPrompt com prefixo obrigatório (sem avatar/cenário).
+      flowPrompt: `FALA EXATA EM PORTUGUÊS DO BRASIL E SEM LEGENDA: "fala da cena ${i + 1} com puro valor conectado na próxima"`,
     };
   });
   return JSON.stringify({
@@ -318,10 +318,122 @@ describe("generateVideoScript — duração herdada + flowPrompt 2..N só-fala",
     const prompts = mockGenerateContent.mock.calls.map((c) => String(c[0]));
     const structuring = prompts.find((p) => p.includes("EXATAMENTE"));
     expect(structuring).toBeDefined();
-    // Instrui as Cenas 2..N a usar APENAS A FALA no flowPrompt.
-    expect(structuring).toContain("APENAS A FALA");
+    // Instrui as Cenas 2..N a usar o prefixo obrigatório + só a fala no flowPrompt.
+    expect(structuring).toContain("FALA EXATA EM PORTUGUÊS DO BRASIL E SEM LEGENDA");
     // Todas as cenas têm a mesma duração (sem "8s cada" hardcoded).
     expect(structuring).toContain("TODAS de 10s");
     expect(structuring).not.toContain("8s cada");
+  });
+});
+
+// ── ROTEIRO EM LOOP (seamless loop) — toggle ORTOGONAL ao formato, default OFF ──
+// Garante que: com loop=true o prompt de estruturação ganha a instrução de LOOP
+// e VideoScript.loop reflete o input; com loop=false (ou omitido) NADA muda
+// (sem a instrução de LOOP). As regras de CTA honesta / coerência /
+// links-na-legenda continuam cobertas e VERDES nos dois caminhos (não afrouxadas).
+describe("generateVideoScript — modo LOOP (seamless loop, ortogonal ao formato)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    process.env.GEMINI_API_KEY = "test-key-for-smoke";
+    process.env.SCRIPT_WRITER_GROUNDING = "off";
+    mockGenerateContent.mockImplementation((prompt: string) => {
+      const m = /EXATAMENTE (\d+) CENAS/.exec(String(prompt));
+      const n = m ? Number(m[1]) : 6;
+      return Promise.resolve({ response: { text: () => fakeScriptJson(n) } });
+    });
+  });
+
+  /** Pega o prompt da 2ª chamada (estruturação JSON) das chamadas mockadas. */
+  function structuringPrompt(): string {
+    const prompts = mockGenerateContent.mock.calls.map((c) => String(c[0]));
+    const p = prompts.find((x) => x.includes("EXATAMENTE"));
+    expect(p).toBeDefined();
+    return p as string;
+  }
+
+  it("loop=true: o prompt de estruturação contém a instrução de LOOP (emenda gramatical)", async () => {
+    const { generateVideoScript } = await import("./script-writer.js");
+    await generateVideoScript({
+      niche: "IA no dia a dia",
+      budgetCredits: 1000,
+      instagramHandle: "inteligenciafelix",
+      loop: true,
+    });
+    const structuring = structuringPrompt();
+    expect(structuring).toContain("FORMATO EM LOOP (ligado)");
+    expect(structuring).toContain("EMENDA GRAMATICAL");
+    expect(structuring).toContain("TESTE OBRIGATÓRIO");
+  });
+
+  it("loop=false: o prompt de estruturação NÃO contém a instrução de LOOP", async () => {
+    const { generateVideoScript } = await import("./script-writer.js");
+    await generateVideoScript({
+      niche: "IA no dia a dia",
+      budgetCredits: 1000,
+      instagramHandle: "inteligenciafelix",
+      loop: false,
+    });
+    const structuring = structuringPrompt();
+    expect(structuring).not.toContain("FORMATO EM LOOP (ligado)");
+    expect(structuring).not.toContain("EMENDA GRAMATICAL");
+  });
+
+  it("loop omitido (default OFF): o prompt NÃO contém a instrução de LOOP", async () => {
+    const { generateVideoScript } = await import("./script-writer.js");
+    await generateVideoScript({
+      niche: "IA no dia a dia",
+      budgetCredits: 1000,
+      instagramHandle: "inteligenciafelix",
+    });
+    const structuring = structuringPrompt();
+    expect(structuring).not.toContain("FORMATO EM LOOP (ligado)");
+  });
+
+  it("VideoScript.loop reflete o input (true/false/omitido)", async () => {
+    const { generateVideoScript } = await import("./script-writer.js");
+    const base = {
+      niche: "IA no dia a dia",
+      budgetCredits: 1000,
+      instagramHandle: "inteligenciafelix",
+    } as const;
+
+    const on = await generateVideoScript({ ...base, loop: true });
+    expect(on.loop).toBe(true);
+
+    const off = await generateVideoScript({ ...base, loop: false });
+    expect(off.loop).toBe(false);
+
+    const omitted = await generateVideoScript({ ...base });
+    expect(omitted.loop).toBe(false);
+  });
+
+  it("o prompt instrui 'FALA EXATA EM PORTUGUÊS DO BRASIL E SEM LEGENDA' para Cena 1 e Cenas 2..N", async () => {
+    const { generateVideoScript } = await import("./script-writer.js");
+    await generateVideoScript({
+      niche: "IA no dia a dia",
+      budgetCredits: 1000,
+      instagramHandle: "inteligenciafelix",
+    });
+    const structuring = structuringPrompt();
+    expect(structuring).toContain("FALA EXATA EM PORTUGUÊS DO BRASIL E SEM LEGENDA");
+  });
+
+  it("CTA honesta / coerência / links-na-legenda SEGUEM cobertas com loop=true (nada afrouxado)", async () => {
+    const { generateVideoScript } = await import("./script-writer.js");
+    await generateVideoScript({
+      niche: "IA no dia a dia",
+      budgetCredits: 1000,
+      instagramHandle: "inteligenciafelix",
+      loop: true,
+    });
+    const structuring = structuringPrompt();
+    // A CTA continua ÚNICA e SÓ na cena final.
+    expect(structuring).toContain("os links estão na legenda");
+    expect(structuring).toContain("UMA ÚNICA VEZ");
+    // Honestidade: nunca link na bio, nunca DM, nunca inventar URL.
+    expect(structuring).toContain("link na bio");
+    expect(structuring).toContain("NUNCA invente");
+    // Coerência: falas conectadas / puro valor no meio (DOUTRINA_BEATS presente).
+    expect(structuring).toContain("BEATS DA DOUTRINA");
   });
 });

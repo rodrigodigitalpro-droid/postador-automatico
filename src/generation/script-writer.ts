@@ -213,6 +213,12 @@ export interface VideoScript {
    * (3) e, eventualmente, "tutorial" (1). Pode vir VAZIO nos demais formatos.
    */
   tools: ScriptTool[];
+  /**
+   * ROTEIRO EM LOOP (seamless loop) — registra o modo usado. ORTOGONAL ao
+   * formato: quando true, o roteiro foi escrito pra dar sensação de loop contínuo
+   * (a última fala emenda na primeira no replay automático). Default false.
+   */
+  loop: boolean;
 }
 
 /** Plano de cenas dimensionado pelo orçamento. */
@@ -445,6 +451,16 @@ const FORMAT_STRUCTURE: Record<ScriptFormat, string> = {
   ].join("\n"),
 };
 
+/**
+ * ROTEIRO EM LOOP (seamless loop) — bloco de instrução ORTOGONAL ao formato,
+ * injetado no prompt de estruturação SOMENTE quando `loop` está ligado. O loop é
+ * semântico/verbal: a última fala (cena "cta") emenda na primeira (cena "gancho")
+ * no replay automático, SEM quebrar a coesão nem repetir a CTA. Quando desligado,
+ * NADA muda (comportamento atual).
+ */
+const LOOP_INSTRUCTION =
+  'FORMATO EM LOOP (ligado) — LOOP PERFEITO (emenda gramatical no replay): a ÚLTIMA fala (cena role "cta") e a PRIMEIRA fala (cena role "gancho") devem formar UMA ÚNICA FRASE CONTÍNUA que dá a volta. A fala final TERMINA com uma oração ABERTA / conector pendurado (ex.: "...porque", "...assim que", "...e é por isso que", "...só não esquece que", "...lembra que") que emenda DIRETO nas primeiras palavras da Cena 1 — de modo que, no replay automático, [fim da última fala] + [início da Cena 1] se leiam como UMA frase só, sem corte e fazendo sentido. NÃO é eco temático (repetir uma palavra no fim): é EMENDA GRAMATICAL real — a Cena 1 COMPLETA a oração que a última fala deixou aberta. TESTE OBRIGATÓRIO: ler em voz alta a última fala seguida IMEDIATAMENTE da fala da Cena 1 tem que fluir como fala contínua e natural. A Cena 1 ainda precisa ser uma ABERTURA FORTE e autônoma pra quem vê pela 1ª vez (passa no HOOK TEST) E ao mesmo tempo completar a oração aberta do fim. A ÚNICA CTA (seguir + "os links estão na legenda" se houver tools + comentar/salvar) vem ANTES do gancho de emenda, dentro da mesma cena final; o conector de loop é o ÚLTIMO pedaço da fala — nunca uma CTA a mais, nunca no meio. Exemplo: Cena 1 = "Quando você comete esses erros, você perde clientes." / fala final = "...comenta e compartilha com um amigo, assim você não esquece que..." → no loop emenda: "...você não esquece que quando você comete esses erros, você perde clientes."';
+
 /** Linha do JSON "tools" por formato (vazio nos formatos que não usam). */
 const TOOLS_INSTRUCTION: Record<ScriptFormat, string> = {
   ferramentas:
@@ -488,11 +504,15 @@ function buildScriptPrompt(
   research: string,
   sceneCount: number,
   durationS: number,
-  format: ScriptFormat
+  format: ScriptFormat,
+  loop: boolean
 ): string {
   // Palavras-alvo UNIFORMES: todas as cenas têm a MESMA duração (durationS). As
   // Cenas 2..N herdam a duração da Cena 1 no modo referência (não há 8s fixo).
   const wordTarget = WORDS_PER_DURATION[durationS] ?? 22;
+  // ROTEIRO EM LOOP (ortogonal ao formato): só injeta o bloco quando ligado.
+  // Quando desligado, a string vazia some do prompt (comportamento atual).
+  const loopBlock = loop ? `\n${LOOP_INSTRUCTION}\n` : "";
   return `Você é um ROTEIRISTA-MESTRE de conteúdo orgânico para Instagram Reels.
 ${ANTI_IMPERSONATION}
 Você escreve NA VOZ do criador @${instagramHandle} (nicho: "${niche}", PT-BR, didático, direto, sem termos técnicos).
@@ -508,7 +528,7 @@ ESTRUTURA OBRIGATÓRIA DESTE ROTEIRO:
 ${FORMAT_STRUCTURE[format]}
 
 ${DOUTRINA_BEATS}
-
+${loopBlock}
 FRASE-ÂNCORA DO HOOK ("hookFrase"): produza TAMBÉM uma frase de 5 a 9 palavras, em CAIXA ALTA, que seja PROMESSA, CHOQUE ou PERGUNTA e passe no HOOK TEST. Ela vira a TARJA VERMELHA dos 0-3s do reel. Sem pontuação final, sem aspas, sem emoji. Ex.: "ANOTA ESTAS 7 IAS GRATUITAS", "VOCÊ ESTÁ USANDO O CHATGPT ERRADO".
 
 Regra comum a TODOS os formatos: o roteiro é UM VÍDEO COESO. O CTA de engajamento (seguir/salvar/comentar) aparece UMA ÚNICA VEZ e SÓ na cena final (role "cta") — é OBRIGATÓRIO lá. PROIBIDO qualquer CTA, follow ("me segue"/"se inscreve") ou comando de interação ("salva esse"/"comenta"/"pausa e anota"/"manda pra quem precisa") nas cenas do gancho e do meio: elas são PURO VALOR com falas que emendam uma na outra. Na cena "cta", SE o vídeo cita ferramentas/recursos com LINKS REAIS (há "tools"), a fala deve apontar pra LEGENDA ("os links estão na legenda") — os links reais entram na legenda do post, não na fala. SENÃO, CTA puramente de engajamento. NUNCA prometa "link na bio"/"link no perfil"/"tá na bio" — a conta NÃO controla a bio (promessa DESONESTA). NUNCA prometa enviar links/material por DM ou comentário — a conta NÃO entrega automático (promessa FALSA). NUNCA invente/fabrique URL. SEM isca/"ímã de captura".
@@ -525,8 +545,8 @@ homem, barba curta, CAMISETA PRETA LISA, home office moderno (estante desfocada,
 MICROFONE DE LAPELA na gola, vertical 9:16. Só a fala e o leve movimento de câmera mudam entre as cenas.
 
 "flowPrompt" POR CENA — REGRA RÍGIDA (como o Flow é realmente operado):
-- Cena 1 (role "gancho"): "flowPrompt" COMPLETO em INGLÊS, descrevendo a pessoa + cenário + câmera + roupa + luz + microfone E a FALA em português entre aspas. É o ÚNICO prompt completo do roteiro (a Cena 1 é gerada por texto).
-- Cenas 2 a ${sceneCount}: "flowPrompt" deve conter APENAS A FALA desta cena, em português, entre aspas — NADA MAIS. NÃO repita avatar, cenário, câmera, roupa, luz nem microfone: essas cenas são produzidas SELECIONANDO A CENA ANTERIOR COMO REFERÊNCIA e colando SÓ ESTA FALA. Ex.: "agora a segunda ferramenta é o NotebookLM, que resume PDFs em segundos".
+- Cena 1 (role "gancho"): "flowPrompt" COMPLETO em INGLÊS, descrevendo a pessoa + cenário + câmera + roupa + luz + microfone E, na parte da fala, use EXATAMENTE o formato: FALA EXATA EM PORTUGUÊS DO BRASIL E SEM LEGENDA: "<a fala>". É o ÚNICO prompt completo do roteiro (a Cena 1 é gerada por texto).
+- Cenas 2 a ${sceneCount}: "flowPrompt" deve conter APENAS: FALA EXATA EM PORTUGUÊS DO BRASIL E SEM LEGENDA: "<a fala desta cena>" — NADA MAIS. NÃO repita avatar, cenário, câmera, roupa, luz nem microfone: essas cenas são produzidas SELECIONANDO A CENA ANTERIOR COMO REFERÊNCIA e colando SÓ ESTA FALA. Ex.: FALA EXATA EM PORTUGUÊS DO BRASIL E SEM LEGENDA: "agora a segunda ferramenta é o NotebookLM, que resume PDFs em segundos".
 
 ${TOOLS_INSTRUCTION[format]}
 
@@ -544,7 +564,7 @@ Responda APENAS JSON válido (sem markdown, sem texto fora do JSON) neste format
       "iluminacao": "<descrição da luz>",
       "mic": "lapela",
       "broll": "<sugestão CONCRETA de b-roll desta cena — NUNCA 'none'>",
-      "flowPrompt": "<Cena 1: prompt COMPLETO em INGLÊS com pessoa+cenário+câmera+roupa+luz+mic e a FALA em português entre aspas. Cenas 2..N: APENAS a fala em português entre aspas, sem avatar/cenário/câmera>"
+      "flowPrompt": "<Cena 1: prompt COMPLETO em INGLÊS com pessoa+cenário+câmera+roupa+luz+mic e FALA EXATA EM PORTUGUÊS DO BRASIL E SEM LEGENDA: \"<fala>\". Cenas 2..N: APENAS FALA EXATA EM PORTUGUÊS DO BRASIL E SEM LEGENDA: \"<fala>\", sem avatar/cenário/câmera>"
     }
   ],
   "tools": []
@@ -657,7 +677,8 @@ function toVideoScript(
   parsed: unknown,
   durationS: number,
   topicFallback: string,
-  format: ScriptFormat
+  format: ScriptFormat,
+  loop: boolean
 ): VideoScript {
   const obj = (parsed ?? {}) as Record<string, unknown>;
   const rawScenes = Array.isArray(obj.scenes) ? obj.scenes : [];
@@ -708,6 +729,8 @@ function toVideoScript(
       (sceneCount - 1) * REFERENCE_SCENE_COST,
     scenes,
     tools,
+    // Registra o modo de loop usado (ortogonal ao formato). Default false.
+    loop,
   };
 }
 
@@ -727,6 +750,12 @@ export interface GenerateVideoScriptInput {
    * ("ferramentas"). A TASK escolhe por rotação determinística e passa aqui.
    */
   format?: ScriptFormat;
+  /**
+   * ROTEIRO EM LOOP (seamless loop) — ORTOGONAL ao formato. Quando true, o
+   * roteiro é escrito pra emendar a última fala na primeira no replay automático.
+   * Opcional: default false (comportamento atual). A UI passa o toggle aqui.
+   */
+  loop?: boolean;
 }
 
 /**
@@ -747,6 +776,7 @@ export async function generateVideoScript(
   const niche = input.niche?.trim() || "IA no dia a dia";
   const handle = input.instagramHandle?.trim().replace(/^@/, "") || "perfil";
   const format = input.format ?? DEFAULT_SCRIPT_FORMAT;
+  const loop = input.loop ?? false;
   const plan = planScenes(input.budgetCredits);
 
   const genAI = getGenAI();
@@ -793,10 +823,17 @@ export async function generateVideoScript(
       research,
       plan.sceneCount,
       plan.sceneDurationS,
-      format
+      format,
+      loop
     )
   );
   const parsed = extractJsonObject(result.response.text());
 
-  return toVideoScript(parsed, plan.sceneDurationS, `Tendência de ${niche}`, format);
+  return toVideoScript(
+    parsed,
+    plan.sceneDurationS,
+    `Tendência de ${niche}`,
+    format,
+    loop
+  );
 }

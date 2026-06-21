@@ -10,8 +10,8 @@
  * COMO USAR quando o vídeo real do Flow chegar:
  *
  *   1. Salve o MP4 em qualquer pasta acessível.
- *   2. Rode:
- *        WM_SAMPLE="C:/caminho/para/clip.mp4" npx vitest run src/media/__tests__/_watermark-calib.harness.test.ts
+ *   2. Rode (excluído do `npm test`; PowerShell):
+ *        $env:WM_SAMPLE="C:/caminho/para/clip.mp4"; npx vitest run --config vitest.harness.config.ts src/media/__tests__/_watermark-calib.harness.test.ts
  *   3. Abra as imagens geradas em C:/Users/Rodrigo Felix/Desktop/reel-teste/:
  *        wm_check.png   — retângulo verde (delogo show=1) sobre o frame
  *        wm_before.png  — frame original (sem remoção)

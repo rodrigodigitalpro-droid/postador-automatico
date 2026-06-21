@@ -54,6 +54,11 @@ export const videoScriptTask = task({
     userId?: string;
     /** Override opcional do nicho (default: nicho da conta). */
     niche?: string;
+    /**
+     * ROTEIRO EM LOOP (seamless loop) — ortogonal ao formato. Default false.
+     * Quando true, o roteiro é escrito pra emendar a última fala na primeira.
+     */
+    loop?: boolean;
   }) => {
     if (!payload.socialAccountId) {
       throw new AbortTaskRunError("video-script-task requer socialAccountId");
@@ -113,6 +118,9 @@ export const videoScriptTask = task({
     // total já gerado neste mês civil) como índice — o PRÓXIMO roteiro é este.
     const format = SCRIPT_FORMATS[doneThisMonth % SCRIPT_FORMATS.length];
 
+    // ROTEIRO EM LOOP (seamless loop) — ortogonal ao formato. Default false.
+    const loop = payload.loop ?? false;
+
     logger.info("video-script-task: orçamento calculado", {
       socialAccountId: account.id,
       monthlyBudget,
@@ -123,6 +131,7 @@ export const videoScriptTask = task({
       videosLeft,
       perVideoBudget,
       format,
+      loop,
       sceneCount: plan.sceneCount,
       sceneDurationS: plan.sceneDurationS,
       creditsEstimated: plan.creditsEstimated,
@@ -136,6 +145,7 @@ export const videoScriptTask = task({
       budgetCredits: perVideoBudget,
       instagramHandle,
       format,
+      loop,
     });
 
     const id = randomUUID();

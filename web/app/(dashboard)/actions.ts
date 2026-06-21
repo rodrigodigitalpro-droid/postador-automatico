@@ -807,8 +807,13 @@ export type GenerateScriptResult =
  * agora"). A task video-script-task calcula o orçamento por vídeo a partir dos
  * créditos restantes e salva o roteiro. Fire-and-forget: o roteiro aparece na
  * lista em alguns minutos (a página relê ao recarregar).
+ *
+ * `loop` (ROTEIRO EM LOOP / seamless loop) é ortogonal ao formato e default
+ * false: quando true, o roteiro é escrito pra emendar a última fala na primeira.
  */
-export async function generateScriptNow(): Promise<GenerateScriptResult> {
+export async function generateScriptNow(
+  loop = false,
+): Promise<GenerateScriptResult> {
   const session = await auth.api.getSession({ headers: await headers() });
   if (!session?.user?.id) {
     redirect('/login');
@@ -842,6 +847,7 @@ export async function generateScriptNow(): Promise<GenerateScriptResult> {
     const trigger = await triggerTask('video-script-task', {
       socialAccountId: account.id,
       userId,
+      loop: Boolean(loop),
     });
     if (!trigger.ok) {
       return { success: false, error: `Não foi possível iniciar o roteiro: ${trigger.error}` };

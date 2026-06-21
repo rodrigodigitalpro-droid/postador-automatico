@@ -6,6 +6,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
+    "test:harness": "vitest run --config vitest.harness.config.ts",
     "typecheck": "tsc --noEmit -p tsconfig.typecheck.json",
     "dev": "npx trigger.dev@latest dev",
     "deploy": "npx trigger.dev@4.4.3 deploy"
