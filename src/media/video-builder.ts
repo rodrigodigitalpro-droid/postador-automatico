@@ -1199,14 +1199,15 @@ export async function buildTalkingHeadVideo(
 // M-54 — SFX SINTÉTICOS (doutrina @odanilogato): impacto no hook, whoosh nas
 // trocas de cena/itens e riser curto antes do CTA. TUDO gerado via ffmpeg (sem
 // assets externos) e mixado em volume BAIXO sobre o áudio final — não atrapalha
-// a narração. GATED por env REEL_SFX (default "off"); fallback gracioso: se o
+// a narração. LIGADO por padrão (default "on"); fallback gracioso: se o
 // passe de SFX falhar por qualquer motivo, o reel sai com o áudio original.
+// Desliga com REEL_SFX=off.
 // ============================================================
 
-/** SFX ligado? default OFF (seguro). Liga com REEL_SFX=on|1|true. */
-function reelSfxEnabled(): boolean {
+/** SFX ligado? default ON (produção). Desliga com REEL_SFX=off. */
+export function reelSfxEnabled(): boolean {
   return ["on", "1", "true", "yes"].includes(
-    (process.env.REEL_SFX ?? "off").toLowerCase()
+    (process.env.REEL_SFX ?? "on").toLowerCase()
   );
 }
 
@@ -1216,7 +1217,7 @@ function reelSfxEnabled(): boolean {
  * e o início do CTA é o começo do ÚLTIMO segmento (a última cena = payoff/CTA).
  * PURA.
  */
-function sfxTimeline(segments: NarrationSegment[]): {
+export function sfxTimeline(segments: NarrationSegment[]): {
   cutsSec: number[];
   totalSec: number;
   ctaStartSec: number;
@@ -1250,7 +1251,7 @@ const SFX_BED_VOLUME = 0.18;
  * @param totalSec duração total do áudio (s).
  * @param ctaStartSec início do bloco final/CTA (s) — base do riser.
  */
-function buildSfxLayers(
+export function buildSfxLayers(
   cutsSec: number[],
   totalSec: number,
   ctaStartSec: number
@@ -1299,10 +1300,10 @@ function buildSfxLayers(
 
 /**
  * Aplica os SFX sintéticos sobre o áudio mixado. Retorna o caminho do áudio com
- * SFX, ou o PRÓPRIO inputAudioPath se REEL_SFX estiver off ou em qualquer falha
+ * SFX, ou o PRÓPRIO inputAudioPath se REEL_SFX=off ou em qualquer falha
  * (degradação graciosa — o reel nunca quebra por causa do SFX).
  */
-async function applyReelSfx(params: {
+export async function applyReelSfx(params: {
   inputAudioPath: string;
   outputAudioPath: string;
   cutsSec: number[];
