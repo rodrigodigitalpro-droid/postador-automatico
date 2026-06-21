@@ -344,6 +344,30 @@ export function PublicationCard({
               className="md:max-w-[160px]"
             />
           </div>
+        ) : publication.format === 'reel' ? (
+          // Reel: player de vídeo real quando a renderização terminou (coverUrl setado),
+          // ou skeleton "Renderizando…" enquanto o motor ainda não terminou.
+          publication.coverUrl ? (
+            <div className="w-full h-[160px] md:w-[120px] md:h-[120px] flex-shrink-0 rounded-md overflow-hidden bg-black">
+              {/* eslint-disable-next-line jsx-a11y/media-has-caption */}
+              <video
+                src={publication.mediaUrl ?? undefined}
+                poster={publication.coverUrl}
+                controls
+                preload="metadata"
+                className="w-full h-full object-cover"
+              />
+            </div>
+          ) : (
+            <div className="w-full h-[160px] md:w-[120px] md:h-[120px] flex-shrink-0 rounded-md overflow-hidden bg-muted relative">
+              <Skeleton className="w-full h-full" />
+              <span className="absolute inset-0 flex items-center justify-center">
+                <span className="text-[10px] text-muted-foreground text-center px-2 leading-tight">
+                  Renderizando o reel…<br />(1-2 min)
+                </span>
+              </span>
+            </div>
+          )
         ) : (
           // W-40 — imagem única clicável (lightbox para ampliar antes de aprovar).
           <ImagePreview url={publication.mediaUrl} />

@@ -152,7 +152,15 @@ export default async function DashboardPage({
       {primaryAccount && primaryAccount.isActive && entitled && (
         <ReadyStatusPanel
           mode={primaryAccount.autoPublishMode}
-          frequencia={primaryAccount.frequencia ?? 7}
+          postsPerDay={primaryAccount.postsPerDay ?? 1}
+          scheduleDays={(() => {
+            try {
+              const v = primaryAccount.scheduleDays ? JSON.parse(primaryAccount.scheduleDays) : [];
+              return Array.isArray(v) ? (v as number[]) : [];
+            } catch {
+              return [];
+            }
+          })()}
           hasPublications={userPublications.length > 0}
         />
       )}

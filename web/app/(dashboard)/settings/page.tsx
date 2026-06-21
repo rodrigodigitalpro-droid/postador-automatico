@@ -87,7 +87,6 @@ export default async function SettingsPage() {
             nicho: primary.nicho ?? '',
             tom: primary.tom ?? 'casual',
             idioma: primary.idioma ?? 'pt-BR',
-            frequencia: primary.frequencia ?? 3,
           }}
         />
       ) : (

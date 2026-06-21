@@ -145,6 +145,21 @@ export function AutopilotScheduleCard({
           </p>
         </div>
 
+        {/* Total semanal derivado da agenda (somente-leitura) */}
+        {(() => {
+          const activeDays = days.size === 0 ? 7 : days.size;
+          const weeklyTotal =
+            mode === 'peak'
+              ? postsPerDay * activeDays
+              : times.filter(Boolean).length * activeDays;
+          return (
+            <p className="text-xs text-cyan-400/80 font-medium">
+              ≈ {weeklyTotal} post{weeklyTotal !== 1 ? 's' : ''}/semana
+              {days.size === 0 ? ' (todos os dias)' : ` (${activeDays} dia${activeDays !== 1 ? 's' : ''})`}
+            </p>
+          );
+        })()}
+
         {/* Horários */}
         <div>
           <p className="mb-2 text-sm font-medium">Horários</p>

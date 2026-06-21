@@ -54,7 +54,6 @@ interface SettingsFormProps {
     nicho: string;
     tom: string;
     idioma: string;
-    frequencia: number;
   };
 }
 
@@ -66,7 +65,6 @@ export function SettingsForm({
   const [nicho, setNicho] = useState(initial.nicho);
   const [tom, setTom] = useState(initial.tom);
   const [idioma, setIdioma] = useState(initial.idioma);
-  const [frequencia, setFrequencia] = useState(initial.frequencia);
   const [isPending, startTransition] = useTransition();
   const [isDeleting, startDeleting] = useTransition();
 
@@ -78,7 +76,6 @@ export function SettingsForm({
         nicho,
         tom,
         idioma,
-        frequencia,
       });
       if (result.success) {
         toast.success('Configurações salvas — valem a partir da próxima geração.');
@@ -160,19 +157,6 @@ export function SettingsForm({
                   ))}
                 </select>
               </div>
-            </div>
-
-            <div className="space-y-2">
-              <Label htmlFor="frequencia">Posts por semana</Label>
-              <Input
-                id="frequencia"
-                type="number"
-                min={1}
-                max={7}
-                value={frequencia}
-                onChange={(e) => setFrequencia(Number(e.target.value))}
-                className="w-24"
-              />
             </div>
 
             <Button type="submit" disabled={isPending}>

@@ -55,7 +55,8 @@ const updateSettingsSchema = z.object({
   nicho: z.string().trim().min(3).max(200),
   tom: z.enum(['formal', 'casual', 'inspirador', 'humoristico']),
   idioma: z.enum(['pt-BR', 'en-US', 'es-ES']),
-  frequencia: z.coerce.number().int().min(1).max(7),
+  // frequencia é legado — ignorado; a agenda (scheduleDays + postsPerDay) é a fonte de verdade.
+  frequencia: z.coerce.number().int().min(1).max(7).optional(),
 });
 
 export type UpdateSettingsResult =
@@ -74,13 +75,14 @@ export async function updateAccountSettings(
   if (!parsed.success) {
     return { success: false, error: 'Dados inválidos — revise os campos.' };
   }
-  const { socialAccountId, nicho, tom, idioma, frequencia } = parsed.data;
+  const { socialAccountId, nicho, tom, idioma } = parsed.data;
 
   try {
     // Ownership embutido no WHERE (anti-IDOR, mesmo padrão das demais actions).
+    // frequencia NÃO é gravada aqui — a agenda (scheduleDays + postsPerDay) é a fonte de verdade.
     const updated = await db
       .update(socialAccounts)
-      .set({ nicho, tom, idioma, frequencia, updatedAt: new Date() })
+      .set({ nicho, tom, idioma, updatedAt: new Date() })
       .where(
         and(
           eq(socialAccounts.id, socialAccountId),

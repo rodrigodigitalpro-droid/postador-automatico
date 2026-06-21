@@ -27,15 +27,20 @@ const MODE_INFO: Record<string, { label: string; desc: string; step3: string }> 
 
 export function ReadyStatusPanel({
   mode,
-  frequencia,
+  postsPerDay,
+  scheduleDays,
   hasPublications,
 }: {
   mode: string;
-  frequencia: number;
+  postsPerDay: number;
+  scheduleDays: number[];
   hasPublications: boolean;
 }) {
   const info = MODE_INFO[mode] ?? MODE_INFO.manual;
-  const freqLabel = frequencia >= 7 ? 'todos os dias' : `${frequencia}x por semana`;
+  const activeDays = scheduleDays.length === 0 ? 7 : scheduleDays.length;
+  const weeklyTotal = postsPerDay * activeDays;
+  const diasLabel = activeDays === 7 ? 'todos os dias' : `${activeDays} dia${activeDays !== 1 ? 's' : ''}/semana`;
+  const freqLabel = `${postsPerDay} post${postsPerDay !== 1 ? 's' : ''}/dia · ${diasLabel} (~${weeklyTotal}/semana)`;
 
   return (
     <div className="space-y-4 rounded-xl border border-brand/30 bg-brand/[0.05] p-5">
@@ -61,7 +66,7 @@ export function ReadyStatusPanel({
         <div className="flex gap-2">
           <Clock className="mt-0.5 size-4 shrink-0 text-brand" />
           <div className="text-sm">
-            <p className="font-semibold">Frequência</p>
+            <p className="font-semibold">Agenda</p>
             <p className="text-muted-foreground">
               {freqLabel}, gerado de manhã (por volta das 6h, horário de Brasília).
             </p>
