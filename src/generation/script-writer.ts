@@ -20,9 +20,10 @@
 // meio) e a ÚNICA CTA de engajamento na cena final + b-roll concreto por cena.
 // "tools" só faz sentido em ferramentas/tutorial.
 //
-// O planejador (planScenes) dimensiona DURAÇÃO e nº de cenas pelos créditos
-// disponíveis do Omni Flash (9:16), preferindo cenas LONGAS (mais conteúdo) e
-// reduzindo só quando o orçamento aperta.
+// O planejador (planScenes) dimensiona DURAÇÃO da Cena 1 e nº de cenas pelo
+// orçamento disponível (Omni Flash 9:16). Modelo real: Cena 1 pela tabela base
+// (text-to-video, sem referência); Cenas 2..N = 8s fixos + 20 créditos cada
+// (encadeadas COM referência de avatar — o que o Flow cobra de fato).
 //
 // PARSE ROBUSTO: o grounding do Gemini não combina com responseMimeType JSON
 // (mesma restrição do market-intel). Por isso fazemos DUAS chamadas:
@@ -45,6 +46,7 @@ const GROUNDING_ENABLED = !["0", "false", "off"].includes(
 // ============================================================
 // TABELA DE CRÉDITOS — Omni Flash 9:16 (confirmada nas telas do protótipo)
 // Chave = duração da cena em segundos; valor = créditos por cena.
+// Usada APENAS para a Cena 1 (text-to-video, sem referência de avatar).
 // ============================================================
 export const CREDIT_COST: Record<number, number> = {
   4: 7,
@@ -52,6 +54,24 @@ export const CREDIT_COST: Record<number, number> = {
   8: 12,
   10: 15,
 };
+
+/**
+ * Custo real de cenas encadeadas COM REFERÊNCIA (Cenas 2..N).
+ *
+ * Quando a cena anterior é usada como referência para manter o avatar
+ * consistente, o Google Flow FORÇA 8s de duração e cobra 20 créditos/cena
+ * (Omni Flash, 9:16, x1 — confirmado em screenshot: "Duração com base no
+ * elemento · 8s", "20 créditos"). Isso é DIFERENTE da tabela base:
+ *   CREDIT_COST[8] = 12   ← text-to-video sem referência
+ *   REFERENCE_SCENE_COST = 20  ← encadeado COM referência (avatar consistente)
+ */
+export const REFERENCE_SCENE_COST = 20;
+
+/**
+ * Duração fixa das cenas encadeadas com referência (Cenas 2..N).
+ * O Flow não permite escolher duração quando há referência — trava em 8s.
+ */
+export const REFERENCE_SCENE_DURATION_S = 8;
 
 /** Palavras de FALA por cena (~2.7 palavras/seg) — guia o tamanho da narração. */
 const WORDS_PER_DURATION: Record<number, number> = {
@@ -174,7 +194,11 @@ export interface VideoScript {
   sceneCount: number;
   /** Duração de cada cena em segundos. */
   sceneDurationS: number;
-  /** Créditos estimados deste roteiro (sceneCount × CREDIT_COST[sceneDurationS]). */
+  /**
+   * Créditos estimados deste roteiro usando o modelo real do Flow:
+   *   CREDIT_COST[sceneDurationS] (Cena 1) + (sceneCount - 1) × REFERENCE_SCENE_COST (Cenas 2..N).
+   * Nunca subestima: reflete o custo de encadeamento com referência de avatar.
+   */
   creditsEstimated: number;
   /** Cenas (ordenadas: gancho → cenas do meio → payoff → cta). */
   scenes: VideoScene[];
@@ -221,28 +245,35 @@ export function buildCaptionLinksBlock(tools: ScriptTool[]): string {
 }
 
 /**
- * Porta de plan() do protótipo: dado um orçamento de créditos, escolhe a
- * combinação de (duração, nº de cenas) que cabe — preferindo cenas LONGAS
- * (mais conteúdo) e reduzindo a duração só quando o orçamento aperta.
+ * Dado um orçamento de créditos, escolhe a combinação (duração-cena1, nº-cenas)
+ * que cabe no orçamento usando o MODELO REAL de custo do Flow:
  *
- * Itera duração (10→4) e, para cada uma, nº de cenas (8→6); retorna a primeira
- * combinação cujo custo total cabe no orçamento. Fallback: 6 cenas × 4s
- * (o roteiro mais barato possível), igual ao protótipo.
+ *   Custo real = CREDIT_COST[dur] (Cena 1, text-to-video sem referência)
+ *              + (n - 1) × REFERENCE_SCENE_COST (Cenas 2..N, 8s fixos, com referência)
+ *
+ * Itera a duração da Cena 1 (10→4s) e, para cada uma, o nº de cenas (8→6);
+ * retorna a primeira combinação cujo custo REAL cabe no orçamento.
+ * Fallback: 6 cenas × Cena1-4s (o roteiro mais barato possível).
+ *
+ * Nota: sceneDurationS reflete a duração da Cena 1 (pode variar 4-10s);
+ * as Cenas 2..N sempre usam REFERENCE_SCENE_DURATION_S (8s).
  */
 export function planScenes(budgetCredits: number): ScenePlan {
   for (const dur of DURATIONS) {
     for (const n of SCENE_COUNTS) {
-      const cost = n * CREDIT_COST[dur];
+      // Modelo real: Cena 1 pela tabela base, Cenas 2..N a REFERENCE_SCENE_COST cada.
+      const cost = CREDIT_COST[dur] + (n - 1) * REFERENCE_SCENE_COST;
       if (cost <= budgetCredits) {
         return { sceneCount: n, sceneDurationS: dur, creditsEstimated: cost };
       }
     }
   }
-  // Orçamento apertado demais: roteiro mínimo (6 × 4s).
+  // Orçamento apertado demais: roteiro mínimo (6 cenas, Cena1 em 4s).
+  const fallbackCost = CREDIT_COST[4] + (6 - 1) * REFERENCE_SCENE_COST;
   return {
     sceneCount: 6,
     sceneDurationS: 4,
-    creditsEstimated: 6 * CREDIT_COST[4],
+    creditsEstimated: fallbackCost,
   };
 }
 
@@ -447,7 +478,9 @@ function buildScriptPrompt(
   durationS: number,
   format: ScriptFormat
 ): string {
-  const wordTarget = WORDS_PER_DURATION[durationS] ?? 16;
+  // Palavras-alvo: Cena 1 usa durationS; cenas encadeadas (2..N) são sempre 8s.
+  const wordTargetScene1 = WORDS_PER_DURATION[durationS] ?? 22;
+  const wordTargetRef = WORDS_PER_DURATION[REFERENCE_SCENE_DURATION_S]; // 22 palavras (~8s)
   return `Você é um ROTEIRISTA-MESTRE de conteúdo orgânico para Instagram Reels.
 ${ANTI_IMPERSONATION}
 Você escreve NA VOZ do criador @${instagramHandle} (nicho: "${niche}", PT-BR, didático, direto, sem termos técnicos).
@@ -457,7 +490,9 @@ PESQUISA (use como base — material atual já levantado para este formato):
 ${research}
 """
 
-Escreva um roteiro de vídeo com EXATAMENTE ${sceneCount} CENAS de ${durationS}s cada (~${wordTarget} palavras de FALA por cena).
+Escreva um roteiro de vídeo com EXATAMENTE ${sceneCount} CENAS:
+- Cena 1 (gancho): ${durationS}s (~${wordTargetScene1} palavras de fala).
+- Cenas 2 a ${sceneCount} (encadeadas com referência de avatar): ${REFERENCE_SCENE_DURATION_S}s cada (~${wordTargetRef} palavras de fala).
 
 ESTRUTURA OBRIGATÓRIA DESTE ROTEIRO:
 ${FORMAT_STRUCTURE[format]}
@@ -488,7 +523,7 @@ Responda APENAS JSON válido (sem markdown, sem texto fora do JSON) neste format
   "scenes": [
     {
       "role": "<um dos rótulos da estrutura acima>",
-      "fala": "<fala em PT-BR, ~${wordTarget} palavras>",
+      "fala": "<fala em PT-BR, ~${wordTargetRef} palavras (Cena 1: ~${wordTargetScene1} palavras)>",
       "cenario": "<descrição do ambiente>",
       "camera": "<enquadramento + movimento>",
       "roupa": "camiseta preta lisa",
@@ -653,7 +688,10 @@ function toVideoScript(
     format,
     sceneCount,
     sceneDurationS: durationS,
-    creditsEstimated: sceneCount * (CREDIT_COST[durationS] ?? CREDIT_COST[6]),
+    // Modelo real: Cena 1 pela tabela base, Cenas 2..N a REFERENCE_SCENE_COST cada.
+    creditsEstimated:
+      (CREDIT_COST[durationS] ?? CREDIT_COST[6]) +
+      (sceneCount - 1) * REFERENCE_SCENE_COST,
     scenes,
     tools,
   };
