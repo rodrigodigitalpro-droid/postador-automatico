@@ -38,6 +38,10 @@ import { randomUUID } from "crypto";
  */
 export const videoTask = task({
   id: "video-task",
+  // Render pesado (ffmpeg + TTS + b-roll): precisa de mais tempo e CPU do
+  // que o global de 300s / small-1x comporta.
+  maxDuration: 900,
+  machine: "large-1x",
   retry: {
     maxAttempts: 2, // Menos retries — video e caro de gerar
     factor: 2,

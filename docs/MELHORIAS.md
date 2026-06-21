@@ -264,7 +264,7 @@ Apostas:
 |---|---|
 | "Seletor multi-conta" + "dashboard sem filtro por conta" | Consolidados em **W-05** (1 item, 2 fases) |
 | Números mágicos, debounce do briefing, split de componentes grandes, ARIA pontual | Agregados em **M-18** / **W-19** ("polimentos de carona") |
-| "`maxDuration` 300s pode ser curto para vídeo" | Virou **verificação embutida no Ciclo 2** (§3.2), não pendência eterna |
+| "`maxDuration` 300s pode ser curto para vídeo" | **RESOLVIDO 2026-06-21** — `video-talkinghead-task` e `video-task` receberam `maxDuration: 900` + `machine: "large-1x"` como override por-task; global de 300s mantido para tasks leves. Raiz do reel travado em produção (TIMED_OUT → retenta → nunca atualiza banco → post preso em `pending`). |
 | Caminho de fundo por IA generativa (`IMAGE_PROVIDER=ai`) | Mantido como está: infraestrutura pronta e desligada; sem demanda atual |
 | Streaming de TTS | Sem dor concreta observada; descartado |
 | Pooling explícito de conexões de banco no motor | O driver serverless do provedor já cobre; descartado |

@@ -48,6 +48,10 @@ import { makeR2Key } from "../src/media/r2-keys.js";
  */
 export const videoTalkingHeadTask = task({
   id: "video-talkinghead-task",
+  // Render pesado (ffmpeg + transcrição Gemini + b-roll IA): precisa de mais
+  // tempo e CPU do que o global de 300s / small-1x comporta.
+  maxDuration: 900,
+  machine: "large-1x",
   retry: {
     maxAttempts: 2,
     factor: 2,
