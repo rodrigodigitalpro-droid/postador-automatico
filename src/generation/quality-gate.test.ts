@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   parseQualityVerdict,
   buildQualityGatePrompt,
+  detectCtaViolations,
   QUALITY_GATE_THRESHOLD,
 } from "./quality-gate.js";
 import type { GeneratedContent } from "../schemas/generated-content.js";
@@ -89,12 +90,159 @@ describe("buildQualityGatePrompt", () => {
     } as GeneratedContent;
     const pVideo = buildQualityGatePrompt(video, "ia");
     expect(pVideo).toContain("CHECKLIST DA DOUTRINA");
-    expect(pVideo).toContain("FOLLOW PRECOCE");
+    // Estrutura coesa: corpo sem CTA + CTA só no final (substitui follow precoce/interação no corpo).
+    expect(pVideo).toContain("COESÃO");
+    expect(pVideo).toContain("CORPO SEM CTA");
+    expect(pVideo).toContain("CTA FINAL");
     expect(pVideo).toContain("NEWSJACKING");
+    // A doutrina antiga premiava follow precoce / interação NO CORPO — agora é proibido.
+    expect(pVideo).not.toContain("FOLLOW PRECOCE");
+    expect(pVideo).not.toContain("comando de interação no corpo");
 
     // Carrossel NÃO recebe o checklist de reel.
     const pCarousel = buildQualityGatePrompt(carousel, "x");
     expect(pCarousel).not.toContain("CHECKLIST DA DOUTRINA");
+  });
+});
+
+describe("detectCtaViolations — integridade da CTA (programática)", () => {
+  function video(caption: string, script = "Roteiro do reel."): GeneratedContent {
+    return {
+      format: "video",
+      script,
+      caption,
+      hashtags: ["#ia"],
+    } as GeneratedContent;
+  }
+
+  it("PEGA promessa de 'link na bio' na legenda", () => {
+    const v = detectCtaViolations(video("Curtiu? O link tá na bio!"));
+    expect(v).toContain("link-na-bio");
+  });
+
+  it("PEGA variações: 'link no perfil' e 'na minha bio'", () => {
+    expect(
+      detectCtaViolations(video("Acesse o link no perfil pra saber mais."))
+    ).toContain("link-na-bio");
+    expect(
+      detectCtaViolations(video("Tudo na minha bio, corre lá."))
+    ).toContain("link-na-bio");
+  });
+
+  it("também varre o SLIDE do carrossel (não só a legenda)", () => {
+    const carousel = {
+      format: "carousel",
+      slides: ["Hook", "Ponto", "Link na bio pra baixar"],
+      caption: "Legenda limpa.",
+      hashtags: ["#x"],
+    } as GeneratedContent;
+    expect(detectCtaViolations(carousel)).toContain("link-na-bio");
+  });
+
+  it("APROVA CTA que aponta 'os links estão na legenda' (caminho honesto)", () => {
+    const v = detectCtaViolations(
+      video(
+        "Os links estão na legenda aqui embaixo. Me segue e salva!\n🔗 Ferramentas: NotebookLM → https://notebooklm.google"
+      )
+    );
+    expect(v).toEqual([]);
+  });
+
+  it("PEGA promessa de entrega por DM/comentário (regressão)", () => {
+    expect(
+      detectCtaViolations(video("Comenta 'EU QUERO' que eu te mando no direct."))
+    ).toContain("entrega-dm-comentario");
+    expect(
+      detectCtaViolations(video("Me chama no DM que eu envio o PDF."))
+    ).toContain("entrega-dm-comentario");
+  });
+
+  it("APROVA CTA de engajamento puro (sem bio, sem DM)", () => {
+    expect(
+      detectCtaViolations(
+        video("Salva esse pra não perder e comenta qual te pegou mais.")
+      )
+    ).toEqual([]);
+  });
+
+  // ── Novos testes BIO_PROMISE_RE: perfil + possessivos ────────────────────────
+
+  it("PEGA 'no meu perfil' (possessivo masculino)", () => {
+    expect(
+      detectCtaViolations(video("O link está no meu perfil, corre lá!"))
+    ).toContain("link-na-bio");
+  });
+
+  it("PEGA 'no perfil' (sem possessivo)", () => {
+    expect(
+      detectCtaViolations(video("O link está no perfil pra saber mais."))
+    ).toContain("link-na-bio");
+  });
+
+  it("PEGA 'no seu perfil' (possessivo masculino alheio)", () => {
+    expect(
+      detectCtaViolations(video("Acessa o link no seu perfil."))
+    ).toContain("link-na-bio");
+  });
+
+  it("PEGA 'Link na minha bio' (variação explícita do briefing)", () => {
+    expect(
+      detectCtaViolations(video("Link na minha bio aqui em cima."))
+    ).toContain("link-na-bio");
+  });
+
+  it("PEGA formato image com 'link na bio' na legenda", () => {
+    const image: GeneratedContent = {
+      format: "image",
+      script: "Imagem motivacional.",
+      caption: "Acesse o link na bio pra baixar grátis!",
+      hashtags: ["#ia"],
+    } as GeneratedContent;
+    expect(detectCtaViolations(image)).toContain("link-na-bio");
+  });
+
+  // ── Novos testes DM_DELIVERY_RE: verbos-gatilho adicionais ──────────────────
+
+  it("PEGA 'escreve nos comentários que eu envio o material'", () => {
+    expect(
+      detectCtaViolations(
+        video("Escreve nos comentários que eu envio o material pra você.")
+      )
+    ).toContain("entrega-dm-comentario");
+  });
+
+  it("PEGA 'Comenta IA que eu te mando o PDF no direct'", () => {
+    expect(
+      detectCtaViolations(
+        video("Comenta IA que eu te mando o PDF no direct.")
+      )
+    ).toContain("entrega-dm-comentario");
+  });
+
+  // ── Testes negativos: CTA de engajamento honesta NÃO pode ser flagada ────────
+
+  it("NÃO flaga 'Comenta qual vai testar primeiro e salva esse vídeo!'", () => {
+    expect(
+      detectCtaViolations(
+        video("Comenta qual vai testar primeiro e salva esse vídeo!")
+      )
+    ).toEqual([]);
+  });
+
+  it("NÃO flaga 'Me segue, posto isso todo dia. Os links estão na legenda.'", () => {
+    expect(
+      detectCtaViolations(
+        video(
+          "Me segue, posto isso todo dia. Os links estão na legenda.\n🔗 Ferramenta → https://exemplo.com"
+        )
+      )
+    ).toEqual([]);
+  });
+
+  it("NÃO flaga 'Comenta o que você achou.'", () => {
+    expect(
+      detectCtaViolations(video("Comenta o que você achou."))
+    ).toEqual([]);
   });
 });
 

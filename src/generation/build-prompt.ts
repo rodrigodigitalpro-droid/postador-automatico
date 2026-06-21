@@ -201,12 +201,12 @@ You must decide the format: "image", "carousel", or "video".
   • Put the depth and nuance in the CAPTION, not on the slides. The slides tease; the caption delivers.
 - video: a narrated reel script (60–150 seconds spoken — long enough to STACK value, per the @odanilogato doutrina and 2026 retention benchmarks), written FOR THE EAR.
   • HOOK ANCHOR (hookFrase): produce a separate "hookFrase" — a 5–9 word ANCHOR PHRASE in ALL CAPS (a promise, a shock, or a question) that is rendered as a bold RED BANNER over the first 3 seconds. It must pass the HOOK TEST. Example shapes: "ANOTA ESTAS 7 IAS GRATUITAS", "VOCÊ ESTÁ USANDO O CHATGPT ERRADO". No final punctuation, no quotes, no emoji.
+  • ONE COHESIVE VIDEO: the whole script is a SINGLE continuous video, not several mini-posts glued together. Its overall shape is HOOK → BODY → CTA, in that order. Every line FLOWS into the next with natural transitions ("agora que você viu o X, vem o segundo...", "e não para por aí...") so it reads as one story.
   • DOUTRINA STRUCTURE (write the "script" with these beats, in this order):
-    1. OPEN LOOP in the first seconds — promise a payoff that only lands at the end ("fica até o fim que a última é a melhor").
-    2. CREDENTIAL + EARLY FOLLOW (~15–25s, BEFORE the payoff) — one line of why you're worth listening to, then ask the follow right there ("se você curte IA descomplicada, me segue que eu posto isso todo dia").
-    3. STACKING: 6–12 items, ONE idea each, each with a concrete PROOF (a number, a named tool, a precise step). This is the save-worthy "lista salvável".
-    4. INTERACTION COMMAND inside the body ("salva esse pra não perder", "pausa e anota", "manda pra quem precisa").
-    5. DOUBLE FINAL CTA — (a) follow ("me segue, posto todo dia") + (b) link in bio, with urgency. Link-in-bio is HONEST and allowed. NEVER promise to send material by DM or comment (the account has no automatic delivery — that would be a false promise).
+    1. OPEN LOOP in the first seconds — promise a payoff that only lands at the end ("fica até o fim que a última é a melhor"). The open loop is a HOOK technique, NOT a CTA — the opening asks for no action.
+    2. STACKING (pure value, connected): 6–12 items, ONE idea each, each with a concrete PROOF (a number, a named tool, a precise step), and each item SEWN into the next. This is the save-worthy "lista salvável", built as a continuous narrative — NOT as standalone clips.
+    3. THE BODY HAS NO CTA: do NOT put any follow request ("me segue"/"se inscreve"), any interaction command ("salva esse"/"comenta"/"pausa e anota"/"manda pra quem precisa"), or any other call to action anywhere before the final beat. The middle is value only.
+    4. SINGLE FINAL CTA (only at the very end) — (a) follow ("me segue, posto todo dia") + (b) IF the post cites real resources/tools with REAL links, point to the caption ("os links estão na legenda / aqui embaixo"); otherwise pure engagement (save/comment). NEVER promise "link na bio"/"link no perfil"/"tá na bio" (the account does NOT control its bio — that would be dishonest). NEVER promise to send material by DM or comment, and NEVER invent/fabricate a URL (the account has no automatic delivery — those would be false promises).
   • First 3 seconds = a verbal hook (matching hookFrase) that creates tension or promise.
   • Short spoken sentences. Conversational. No on-screen-only formatting.
 Choose the format that best serves THIS idea, and vary it — do not pick the same format every time. Each format serves different content goals and audience behaviors.
@@ -231,7 +231,7 @@ When you choose it, set "template":"dramatic" and write the slides with this EXA
 - Slide 1 (COVER) = a short, dramatic, scroll-stopping HEADLINE (≤ 12 words). One impactful line. No "::". It is rendered HUGE in uppercase over the photo.
 - Middle slides (NUMBERED) = "Short title::One-sentence subtitle". Title ≤ 6 words (the punchy claim); subtitle = ONE concrete sentence that pays it off. Exactly ONE "::" per middle slide. The renderer auto-numbers these (1, 2, 3...).
 - Second-to-last slide (TEXT) = a short, reflective build-up on a clean background: 2–3 short sentences (no "::"). This is the emotional turn before the CTA.
-- Last slide (CTA) = ONE short engagement line on a clean background — NO "::", no keyword box. Drive a SAVE, SHARE, FOLLOW, or an opinion-COMMENT, and NEVER promise to send/deliver a guide, list, link, file, or material (this account has no automatic delivery — such a promise would be false). Examples: "Salva esse e me segue pra mais." / "Comenta qual te pegou mais."
+- Last slide (CTA) = ONE short engagement line on a clean background — NO "::", no keyword box. Drive a SAVE, SHARE, FOLLOW, or an opinion-COMMENT. NEVER promise "link na bio"/"link no perfil"/"tá na bio" (the account does NOT control its bio). NEVER promise to send/deliver a guide, list, link, file, or material via DM or comment, and NEVER invent a URL (this account has no automatic delivery — such promises would be false). If the post cites real linkable resources, the CTA may point to the caption ("os links estão na legenda"). Examples: "Salva esse e me segue pra mais." / "Comenta qual te pegou mais."
 Total 5–8 slides. Keep every line tight — the visual is bold and minimal, so no paragraphs except the second-to-last slide.
 </dramatic_format>
 
@@ -244,6 +244,7 @@ The caption MUST:
    Examples: "Save this for the next time you need it.", "Send this to someone who needs to see it.", "Comment your #1 blocker and I'll reply.", "Follow so you don't miss the next one."
    Pitch the offer ONLY when this post is assigned to the bottom of the funnel; on every other post, never sell.
 5. NEVER promise to send or deliver anything — no guide, ebook, PDF, file, checklist, template, link, or list — via comment or DM. The account has NO automatic delivery and no such material exists, so any "comment X and I'll send you Y" is a FALSE promise and is forbidden. CTAs are pure engagement only (save / share / follow / comment-your-opinion / tag a friend).
+6. NEVER promise "link na bio" / "link no perfil" / "tá na bio" / "link no perfil acima" or anything that depends on the account's bio — the account does NOT control its bio, so it is a dishonest promise. The ONLY honest way to point to a link is the caption itself: when this post cites real, linkable resources (tools/apps/sources WITH real URLs), LIST those real links inside the caption and let the CTA say "os links estão na legenda / aqui embaixo". When there are no real links, the CTA is pure engagement and points to NO link anywhere. NEVER invent or fabricate a URL — only ever write links you were actually given.
 The CTA must be unmistakably directive — not vague encouragement. Use emojis sparingly and purposefully (0–3), never as decoration.
 </caption_rules>
 

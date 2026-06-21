@@ -52,6 +52,38 @@ describe("buildSystemPrompt", () => {
     const prompt = buildSystemPrompt(baseConfig);
     expect(prompt).toContain("no generic tags");
   });
+
+  it("NÃO promete mais 'link in bio' como honesto (regra de integridade)", () => {
+    const prompt = buildSystemPrompt(baseConfig).toLowerCase();
+    // A doutrina antiga ("Link-in-bio is HONEST and allowed") foi removida.
+    expect(prompt).not.toContain("link-in-bio is honest");
+    expect(prompt).not.toContain("link in bio, with urgency");
+  });
+
+  it("instrui 'links na legenda' e proíbe 'link na bio' (caminho honesto)", () => {
+    const prompt = buildSystemPrompt(baseConfig);
+    expect(prompt).toContain("os links estão na legenda");
+    // proibição explícita da bio + de inventar URL
+    expect(prompt).toContain('"link na bio"');
+    expect(prompt.toLowerCase()).toContain("never invent");
+  });
+
+  it("reel é UM vídeo coeso: corpo sem CTA/interação e UMA única CTA no fim", () => {
+    const prompt = buildSystemPrompt(baseConfig);
+    // estrutura coesa HOOK → BODY → CTA
+    expect(prompt).toContain("ONE COHESIVE VIDEO");
+    expect(prompt).toContain("HOOK → BODY → CTA");
+    // corpo é puro valor — sem CTA/follow/interação no meio
+    expect(prompt).toContain("THE BODY HAS NO CTA");
+    // a CTA é única e só no final
+    expect(prompt).toContain("SINGLE FINAL CTA");
+    // a doutrina antiga (follow precoce + comando de interação no corpo) saiu
+    expect(prompt).not.toContain("EARLY FOLLOW");
+    expect(prompt).not.toContain("INTERACTION COMMAND");
+    expect(prompt).not.toContain("DOUBLE FINAL CTA");
+    // regra ANTERIOR (links na legenda) continua intacta no beat final
+    expect(prompt).toContain("os links estão na legenda");
+  });
 });
 
 describe("buildUserPrompt", () => {

@@ -4,6 +4,8 @@ import {
   buildRedHookFilters,
   toRedHook,
   wrapRedHookLines,
+  sfxTimeline,
+  buildSfxLayers,
 } from "../video-builder.js";
 import type { NarrationSegment } from "../tts-generator.js";
 
@@ -125,5 +127,77 @@ describe("buildRedHookFilters (TARJA VERMELHA do hook — M-54)", () => {
     );
     expect(lines.length).toBeLessThanOrEqual(3);
     expect(lines.length).toBeGreaterThan(0);
+  });
+});
+
+// ============================================================
+// SFX SINTÉTICOS (M-54) — testes determinísticos e puros (sem ffmpeg)
+// ============================================================
+
+describe("SFX sintéticos (M-54)", () => {
+  describe("sfxTimeline", () => {
+    it("deriva cutsSec, totalSec e ctaStartSec a partir de 4 segmentos", () => {
+      const segments: NarrationSegment[] = [
+        seg("hook", 3000),
+        seg("ponto 1", 4000),
+        seg("ponto 2", 4000),
+        seg("cta", 6000),
+      ];
+      const { cutsSec, totalSec, ctaStartSec } = sfxTimeline(segments);
+      expect(cutsSec).toEqual([3, 7, 11]);
+      expect(totalSec).toBe(17);
+      expect(ctaStartSec).toBe(11);
+    });
+
+    it("segmento único: cutsSec vazio e ctaStartSec = 0", () => {
+      const segments: NarrationSegment[] = [seg("único", 5000)];
+      const { cutsSec, totalSec, ctaStartSec } = sfxTimeline(segments);
+      expect(cutsSec).toEqual([]);
+      expect(totalSec).toBe(5);
+      expect(ctaStartSec).toBe(0);
+    });
+  });
+
+  describe("buildSfxLayers", () => {
+    const cuts = [3, 7, 11];
+    const total = 17;
+    const cta = 11;
+
+    it("retorna impacto (sfx0) + 1 whoosh por corte válido + 1 riser", () => {
+      const { mixLabels } = buildSfxLayers(cuts, total, cta);
+      // sfx0 = impacto; sfx1, sfx2, sfx3 = whooshes (3 cortes válidos); sfx4 = riser
+      expect(mixLabels.length).toBe(5);
+    });
+
+    it("cada source contém adelay= (posicionamento no tempo)", () => {
+      const { sources } = buildSfxLayers(cuts, total, cta);
+      for (const src of sources) {
+        expect(src).toContain("adelay=");
+      }
+    });
+
+    it("impacto (sfx0) contém senoide 90Hz e adelay=200|200", () => {
+      const { sources } = buildSfxLayers(cuts, total, cta);
+      const impact = sources[0];
+      expect(impact).toContain("sin(2*PI*90*t)");
+      expect(impact).toContain("adelay=200|200");
+    });
+
+    it("riser contém adelay com delay ≈ (ctaStartSec - 0.6) * 1000 = 10400ms", () => {
+      const { sources, mixLabels } = buildSfxLayers(cuts, total, cta);
+      // Último label = riser
+      const riserLabel = mixLabels[mixLabels.length - 1];
+      const riserSrc = sources.find((s) => s.includes(`[${riserLabel}]`));
+      expect(riserSrc).toBeDefined();
+      // riserStart = max(0.2, 11 - 0.6) = 10.4  →  delayMs = 10400
+      expect(riserSrc).toContain("adelay=10400|10400");
+    });
+
+    it("descarta cortes fora da janela (≤0.3 ou ≥ total-0.2)", () => {
+      // corte 0.1 (≤0.3) e 16.9 (≥ 17-0.2=16.8) devem ser ignorados
+      const { mixLabels } = buildSfxLayers([0.1, 5, 16.9], 17, 11);
+      // impacto + 1 whoosh válido (cut=5) + riser = 3
+      expect(mixLabels.length).toBe(3);
+    });
   });
 });

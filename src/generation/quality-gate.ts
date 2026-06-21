@@ -67,9 +67,9 @@ export function buildQualityGatePrompt(
         `- HOOK: há uma frase-âncora forte (promessa/choque/pergunta) nos 3 primeiros segundos?\n` +
         `- LEGENDA: o roteiro é falado o vídeo TODO (sem trechos mudos longos)?\n` +
         `- CORPO: empilha PELO MENOS 5 itens/ideias com prova (número, ferramenta, passo)?\n` +
-        `- FOLLOW PRECOCE: pede pra seguir cedo (~25s), antes do payoff?\n` +
-        `- INTERAÇÃO: tem comando de interação no corpo (salva/pausa/compartilha)?\n` +
-        `- CTA FINAL: fecha com seguir + link na bio (CTA duplo honesto, sem promessa de envio por DM)?\n` +
+        `- COESÃO: é UM vídeo só (HOOK → BODY → CTA), com as falas EMENDANDO uma na outra (transições naturais), e NÃO uma colagem de posts soltos?\n` +
+        `- CORPO SEM CTA: o meio é PURO VALOR — penalize se houver QUALQUER follow ("me segue"), CTA ou comando de interação ("salva"/"comenta"/"pausa e anota") fora da chamada final.\n` +
+        `- CTA FINAL: a ÚNICA CTA aparece só no fim e fecha com seguir + (se há ferramentas/recursos com links REAIS) "os links estão na legenda", senão engajamento puro? Reprove se prometer "link na bio"/"no perfil" ou envio por DM/comentário.\n` +
         `- DURAÇÃO: o roteiro rende 60-150s falados?\n` +
         `- NEWSJACKING: está ancorado em algo novo/atual (lançamento, notícia, tendência)?\n`
       : "";
@@ -93,6 +93,76 @@ HASHTAGS: ${content.hashtags.join(" ")}
 ${lensSection}${reelSection}
 Responda APENAS com JSON válido (sem markdown):
 {"score": <0-100>, "notes": "<1-2 frases em pt-BR ACIONÁVEIS: aponte a MAIOR fraqueza e o conserto concreto (ex.: 'hook fraco — abra com um número específico'; 'sem artefato — cite a ferramenta'). Este texto vira a instrução de reescrita, então diga O QUE mudar, não só a nota.>"}`;
+}
+
+/**
+ * INTEGRIDADE DA CTA — verificação PROGRAMÁTICA (não depende da IA) de promessas
+ * proibidas na CTA/legenda. Mantém o padrão das demais funções puras e testáveis
+ * deste arquivo (sem rede). Detecta DUAS classes de promessa desonesta:
+ *
+ *  1. "LINK NA BIO" — prometer link na bio/perfil. A conta NÃO controla a bio,
+ *     então é promessa desonesta. O caminho honesto é "os links estão na legenda".
+ *  2. ENTREGA POR DM/COMENTÁRIO — prometer enviar material (guia/PDF/link/lista/
+ *     planilha/ebook/template/arquivo) por DM ou comentário. A conta não entrega
+ *     automático (regressão da regra já existente).
+ *
+ * Regex em PT tolerante a acentos e variações ("bio", "biografia", "perfil",
+ * "no direct", "te mando no dm", "comenta que eu envio"...). Varre legenda +
+ * slides/script + hookFrase. Retorna a lista de violações (vazia = limpo).
+ */
+export type CtaViolation = "link-na-bio" | "entrega-dm-comentario";
+
+/** Junta todo o texto avaliável do conteúdo (legenda + corpo + hook). */
+function collectContentText(content: GeneratedContent): string {
+  const parts: string[] = [content.caption ?? ""];
+  if (content.format === "carousel") {
+    parts.push(...(content.slides ?? []));
+  } else {
+    parts.push(content.script ?? "");
+    if (content.format === "video" && content.hookFrase) {
+      parts.push(content.hookFrase);
+    }
+  }
+  return parts.join("\n").toLowerCase();
+}
+
+/** Promete link/conteúdo "na bio" / "no perfil" / "tá na bio". */
+const BIO_PROMISE_RE =
+  /\b(?:link|links|conte[úu]do|material|tudo|cupom|c[óo]digo)?\s*(?:est[áa]o?|t[áa]|fica|estar[áa])?\s*(?:na|no)\s+(?:(?:meu|minha|seu|sua)\s+)?(?:bio|biografia|perfil)\b|\blink\s+(?:na|no|da|do)\s+(?:(?:meu|minha|seu|sua)\s+)?(?:bio|biografia|perfil)\b|\b(?:na|no)\s+(?:minha\s+)?(?:bio|biografia)\b|\bperfil\s+acima\b/i;
+
+/**
+ * Promete ENVIAR material por DM/comentário ("comenta X que eu mando", "te mando
+ * no direct", "manda no dm", "deixa nos comentários que envio"...).
+ */
+const DM_DELIVERY_RE =
+  /\b(?:te\s+)?(?:mando|envio|mandar|enviar|mando-te|envio-te|libero)\b[^.\n]*\b(?:no\s+)?(?:direct|dm|coment[áa]rios?|priv|pv)\b|\b(?:no|pelo|via)\s+(?:direct|dm|priv|pv)\b|\bmanda(?:r)?\s+(?:no|um)?\s*(?:direct|dm)\b|\b(?:coment[ae]|escreve|escreva|responde|responda|manda|diga|fala)\b[^.\n]*\bcoment[áa]rios?\b[^.\n]*\b(?:mando|envio|libero|te\s+mando|te\s+envio)\b|\b(?:coment[ae]|escreve|escreva|responde|responda|manda|diga|fala)\b[^.\n]*\b(?:que|e)\b[^.\n]*\b(?:mando|envio|libero|te\s+mando|te\s+envio)\b[^.\n]*\b(?:direct|dm|material|pdf|ebook|arquivo|link|priv|pv)\b|\bdeixa\b[^.\n]*\bcoment[áa]rios?\b[^.\n]*\b(?:mando|envio|libero)\b/i;
+
+/**
+ * Verificação PURA de integridade da CTA (testável sem rede). Retorna as classes
+ * de promessa proibida encontradas no conteúdo.
+ */
+export function detectCtaViolations(content: GeneratedContent): CtaViolation[] {
+  const text = collectContentText(content);
+  const violations: CtaViolation[] = [];
+  if (BIO_PROMISE_RE.test(text)) violations.push("link-na-bio");
+  if (DM_DELIVERY_RE.test(text)) violations.push("entrega-dm-comentario");
+  return violations;
+}
+
+/** Mensagem ACIONÁVEL (vira a crítica do refino M-42) por classe de violação. */
+const VIOLATION_NOTE: Record<CtaViolation, string> = {
+  "link-na-bio":
+    'CTA proibida: promete "link na bio/perfil" (a conta NÃO controla a bio). Troque por "os links estão na legenda" e LISTE os links reais na legenda — ou, se não houver links, CTA puro de engajamento (seguir/salvar/comentar).',
+  "entrega-dm-comentario":
+    "CTA proibida: promete enviar material por DM/comentário (a conta não entrega automático). Troque por CTA puro de engajamento (seguir/salvar/comentar) sem prometer envio.",
+};
+
+/** Veredito de reprovação programática por CTA desonesta (nota 0 + crítica). */
+function rejectionVerdict(violations: CtaViolation[]): QualityVerdict {
+  return {
+    score: 0,
+    notes: violations.map((v) => VIOLATION_NOTE[v]).join(" "),
+  };
 }
 
 /**
@@ -137,6 +207,18 @@ export async function scoreContentQuality(
   content: GeneratedContent,
   niche: string
 ): Promise<QualityVerdict | null> {
+  // INTEGRIDADE — checagem programática ANTES da IA: uma CTA/legenda que promete
+  // "link na bio" ou entrega por DM/comentário é REPROVADA direto (nota 0 +
+  // crítica acionável que orienta o refino M-42), sem gastar uma chamada ao
+  // modelo nem depender de ele "perceber" a violação.
+  const violations = detectCtaViolations(content);
+  if (violations.length > 0) {
+    console.warn(
+      `[quality-gate] CTA reprovada por integridade: ${violations.join(", ")}`
+    );
+    return rejectionVerdict(violations);
+  }
+
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
     console.warn("[quality-gate] GEMINI_API_KEY ausente — gate indisponível");

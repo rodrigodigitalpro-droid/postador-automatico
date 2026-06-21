@@ -155,9 +155,14 @@ function buildFullText(script: ScriptItem): string {
     lines.push(`Prompt pro Flow: ${s.flowPrompt}`);
     lines.push('');
   });
-  if (script.tools.length > 0) {
-    lines.push('Ferramentas:');
-    script.tools.forEach((t) => lines.push(`- ${t.name}: ${t.url}`));
+  // Bloco de LINKS REAIS pronto pra colar NA LEGENDA do post (caminho honesto do
+  // CTA "os links estão na legenda"). Só ferramentas com link real entram; nunca
+  // se promete "link na bio". Espelha buildCaptionLinksBlock do motor.
+  const toolsWithLinks = script.tools.filter((t) => t.name?.trim() && t.url?.trim());
+  if (toolsWithLinks.length > 0) {
+    lines.push('');
+    lines.push('🔗 Ferramentas do vídeo (cole na LEGENDA do post):');
+    toolsWithLinks.forEach((t) => lines.push(`• ${t.name.trim()} → ${t.url.trim()}`));
   }
   return lines.join('\n');
 }

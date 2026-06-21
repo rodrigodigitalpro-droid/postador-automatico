@@ -15,8 +15,10 @@
 //   erro        → gancho (erro comum) → custo → jeito certo → cta
 //   mito        → gancho (mito) → verdade → o que fazer → cta
 //   noticia     → gancho (notícia ATUAL) → contexto → leitura do dono → cta
-// Em TODOS: gancho afiado (HOOK TEST) no início + CTA de engajamento no fim +
-// b-roll concreto por cena. "tools" só faz sentido em ferramentas/tutorial.
+// Em TODOS: UM vídeo COESO (HOOK → BODY → CTA) — gancho afiado (HOOK TEST) no
+// início, corpo de puro valor com falas CONECTADAS (sem CTA/follow/interação no
+// meio) e a ÚNICA CTA de engajamento na cena final + b-roll concreto por cena.
+// "tools" só faz sentido em ferramentas/tutorial.
 //
 // O planejador (planScenes) dimensiona DURAÇÃO e nº de cenas pelos créditos
 // disponíveis do Omni Flash (9:16), preferindo cenas LONGAS (mais conteúdo) e
@@ -191,6 +193,34 @@ export interface ScenePlan {
 }
 
 /**
+ * Bloco de LINKS REAIS para a LEGENDA do reel (caminho HONESTO do CTA).
+ *
+ * O CTA do roteiro fala "os links estão na legenda" — esta função monta a seção
+ * que materializa essa promessa a partir das ferramentas REAIS do roteiro. SÓ
+ * inclui ferramentas que têm um link REAL e não-vazio (nunca fabrica URL); se
+ * nenhuma tiver link, devolve "" (CTA puramente de engajamento, sem prometer
+ * link em lugar nenhum).
+ *
+ * Formato (espelha o pedido do produto):
+ *   🔗 Ferramentas do vídeo:
+ *   • <nome> → <link>
+ *
+ * Uso: APENDE este bloco à legenda do post de vídeo (talking-head). Hoje a
+ * legenda do Roteirista é montada manualmente (copiar do painel /roteiros — ver
+ * web/components/script-list.tsx, buildFullText), então esta função é a fonte
+ * única de verdade do bloco de links, pronta para ser concatenada onde a legenda
+ * final for assemblada.
+ */
+export function buildCaptionLinksBlock(tools: ScriptTool[]): string {
+  const withLinks = (tools ?? []).filter(
+    (t) => t && t.name?.trim() && t.url?.trim()
+  );
+  if (withLinks.length === 0) return "";
+  const lines = withLinks.map((t) => `• ${t.name.trim()} → ${t.url.trim()}`);
+  return ["🔗 Ferramentas do vídeo:", ...lines].join("\n");
+}
+
+/**
  * Porta de plan() do protótipo: dado um orçamento de créditos, escolhe a
  * combinação de (duração, nº de cenas) que cabe — preferindo cenas LONGAS
  * (mais conteúdo) e reduzindo a duração só quando o orçamento aperta.
@@ -319,56 +349,60 @@ const RESEARCH_FALLBACK: Record<ScriptFormat, (niche: string) => string> = {
 };
 
 /**
- * M-54 — beats da DOUTRINA @odanilogato comuns a TODOS os formatos. Reforçam
- * retenção (loop aberto), crescimento (follow precoce + credencial), salvamento
- * (comando de interação) e o CTA DUPLO honesto (seguir + link na bio).
+ * M-54 — beats da DOUTRINA @odanilogato comuns a TODOS os formatos. O roteiro é
+ * UM ÚNICO vídeo COESO (HOOK → BODY → CTA, nessa ordem): retenção via loop aberto
+ * no gancho, corpo de PURO VALOR com falas CONECTADAS (cada cena emenda na
+ * próxima), e a ÚNICA CTA na cena final (seguir + "links na legenda" quando houver
+ * ferramentas reais; senão engajamento puro). NUNCA "link na bio". PROIBIDO
+ * qualquer CTA/follow/comando de interação fora da cena final (role "cta").
  */
 const DOUTRINA_BEATS = [
   "BEATS DA DOUTRINA (aplicar em TODO formato, encaixados nas falas das cenas):",
-  '- LOOP ABERTO já na Cena 1 (role "gancho"): prometa um payoff que só fecha no fim ("fica até o fim que a última é a melhor").',
-  '- CREDENCIAL + FOLLOW PRECOCE em uma cena do MEIO logo no começo (~15-25s, ANTES do payoff): 1 linha de por que te ouvir + peça o follow ali mesmo ("se você curte isso, me segue que eu posto todo dia").',
-  "- EMPILHAMENTO: cada cena do meio entrega 1 item/ideia com PROVA concreta (número, ferramenta nomeada ou passo preciso) — é a lista salvável.",
-  '- COMANDO DE INTERAÇÃO no corpo ("salva esse pra não perder", "pausa e anota", "manda pra quem precisa").',
-  '- CTA FINAL DUPLO na Cena "cta": (a) seguir ("me segue, posto todo dia") + (b) LINK NA BIO com urgência. Link-na-bio é HONESTO e permitido; NUNCA prometa enviar material por DM/comentário.',
+  '- O ROTEIRO É UM ÚNICO VÍDEO COESO: somando todas as cenas, a estrutura é HOOK → BODY → CTA, NESSA ordem. Não é uma colagem de posts independentes.',
+  '- LOOP ABERTO já na Cena 1 (role "gancho"): prometa um payoff que só fecha no fim ("fica até o fim que a última é a melhor"). Loop aberto é técnica de HOOK, NÃO é CTA — a Cena 1 NÃO pede nenhuma ação.',
+  "- COESÃO: cada fala EMENDA na próxima com transição natural (\"agora que você viu o X, vem o segundo...\", \"e não para por aí...\") — soa como UM vídeo só, nunca cenas soltas.",
+  "- EMPILHAMENTO (reformulado: valor + conexão, SEM pedido de ação): cada cena do meio entrega 1 item/ideia com PROVA concreta (número, ferramenta nomeada ou passo preciso) E costura na cena seguinte. É a lista salvável construída como narrativa contínua.",
+  '- PROIBIDO nas cenas do MEIO (body): QUALQUER CTA, follow ("me segue"/"se inscreve") ou comando de interação ("salva esse"/"comenta"/"pausa e anota"/"manda pra quem precisa"). O meio é SÓ VALOR conectado.',
+  '- CTA ÚNICA e APENAS na Cena final (role "cta"): (a) seguir ("me segue, posto todo dia") + (b) SE o vídeo cita ferramentas/recursos com LINKS REAIS (há "tools"), aponte pra legenda ("os links estão na legenda"); SENÃO engajamento puro (salva/comenta). NUNCA prometa "link na bio"/"link no perfil"/"tá na bio" (a conta NÃO controla a bio); NUNCA prometa enviar material por DM/comentário; NUNCA invente URL.',
 ].join("\n");
 
 /** Descrição da estrutura por formato (MELHORIA 1) — usada no prompt. */
 const FORMAT_STRUCTURE: Record<ScriptFormat, string> = {
   ferramentas: [
-    "FORMATO = FERRAMENTAS (LISTA SALVÁVEL — empilhe os itens):",
-    '- Cena 1 (role "gancho") = GANCHO afiado + promessa + LOOP ABERTO ("anota porque a última é a melhor").',
-    '- Cenas do meio (role "ferramenta", 1 por cena) = NOMEAR e explicar o diferencial CONCRETO de UMA ferramenta REAL por cena (empilhe 6 a 12 itens quando o nº de cenas permitir — quanto mais itens salváveis, melhor).',
-    '- Penúltima (role "payoff") = recapitula o valor (o que a pessoa ganha) + fecha o loop aberto.',
-    '- Última (role "cta") = CTA DUPLO: seguir ("posto isso todo dia") + link na bio; e comente qual vai testar primeiro, salve.',
-    "As ferramentas JÁ foram nomeadas no vídeo — esse é o valor; quem quiser é só buscar pelo nome.",
+    "FORMATO = FERRAMENTAS (LISTA SALVÁVEL — empilhe os itens numa narrativa CONTÍNUA):",
+    '- Cena 1 (role "gancho") = GANCHO afiado + promessa + LOOP ABERTO ("anota porque a última é a melhor"). SEM CTA/follow/interação aqui (loop aberto é hook, não pedido de ação).',
+    '- Cenas do meio (role "ferramenta", 1 por cena) = NOMEAR e explicar o diferencial CONCRETO de UMA ferramenta REAL por cena (empilhe 6 a 12 itens quando o nº de cenas permitir). Cada fala EMENDA na próxima ("a primeira já te economiza X; agora a segunda...") — é PURO VALOR conectado, SEM nenhuma CTA, follow ou comando de interação ("salva"/"comenta"/"me segue").',
+    '- Penúltima (role "payoff") = recapitula o valor (o que a pessoa ganha) + fecha o loop aberto. Ainda SEM CTA.',
+    '- Última (role "cta") = a ÚNICA CTA do vídeo: seguir ("posto isso todo dia") + como há ferramentas REAIS com link, diga "os links estão na legenda"; e comente qual vai testar primeiro, salve. NUNCA "link na bio"; NUNCA invente URL.',
+    "As ferramentas JÁ foram nomeadas no vídeo — esse é o valor; e os links reais vão na legenda do post.",
   ].join("\n"),
   tutorial: [
-    "FORMATO = TUTORIAL (passo-a-passo de UMA ferramenta/processo):",
-    '- Cena 1 (role "gancho") = GANCHO afiado: o resultado prático que a pessoa vai conseguir.',
-    '- Cenas do meio (role "passo", 1 por cena) = UM passo prático e acionável por cena, na ordem.',
-    '- Penúltima (role "payoff") = recapitula o resultado final (o que ela acabou de aprender a fazer).',
-    '- Última (role "cta") = CTA de engajamento: comente se vai testar, salve pra fazer depois e siga.',
+    "FORMATO = TUTORIAL (passo-a-passo de UMA ferramenta/processo, como UM fluxo só):",
+    '- Cena 1 (role "gancho") = GANCHO afiado: o resultado prático que a pessoa vai conseguir. SEM CTA/follow/interação.',
+    '- Cenas do meio (role "passo", 1 por cena) = UM passo prático e acionável por cena, na ordem, cada um EMENDANDO no próximo ("feito isso, o próximo passo é..."). PURO VALOR conectado — SEM nenhuma CTA, follow ou comando de interação.',
+    '- Penúltima (role "payoff") = recapitula o resultado final (o que ela acabou de aprender a fazer). Ainda SEM CTA.',
+    '- Última (role "cta") = a ÚNICA CTA: comente se vai testar, salve pra fazer depois e siga.',
   ].join("\n"),
   erro: [
-    "FORMATO = ERRO (o erro comum → o jeito certo):",
-    '- Cena 1 (role "gancho") = GANCHO afiado: nomeie o ERRO comum e específico.',
-    '- Cenas do meio (role "ponto") = por que o erro acontece e o CUSTO dele, depois o JEITO CERTO de fazer.',
-    '- Penúltima (role "payoff") = recapitula o ganho de fazer do jeito certo.',
-    '- Última (role "cta") = CTA de engajamento: comente se já cometeu esse erro, salve e siga.',
+    "FORMATO = ERRO (o erro comum → o jeito certo, num raciocínio só):",
+    '- Cena 1 (role "gancho") = GANCHO afiado: nomeie o ERRO comum e específico. SEM CTA/follow/interação.',
+    '- Cenas do meio (role "ponto") = por que o erro acontece e o CUSTO dele, depois o JEITO CERTO de fazer, cada cena emendando na próxima. PURO VALOR conectado — SEM nenhuma CTA, follow ou comando de interação.',
+    '- Penúltima (role "payoff") = recapitula o ganho de fazer do jeito certo. Ainda SEM CTA.',
+    '- Última (role "cta") = a ÚNICA CTA: comente se já cometeu esse erro, salve e siga.',
   ].join("\n"),
   mito: [
-    "FORMATO = MITO (o mito → a verdade):",
-    '- Cena 1 (role "gancho") = GANCHO afiado: enuncie o MITO difundido e específico.',
-    '- Cenas do meio (role "ponto") = a VERDADE com evidência/explicação, depois o que fazer NA PRÁTICA.',
-    '- Penúltima (role "payoff") = recapitula a virada de chave (o que muda ao saber a verdade).',
-    '- Última (role "cta") = CTA de engajamento: comente se acreditava nesse mito, salve e siga.',
+    "FORMATO = MITO (o mito → a verdade, num argumento contínuo):",
+    '- Cena 1 (role "gancho") = GANCHO afiado: enuncie o MITO difundido e específico. SEM CTA/follow/interação.',
+    '- Cenas do meio (role "ponto") = a VERDADE com evidência/explicação, depois o que fazer NA PRÁTICA, cada cena emendando na próxima. PURO VALOR conectado — SEM nenhuma CTA, follow ou comando de interação.',
+    '- Penúltima (role "payoff") = recapitula a virada de chave (o que muda ao saber a verdade). Ainda SEM CTA.',
+    '- Última (role "cta") = a ÚNICA CTA: comente se acreditava nesse mito, salve e siga.',
   ].join("\n"),
   noticia: [
-    "FORMATO = NOTÍCIA (lançamento/notícia ATUAL de IA + sua leitura):",
-    '- Cena 1 (role "gancho") = GANCHO afiado: a NOTÍCIA/lançamento atual, com a informação mais forte na frente.',
-    '- Cenas do meio (role "ponto") = CONTEXTO (o que mudou e por que importa) e a SUA LEITURA/opinião na voz do dono.',
-    '- Penúltima (role "payoff") = o que isso significa na prática pra quem está no nicho.',
-    '- Última (role "cta") = CTA de engajamento: comente o que achou da notícia, salve e siga.',
+    "FORMATO = NOTÍCIA (lançamento/notícia ATUAL de IA + sua leitura, numa fala só):",
+    '- Cena 1 (role "gancho") = GANCHO afiado: a NOTÍCIA/lançamento atual, com a informação mais forte na frente. SEM CTA/follow/interação.',
+    '- Cenas do meio (role "ponto") = CONTEXTO (o que mudou e por que importa) e a SUA LEITURA/opinião na voz do dono, cada cena emendando na próxima. PURO VALOR conectado — SEM nenhuma CTA, follow ou comando de interação.',
+    '- Penúltima (role "payoff") = o que isso significa na prática pra quem está no nicho. Ainda SEM CTA.',
+    '- Última (role "cta") = a ÚNICA CTA: comente o que achou da notícia, salve e siga.',
   ].join("\n"),
 };
 
@@ -400,8 +434,10 @@ function roleOrder(format: ScriptFormat, sceneCount: number): string {
 /**
  * Prompt da 2ª chamada (ESTRUTURAÇÃO em JSON): transforma a pesquisa no roteiro
  * tipado, variando a ESTRUTURA pelo formato (MELHORIA 1). Mantém identidade
- * visual TRAVADA e prompt pronto pro Flow por cena. Sempre: gancho afiado no
- * início (MELHORIA 3) + CTA de engajamento no fim + b-roll concreto (MELHORIA 2).
+ * visual TRAVADA e prompt pronto pro Flow por cena. Sempre: UM vídeo COESO
+ * (HOOK → BODY → CTA) com gancho afiado no início (MELHORIA 3), corpo de puro
+ * valor com falas CONECTADAS (sem CTA/follow/interação no meio) + a ÚNICA CTA na
+ * cena final + b-roll concreto (MELHORIA 2).
  */
 function buildScriptPrompt(
   niche: string,
@@ -430,7 +466,7 @@ ${DOUTRINA_BEATS}
 
 FRASE-ÂNCORA DO HOOK ("hookFrase"): produza TAMBÉM uma frase de 5 a 9 palavras, em CAIXA ALTA, que seja PROMESSA, CHOQUE ou PERGUNTA e passe no HOOK TEST. Ela vira a TARJA VERMELHA dos 0-3s do reel. Sem pontuação final, sem aspas, sem emoji. Ex.: "ANOTA ESTAS 7 IAS GRATUITAS", "VOCÊ ESTÁ USANDO O CHATGPT ERRADO".
 
-Regra comum a TODOS os formatos: o CTA de engajamento (seguir/salvar/comentar) é OBRIGATÓRIO e o LINK NA BIO é permitido (honesto). NUNCA prometa enviar links/material por DM ou comentário — a conta NÃO entrega automático (isso seria promessa FALSA). SEM isca/"ímã de captura".
+Regra comum a TODOS os formatos: o roteiro é UM VÍDEO COESO. O CTA de engajamento (seguir/salvar/comentar) aparece UMA ÚNICA VEZ e SÓ na cena final (role "cta") — é OBRIGATÓRIO lá. PROIBIDO qualquer CTA, follow ("me segue"/"se inscreve") ou comando de interação ("salva esse"/"comenta"/"pausa e anota"/"manda pra quem precisa") nas cenas do gancho e do meio: elas são PURO VALOR com falas que emendam uma na outra. Na cena "cta", SE o vídeo cita ferramentas/recursos com LINKS REAIS (há "tools"), a fala deve apontar pra LEGENDA ("os links estão na legenda") — os links reais entram na legenda do post, não na fala. SENÃO, CTA puramente de engajamento. NUNCA prometa "link na bio"/"link no perfil"/"tá na bio" — a conta NÃO controla a bio (promessa DESONESTA). NUNCA prometa enviar links/material por DM ou comentário — a conta NÃO entrega automático (promessa FALSA). NUNCA invente/fabrique URL. SEM isca/"ímã de captura".
 
 GANCHO AFIADO (Cena 1) — REGRA RÍGIDA (HOOK TEST):
 A fala da Cena 1 deve abrir com NÚMERO, TENSÃO ou afirmação ESPECÍFICA — nunca uma pergunta genérica de sim/não ("Quer ser produtivo?"). Ela precisa passar no HOOK TEST: conter PELO MENOS 2 destes 4 elementos → (a) um NÚMERO, (b) uma COISA NOMEADA (ferramenta/produto/lugar concreto), (c) TENSÃO (um problema/erro/risco), (d) DETALHE DE NICHO específico. Ex.: "Você perde 2 horas por dia fazendo isto na mão" (número + tensão), não "Quer economizar tempo?".

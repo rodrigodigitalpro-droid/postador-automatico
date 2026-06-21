@@ -1,10 +1,12 @@
 import { describe, it, expect } from "vitest";
 import {
   planScenes,
+  buildCaptionLinksBlock,
   SCRIPT_FORMATS,
   DEFAULT_SCRIPT_FORMAT,
   CREDIT_COST,
   type ScriptFormat,
+  type ScriptTool,
 } from "./script-writer.js";
 
 // Roteirista v2 — testes da superfície pura e determinística do roteirista.
@@ -54,6 +56,34 @@ describe("rotação determinística de formato (formatos[scriptsThisMonth % 5])"
   it("cobre os 5 formatos a cada 5 roteiros (sem repetir dentro do ciclo)", () => {
     const cycle = [12, 13, 14, 15, 16].map(rotate);
     expect(new Set(cycle).size).toBe(5);
+  });
+});
+
+describe("buildCaptionLinksBlock — links reais na legenda (caminho honesto)", () => {
+  it("monta o bloco 🔗 só com ferramentas que têm link real", () => {
+    const tools: ScriptTool[] = [
+      { name: "NotebookLM", url: "https://notebooklm.google" },
+      { name: "Suno", url: "https://suno.com" },
+    ];
+    const block = buildCaptionLinksBlock(tools);
+    expect(block).toBe(
+      "🔗 Ferramentas do vídeo:\n• NotebookLM → https://notebooklm.google\n• Suno → https://suno.com"
+    );
+  });
+
+  it("ignora ferramentas sem link (NUNCA fabrica URL)", () => {
+    const tools: ScriptTool[] = [
+      { name: "NotebookLM", url: "https://notebooklm.google" },
+      { name: "FerramentaSemLink", url: "" },
+    ];
+    const block = buildCaptionLinksBlock(tools);
+    expect(block).toContain("NotebookLM → https://notebooklm.google");
+    expect(block).not.toContain("FerramentaSemLink");
+  });
+
+  it("devolve '' quando não há nenhum link real (CTA puro de engajamento)", () => {
+    expect(buildCaptionLinksBlock([])).toBe("");
+    expect(buildCaptionLinksBlock([{ name: "X", url: "" }])).toBe("");
   });
 });
 
