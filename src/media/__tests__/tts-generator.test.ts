@@ -1,6 +1,8 @@
 import { describe, it, expect, vi } from "vitest";
 
-// Mock do EdgeTTS
+// Mock do EdgeTTS — evita QUALQUER chamada de rede ao serviço Edge TTS, que era a
+// fonte do flake (timeout intermitente de 5000ms). O cliente é substituido por um
+// stub que devolve um buffer falso sincronamente.
 vi.mock("@andresaya/edge-tts", () => ({
   EdgeTTS: vi.fn().mockImplementation(() => ({
     synthesize: vi.fn().mockResolvedValue(undefined),
@@ -11,6 +13,20 @@ vi.mock("@andresaya/edge-tts", () => ({
     OUTPUT_FORMAT: {
       AUDIO_24KHZ_96KBITRATE_MONO_MP3: "audio-24khz-96kbitrate-mono-mp3",
     },
+  },
+}));
+
+// Mock do fluent-ffmpeg — o gerador mede a duracao do audio com `ffprobe`, que
+// spawna o binario FFmpeg real (subprocesso lento, dependente do ambiente, e que
+// despeja ruido no stderr). Stubamos `ffprobe` para retornar uma duracao fixa de
+// forma sincrona: o teste fica determinístico, offline e silencioso. Mantemos
+// `setFfprobePath` como no-op pois o gerador pode chama-lo conforme env.
+vi.mock("fluent-ffmpeg", () => ({
+  default: {
+    setFfprobePath: vi.fn(),
+    ffprobe: vi.fn((_path: string, cb: (err: unknown, data: unknown) => void) =>
+      cb(null, { format: { duration: 3.5 } })
+    ),
   },
 }));
 
