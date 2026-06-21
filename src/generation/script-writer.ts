@@ -22,8 +22,12 @@
 //
 // O planejador (planScenes) dimensiona DURAÇÃO da Cena 1 e nº de cenas pelo
 // orçamento disponível (Omni Flash 9:16). Modelo real: Cena 1 pela tabela base
-// (text-to-video, sem referência); Cenas 2..N = 8s fixos + 20 créditos cada
-// (encadeadas COM referência de avatar — o que o Flow cobra de fato).
+// (text-to-video, sem referência); Cenas 2..N = 20 créditos FLAT cada
+// (encadeadas COM referência de avatar — o que o Flow cobra de fato). A DURAÇÃO
+// das Cenas 2..N é HERDADA da Cena 1 (no modo referência, o Flow gera a cena
+// nova "com base no elemento", herdando a duração da cena de referência): se a
+// Cena 1 tem 10s, TODAS as cenas saem com 10s. O custo de referência (20) é
+// FLAT, independente da duração herdada.
 //
 // PARSE ROBUSTO: o grounding do Gemini não combina com responseMimeType JSON
 // (mesma restrição do market-intel). Por isso fazemos DUAS chamadas:
@@ -59,26 +63,22 @@ export const CREDIT_COST: Record<number, number> = {
  * Custo real de cenas encadeadas COM REFERÊNCIA (Cenas 2..N).
  *
  * Quando a cena anterior é usada como referência para manter o avatar
- * consistente, o Google Flow FORÇA 8s de duração e cobra 20 créditos/cena
- * (Omni Flash, 9:16, x1 — confirmado em screenshot: "Duração com base no
- * elemento · 8s", "20 créditos"). Isso é DIFERENTE da tabela base:
- *   CREDIT_COST[8] = 12   ← text-to-video sem referência
- *   REFERENCE_SCENE_COST = 20  ← encadeado COM referência (avatar consistente)
+ * consistente, o Google Flow cobra 20 créditos/cena FLAT (Omni Flash, 9:16, x1
+ * — confirmado em screenshot: "20 créditos"), INDEPENDENTE da duração. A
+ * DURAÇÃO da cena nova é gerada "com base no elemento", ou seja, é HERDADA da
+ * cena de referência (a Cena 1) — não há 8s fixo. Isso é DIFERENTE da tabela
+ * base de text-to-video:
+ *   CREDIT_COST[10] = 15  ← text-to-video sem referência (Cena 1)
+ *   REFERENCE_SCENE_COST = 20  ← encadeado COM referência, FLAT (avatar consistente)
  */
 export const REFERENCE_SCENE_COST = 20;
-
-/**
- * Duração fixa das cenas encadeadas com referência (Cenas 2..N).
- * O Flow não permite escolher duração quando há referência — trava em 8s.
- */
-export const REFERENCE_SCENE_DURATION_S = 8;
 
 /** Palavras de FALA por cena (~2.7 palavras/seg) — guia o tamanho da narração. */
 const WORDS_PER_DURATION: Record<number, number> = {
   4: 11,
   6: 16,
   8: 22,
-  10: 27,
+  10: 28,
 };
 
 /** Orçamento mensal padrão de créditos (em código; override por conta no banco). */
@@ -192,12 +192,18 @@ export interface VideoScript {
   format: ScriptFormat;
   /** Nº de cenas. */
   sceneCount: number;
-  /** Duração de cada cena em segundos. */
+  /**
+   * Duração de cada cena em segundos. TODAS as cenas têm essa duração: a Cena 1
+   * é text-to-video em sceneDurationS; as Cenas 2..N HERDAM essa duração da Cena
+   * 1 (modo referência "com base no elemento"). Duração total = sceneCount ×
+   * sceneDurationS.
+   */
   sceneDurationS: number;
   /**
    * Créditos estimados deste roteiro usando o modelo real do Flow:
    *   CREDIT_COST[sceneDurationS] (Cena 1) + (sceneCount - 1) × REFERENCE_SCENE_COST (Cenas 2..N).
-   * Nunca subestima: reflete o custo de encadeamento com referência de avatar.
+   * O custo de referência (20) é FLAT, independente da duração herdada; logo
+   * mudar sceneDurationS NÃO muda o custo das Cenas 2..N. Nunca subestima.
    */
   creditsEstimated: number;
   /** Cenas (ordenadas: gancho → cenas do meio → payoff → cta). */
@@ -249,14 +255,16 @@ export function buildCaptionLinksBlock(tools: ScriptTool[]): string {
  * que cabe no orçamento usando o MODELO REAL de custo do Flow:
  *
  *   Custo real = CREDIT_COST[dur] (Cena 1, text-to-video sem referência)
- *              + (n - 1) × REFERENCE_SCENE_COST (Cenas 2..N, 8s fixos, com referência)
+ *              + (n - 1) × REFERENCE_SCENE_COST (Cenas 2..N, FLAT, com referência)
  *
  * Itera a duração da Cena 1 (10→4s) e, para cada uma, o nº de cenas (8→6);
  * retorna a primeira combinação cujo custo REAL cabe no orçamento.
  * Fallback: 6 cenas × Cena1-4s (o roteiro mais barato possível).
  *
- * Nota: sceneDurationS reflete a duração da Cena 1 (pode variar 4-10s);
- * as Cenas 2..N sempre usam REFERENCE_SCENE_DURATION_S (8s).
+ * Nota: sceneDurationS é a duração de TODAS as cenas (4-10s). As Cenas 2..N
+ * HERDAM a duração da Cena 1 (modo referência), então duração total =
+ * sceneCount × sceneDurationS. O custo de referência (20) é FLAT — a duração
+ * herdada não afeta o custo das Cenas 2..N.
  */
 export function planScenes(budgetCredits: number): ScenePlan {
   for (const dur of DURATIONS) {
@@ -469,6 +477,10 @@ function roleOrder(format: ScriptFormat, sceneCount: number): string {
  * (HOOK → BODY → CTA) com gancho afiado no início (MELHORIA 3), corpo de puro
  * valor com falas CONECTADAS (sem CTA/follow/interação no meio) + a ÚNICA CTA na
  * cena final + b-roll concreto (MELHORIA 2).
+ *
+ * Duração: TODAS as cenas têm durationS (as Cenas 2..N herdam a duração da Cena
+ * 1 no modo referência). flowPrompt: COMPLETO só na Cena 1; nas Cenas 2..N é
+ * SÓ A FALA (essas cenas são geradas referenciando a anterior + colando a fala).
  */
 function buildScriptPrompt(
   niche: string,
@@ -478,9 +490,9 @@ function buildScriptPrompt(
   durationS: number,
   format: ScriptFormat
 ): string {
-  // Palavras-alvo: Cena 1 usa durationS; cenas encadeadas (2..N) são sempre 8s.
-  const wordTargetScene1 = WORDS_PER_DURATION[durationS] ?? 22;
-  const wordTargetRef = WORDS_PER_DURATION[REFERENCE_SCENE_DURATION_S]; // 22 palavras (~8s)
+  // Palavras-alvo UNIFORMES: todas as cenas têm a MESMA duração (durationS). As
+  // Cenas 2..N herdam a duração da Cena 1 no modo referência (não há 8s fixo).
+  const wordTarget = WORDS_PER_DURATION[durationS] ?? 22;
   return `Você é um ROTEIRISTA-MESTRE de conteúdo orgânico para Instagram Reels.
 ${ANTI_IMPERSONATION}
 Você escreve NA VOZ do criador @${instagramHandle} (nicho: "${niche}", PT-BR, didático, direto, sem termos técnicos).
@@ -490,9 +502,7 @@ PESQUISA (use como base — material atual já levantado para este formato):
 ${research}
 """
 
-Escreva um roteiro de vídeo com EXATAMENTE ${sceneCount} CENAS:
-- Cena 1 (gancho): ${durationS}s (~${wordTargetScene1} palavras de fala).
-- Cenas 2 a ${sceneCount} (encadeadas com referência de avatar): ${REFERENCE_SCENE_DURATION_S}s cada (~${wordTargetRef} palavras de fala).
+Escreva um roteiro de vídeo com EXATAMENTE ${sceneCount} CENAS, TODAS de ${durationS}s (~${wordTarget} palavras de fala cada). No Flow, a Cena 1 é gerada por texto e as Cenas 2 a ${sceneCount} são geradas SELECIONANDO A CENA ANTERIOR COMO REFERÊNCIA — elas HERDAM a duração da Cena 1, por isso TODAS têm ${durationS}s. Dimensione a fala de CADA cena para ~${wordTarget} palavras.
 
 ESTRUTURA OBRIGATÓRIA DESTE ROTEIRO:
 ${FORMAT_STRUCTURE[format]}
@@ -514,6 +524,10 @@ IDENTIDADE VISUAL TRAVADA (idêntica em todas as cenas, pro Flow gerar a mesma p
 homem, barba curta, CAMISETA PRETA LISA, home office moderno (estante desfocada, plantas, luz quente ao fundo),
 MICROFONE DE LAPELA na gola, vertical 9:16. Só a fala e o leve movimento de câmera mudam entre as cenas.
 
+"flowPrompt" POR CENA — REGRA RÍGIDA (como o Flow é realmente operado):
+- Cena 1 (role "gancho"): "flowPrompt" COMPLETO em INGLÊS, descrevendo a pessoa + cenário + câmera + roupa + luz + microfone E a FALA em português entre aspas. É o ÚNICO prompt completo do roteiro (a Cena 1 é gerada por texto).
+- Cenas 2 a ${sceneCount}: "flowPrompt" deve conter APENAS A FALA desta cena, em português, entre aspas — NADA MAIS. NÃO repita avatar, cenário, câmera, roupa, luz nem microfone: essas cenas são produzidas SELECIONANDO A CENA ANTERIOR COMO REFERÊNCIA e colando SÓ ESTA FALA. Ex.: "agora a segunda ferramenta é o NotebookLM, que resume PDFs em segundos".
+
 ${TOOLS_INSTRUCTION[format]}
 
 Responda APENAS JSON válido (sem markdown, sem texto fora do JSON) neste formato EXATO:
@@ -523,14 +537,14 @@ Responda APENAS JSON válido (sem markdown, sem texto fora do JSON) neste format
   "scenes": [
     {
       "role": "<um dos rótulos da estrutura acima>",
-      "fala": "<fala em PT-BR, ~${wordTargetRef} palavras (Cena 1: ~${wordTargetScene1} palavras)>",
+      "fala": "<fala em PT-BR, ~${wordTarget} palavras>",
       "cenario": "<descrição do ambiente>",
       "camera": "<enquadramento + movimento>",
       "roupa": "camiseta preta lisa",
       "iluminacao": "<descrição da luz>",
       "mic": "lapela",
       "broll": "<sugestão CONCRETA de b-roll desta cena — NUNCA 'none'>",
-      "flowPrompt": "<prompt único EM INGLÊS com pessoa+cenário+câmera+roupa+luz+mic e a FALA em português entre aspas>"
+      "flowPrompt": "<Cena 1: prompt COMPLETO em INGLÊS com pessoa+cenário+câmera+roupa+luz+mic e a FALA em português entre aspas. Cenas 2..N: APENAS a fala em português entre aspas, sem avatar/cenário/câmera>"
     }
   ],
   "tools": []

@@ -16,8 +16,11 @@ import { Badge } from '@/components/ui/badge';
 import { markScriptUsed } from '@/app/(dashboard)/actions';
 
 // M-53 — lista de roteiros gerados pelo Roteirista. Cada roteiro mostra o tema,
-// os créditos estimados e as N cenas (FALA + "prompt pronto pro Flow"), com
-// botão de copiar por cena e "copiar tudo".
+// os créditos estimados e as N cenas. O roteiro é exibido em DOIS blocos que
+// espelham o fluxo real do Flow: a CENA 1 traz o "prompt completo (cole no
+// Flow)"; as CENAS 2..N trazem só a fala ("selecione a cena anterior como
+// referência e cole só a fala") — sem repetir o prompt completo. "Copiar tudo"
+// reflete isso.
 
 type Scene = {
   role: string;
@@ -135,7 +138,12 @@ function UsedToggle({ scriptId, used }: { scriptId: string; used: boolean }) {
   );
 }
 
-/** Monta o texto completo do roteiro (para "copiar tudo"). */
+/** Monta o texto completo do roteiro (para "copiar tudo").
+ *
+ * Reflete o fluxo REAL do Flow: a Cena 1 cola o prompt COMPLETO; as Cenas 2..N
+ * são geradas selecionando a cena anterior como referência e colando SÓ A FALA
+ * (não repete avatar/cenário/câmera). Por isso o "copiar tudo" não despeja
+ * prompt completo nas Cenas 2..N — apenas a fala. */
 function buildFullText(script: ScriptItem): string {
   const lines: string[] = [
     `# ${script.topic}`,
@@ -146,13 +154,16 @@ function buildFullText(script: ScriptItem): string {
   script.scenes.forEach((s, i) => {
     lines.push(`### CENA ${i + 1} — ${ROLE_LABEL[s.role] ?? s.role} (${s.durationS}s)`);
     lines.push(`Fala: ${s.fala}`);
-    lines.push(`Cenário: ${s.cenario}`);
-    lines.push(`Câmera: ${s.camera}`);
-    lines.push(`Roupa: ${s.roupa}`);
-    lines.push(`Iluminação: ${s.iluminacao}`);
-    lines.push(`Mic: ${s.mic}`);
     lines.push(`B-roll: ${s.broll}`);
-    lines.push(`Prompt pro Flow: ${s.flowPrompt}`);
+    if (i === 0) {
+      // Cena 1: prompt completo pra colar no Flow (text-to-video).
+      lines.push('Prompt completo (cole no Flow):');
+      lines.push(s.flowPrompt);
+    } else {
+      // Cenas 2..N: referenciar a cena anterior e colar só a fala.
+      lines.push('Selecione a cena anterior como referência e cole só a fala:');
+      lines.push(`"${s.fala}"`);
+    }
     lines.push('');
   });
   // Bloco de LINKS REAIS pronto pra colar NA LEGENDA do post (caminho honesto do
@@ -217,16 +228,34 @@ function ScriptCard({ script }: { script: ScriptItem }) {
                 <span className="font-medium">B-roll:</span> {scene.broll}
               </p>
             )}
-            <div className="rounded-md bg-background/60 p-2">
-              <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
-                Prompt pronto pro Flow
-              </p>
-              <p className="text-xs text-muted-foreground">{scene.flowPrompt}</p>
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              <CopyButton text={scene.fala} label="Copiar fala" />
-              <CopyButton text={scene.flowPrompt} label="Copiar prompt" />
-            </div>
+            {i === 0 ? (
+              // Cena 1: prompt COMPLETO pra colar no Flow (text-to-video).
+              <>
+                <div className="rounded-md bg-background/60 p-2">
+                  <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+                    Prompt completo (cole no Flow)
+                  </p>
+                  <p className="text-xs text-muted-foreground">{scene.flowPrompt}</p>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  <CopyButton text={scene.fala} label="Copiar fala" />
+                  <CopyButton text={scene.flowPrompt} label="Copiar prompt" />
+                </div>
+              </>
+            ) : (
+              // Cenas 2..N: referenciar a cena anterior e colar só a fala.
+              <>
+                <div className="rounded-md bg-background/60 p-2">
+                  <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+                    Selecione a cena anterior como referência e cole só a fala
+                  </p>
+                  <p className="text-xs text-muted-foreground">{scene.fala}</p>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  <CopyButton text={scene.fala} label="Copiar fala" />
+                </div>
+              </>
+            )}
           </div>
         ))}
 

@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
   planScenes,
   buildCaptionLinksBlock,
@@ -6,10 +6,65 @@ import {
   DEFAULT_SCRIPT_FORMAT,
   CREDIT_COST,
   REFERENCE_SCENE_COST,
-  REFERENCE_SCENE_DURATION_S,
   type ScriptFormat,
   type ScriptTool,
 } from "./script-writer.js";
+
+// ── Mock do SDK do Gemini (mesma técnica de gemini-client.test.ts) ──
+// A 1ª chamada (grounding) e a 2ª (estruturação JSON) caem no mesmo mock.
+// Por padrão devolvemos um roteiro de 6 cenas onde a Cena 1 tem flowPrompt
+// COMPLETO (avatar+cenário) e as Cenas 2..N têm flowPrompt SÓ COM A FALA —
+// espelhando o que o prompt agora instrui.
+const mockGenerateContent = vi.fn();
+const mockGetGenerativeModel = vi.fn().mockReturnValue({
+  generateContent: mockGenerateContent,
+});
+vi.mock("@google/generative-ai", () => ({
+  GoogleGenerativeAI: vi.fn().mockImplementation(() => ({
+    getGenerativeModel: mockGetGenerativeModel,
+  })),
+}));
+
+const FULL_FLOW_PROMPT =
+  'man, short beard, plain black t-shirt, modern home office, lapel microphone, vertical 9:16, says in Portuguese: "anota estas 3 IAs gratuitas que economizam horas"';
+
+function fakeScriptJson(sceneCount: number): string {
+  const scenes = Array.from({ length: sceneCount }, (_, i) => {
+    if (i === 0) {
+      return {
+        role: "gancho",
+        fala: "anota estas 3 IAs gratuitas que economizam horas todo dia",
+        cenario: "Home office moderno",
+        camera: "Médio-próximo",
+        roupa: "camiseta preta lisa",
+        iluminacao: "Luz quente ao fundo",
+        mic: "lapela",
+        broll: "Screen-recording do app",
+        // Cena 1: prompt COMPLETO (avatar + cenário + fala).
+        flowPrompt: FULL_FLOW_PROMPT,
+      };
+    }
+    const isLast = i === sceneCount - 1;
+    return {
+      role: isLast ? "cta" : i === sceneCount - 2 ? "payoff" : "ferramenta",
+      fala: `fala da cena ${i + 1} com puro valor conectado na próxima`,
+      cenario: "Home office moderno",
+      camera: "Médio-próximo",
+      roupa: "camiseta preta lisa",
+      iluminacao: "Luz quente ao fundo",
+      mic: "lapela",
+      broll: "Screen-recording do app",
+      // Cenas 2..N: flowPrompt SÓ COM A FALA (sem avatar/cenário).
+      flowPrompt: `"fala da cena ${i + 1} com puro valor conectado na próxima"`,
+    };
+  });
+  return JSON.stringify({
+    topic: "3 IAs gratuitas",
+    hookFrase: "ANOTA ESTAS 3 IAS GRATUITAS",
+    scenes,
+    tools: [{ name: "NotebookLM", url: "https://notebooklm.google" }],
+  });
+}
 
 // Roteirista v2 — testes da superfície pura e determinística do roteirista.
 // O caminho com IA (generateVideoScript) faz chamadas de rede e não é testado
@@ -95,12 +150,8 @@ function custoReal(n: number, durCena1: number): number {
 }
 
 describe("constantes do modelo real de encadeamento", () => {
-  it("REFERENCE_SCENE_COST é 20 créditos (confirmado no Flow)", () => {
+  it("REFERENCE_SCENE_COST é 20 créditos FLAT (confirmado no Flow)", () => {
     expect(REFERENCE_SCENE_COST).toBe(20);
-  });
-
-  it("REFERENCE_SCENE_DURATION_S é 8s (duração forçada pelo Flow em modo referência)", () => {
-    expect(REFERENCE_SCENE_DURATION_S).toBe(8);
   });
 
   it("REFERENCE_SCENE_COST > CREDIT_COST[8] (encadeado custa mais que text-to-video base)", () => {
@@ -177,5 +228,100 @@ describe("planScenes — modelo real de custo (Cena 1 base + Cenas 2..N a 20 cr�
       expect(plan.creditsEstimated).toBe(real);
       expect(plan.creditsEstimated).toBeLessThanOrEqual(budget);
     }
+  });
+});
+
+describe("generateVideoScript — duração herdada + flowPrompt 2..N só-fala", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    process.env.GEMINI_API_KEY = "test-key-for-smoke";
+    // Grounding OFF: força o caminho direto pra estruturação (sem rede real).
+    process.env.SCRIPT_WRITER_GROUNDING = "off";
+    mockGenerateContent.mockImplementation((prompt: string) => {
+      // A 2ª chamada (estruturação) embute "EXATAMENTE N CENAS"; extrai o N.
+      const m = /EXATAMENTE (\d+) CENAS/.exec(String(prompt));
+      const n = m ? Number(m[1]) : 6;
+      return Promise.resolve({ response: { text: () => fakeScriptJson(n) } });
+    });
+  });
+
+  it("TODAS as cenas têm a mesma duração = sceneDurationS (sem 8s fixo)", async () => {
+    const { generateVideoScript } = await import("./script-writer.js");
+    // 1000 créditos → 8 cenas × Cena1=10s (plano folgado).
+    const script = await generateVideoScript({
+      niche: "IA no dia a dia",
+      budgetCredits: 1000,
+      instagramHandle: "inteligenciafelix",
+    });
+    expect(script.sceneDurationS).toBe(10);
+    expect(script.scenes).toHaveLength(8);
+    // Nenhuma cena sai em 8s: TODAS herdam os 10s da Cena 1.
+    for (const scene of script.scenes) {
+      expect(scene.durationS).toBe(10);
+    }
+    // Duração total = sceneCount × sceneDurationS.
+    const total = script.scenes.reduce((sum, s) => sum + s.durationS, 0);
+    expect(total).toBe(script.sceneCount * script.sceneDurationS);
+    expect(total).toBe(80);
+  });
+
+  it("custo permanece inalterado: 8 cenas × Cena1=10s = 155 créditos", async () => {
+    const { generateVideoScript } = await import("./script-writer.js");
+    const script = await generateVideoScript({
+      niche: "IA no dia a dia",
+      budgetCredits: 1000,
+      instagramHandle: "inteligenciafelix",
+    });
+    expect(script.creditsEstimated).toBe(custoReal(8, 10)); // 155
+  });
+
+  it("custo de 6 cenas × Cena1=10s = 115 créditos (orçamento justo)", async () => {
+    const { generateVideoScript } = await import("./script-writer.js");
+    const script = await generateVideoScript({
+      niche: "IA no dia a dia",
+      budgetCredits: 115,
+      instagramHandle: "inteligenciafelix",
+    });
+    expect(script.sceneCount).toBe(6);
+    expect(script.creditsEstimated).toBe(custoReal(6, 10)); // 115
+  });
+
+  it("flowPrompt das Cenas 2..N contém SÓ a fala (sem avatar/cenário)", async () => {
+    const { generateVideoScript } = await import("./script-writer.js");
+    const script = await generateVideoScript({
+      niche: "IA no dia a dia",
+      budgetCredits: 1000,
+      instagramHandle: "inteligenciafelix",
+    });
+    // Cena 1: prompt COMPLETO (cita avatar/cenário em inglês).
+    expect(script.scenes[0].flowPrompt.toLowerCase()).toContain("black t-shirt");
+    expect(script.scenes[0].flowPrompt.toLowerCase()).toContain("home office");
+    // Cenas 2..N: flowPrompt NÃO repete avatar/cenário — é só a fala.
+    for (const scene of script.scenes.slice(1)) {
+      const fp = scene.flowPrompt.toLowerCase();
+      expect(fp).not.toContain("black t-shirt");
+      expect(fp).not.toContain("home office");
+      expect(fp).not.toContain("lapel");
+      expect(fp).not.toContain("9:16");
+      // A fala da cena está no flowPrompt.
+      expect(scene.flowPrompt).toContain(scene.fala);
+    }
+  });
+
+  it("o prompt de estruturação instrui flowPrompt só-fala nas Cenas 2..N e duração uniforme", async () => {
+    const { generateVideoScript } = await import("./script-writer.js");
+    await generateVideoScript({
+      niche: "IA no dia a dia",
+      budgetCredits: 1000,
+      instagramHandle: "inteligenciafelix",
+    });
+    const prompts = mockGenerateContent.mock.calls.map((c) => String(c[0]));
+    const structuring = prompts.find((p) => p.includes("EXATAMENTE"));
+    expect(structuring).toBeDefined();
+    // Instrui as Cenas 2..N a usar APENAS A FALA no flowPrompt.
+    expect(structuring).toContain("APENAS A FALA");
+    // Todas as cenas têm a mesma duração (sem "8s cada" hardcoded).
+    expect(structuring).toContain("TODAS de 10s");
+    expect(structuring).not.toContain("8s cada");
   });
 });
