@@ -1,6 +1,6 @@
 # MELHORIAS — Postador Automático
 
-> **Última atualização:** 2026-06-21 — M-53 v3 (loop por emenda gramatical + flowPrompt fiel + prefixo fala exata PT-BR sem legenda); antes: M-55 (remoção de marca d'água do Flow, gated off) + M-54 SFX on; antes: W-41, W-40, W-39, M-50, W-38, M-49, M-48, M-47, W-36, M-46, W-35, W-34, M-44, M-45, W-33, W-32, W-31, W-30, W-29, M-43, W-28, W-27, M-42, I-03, M-41, W-22..W-26
+> **Última atualização:** 2026-06-21 — W-43 Painel Status da Automação + W-44 Feed de Atividade + M-56 E-mail ao publicar (transparência); antes: M-53 v3 (loop por emenda gramatical + flowPrompt fiel + prefixo fala exata PT-BR sem legenda); antes: M-55 (remoção de marca d'água do Flow, gated off) + M-54 SFX on; antes: W-41, W-40, W-39, M-50, W-38, M-49, M-48, M-47, W-36, M-46, W-35, W-34, M-44, M-45, W-33, W-32, W-31, W-30, W-29, M-43, W-28, W-27, M-42, I-03, M-41, W-22..W-26
 > **Fontes:** 3 varreduras de código em paralelo (motor, web, infra/ops) + 3 auditorias da mesma janela de trabalho (segurança, confiabilidade, arquitetura), consolidadas e triadas (~96 achados → catálogo ativo abaixo).
 > **Escopo:** este é o **backlog estratégico** do projeto. A execução detalhada de cada item vira fase no fluxo GSD (`.planning/ROADMAP.md`). Este documento diz *o quê* e *em que ordem*; o GSD diz *como*.
 > **Manutenção:** ver §8 antes de editar.
@@ -18,7 +18,7 @@ O produto está **em produção e validado de ponta a ponta**: estratégia de ma
 - **Ciclo 2 — Qualidade do conteúdo:** ✅ reels com b-roll real + ducking + fades (smoke e2e validado), perfil único de nicho, validação pré-Meta, custo de IA reduzido.
 - **Ciclo 3 — Autosserviço e retenção:** ✅ /settings, recuperação de senha, exclusão LGPD, lembrete de trial, toasts, aviso de conexão em risco.
 
-Itens ativos no catálogo (§4): **31** · P0: 0 · P1: 1 (I-06 README) · P2: 19 · P3: 11.
+Itens ativos no catálogo (§4): **34** · P0: 0 · P1: 3 (I-06 README + W-43/W-44 transparência deployados) · P2: 20 (M-56 transparência deployado) · P3: 11.
 
 ---
 
@@ -29,7 +29,7 @@ Estas ações **não são executáveis por sessões de IA** — dependem de pain
 | # | Ação | Desbloqueia | Status |
 |---|------|-------------|--------|
 | F-1 | **Recarregar créditos da API Gemini** (Google AI Studio → billing) | TODA a geração de conteúdo — **BLOCKER** | pendente |
-| F-2 | Adicionar `RESEND_API_KEY` no ambiente de produção do motor (Trigger.dev) | Relatório semanal por e-mail | pendente |
+| F-2 | Adicionar `RESEND_API_KEY` no ambiente do **MOTOR** (Trigger.dev → Environment Variables, Production) — habilita e-mails de falha, sucesso de publicação e relatório semanal. Sem ela, o motor degrada gracioso: continua publicando normalmente, sem enviar e-mail | Relatório semanal por e-mail + e-mail ao publicar (M-56) | pendente |
 | F-3 | Conferir `PIXABAY_API_KEY` no ambiente do motor (apenas o valor da chave, sem comentário na mesma linha) | Fotos de fundo premium no carrossel | pendente |
 | F-4 | Ativar o modo **"Piloto automático com curadoria"** no card do dashboard | Publicação autônoma com gate de qualidade | pendente |
 | F-5 | Adicionar a permissão `instagram_manage_comments` no app Meta (modo dev cobre a própria conta) | Respostas automáticas a comentários | pendente |
@@ -168,6 +168,7 @@ Stories diários · Cross-post para Facebook (mesma API) · Persistência do onb
 
 | ID | Item | Imp. | Esf. | Prio. | Ciclo | Status |
 |----|------|------|------|-------|-------|--------|
+| M-56 | **E-mail ao dono quando publica** (`publish-approved.ts`): após confirmação de publicação bem-sucedida em qualquer rede, o motor envia um e-mail de confirmação ao dono reusando o cliente Resend existente (mesmo cliente do relatório semanal e dos alertas do watchdog). Gated por `RESEND_API_KEY` no env do motor (F-2) — sem ela o motor degrada gracioso: publica normalmente, sem e-mail. **DEPLOYADO** 2026-06-21 | M | P | P2 | — | deployado |
 | M-13 | Telemetria de fallbacks: contar quando foto/música/b-roll/gate caem para o caminho degradado (hoje só log) | B | P | P3 | — | pendente |
 | M-14 | Retry leve para falhas transientes do banco de imagens (HTTP 429) | B | P | P3 | — | pendente |
 
@@ -195,6 +196,8 @@ Stories diários · Cross-post para Facebook (mesma API) · Persistência do onb
 
 | ID | Item | Imp. | Esf. | Prio. | Ciclo | Status |
 |----|------|------|------|-------|-------|--------|
+| W-43 | **Painel "Status da Automação"** (`ReadyStatusPanel` expandido): selo honesto LIGADA/pausada + o que falta para ativar, horários reais de pico do nicho (via `niche-windows.ts`), próxima e última publicação, redes conectadas — transparência do que o Postador está fazendo agora. **DEPLOYADO** 2026-06-21 | A | M | P1 | — | deployado |
+| W-44 | **Feed "O que o Postador fez"** (`ActivityFeed`): lista das últimas operações do motor visível no dashboard (publicou/agendado/falhou) — o dono sabe o que aconteceu sem entrar no Trigger.dev. **DEPLOYADO** 2026-06-21 | A | M | P1 | — | deployado |
 | W-08 | Persistir progresso do onboarding (rascunho em banco/sessão) — hoje fechar o navegador perde tudo | M | M | P2 | — | pendente |
 | W-09 | Drag-and-drop no calendário para reagendar (biblioteca já instalada, não integrada) | M | G | P2 | — | pendente |
 | W-10 | Gráficos nos insights (funil visual, evolução do engajamento) | M | M | P2 | — | pendente |
@@ -387,3 +390,4 @@ Apostas:
 | 2026-06-16 | M-43 (paleta insensível a acentos) implantado →§7: ao alinhar a marca do fundador (@inteligenciafelix) à paleta de IA do Postador, descobri que "inteligência artificial" (com acento) não casava a chave sem acento e caía na cor errada. Normalização de acentos no match (`select_palette`) — o auto-conteúdo agora sai na identidade certa. Nicho recomendado p/ o ciano de IA: "inteligência artificial" |
 | 2026-06-17 | W-29 (login Google) implantado →§7: o fundador travou no login social com "unable_to_create_user"; diagnóstico read-only no banco revelou `account` SEM a coluna `id_token` (Better Auth grava o id_token do Google) → INSERT da conta falhava e deixava usuário órfão. Coluna adicionada (schema + migração + ALTER em prod), órfão removido. Antes disso, o `redirect_uri` no Google Console também foi corrigido (config do fundador) |
 | 2026-06-12 | BILL-04: ciclo de receita fechado no código — Stripe Customer Portal (autogerenciar/trocar/cancelar) via createBillingPortalSession + botão "Gerenciar assinatura" no /billing (só quem tem stripeCustomerId); aviso no /billing?upgrade=connect (gate de conexão). Restante do Stripe é config do fundador (produtos/preços + STRIPE_SECRET_KEY/WEBHOOK_SECRET/PRICE_* + registrar webhook) |
+| 2026-06-21 | Pacote de transparência deployado: W-43 (Painel Status da Automação — selo honesto LIGADA/pausada + horários reais de pico do nicho + próxima/última publicação + redes), W-44 (Feed de Atividade no dashboard — publicou/agendou/falhou), M-56 (e-mail ao dono quando publica — reusa cliente Resend, gated por RESEND_API_KEY, degrada gracioso). F-2 reescrita para deixar claro que a chave vai no MOTOR (Trigger.dev). Automação que trabalha sozinha precisa reportar — transparência = confiança |

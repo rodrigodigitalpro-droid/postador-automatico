@@ -8,6 +8,7 @@ import {
   socialAccounts,
   publicationTargets,
   subscriptions,
+  users,
 } from "../src/db/schema.js";
 import { hasActiveAccess } from "../src/billing/access.js";
 import {
@@ -24,6 +25,7 @@ import {
   PlatformUnavailableError,
 } from "../src/publish/multi-publisher.js";
 import { decryptToken } from "../src/crypto/token-crypto.js";
+import { sendEmail, EMAIL_FROM } from "../src/notifications/resend.js";
 
 const BATCH_LIMIT = 20;
 
@@ -332,6 +334,79 @@ export const publishApprovedTask = schedules.task({
           targets,
           platformMediaId: igMediaId,
         });
+
+        // ── Notificação de sucesso ao dono ──
+        // Degradação graciosa: falha de e-mail NÃO derruba a publicação.
+        // Fast-follow: adicionar toggle por usuário (ver docs/MELHORIAS.md).
+        try {
+          const resendKey = process.env.RESEND_API_KEY;
+          if (resendKey) {
+            const [owner] = await db
+              .select({ email: users.email })
+              .from(users)
+              .where(eq(users.id, pub.userId))
+              .limit(1);
+
+            if (owner?.email) {
+              const platformLabels: Record<string, string> = {
+                instagram: "Instagram",
+                facebook: "Facebook",
+                tiktok: "TikTok",
+                youtube: "YouTube",
+                twitter: "X (Twitter)",
+                linkedin: "LinkedIn",
+                threads: "Threads",
+              };
+              const publishedPlatforms = targets
+                .map((p) => platformLabels[p] ?? p)
+                .join(", ");
+
+              const caption = pub.caption ?? "";
+              const preview =
+                caption.length > 80
+                  ? caption.slice(0, 80).trimEnd() + "…"
+                  : caption || "(sem legenda)";
+
+              const horasBrt = new Date(Date.now() - 3 * 60 * 60 * 1000);
+              const hh = String(horasBrt.getUTCHours()).padStart(2, "0");
+              const mm = String(horasBrt.getUTCMinutes()).padStart(2, "0");
+              const timeBrt = `${hh}:${mm} BRT`;
+
+              const firstPlatform =
+                platformLabels[targets[0] ?? "instagram"] ?? targets[0] ?? "Instagram";
+
+              await sendEmail(resendKey, {
+                from: EMAIL_FROM,
+                to: owner.email,
+                subject: `✅ Publiquei no ${firstPlatform} 🎉`,
+                html: [
+                  `<div style="font-family:sans-serif;font-size:14px;color:#111">`,
+                  `<p>O Postador acabou de publicar no <strong>${publishedPlatforms}</strong> às <strong>${timeBrt}</strong>:</p>`,
+                  `<blockquote style="border-left:3px solid #e2e8f0;margin:8px 0;padding:4px 12px;color:#555">"${preview}"</blockquote>`,
+                  `<p>Veja no seu perfil. 🚀</p>`,
+                  `</div>`,
+                ].join(""),
+              });
+
+              logger.info("publish-approved: e-mail de sucesso enviado", {
+                publicationId: pub.id,
+              });
+            }
+          } else {
+            // Chave ausente: aviso silencioso, não bloqueia publicação.
+            console.warn(
+              "publish-approved: RESEND_API_KEY não configurada — e-mail de sucesso não enviado (publication",
+              pub.id + ")"
+            );
+          }
+        } catch (emailErr) {
+          // Falha de e-mail nunca afeta o status da publicação.
+          console.warn(
+            "publish-approved: falha ao enviar e-mail de sucesso (publication",
+            pub.id + "):",
+            emailErr instanceof Error ? emailErr.message : String(emailErr)
+          );
+        }
       } catch (error) {
         const msg = error instanceof Error ? error.message : String(error);
         const metaCode = getMetaErrorCode(error);

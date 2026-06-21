@@ -9,6 +9,7 @@ import { ContentQueue } from '@/components/content-queue';
 import { ConnectInstagramButton } from '@/components/connect-instagram-button';
 import { AutopilotModeCard } from '@/components/autopilot-mode-card';
 import { ReadyStatusPanel } from '@/components/ready-status-panel';
+import { ActivityFeed } from '@/components/activity-feed';
 import { AutoRefresh } from '@/components/auto-refresh';
 import { PageHeader } from '@/components/page-header';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -73,6 +74,36 @@ export default async function DashboardPage({
       primaryAccount.tokenExpiresAt &&
       primaryAccount.tokenExpiresAt.getTime() < Date.now() + SEVEN_DAYS_MS,
   );
+
+  // ── Transparência da automação: dados para o painel de Status e o feed ──
+  // Parse seguro de JSON-text das colunas de agenda (fallback gracioso).
+  function parseJsonArray<T>(raw: string | null | undefined): T[] {
+    if (!raw) return [];
+    try {
+      const v = JSON.parse(raw);
+      return Array.isArray(v) ? (v as T[]) : [];
+    } catch {
+      return [];
+    }
+  }
+  const scheduleDaysArr = parseJsonArray<number>(primaryAccount?.scheduleDays);
+  const scheduleTimesArr = parseJsonArray<string>(primaryAccount?.scheduleTimes);
+  // Redes ativas (alimenta o selo "Automação LIGADA" e a lista de redes).
+  const connectedPlatforms = userSocialAccounts
+    .filter((a) => a.isActive)
+    .map((a) => a.platform);
+  // Última publicação realmente publicada (publishedAt mais recente).
+  const lastPublished = userPublications
+    .filter((p) => p.status === 'published' && p.publishedAt)
+    .sort(
+      (a, b) => (b.publishedAt!.getTime() ?? 0) - (a.publishedAt!.getTime() ?? 0),
+    )[0];
+  const lastPublishedPlatform = lastPublished
+    ? (() => {
+        const arr = parseJsonArray<string>(lastPublished.targetPlatforms);
+        return arr[0] ?? 'instagram';
+      })()
+    : null;
 
   return (
     <div className="space-y-6">
@@ -147,22 +178,26 @@ export default async function DashboardPage({
         />
       )}
 
-      {/* W-31 — painel de status/tutorial: fecha o vão pós-onboarding (a fila
-          vazia não parece "quebrado"). Só quando configurado e com acesso. */}
-      {primaryAccount && primaryAccount.isActive && entitled && (
+      {/* Status da automação: transparência real (selo honesto, horários de
+          pico do nicho, próxima/última publicação, redes). Mostrado sempre que
+          há conta e acesso — quando falta algo, lista o que falta. */}
+      {primaryAccount && entitled && (
         <ReadyStatusPanel
           mode={primaryAccount.autoPublishMode}
           postsPerDay={primaryAccount.postsPerDay ?? 1}
-          scheduleDays={(() => {
-            try {
-              const v = primaryAccount.scheduleDays ? JSON.parse(primaryAccount.scheduleDays) : [];
-              return Array.isArray(v) ? (v as number[]) : [];
-            } catch {
-              return [];
-            }
-          })()}
+          scheduleDays={scheduleDaysArr}
+          scheduleTimes={scheduleTimesArr}
+          niche={primaryAccount.nicho ?? null}
+          connectedPlatforms={connectedPlatforms}
           hasPublications={userPublications.length > 0}
+          lastPublishedAt={lastPublished?.publishedAt ?? null}
+          lastPublishedPlatform={lastPublishedPlatform}
         />
+      )}
+
+      {/* Feed "O que o Postador fez" — últimas ações do motor, perto da fila. */}
+      {primaryAccount && (
+        <ActivityFeed publications={userPublications} />
       )}
 
       {/* Fila de conteúdo */}
