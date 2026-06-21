@@ -232,6 +232,7 @@ Apostas:
 - **Multiusuário pleno:** depende do App Review da Meta (F-6) + billing endurecido.
 - **Experimentação de variações de abertura:** gerar duas variações da primeira linha do conteúdo da marca, medir engajamento orgânico e realimentar o gerador.
 - **Biblioteca de templates visuais por nicho:** ampliar o renderizador de imagem com famílias de layout selecionáveis pela estratégia.
+- **Formato "reel sem narração surfando som em alta":** a única forma de usar o áudio viral REAL — reel voiceless (cards de texto + b-roll) finalizado MANUALMENTE no app com o trend do momento (a API só entrega catálogo autorizado, não os hits). Contraria a doutrina narração-first; experimento pontual, não esteira automática.
 
 ## §6. Itens Descartados ou Consolidados
 
@@ -250,7 +251,7 @@ Apostas:
 | **M-04 (parte ken-burns)** | Fade-in por cena entregue; ken-burns em stills movido para **M-24** (P3, polish) |
 | Coluna `frequencia` (posts/semana) | Substituída pela agenda do piloto automático (dias + posts/dia — M-33); coluna mantida por compatibilidade, sem UI |
 | Clone local (lipsync/avatar open-source na máquina do fundador) | Descartado por evidência de hardware: GPU do PC do fundador (GeForce 710M, 2013) não roda os modelos; nuvem do motor não tem GPU. Rotas de identidade: M-35 (API paga), M-36/M-38 (zero custo) |
-| Anexar a MÚSICA LICENCIADA "em alta" das plataformas ao post via API | Impossível por limitação de plataforma: as APIs oficiais de publicação (Meta/TikTok) não permitem anexar faixas da biblioteca licenciada (`audio_name` só renomeia o áudio próprio); embutir música comercial no arquivo = post mudo/strike. Rota adotada: **M-41** — o pulso de mercado detecta o ESTILO de trilha em alta e a biblioteca royalty-free espelha o estilo |
+| Anexar o ÁUDIO "em alta" das plataformas ao post via API | **Revisto jun/2026 (pesquisa + verificação adversarial).** A Meta lançou a Instagram Audio API (01/06/2026): dá pra anexar áudio a **Reels** na criação (`audio_configuration`/`audio_id` + `GET /ig_audio`) — mas só um **catálogo autorizado** (Meta Sound Collection royalty-free + áudio original), **não os hits virais**, e **só Reels** (imagem/carrossel seguem sem API; TikTok idem — `auto_add_music` só deixa a própria TikTok escolher). Descoberta de trending não tem API limpa (Creative Center sem API; `instagram-private-api` = violação de ToS + risco de ban — proibido). **NÃO adotado:** nossos reels são narração-first com mixagem fechada (voz + M-41 com ducking + SFX) — áudio nativo por cima = lama sonora; áudio em alta só serve em reel SEM narração. **M-41** continua sendo a versão honesta e automatizável ("estilo em alta" royalty-free, por baixo da voz). O áudio viral real (reel sem voz + finalização manual no app) virou aposta em §5 |
 | Busca de música na API do Pixabay (`media_type=music`) | O endpoint nunca existiu — a API oficial cobre só imagens e vídeos (bug latente: a busca falhava em silêncio e os reels saíam SEM música). Substituída pela biblioteca de trilhas no R2 (M-41 + F-16) |
 
 ## §7. Histórico de Concluídos (append-only)
