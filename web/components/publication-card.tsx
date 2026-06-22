@@ -30,6 +30,7 @@ import { updateCaption, approvePublication, requestRegeneration, deletePublicati
 import { CarouselPreview } from '@/components/carousel-preview';
 import { CarouselImagePreview } from '@/components/carousel-image-preview';
 import { ImagePreview } from '@/components/image-preview';
+import { VideoPreview } from '@/components/video-preview';
 import type { Publication, PublicationStatus } from '@/db/schema';
 
 // Faz o parse seguro do JSON de slides (coluna text). Retorna [] em caso de
@@ -345,17 +346,14 @@ export function PublicationCard({
             />
           </div>
         ) : publication.format === 'reel' ? (
-          // Reel: player de vídeo real quando a renderização terminou (coverUrl setado),
-          // ou skeleton "Renderizando…" enquanto o motor ainda não terminou.
+          // Reel: miniatura 9:16 clicável → lightbox estilo celular (VideoPreview)
+          // quando a renderização terminou (coverUrl setado), ou skeleton
+          // "Renderizando…" enquanto o motor ainda não terminou.
           publication.coverUrl ? (
-            <div className="w-full h-[160px] md:w-[120px] md:h-[120px] flex-shrink-0 rounded-md overflow-hidden bg-black">
-              {/* eslint-disable-next-line jsx-a11y/media-has-caption */}
-              <video
-                src={publication.mediaUrl ?? undefined}
+            <div className="flex-shrink-0 flex justify-center md:justify-start">
+              <VideoPreview
+                url={publication.mediaUrl}
                 poster={publication.coverUrl}
-                controls
-                preload="metadata"
-                className="w-full h-full object-cover"
               />
             </div>
           ) : (
