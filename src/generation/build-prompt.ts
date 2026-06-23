@@ -127,7 +127,13 @@ export function buildSystemPrompt(
    * formatPerformanceForPrompt): dados REAIS de engajamento da conta
    * orientando formato/pilar. Opcional.
    */
-  performancePulse?: string
+  performancePulse?: string,
+  /**
+   * Anti-repetição de TÓPICO: bloco <recent_content> com os ganchos/temas dos
+   * posts recentes da conta + instrução de NÃO repetir (ver
+   * summarizeRecentContentForPrompt). Opcional — ausente, nada é injetado.
+   */
+  recentContent?: string
 ): string {
   const language = LANGUAGE_MAP[client.idioma];
   const tone = TONE_MAP[client.tom];
@@ -141,6 +147,7 @@ export function buildSystemPrompt(
 
   const marketBlock = marketPulse ? `\n\n${marketPulse}` : "";
   const performanceBlock = performancePulse ? `\n\n${performancePulse}` : "";
+  const recentBlock = recentContent ? `\n\n${recentContent}` : "";
 
   // M-46 — Conselho de Especialistas: bloco enxuto (1 diretriz por lente). Na
   // geração o formato ainda não foi escolhido pela IA, então entram todas as
@@ -261,7 +268,7 @@ Generate 15–25 hashtags. Rules:
 WEAK (never do this): "Health is important. Eat well and exercise to feel better. Follow for more tips!" — generic, no hook, no specificity, no emotion.
 STRONG (aim for this): "I ate 'healthy' for 2 years and still felt exhausted. The fix wasn't more salad — it was 3 swaps I made at breakfast. Here's exactly what changed 👇" — specific, curiosity gap, concrete, human voice, earns the read.
 Every piece you produce must clear the STRONG bar.
-</quality_bar>` + strategyBlocks + archetypeBlock + lensBlock + marketBlock + performanceBlock
+</quality_bar>` + strategyBlocks + archetypeBlock + lensBlock + marketBlock + performanceBlock + recentBlock
   ).trim();
 }
 

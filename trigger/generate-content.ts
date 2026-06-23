@@ -11,6 +11,10 @@ import {
   getOrCreateDailyBrief,
   formatMarketBriefForPrompt,
 } from "../src/intelligence/market-intel.js";
+import {
+  loadRecentContent,
+  summarizeRecentContentForPrompt,
+} from "../src/generation/recent-content.js";
 
 /**
  * Atribuição editorial + destino de oferta anexados ao conteúdo gerado, para a
@@ -136,13 +140,29 @@ export const generateContentTask = task({
       // pulso é best-effort — nunca derruba a geração
     }
 
+    // ── Anti-repetição de TÓPICO: ganchos/temas dos posts RECENTES da conta →
+    // o gerador evita repetir tema/gancho/ferramenta (autoral + diverso).
+    // Fecha a lacuna que só cobria mídia (M-39) e formato (recentFormats). ──
+    let recentContent: string | undefined;
+    if (client.socialAccountId) {
+      const items = await loadRecentContent(client.socialAccountId);
+      const block = summarizeRecentContentForPrompt(items);
+      if (block) {
+        recentContent = block;
+        console.log(
+          `[generate-content] recent_content=on (${items.length} posts p/ anti-repetição)`
+        );
+      }
+    }
+
     // generateContent handles JSON parsing and Zod validation internally
     const content = await generateContent(
       client,
       payload.recentFormats,
       strategyContext,
       marketPulse,
-      performancePulse
+      performancePulse,
+      recentContent
     );
 
     console.log(

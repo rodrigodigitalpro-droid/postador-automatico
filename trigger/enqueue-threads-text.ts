@@ -7,9 +7,11 @@ import { publications, socialAccounts, subscriptions } from "../src/db/schema.js
 import { hasActiveAccess } from "../src/billing/access.js";
 import { ClientConfigSchema } from "../src/schemas/client-config.js";
 import { accountToClientConfig } from "../src/orchestration/account-to-config.js";
+import { generateThreadsTextPost } from "../src/generation/gemini-client.js";
 import {
-  generateThreadsTextPost,
-} from "../src/generation/gemini-client.js";
+  loadRecentContent,
+  summarizeRecentContentForPrompt,
+} from "../src/generation/recent-content.js";
 import {
   scoreContentQuality,
   QUALITY_GATE_THRESHOLD,
@@ -134,8 +136,18 @@ export const enqueueThreadsTextTask = schedules.task({
           continue;
         }
 
+        // Anti-repetição de tópico: ganchos recentes da conta → não repetir
+        // (essencial na cadência alta do texto puro). Degradação graciosa.
+        const recentContent = summarizeRecentContentForPrompt(
+          await loadRecentContent(account.id)
+        );
+
         // Geração do post de texto (1 chamada, sem refino — cadência alta).
-        const content = await generateThreadsTextPost(parsed.data);
+        const content = await generateThreadsTextPost(
+          parsed.data,
+          undefined,
+          recentContent || undefined
+        );
 
         // Status: respeita o autoPublishMode da conta (igual ao enqueue-content).
         let status: "pending" | "approved" = "pending";

@@ -412,7 +412,8 @@ export async function generateContent(
   recentFormats?: string[],
   strategyContext?: StrategyContext,
   marketPulse?: string,
-  performancePulse?: string
+  performancePulse?: string,
+  recentContent?: string
 ): Promise<GeneratedContent> {
   const genAI = getGeminiClient();
   const systemPrompt = buildSystemPrompt(
@@ -420,7 +421,8 @@ export async function generateContent(
     strategyContext?.strategy,
     strategyContext?.pick,
     marketPulse,
-    performancePulse
+    performancePulse,
+    recentContent
   );
   const userPrompt = buildUserPrompt(recentFormats);
 
@@ -501,14 +503,17 @@ export function buildThreadsTextUserPrompt(): string {
  */
 export async function generateThreadsTextPost(
   clientConfig: ClientConfig,
-  marketPulse?: string
+  marketPulse?: string,
+  recentContent?: string
 ): Promise<GeneratedContent> {
   const genAI = getGeminiClient();
   const systemPrompt = buildSystemPrompt(
     clientConfig,
     undefined,
     undefined,
-    marketPulse
+    marketPulse,
+    undefined,
+    recentContent
   );
   const model = genAI.getGenerativeModel({
     model: process.env.THREADS_TEXT_MODEL ?? MODEL,
