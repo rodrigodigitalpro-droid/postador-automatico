@@ -815,6 +815,31 @@ def _dramatic_cta(width, height, headline, accent_word, before, after, handle):
     return base
 
 
+def _strip_leading_number(text: str) -> str:
+    """Remove um enumerador inicial ('1. ', '1)Item', '12) X') do título.
+
+    O número GRANDE do slide quem coloca é o renderer (sn - 1). Se o roteirista
+    (IA) também numerar o título, vira numeração DUPLA — ex.: head
+    '1  1. CHATGPT / GEMINI', que o leitor enxerga como '1.1'.
+
+    Regra: 1+ dígitos seguidos de '.'/')' cujo PRÓXIMO caractere NÃO seja dígito.
+    Isso cobre tanto '1. CHATGPT' quanto '1.CHATGPT'/'1)Item' (sem espaço),
+    e PRESERVA versões/decimais legítimos como '1.5x mais rápido', '3.0 update'
+    e títulos sem separador como '5 ferramentas'/'2024 em IA'. Resto não-vazio.
+    """
+    if not text:
+        return text
+    s = text.lstrip()
+    i = 0
+    while i < len(s) and s[i].isdigit():
+        i += 1
+    if 0 < i < len(s) and s[i] in ".)" and (i + 1 >= len(s) or not s[i + 1].isdigit()):
+        rest = s[i + 1:].lstrip()
+        if rest:
+            return rest
+    return text
+
+
 def render_dramatic(args: dict, width: int, height: int, palette: dict) -> Image.Image:
     """
     Carrossel "dramatic" (estilo @modocaverna). Decide o layout por POSIÇÃO do
@@ -861,9 +886,12 @@ def render_dramatic(args: dict, width: int, height: int, palette: dict) -> Image
     if sn == ts - 1:
         return _dramatic_text(width, height, text, handle)
 
-    # SLIDE NUMERADO (demais) — número exibido = sn - 1
+    # SLIDE NUMERADO (demais) — número exibido = sn - 1 (capa é o slide 1, então
+    # a 1ª ferramenta = slide 2 → exibe 1, batendo com a numeração PLANA da
+    # legenda). O título é limpo de qualquer "N." que a IA tenha posto, senão
+    # vira numeração dupla ('1  1. CHATGPT' = '1.1'). Ver _strip_leading_number.
     parts = text.split("::", 1)
-    title = parts[0].strip()
+    title = _strip_leading_number(parts[0].strip())
     subtitle = parts[1].strip() if len(parts) > 1 else ""
     return _dramatic_numbered(width, height, sn - 1, title, subtitle, bg_path, handle, palette)
 
