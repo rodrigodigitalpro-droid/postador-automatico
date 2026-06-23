@@ -463,3 +463,69 @@ export async function generateContent(
 
   return optimized.content;
 }
+
+// ============================================================
+// Opção 2 — POST DE TEXTO PURO NATIVO DO THREADS (frase de impacto).
+// Threads é text-first: a maioria dos posts é texto curto e afiado. Este gerador
+// produz UM post de texto (sem mídia), no tom da marca, com cadência alta e custo
+// baixo (1 chamada, SEM o loop de refino do generateContent). Vai só pro Threads
+// (platformSupportsFormat("threads","text")). Ver enqueue-threads-text (cron).
+// ============================================================
+
+const THREADS_TEXT_JSON_INSTRUCTION = `Return ONLY valid JSON (no markdown), EXACTLY this shape:
+{"format":"text","caption":"<the Threads post text>"}`;
+
+/**
+ * Prompt do post de texto puro do Threads. PURA (exportada p/ teste). Não cita o
+ * nicho específico — isso vem do systemPrompt (tom de marca). Reforça: curto,
+ * hook forte, sem mídia, sem bloco de hashtags, e as MESMAS regras de CTA
+ * honesta (nunca "link na bio"/entrega por DM/URL inventada).
+ */
+export function buildThreadsTextUserPrompt(): string {
+  return [
+    "Write ONE native Threads post for TODAY, in the account's niche and brand voice.",
+    "Threads is TEXT-FIRST: a SHORT, scroll-stopping text post — a single sharp idea or impactful phrase (1-3 short lines; aim under 280 characters, HARD max 500).",
+    "It MUST pass the hook test: hit at least one of — a specific number, a named concrete thing (tool/app/person/brand), a real tension/curiosity gap, or a vivid niche-specific detail.",
+    "Words ONLY: no image, no slides, no hashtag block (Threads is text-first; at most ONE natural term if it truly fits).",
+    "End with AT MOST ONE light engagement nudge (a question, or 'comenta/salva/segue') and ONLY if it fits naturally. NEVER promise 'link na bio'/'link no perfil', NEVER promise to send anything via DM or comment, NEVER invent a URL.",
+    "Sound human and conversational — written for the feed, not a caption under an image.",
+  ].join(" ");
+}
+
+/**
+ * Gera UM post de texto puro nativo do Threads (format "text"). Lança em falha
+ * (sem chave, quota, JSON inválido, schema, ou se vier formato != "text") — o
+ * chamador (cron) trata por conta com degradação graciosa. Modelo via
+ * THREADS_TEXT_MODEL (default = MODEL).
+ */
+export async function generateThreadsTextPost(
+  clientConfig: ClientConfig,
+  marketPulse?: string
+): Promise<GeneratedContent> {
+  const genAI = getGeminiClient();
+  const systemPrompt = buildSystemPrompt(
+    clientConfig,
+    undefined,
+    undefined,
+    marketPulse
+  );
+  const model = genAI.getGenerativeModel({
+    model: process.env.THREADS_TEXT_MODEL ?? MODEL,
+    systemInstruction: systemPrompt + "\n\n" + THREADS_TEXT_JSON_INSTRUCTION,
+    generationConfig: {
+      responseMimeType: "application/json",
+      temperature: TEMPERATURE,
+    },
+  });
+
+  const result = await withQuotaBackoff(() =>
+    model.generateContent(buildThreadsTextUserPrompt())
+  );
+  const content = parseGeneratedContent(result.response.text());
+  if (content.format !== "text") {
+    throw new Error(
+      `generateThreadsTextPost: esperado format "text", veio "${content.format}"`
+    );
+  }
+  return content;
+}

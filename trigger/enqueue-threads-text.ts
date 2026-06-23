@@ -1,0 +1,186 @@
+// trigger/enqueue-threads-text.ts
+import { schedules, logger } from "@trigger.dev/sdk";
+import { randomUUID } from "crypto";
+import { and, eq, desc, inArray } from "drizzle-orm";
+import { db } from "../src/db/client.js";
+import { publications, socialAccounts, subscriptions } from "../src/db/schema.js";
+import { hasActiveAccess } from "../src/billing/access.js";
+import { ClientConfigSchema } from "../src/schemas/client-config.js";
+import { accountToClientConfig } from "../src/orchestration/account-to-config.js";
+import {
+  generateThreadsTextPost,
+} from "../src/generation/gemini-client.js";
+import {
+  scoreContentQuality,
+  QUALITY_GATE_THRESHOLD,
+} from "../src/generation/quality-gate.js";
+import { buildPublicationRow } from "../src/orchestration/publication-row.js";
+
+/**
+ * enqueue-threads-text — Opção 2: posts de TEXTO PURO nativos do Threads.
+ *
+ * Threads é text-first; o fundador quer cadência ALTA de frases de impacto curtas
+ * (mais frequente que os posts visuais). Esta task agendada roda DE HORA EM HORA,
+ * mas o intervalo EFETIVO é controlado pelo env `THREADS_TEXT_INTERVAL_HOURS`:
+ *   - ausente / 0 / <=0  → DESLIGADO (default seguro: nenhum post, nenhum custo)
+ *   - 1 / 2 / 4 / ...     → gera 1 post de texto por conta a cada N horas
+ * Como o cron roda toda hora, "a cada N horas" é decidido por conta comparando o
+ * ÚLTIMO post de texto: só gera se faz >= N horas (controle fino sem redeploy).
+ *
+ * Elegibilidade (por conta): Instagram ativo (fonte do tom de marca) + dono com
+ * plano ativo/trial (paywall) + dono com conta Threads ativa (destino real). O
+ * post entra com targetPlatforms=["threads"]; o fan-out (publish-approved) já
+ * PULA redes que não aceitam "text" e resolve a conta Threads do dono.
+ *
+ * Status segue o autoPublishMode da conta (auto→approved, gate→nota, manual→
+ * pending), igual ao enqueue-content. Erros são isolados POR CONTA.
+ */
+export const enqueueThreadsTextTask = schedules.task({
+  id: "enqueue-threads-text",
+  cron: "0 * * * *", // toda hora; o intervalo real vem do env + último post
+  run: async () => {
+    const intervalHours = Number(process.env.THREADS_TEXT_INTERVAL_HOURS ?? 0);
+    if (!Number.isFinite(intervalHours) || intervalHours <= 0) {
+      logger.info("enqueue-threads-text: desligado (THREADS_TEXT_INTERVAL_HOURS<=0)");
+      return { disabled: true, enqueued: 0, skipped: 0 };
+    }
+
+    // Fontes do tom de marca = contas Instagram ativas.
+    const accounts = await db
+      .select()
+      .from(socialAccounts)
+      .where(
+        and(
+          eq(socialAccounts.isActive, true),
+          eq(socialAccounts.platform, "instagram")
+        )
+      );
+    if (accounts.length === 0) {
+      return { disabled: false, enqueued: 0, skipped: 0 };
+    }
+
+    const ownerIds = [...new Set(accounts.map((a) => a.userId))];
+
+    // Paywall: só donos com plano ativo/trial.
+    const now = new Date();
+    const subs = await db
+      .select({
+        userId: subscriptions.userId,
+        status: subscriptions.status,
+        trialEndsAt: subscriptions.trialEndsAt,
+      })
+      .from(subscriptions)
+      .where(inArray(subscriptions.userId, ownerIds));
+    const entitled = new Set(
+      subs.filter((s) => hasActiveAccess(s, now)).map((s) => s.userId)
+    );
+
+    // Destino: donos que têm conta Threads ATIVA (senão não há onde publicar).
+    const threadsAccounts = await db
+      .select({ userId: socialAccounts.userId })
+      .from(socialAccounts)
+      .where(
+        and(
+          eq(socialAccounts.isActive, true),
+          eq(socialAccounts.platform, "threads")
+        )
+      );
+    const hasThreads = new Set(threadsAccounts.map((a) => a.userId));
+
+    const intervalMs = intervalHours * 3_600_000;
+    let enqueued = 0;
+    let skipped = 0;
+
+    for (const account of accounts) {
+      try {
+        if (!entitled.has(account.userId)) {
+          skipped++;
+          continue;
+        }
+        if (!hasThreads.has(account.userId)) {
+          skipped++; // dono não conectou o Threads → nada a fazer
+          continue;
+        }
+
+        // Intervalo: já houve post de texto há menos de N horas? → ainda não é hora.
+        const [last] = await db
+          .select({ createdAt: publications.createdAt })
+          .from(publications)
+          .where(
+            and(
+              eq(publications.socialAccountId, account.id),
+              eq(publications.format, "text")
+            )
+          )
+          .orderBy(desc(publications.createdAt))
+          .limit(1);
+        if (last && now.getTime() - last.createdAt.getTime() < intervalMs) {
+          skipped++;
+          continue;
+        }
+
+        const { config, skipReason } = accountToClientConfig(account);
+        if (!config) {
+          skipped++;
+          logger.warn("enqueue-threads-text: conta pulada", {
+            socialAccountId: account.id,
+            reason: skipReason,
+          });
+          continue;
+        }
+        const parsed = ClientConfigSchema.safeParse(config);
+        if (!parsed.success) {
+          skipped++;
+          continue;
+        }
+
+        // Geração do post de texto (1 chamada, sem refino — cadência alta).
+        const content = await generateThreadsTextPost(parsed.data);
+
+        // Status: respeita o autoPublishMode da conta (igual ao enqueue-content).
+        let status: "pending" | "approved" = "pending";
+        let qualityScore: number | null = null;
+        let qualityNotes: string | null = null;
+        const mode = account.autoPublishMode ?? "manual";
+        if (mode === "auto") {
+          status = "approved";
+        } else if (mode === "gate") {
+          const verdict = await scoreContentQuality(content, parsed.data.nicho);
+          if (verdict) {
+            qualityScore = verdict.score;
+            qualityNotes = verdict.notes;
+            if (verdict.score >= QUALITY_GATE_THRESHOLD) status = "approved";
+          }
+        }
+
+        const row = buildPublicationRow({
+          id: randomUUID(),
+          userId: parsed.data.userId!,
+          socialAccountId: parsed.data.socialAccountId!,
+          generatedContent: content,
+          produced: { format: "text" },
+          status,
+          qualityScore,
+          qualityNotes,
+          targetPlatforms: ["threads"], // texto puro só vai pro Threads
+        });
+        await db.insert(publications).values(row);
+        enqueued++;
+        logger.info("enqueue-threads-text: post de texto enfileirado", {
+          socialAccountId: account.id,
+          status,
+        });
+      } catch (error) {
+        skipped++;
+        logger.error("enqueue-threads-text: falha ao processar conta", {
+          socialAccountId: account.id,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+
+    const result = { disabled: false, accountsProcessed: accounts.length, enqueued, skipped };
+    logger.info("enqueue-threads-text: concluído", result);
+    return result;
+  },
+});
