@@ -27,10 +27,13 @@ const RECENT_FORMATS_LIMIT = 5;
  * ClientConfigSchema e dispara enqueue-content por conta. Erros são isolados
  * POR CONTA: uma conta inválida ou que falhe ao disparar não aborta o lote.
  *
- * scheduledFor: deliberadamente AUSENTE. A publicação 'approved' sem
- * scheduledFor é publicada no próximo ciclo de publish-approved (a cada 10 min),
- * o que é o comportamento desejado para o MVP. A distribuição fina de horários
- * (src/scheduling) fica como TODO — ver relatório.
+ * scheduledFor: PREENCHIDO por horário (v4.3). planPublishTimes (src/scheduling)
+ * calcula os horários do dia da conta — fixos do usuário OU picos do nicho ×
+ * postsPerDay — e dispara 1 enqueue-content por horário com scheduledFor (ISO).
+ * O publish-approved (a cada 10 min) só publica quando scheduledFor <= agora, o
+ * que alimenta a seção "Próximos" do dashboard e o calendário. Posts SEM
+ * scheduledFor (ex.: "Gerar agora" manual, texto puro do Threads) saem no
+ * próximo ciclo.
  *
  * Segurança: o accessToken NUNCA é lido nem logado aqui; o bloco instagram do
  * ClientConfig é sintético (ver account-to-config.ts).

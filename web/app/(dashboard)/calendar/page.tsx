@@ -1,17 +1,11 @@
 import { headers } from 'next/headers';
-import { redirect } from 'next/navigation';
 import { auth } from '@/lib/auth';
 import { db } from '@/lib/db';
-import { publications, socialAccounts } from '@/db/schema';
+import { publications } from '@/db/schema';
 import { eq, and, gte, lt, isNotNull } from 'drizzle-orm';
+import Link from 'next/link';
+import { CalendarClock } from 'lucide-react';
 import { CalendarView } from '@/components/calendar-view';
-import { ScheduleModeSelector } from '@/components/schedule-mode-selector';
-
-type ScheduleMode = 'manual' | 'ia-sem-dados' | 'ia-com-dados';
-
-function normalizeMode(value: string | null): ScheduleMode {
-  return value === 'ia-sem-dados' || value === 'ia-com-dados' ? value : 'manual';
-}
 
 export default async function CalendarPage() {
   // Layout já valida sessão; relê para obter userId de forma autoritativa.
@@ -38,12 +32,6 @@ export default async function CalendarPage() {
       ),
     );
 
-  // Contas sociais do usuário (para o seletor de modo de agendamento).
-  const userSocialAccounts = await db
-    .select()
-    .from(socialAccounts)
-    .where(eq(socialAccounts.userId, userId));
-
   return (
     <div className="space-y-6">
       <div>
@@ -54,21 +42,24 @@ export default async function CalendarPage() {
         </p>
       </div>
 
-      {userSocialAccounts.length > 0 && (
-        <section className="space-y-3">
-          <h2 className="text-sm font-semibold text-muted-foreground">Modo de agendamento por conta</h2>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {userSocialAccounts.map((account) => (
-              <ScheduleModeSelector
-                key={account.id}
-                socialAccountId={account.id}
-                accountLabel={account.platformUsername ?? account.platform}
-                currentMode={normalizeMode(account.modoAgendamento)}
-              />
-            ))}
-          </div>
-        </section>
-      )}
+      {/* M-64 — os horários do piloto automático são definidos num ÚNICO lugar
+          (Configurações → Agenda do piloto automático). Aqui só visualiza/reagenda.
+          Isso aposenta o antigo seletor "Modo de agendamento" que não estava
+          ligado ao motor (evita dois controles divergentes e promessa falsa). */}
+      <div className="flex items-start gap-3 rounded-lg border border-border/60 bg-card/40 p-4">
+        <CalendarClock className="mt-0.5 size-4 shrink-0 text-iris" />
+        <p className="text-sm text-muted-foreground">
+          Os horários de publicação são definidos em{' '}
+          <Link
+            href="/settings"
+            className="font-medium text-brand underline underline-offset-2"
+          >
+            Configurações → Agenda do piloto automático
+          </Link>{' '}
+          (picos de audiência automáticos ou horários fixos seus). Aqui você
+          visualiza o que está agendado e arrasta um post para reagendá-lo.
+        </p>
+      </div>
 
       <CalendarView
         publications={monthPublications}

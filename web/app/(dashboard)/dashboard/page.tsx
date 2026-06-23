@@ -5,11 +5,10 @@ import { db } from '@/lib/db';
 import { publications, socialAccounts } from '@/db/schema';
 import { eq, desc } from 'drizzle-orm';
 import { CheckCircle2, AlertTriangle } from 'lucide-react';
-import { ContentQueue } from '@/components/content-queue';
+import { PublicationTimeline } from '@/components/publication-timeline';
 import { ConnectInstagramButton } from '@/components/connect-instagram-button';
 import { AutopilotModeCard } from '@/components/autopilot-mode-card';
 import { ReadyStatusPanel } from '@/components/ready-status-panel';
-import { ActivityFeed } from '@/components/activity-feed';
 import { AutoRefresh } from '@/components/auto-refresh';
 import { PageHeader } from '@/components/page-header';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -195,20 +194,15 @@ export default async function DashboardPage({
         />
       )}
 
-      {/* Feed "O que o Postador fez" — últimas ações do motor, perto da fila. */}
-      {primaryAccount && (
-        <ActivityFeed publications={userPublications} />
-      )}
-
-      {/* Fila de conteúdo */}
-      <ContentQueue
+      {/* M-63 — "O que o Postador fez" reorganizado: PASSADO · PRESENTE · FUTURO,
+          com edição/cancelamento antecipado dos próximos posts. Substitui o
+          antigo feed + fila por uma única linha de conteúdo. */}
+      <PublicationTimeline
         publications={userPublications}
         regenerationsUsed={regenerationsUsed}
         regenerationLimit={regenLimit}
         hasNoSocialAccount={hasNoSocialAccount}
-        connectedPlatforms={userSocialAccounts
-          .filter((a) => a.isActive)
-          .map((a) => a.platform)}
+        connectedPlatforms={connectedPlatforms}
       />
     </div>
   );

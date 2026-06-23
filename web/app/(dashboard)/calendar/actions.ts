@@ -6,7 +6,7 @@ import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 import { auth } from '@/lib/auth';
 import { db } from '@/lib/db';
-import { publications, socialAccounts } from '@/db/schema';
+import { publications } from '@/db/schema';
 import { eq, and, ne, gte, lt, isNotNull, sql } from 'drizzle-orm';
 
 // ============================================================
@@ -14,8 +14,6 @@ import { eq, and, ne, gte, lt, isNotNull, sql } from 'drizzle-orm';
 // ============================================================
 const MAX_PER_DAY = 3;
 const MAX_PER_MONTH = 21;
-
-const SCHEDULE_MODES = ['manual', 'ia-sem-dados', 'ia-com-dados'] as const;
 
 // ============================================================
 // HELPERS
@@ -177,56 +175,8 @@ export async function reschedulePublication(
   }
 }
 
-// ============================================================
-// ACTION 2: updateScheduleMode (CAL-02)
-// ============================================================
-
-const updateScheduleModeSchema = z.object({
-  socialAccountId: z.string().min(1),
-  modo: z.enum(SCHEDULE_MODES),
-});
-
-export type UpdateScheduleModeResult =
-  | { success: true; modo: (typeof SCHEDULE_MODES)[number] }
-  | { success: false; error: string };
-
-export async function updateScheduleMode(
-  rawData: unknown,
-): Promise<UpdateScheduleModeResult> {
-  const session = await auth.api.getSession({ headers: await headers() });
-  if (!session?.user?.id) {
-    redirect('/login');
-  }
-
-  const parsed = updateScheduleModeSchema.safeParse(rawData);
-  if (!parsed.success) {
-    return { success: false, error: parsed.error.errors[0]?.message ?? 'Dados inválidos' };
-  }
-
-  const { socialAccountId, modo } = parsed.data;
-  const userId = session.user.id;
-
-  try {
-    // Ownership check: a conta social precisa pertencer ao usuário da sessão.
-    const [account] = await db
-      .select()
-      .from(socialAccounts)
-      .where(and(eq(socialAccounts.id, socialAccountId), eq(socialAccounts.userId, userId)))
-      .limit(1);
-
-    if (!account) {
-      return { success: false, error: 'Conta social não encontrada ou acesso negado' };
-    }
-
-    await db
-      .update(socialAccounts)
-      .set({ modoAgendamento: modo, updatedAt: new Date() })
-      .where(and(eq(socialAccounts.id, socialAccountId), eq(socialAccounts.userId, userId)));
-
-    revalidatePath('/calendar');
-    return { success: true, modo };
-  } catch (err) {
-    const message = err instanceof Error ? err.message : 'Erro desconhecido';
-    return { success: false, error: message };
-  }
-}
+// NOTA (M-64): a antiga action updateScheduleMode (CAL-02) foi removida junto
+// com o seletor "Modo de agendamento" do /calendar — ela só gravava a coluna
+// social_accounts.modo_agendamento, que NENHUM código de produção consome (o
+// autopilot real usa scheduleTimes/picos do nicho, definidos em /settings). A
+// coluna permanece no schema (inócua) para não exigir migração de remoção.

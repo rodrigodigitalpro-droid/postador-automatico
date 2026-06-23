@@ -94,10 +94,20 @@ const FORMAT_LABEL: Record<string, string> = {
   text: 'Texto',
 };
 
-function formatDate(date: Date | string | null | undefined): string {
+// M-63 — "dd/mm às HH:MM" em horário de Brasília, para exibir o agendamento
+// (dia + hora, não só a data) na seção "Próximos" da timeline.
+function formatScheduled(date: Date | string | null | undefined): string {
   if (!date) return '';
   const d = typeof date === 'string' ? new Date(date) : date;
-  return d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  const parts = new Intl.DateTimeFormat('pt-BR', {
+    timeZone: 'America/Sao_Paulo',
+    day: '2-digit',
+    month: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).formatToParts(d);
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? '';
+  return `${get('day')}/${get('month')} às ${get('hour')}:${get('minute')}`;
 }
 
 // ============================================================
@@ -441,7 +451,7 @@ export function PublicationCard({
               {publication.scheduledFor && (
                 <p className="text-xs text-muted-foreground flex items-center gap-1">
                   <Calendar className="size-3" />
-                  Agendado para {formatDate(publication.scheduledFor)}
+                  Agendado para {formatScheduled(publication.scheduledFor)}
                 </p>
               )}
             </>
@@ -479,9 +489,25 @@ export function PublicationCard({
               Gerando um post novo no lugar deste — chega em alguns minutos.
             </div>
           ) : optimistic.status === 'approved' ? (
-            <div className="flex items-center gap-2 text-sm text-muted-foreground mt-auto pt-2">
-              <CheckCircle className="size-4" />
-              Aprovado para publicação
+            <div className="mt-auto flex flex-col gap-2 pt-2">
+              <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                <CheckCircle className="size-4" />
+                Aprovado para publicação
+              </div>
+              {/* M-63 — editar a legenda "com antecedência", antes do horário
+                  agendado. O servidor (updateCaption) só valida posse, então
+                  um aprovado-ainda-não-publicado pode ser ajustado. */}
+              <div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={handleEditClick}
+                  disabled={isPending}
+                >
+                  <Pencil className="size-3 mr-1" />
+                  Editar legenda
+                </Button>
+              </div>
             </div>
           ) : optimistic.status === 'publishing' ? (
             // Status transitório do motor (claim anti-duplicação): a publicação
