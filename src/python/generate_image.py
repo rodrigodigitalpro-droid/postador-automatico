@@ -648,8 +648,15 @@ def _dramatic_bottom_gradient(width, height, start_y, end_y, max_a=238):
     return g
 
 
-def _dramatic_brand(draw, cx, y, handle, scale=1.0, light=True):
-    """Spark losango ciano + @handle centralizado em cx."""
+def _dramatic_brand(draw, cx, y, handle, scale=1.0, light=True, base=None):
+    """Spark losango ciano + @handle centralizado em cx.
+
+    CONTRASTE AUTOMÁTICO: se `base` (a imagem de fundo RGBA) for passada, amostra
+    a luminância média EXATAMENTE sob o handle e escolhe texto ESCURO (fundo
+    claro) ou CLARO (fundo escuro). Sempre desenha com um CONTORNO na cor oposta
+    (stroke) — assim o @ fica legível em qualquer foto (clara, escura ou mista) e
+    nunca some no fundo (queixa do fundador: @ branco em foto quase-branca). Sem
+    `base`, mantém o comportamento por `light` (slides de fundo branco)."""
     txt = f"@{handle}" if handle else "@"
     fnt = load_light_font(int(30 * scale))
     tw = _dramatic_measure(draw, txt, fnt)[0]
@@ -662,8 +669,27 @@ def _dramatic_brand(draw, cx, y, handle, scale=1.0, light=True):
         [(x0 + r, midy - r), (x0 + 2 * r, midy), (x0 + r, midy + r), (x0, midy)],
         fill=DRAMATIC_ACCENT,
     )
-    col = DRAMATIC_WHITE if light else DRAMATIC_INK
-    draw.text((x0 + 2 * r + gap, y), txt, font=fnt, fill=col)
+    tx = x0 + 2 * r + gap
+    use_dark = not light
+    if base is not None:
+        try:
+            th = int(40 * scale)
+            box = (
+                max(0, x0), max(0, y),
+                min(base.width, x0 + total), min(base.height, y + th),
+            )
+            avg = base.convert("RGB").crop(box).resize((1, 1), Image.BILINEAR).getpixel((0, 0))
+            lum = 0.299 * avg[0] + 0.587 * avg[1] + 0.114 * avg[2]
+            use_dark = lum >= 150  # fundo claro → texto escuro
+        except Exception:
+            pass
+    sw = max(1, int(2 * scale))
+    if use_dark:
+        draw.text((tx, y), txt, font=fnt, fill=DRAMATIC_INK,
+                  stroke_width=sw, stroke_fill=(255, 255, 255, 150))
+    else:
+        draw.text((tx, y), txt, font=fnt, fill=DRAMATIC_WHITE,
+                  stroke_width=sw, stroke_fill=(0, 0, 0, 150))
 
 
 def _dramatic_pill(draw, cx, y, text, fnt, pad_x=34, pad_y=18, fill=DRAMATIC_WHITE,
@@ -704,7 +730,7 @@ def _dramatic_cover(width, height, headline, bg_path, handle, palette):
     block_h = len(lines) * lh
     y = int(height * 0.881) - block_h
     _dramatic_draw_lines(d, lines, fnt, M, y, lh, DRAMATIC_WHITE)
-    _dramatic_brand(d, width // 2, y - int(70 * width / 1080.0), handle, light=True)
+    _dramatic_brand(d, width // 2, y - int(70 * width / 1080.0), handle, light=True, base=base)
     _dramatic_pill(d, width // 2, int(height * 0.924), "Deslize para o lado  →",
                    load_light_font(int(30 * width / 1080.0)))
     return base.convert("RGB")
@@ -770,7 +796,7 @@ def _dramatic_numbered(width, height, number, title, subtitle, bg_path, handle, 
         y += gap
         _dramatic_draw_lines(d, slines, sfnt, M, y, slh, (232, 234, 238))
     _dramatic_brand(d, width - int(215 * width / 1080.0), int(70 * width / 1080.0),
-                    handle, scale=0.92, light=True)
+                    handle, scale=0.92, light=True, base=base)
     if logo_path:
         base = _dramatic_logo_badge(base, logo_path, width, height)
     return base.convert("RGB")
