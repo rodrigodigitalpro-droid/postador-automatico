@@ -13,7 +13,7 @@ import {
 } from '@/lib/platforms';
 import {
   Pencil, RefreshCw, Check, CheckCircle, AlertCircle,
-  Calendar, Loader2, Trash2,
+  Calendar, Loader2, Trash2, Type,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -91,6 +91,7 @@ const FORMAT_LABEL: Record<string, string> = {
   image: 'Imagem',
   carousel: 'Carrossel',
   reel: 'Reel',
+  text: 'Texto',
 };
 
 function formatDate(date: Date | string | null | undefined): string {
@@ -165,6 +166,8 @@ export function PublicationCard({
   const isAtLimit = regenerationLimit !== Infinity && regenerationsUsed >= regenerationLimit;
   const remaining = regenerationLimit === Infinity ? Infinity : regenerationLimit - regenerationsUsed;
   const isEditable = optimistic.status === 'draft' || optimistic.status === 'pending';
+  // Texto puro (Threads) tem limite de 500 chars; demais formatos = 2200 (Instagram).
+  const captionLimit = publication.format === 'text' ? 500 : 2200;
 
   // W-36 — estado de "gerando" DURÁVEL: vem do servidor (status='regenerating'),
   // não só do clique local — então sobrevive a F5 e some sozinho quando o motor
@@ -207,8 +210,12 @@ export function PublicationCard({
       setEditError('A legenda não pode estar vazia');
       return;
     }
-    if (trimmed.length > 2200) {
-      setEditError('Legenda excede o limite de 2200 caracteres do Instagram');
+    if (trimmed.length > captionLimit) {
+      setEditError(
+        publication.format === 'text'
+          ? 'Texto excede o limite de 500 caracteres do Threads'
+          : 'Legenda excede o limite de 2200 caracteres do Instagram',
+      );
       return;
     }
 
@@ -366,6 +373,13 @@ export function PublicationCard({
               </span>
             </div>
           )
+        ) : publication.format === 'text' ? (
+          // Post de TEXTO PURO (Threads): sem mídia — indicador limpo. O texto em
+          // si aparece na zona de conteúdo ao lado.
+          <div className="w-full h-[120px] md:w-[120px] md:h-[120px] flex-shrink-0 rounded-md border border-dashed bg-muted/40 flex flex-col items-center justify-center gap-1 text-muted-foreground">
+            <Type className="size-6" />
+            <span className="text-[10px] font-medium">Texto · Threads</span>
+          </div>
         ) : (
           // W-40 — imagem única clicável (lightbox para ampliar antes de aprovar).
           <ImagePreview url={publication.mediaUrl} />
@@ -396,8 +410,8 @@ export function PublicationCard({
                   autoFocus
                   aria-label="Editar legenda"
                 />
-                <p className={`text-xs text-right mt-1 ${editCaption.length > 2200 ? 'text-destructive' : 'text-muted-foreground'}`}>
-                  {editCaption.length}/2200
+                <p className={`text-xs text-right mt-1 ${editCaption.length > captionLimit ? 'text-destructive' : 'text-muted-foreground'}`}>
+                  {editCaption.length}/{captionLimit}
                 </p>
                 {editError && (
                   <p className="text-sm text-destructive mt-1">{editError}</p>
@@ -450,7 +464,7 @@ export function PublicationCard({
                 variant="default"
                 size="sm"
                 onClick={handleEditSave}
-                disabled={isPending || editCaption.length > 2200}
+                disabled={isPending || editCaption.length > captionLimit}
               >
                 {isPending ? (
                   <><Loader2 className="size-3 animate-spin mr-1" />Salvando...</>

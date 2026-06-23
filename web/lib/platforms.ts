@@ -47,7 +47,8 @@ export const PLATFORM_UNAVAILABLE_REASON: Partial<Record<Platform, string>> = {
 
 const PLATFORM_FORMATS: Record<Platform, ReadonlySet<string>> = {
   instagram: new Set(['image', 'carousel', 'reel']),
-  threads: new Set(['image', 'carousel', 'reel']),
+  // 'text' = post de texto puro nativo do Threads (sem mídia). Só o Threads aceita.
+  threads: new Set(['image', 'carousel', 'reel', 'text']),
   youtube: new Set(['reel']),
   tiktok: new Set(['reel']),
   linkedin: new Set(['image', 'carousel']),
