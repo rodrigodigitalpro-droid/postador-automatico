@@ -60,11 +60,20 @@ export async function completeOnboarding(rawData: unknown) {
       .where(eq(socialAccounts.userId, userId));
   }
 
-  // Única fonte de verdade — apenas o banco. DashboardPage relê na próxima request.
+  // Única fonte de verdade — o banco.
   await db
     .update(users)
     .set({ onboardingCompleted: true })
     .where(eq(users.id, userId));
+
+  // M-65: força o refresh do cache de sessão (cookieCache de 5 min do Better
+  // Auth). Sem isto, o /dashboard ainda leria onboardingCompleted=false do
+  // cookie por até 5 min e rebateria entre /dashboard e /onboarding no primeiro
+  // acesso. disableCookieCache relê do banco e regrava o cookie com o valor novo.
+  await auth.api.getSession({
+    headers: await headers(),
+    query: { disableCookieCache: true },
+  });
 
   redirect('/dashboard');
 }

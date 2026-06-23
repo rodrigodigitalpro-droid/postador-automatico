@@ -26,6 +26,7 @@ import {
 } from "../src/publish/multi-publisher.js";
 import { decryptToken } from "../src/crypto/token-crypto.js";
 import { sendEmail, EMAIL_FROM } from "../src/notifications/resend.js";
+import { buildAlreadyPublishedMap } from "../src/orchestration/publish-idempotency.js";
 
 const BATCH_LIMIT = 20;
 
@@ -182,11 +183,38 @@ export const publishApprovedTask = schedules.task({
             .onConflictDoNothing();
         }
 
+        // ── M-65: idempotência por alvo. Carrega o estado atual dos targets
+        // para NÃO republicar um alvo que JÁ saiu num run anterior (retry após
+        // defer de rate-limit, ou re-aprovação de um claim órfão que já tinha
+        // publicado numa rede secundária) — senão sai um post DUPLICADO público.
+        const alreadyPublished = buildAlreadyPublishedMap(
+          await db
+            .select({
+              platform: publicationTargets.platform,
+              status: publicationTargets.status,
+              platformMediaId: publicationTargets.platformMediaId,
+            })
+            .from(publicationTargets)
+            .where(eq(publicationTargets.publicationId, pub.id))
+        );
+
         let igMediaId: string | null = null;
         let anyPublished = false;
         let igError: unknown = null;
 
         for (const platform of targets) {
+          // M-65: alvo já publicado num run anterior → não republica (idempotência).
+          if (alreadyPublished.has(platform)) {
+            anyPublished = true;
+            if (platform === "instagram") {
+              igMediaId = alreadyPublished.get(platform) ?? igMediaId;
+            }
+            logger.info(
+              "publish-approved: alvo já publicado, pulando (idempotência)",
+              { publicationId: pub.id, platform }
+            );
+            continue;
+          }
           // Formato não suportado pela rede → skipped (não é falha).
           if (!platformSupportsFormat(platform, pub.format)) {
             await db

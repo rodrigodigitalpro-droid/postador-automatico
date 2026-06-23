@@ -236,7 +236,7 @@ export function ReadyStatusPanel({
           <div className="text-sm">
             <p className="font-semibold">Onde ver</p>
             <p className="text-muted-foreground">
-              o que ele já fez aparece no feed abaixo; a fila fica logo depois.
+              tudo aparece na sua linha de conteúdo logo abaixo: o que já saiu, o que está saindo e o que vem em seguida.
             </p>
           </div>
         </div>
