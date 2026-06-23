@@ -73,3 +73,58 @@ export async function fetchToolLogo(
     return null;
   }
 }
+
+const MICROLINK_BASE = "https://api.microlink.io/";
+
+/**
+ * Screenshot da homepage habilitado? AUTOMÁTICO (sem upload), mas o free tier do
+ * Microlink é ~50/dia — então fica GATED por TOOL_SCREENSHOT (default off) p/ o
+ * fundador ligar quando quiser. Ausente/off → o slide usa logo+gradiente/IA.
+ */
+export function toolScreenshotEnabled(): boolean {
+  return ["on", "1", "true", "yes"].includes(
+    (process.env.TOOL_SCREENSHOT ?? "off").toLowerCase()
+  );
+}
+
+/**
+ * Busca um SCREENSHOT da homepage OFICIAL da ferramenta (Microlink) para usar
+ * como FUNDO do slide — mostra a UI real e atualizada ("a ferramenta em uso").
+ * 100% automático (sem upload). Free tier ~50/dia → gated por TOOL_SCREENSHOT +
+ * fallback null (cai p/ IA/gradiente). MICROLINK_API_KEY é opcional (free não
+ * exige; com key sobe o limite). NUNCA lança.
+ *
+ * @param domain domínio oficial da ferramenta (ex.: "canva.com").
+ * @returns Buffer PNG do screenshot, ou null (fallback gracioso).
+ */
+export async function fetchToolScreenshot(
+  domain: string | null | undefined
+): Promise<Buffer | null> {
+  if (!toolScreenshotEnabled()) return null;
+  const clean = sanitizeDomain(domain);
+  if (!clean) return null;
+
+  try {
+    const target = encodeURIComponent(`https://${clean}`);
+    const apiKey = process.env.MICROLINK_API_KEY;
+    const api = `${MICROLINK_BASE}?url=${target}&screenshot=true&meta=false`;
+    const res = await fetch(api, {
+      headers: apiKey ? { "x-api-key": apiKey } : {},
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      status?: string;
+      data?: { screenshot?: { url?: string } };
+    };
+    const shotUrl = data?.data?.screenshot?.url;
+    if (data.status !== "success" || !shotUrl) return null;
+
+    const img = await fetch(shotUrl, { signal: AbortSignal.timeout(30_000) });
+    if (!img.ok) return null;
+    const buf = Buffer.from(await img.arrayBuffer());
+    return buf.length > 0 ? buf : null;
+  } catch {
+    return null;
+  }
+}

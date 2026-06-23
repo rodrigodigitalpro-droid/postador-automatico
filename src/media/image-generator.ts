@@ -4,7 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { writeFile, unlink } from "node:fs/promises";
 import { fetchPixabayPhoto } from "./image-fetcher.js";
-import { fetchToolLogo, toolImageEnabled } from "./tool-image-fetcher.js";
+import {
+  fetchToolLogo,
+  toolImageEnabled,
+  fetchToolScreenshot,
+  toolScreenshotEnabled,
+} from "./tool-image-fetcher.js";
 
 export interface ImageParams {
   text: string;
@@ -80,6 +85,17 @@ export async function generateImage(params: ImageParams): Promise<Buffer> {
   // (o caller é dono). Pula toda a seleção interna de fundo.
   const callerProvidedBg = params.backgroundPath;
   let backgroundPath: string | undefined = callerProvidedBg;
+  // Fundo = SCREENSHOT real da homepage da ferramenta (Microlink) quando o slide
+  // é "dramatic" + tem domínio + TOOL_SCREENSHOT on. Mostra a UI REAL ("ferramenta
+  // em uso"); automático, sem upload. Fallback gracioso → IA/Pixabay/gradiente.
+  if (
+    !backgroundPath &&
+    params.template === "dramatic" &&
+    params.logoDomain &&
+    toolScreenshotEnabled()
+  ) {
+    backgroundPath = await tryFetchToolScreenshot(params.logoDomain);
+  }
   if (!backgroundPath && wantsAi) {
     backgroundPath = await tryGenerateAiBackground(params, width, height);
   }
@@ -157,6 +173,25 @@ async function tryFetchToolLogo(domain: string): Promise<string | undefined> {
   if (!bytes || bytes.length === 0) return undefined;
   try {
     const filePath = join(tmpdir(), `tool-logo-${randomUUID()}.png`);
+    await writeFile(filePath, bytes);
+    return filePath;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Busca o SCREENSHOT da homepage da ferramenta (Microlink) e salva num temp p/
+ * usar como fundo do slide. Retorna o caminho ou undefined (fallback gracioso).
+ * Gating/sanitização ficam no tool-image-fetcher.
+ */
+async function tryFetchToolScreenshot(
+  domain: string
+): Promise<string | undefined> {
+  const bytes = await fetchToolScreenshot(domain);
+  if (!bytes || bytes.length === 0) return undefined;
+  try {
+    const filePath = join(tmpdir(), `tool-shot-${randomUUID()}.img`);
     await writeFile(filePath, bytes);
     return filePath;
   } catch {

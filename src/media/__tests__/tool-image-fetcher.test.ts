@@ -3,12 +3,17 @@ import {
   fetchToolLogo,
   sanitizeDomain,
   toolImageEnabled,
+  fetchToolScreenshot,
+  toolScreenshotEnabled,
 } from "../tool-image-fetcher.js";
 
 const ORIG = process.env.LOGO_DEV_TOKEN;
+const ORIG_SHOT = process.env.TOOL_SCREENSHOT;
 afterEach(() => {
   if (ORIG === undefined) delete process.env.LOGO_DEV_TOKEN;
   else process.env.LOGO_DEV_TOKEN = ORIG;
+  if (ORIG_SHOT === undefined) delete process.env.TOOL_SCREENSHOT;
+  else process.env.TOOL_SCREENSHOT = ORIG_SHOT;
   vi.restoreAllMocks();
 });
 
@@ -91,5 +96,61 @@ describe("fetchToolLogo", () => {
       })
     );
     expect(await fetchToolLogo("canva.com")).toBeNull();
+  });
+});
+
+describe("toolScreenshotEnabled / fetchToolScreenshot (Microlink)", () => {
+  it("desligado por padrão; on só com TOOL_SCREENSHOT", () => {
+    delete process.env.TOOL_SCREENSHOT;
+    expect(toolScreenshotEnabled()).toBe(false);
+    process.env.TOOL_SCREENSHOT = "on";
+    expect(toolScreenshotEnabled()).toBe(true);
+  });
+
+  it("off → null sem tocar a rede", async () => {
+    delete process.env.TOOL_SCREENSHOT;
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await fetchToolScreenshot("canva.com")).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("on + success → Buffer do screenshot (2 fetches: API + imagem)", async () => {
+    process.env.TOOL_SCREENSHOT = "on";
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 9, 9]);
+    const fetchMock = vi
+      .fn()
+      .mockImplementationOnce(async (url: string) => {
+        expect(url).toContain("api.microlink.io");
+        expect(url).toContain(encodeURIComponent("https://canva.com"));
+        return {
+          ok: true,
+          json: async () => ({
+            status: "success",
+            data: { screenshot: { url: "https://cdn/shot.png" } },
+          }),
+        } as unknown as Response;
+      })
+      .mockImplementationOnce(async () => ({
+        ok: true,
+        arrayBuffer: async () => png.buffer.slice(0),
+      } as unknown as Response));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const out = await fetchToolScreenshot("canva.com");
+    expect(out).toBeInstanceOf(Buffer);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("on + microlink sem sucesso → null", async () => {
+    process.env.TOOL_SCREENSHOT = "on";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: true,
+        json: async () => ({ status: "fail" }),
+      } as unknown as Response))
+    );
+    expect(await fetchToolScreenshot("canva.com")).toBeNull();
   });
 });
