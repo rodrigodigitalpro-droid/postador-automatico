@@ -5,6 +5,10 @@ import path from "path";
 import os from "os";
 import { randomUUID } from "crypto";
 import type { NarrationSegment } from "./tts-generator.js";
+import {
+  type ContentPlan,
+  FACE_ONLY_TIPOS,
+} from "../generation/talkinghead-planner.js";
 
 // Configurar FFMPEG_PATH se disponivel (injetado pela extension em prod)
 if (process.env.FFMPEG_PATH) {
@@ -1097,6 +1101,72 @@ export function planTalkingHeadEdl(
     }
     segs.push(seg);
   }
+  return segs;
+}
+
+/**
+ * F1.C — Mapeia um ContentPlan (do LLM) → EDL (ThSegment[]) contígua cobrindo
+ * [0, duration]. Regras:
+ *   - tratamento "broll" + brollNeeded + b-roll disponível → "split" (avatar +
+ *     b-roll demonstrativo). B-roll esgotado → cai para "face".
+ *   - tratamento "face-direct" → "face" (avatar direto, só Ken Burns).
+ *   - REGRA DURA: trechos hook/intro/cta/payoff são SEMPRE "face" (avatar pra
+ *     câmera), mesmo se o LLM marcar b-roll (FACE_ONLY_TIPOS) — pedido do fundador.
+ * Garante contiguidade (1º começa em 0, último termina em duration, sem gaps) e
+ * funde trechos curtos (< TH_MIN_SEGMENT_SEC) no anterior. PURA e determinística.
+ * Plano vazio / duração inválida → [] (o chamador cai no planTalkingHeadEdl).
+ */
+export function edlFromContentPlan(
+  plan: ContentPlan,
+  duration: number,
+  brollCount: number
+): ThSegment[] {
+  if (duration <= 0 || !plan?.trechos?.length) return [];
+
+  const trechos = plan.trechos
+    .map((t) => ({
+      ...t,
+      t0: Math.max(0, Math.min(t.t0, duration)),
+      t1: Math.max(0, Math.min(t.t1, duration)),
+    }))
+    .filter((t) => t.t1 > t.t0)
+    .sort((a, b) => a.t0 - b.t0);
+  if (trechos.length === 0) return [];
+
+  const segs: ThSegment[] = [];
+  let brollUsed = 0;
+  let cursor = 0;
+  for (let i = 0; i < trechos.length; i++) {
+    const t = trechos[i];
+    const t0 = i === 0 ? 0 : cursor;
+    const t1 = i === trechos.length - 1 ? duration : Math.max(t0, t.t1);
+    if (t1 <= t0) continue;
+
+    // Trecho curto demais → funde no anterior (evita blocos minúsculos).
+    if (t1 - t0 < TH_MIN_SEGMENT_SEC && segs.length > 0) {
+      segs[segs.length - 1].t1 = t1;
+      cursor = t1;
+      continue;
+    }
+
+    // Tratamento → modo. Regra dura: hook/intro/cta/payoff = face SEMPRE.
+    const faceOnly = FACE_ONLY_TIPOS.has(t.tipo);
+    const wantsBroll =
+      !faceOnly &&
+      t.tratamento === "broll" &&
+      t.brollNeeded &&
+      brollUsed < brollCount;
+    const seg: ThSegment = { mode: wantsBroll ? "split" : "face", t0, t1 };
+    if (wantsBroll) {
+      seg.brollIndex = brollUsed % Math.max(1, brollCount);
+      brollUsed++;
+    }
+    segs.push(seg);
+    cursor = t1;
+  }
+
+  if (segs.length === 0) return [];
+  segs[segs.length - 1].t1 = duration; // garante cobertura até o fim
   return segs;
 }
 
