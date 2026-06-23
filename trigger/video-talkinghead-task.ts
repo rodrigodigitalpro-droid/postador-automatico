@@ -12,7 +12,10 @@ import {
   generateReelHeadline,
 } from "../src/generation/gemini-client.js";
 import { tryGeminiImage, generateImage } from "../src/media/image-generator.js";
-import { buildTalkingHeadVideo } from "../src/media/video-builder.js";
+import {
+  buildTalkingHeadVideo,
+  hookFraseFromWords,
+} from "../src/media/video-builder.js";
 import { fetchBackgroundMusic } from "../src/media/music-fetcher.js";
 import { getCachedMusicTrend } from "../src/intelligence/market-intel.js";
 import { uploadToR2 } from "../src/r2-client.js";
@@ -138,6 +141,10 @@ export const videoTalkingHeadTask = task({
     }
 
     // === Step 5: montar o reel editado ===
+    // F1.B: a frase-âncora do HOOK VERMELHO vem da 1ª FALA do vídeo (primeiras
+    // ~7 palavras transcritas). buildTalkingHeadVideo/toRedHook normalizam
+    // (CAIXA ALTA, sem pontuação final, wrap). Vazio → sem hook (fallback).
+    const hookFrase = hookFraseFromWords(transcription.words);
     const jobId = randomUUID().replace(/-/g, "");
     const videoBuffer = await buildTalkingHeadVideo({
       faceVideoBuffer,
@@ -145,6 +152,7 @@ export const videoTalkingHeadTask = task({
       words: transcription.words,
       musicBuffer,
       jobId,
+      hookFrase,
     });
     logger.info("video-talkinghead: reel montado", {
       mb: (videoBuffer.length / 1024 / 1024).toFixed(1),

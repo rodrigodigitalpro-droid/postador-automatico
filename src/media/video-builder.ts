@@ -796,6 +796,12 @@ export interface TalkingHeadParams {
   musicBuffer?: Buffer | null;
   /** ID único para nomes de arquivo temp. */
   jobId: string;
+  /**
+   * F1.B (M-54) — frase-âncora do HOOK (TARJA VERMELHA 0-3s) no terço superior.
+   * Derivada das primeiras palavras transcritas pelo chamador. Vazio/ausente →
+   * sem hook (buildRedHookFilters trata string vazia → "").
+   */
+  hookFrase?: string | null;
 }
 
 /** Palavra com timestamps em segundos (espelha gemini-client.TranscribedWord). */
@@ -803,6 +809,32 @@ export interface TranscribedWord {
   word: string;
   start: number;
   end: number;
+}
+
+/** Nº de palavras iniciais usadas para derivar a frase-âncora do hook. */
+const HOOK_FRASE_WORDS = 7;
+
+/**
+ * F1.B — deriva a frase-âncora do HOOK VERMELHO da 1ª FALA do vídeo: junta as
+ * primeiras ~5-7 palavras transcritas. A normalização final (CAIXA ALTA, sem
+ * pontuação final, 5-9 palavras por wrap) é feita por `toRedHook`/
+ * `buildRedHookFilters` no chamador — aqui só montamos a frase-fonte. Vazio →
+ * "" (o chamador/buildRedHookFilters trata como "sem hook"). PURA.
+ *
+ * @param words palavras transcritas com timestamps (1ª fala primeiro).
+ * @param count nº de palavras iniciais (default HOOK_FRASE_WORDS = 7).
+ */
+export function hookFraseFromWords(
+  words: TranscribedWord[] | null | undefined,
+  count: number = HOOK_FRASE_WORDS
+): string {
+  if (!Array.isArray(words) || words.length === 0) return "";
+  return words
+    .slice(0, Math.max(1, count))
+    .map((w) => w.word)
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 const TH_SENT_END = [".", "!", "?"];
@@ -834,6 +866,69 @@ function modeAt(segs: ThSegment[] | undefined, t: number): ThMode {
   return segs[segs.length - 1].mode;
 }
 
+// ============================================================
+// F1.B — KEN BURNS SUTIL no rosto (VÍDEO, não still).
+//
+// O avatar não pode ficar estático. Aplicamos um zoom MUITO sutil e LENTO sobre
+// o VÍDEO do rosto. O `zoompan` da família `buildVideo`/b-roll é pensado para
+// STILLS (1 frame → expande em `d` frames); aplicá-lo cru a um vídeo causa
+// jitter (a origem do crop é arredondada a inteiro a cada frame). Aqui usamos a
+// receita jitter-free para VÍDEO:
+//   - `d=1`: zoompan emite EXATAMENTE 1 frame de saída por frame de entrada, ou
+//     seja, segue o relógio real do clipe (NÃO mexe em PTS → ZERO drift; o `t`
+//     do output continua sendo o relógio do rosto/áudio).
+//   - upscale 2x ANTES (`scale=iw*2:ih*2`): o arredondamento da origem do crop
+//     passa a ser sub-pixel no frame final → mata o tremor.
+//   - zoom OSCILANTE por cosseno: amplitude ≤ amp (ex.: 1.08), período `cycleSec`,
+//     começando e voltando a 1.0 (sem snap ao reiniciar o ciclo). `on/fps` é o
+//     tempo decorrido (segundos) → animação lenta e contínua, sem tremor.
+// PURA — só monta a string do filtro.
+// ============================================================
+
+/** Amplitude máxima do zoom Ken Burns no rosto (muito sutil). */
+const KEN_BURNS_AMP = 1.08;
+/** Período (s) de um ciclo de zoom in→out (lento). */
+const KEN_BURNS_CYCLE_SEC = 8;
+/** FPS de referência do output (casa com o `fps=30` da base). */
+const KEN_BURNS_FPS = 30;
+
+/**
+ * Cláusula de filtro ffmpeg para um zoom Ken Burns sutil e SEM tremor sobre um
+ * stream de VÍDEO já em `targetW`×`targetH`. Reutilizável (base do rosto, ou
+ * qualquer vídeo). Retorna SÓ o trecho de filtros (sem labels) para ser
+ * concatenado numa cadeia maior — o chamador prefixa `[in]` e sufixa `[out]`.
+ *
+ * @param targetW   largura final (px), ex.: 1080.
+ * @param targetH   altura final (px), ex.: 1920.
+ * @param amp       zoom máximo (≥1). Default KEN_BURNS_AMP (1.08).
+ * @param cycleSec  período do ciclo in→out (s). Default KEN_BURNS_CYCLE_SEC.
+ * @param fps       fps de referência. Default KEN_BURNS_FPS (30).
+ * PURA.
+ */
+export function kenBurnsVideoClause(
+  targetW: number,
+  targetH: number,
+  amp: number = KEN_BURNS_AMP,
+  cycleSec: number = KEN_BURNS_CYCLE_SEC,
+  fps: number = KEN_BURNS_FPS
+): string {
+  // Tempo decorrido (s) a partir do contador de frame de saída do zoompan.
+  const tExpr = `on/${fps}`;
+  // Oscilação 0→1→0 via cosseno: 0.5-0.5*cos(2*PI*t/cycle). Em t=0 vale 0
+  // (zoom=1.0, sem snap); no meio do ciclo vale 1 (zoom=amp); volta a 0.
+  const osc = `(0.5-0.5*cos(2*PI*(${tExpr})/${cycleSec}))`;
+  const ampDelta = (amp - 1).toFixed(4);
+  const zExpr = `1+${ampDelta}*${osc}`;
+  // Upscale 2x antes do zoompan → arredondamento da origem do crop fica
+  // sub-pixel no frame final (mata o jitter típico de zoompan-sobre-vídeo).
+  return (
+    `scale=${targetW * 2}:${targetH * 2}:flags=bicubic,` +
+    `zoompan=z='${zExpr}':d=1:` +
+    `x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':` +
+    `fps=${fps}:s=${targetW}x${targetH}`
+  );
+}
+
 /**
  * Constrói filtros drawtext da legenda KARAOKÊ a partir dos words com
  * timestamps REAIS. Amarelo 0xFFE500, CAIXA ALTA, fontsize 54, SEM caixa,
@@ -863,16 +958,32 @@ export function buildKaraokeCaptionFilters(
   if (cur.length) chunks.push(cur);
 
   const filters: string[] = [];
-  for (const ch of chunks) {
+  for (let ci = 0; ci < chunks.length; ci++) {
+    const ch = chunks[ci];
     const text = ch.map((w) => w.word).join(" ");
     const start = ch[0].start;
-    const end = ch[ch.length - 1].end;
+    const rawEnd = ch[ch.length - 1].end;
+    // CLAMP anti-sobreposição: a janela `between` deste chunk NUNCA pode invadir
+    // a do PRÓXIMO. Os timestamps do Gemini às vezes se cruzam (end de um chunk >
+    // start do seguinte) → duas legendas ao mesmo tempo. Clampamos o `end` ao
+    // `start` do próximo chunk. Guarda contra janela vazia/invertida
+    // (rawEnd <= start, ou next.start <= start): usa um mínimo de start+0.3 SEM
+    // ultrapassar o início do próximo chunk (preserva exclusão mútua).
+    const nextStart = ci + 1 < chunks.length ? chunks[ci + 1][0].start : Infinity;
+    let end = Math.min(rawEnd, nextStart);
+    if (end <= start) {
+      end = Number.isFinite(nextStart)
+        ? Math.min(start + 0.3, nextStart)
+        : start + 0.3;
+    }
+    const startStr = Number(start.toFixed(3));
+    const endStr = Number(end.toFixed(3));
     const yExpr = captionYExpr(modeAt(segs, start));
     const escaped = escapeDrawtext(text.toUpperCase());
     filters.push(
       `drawtext=${fontClause}text='${escaped}':fontsize=54:fontcolor=0xFFE500:` +
         `borderw=6:bordercolor=black:shadowcolor=black@0.55:shadowx=3:shadowy=3:` +
-        `x=(w-text_w)/2:y=${yExpr}:enable='between(t\\,${start}\\,${end})'`
+        `x=(w-text_w)/2:y=${yExpr}:enable='between(t\\,${startStr}\\,${endStr})'`
     );
   }
   return filters.join(",");
@@ -990,6 +1101,162 @@ export function planTalkingHeadEdl(
 }
 
 /**
+ * Constrói o FILTERGRAPH do talking-head em arquitetura de TIMELINE CONTÍNUA
+ * (base + overlays temporizados) — PURA, testável sem ffmpeg.
+ *
+ * ARQUITETURA (mata o drift da legenda na raiz):
+ *   - O vídeo do rosto toca 0→fim como BASE, SEM `trim`/`concat`. Logo o relógio
+ *     `t` do output É o relógio real do rosto/áudio → os timestamps ABSOLUTOS
+ *     das palavras (legenda) voltam a casar sem nenhuma re-cronometragem.
+ *   - Cada segmento da EDL com b-roll (full/split/pip) entra como OVERLAY
+ *     gateado por `enable='between(t,t0,t1)'` no MESMO relógio do `[base]`.
+ *   - b-roll é STILL (PNG, 1 frame por input no ffmpeg): o zoompan Ken Burns o
+ *     expande em `dFrames` e `setpts=PTS-STARTPTS+t0/TB` posiciona o início da
+ *     animação no instante t0 da base. As cópias do rosto (split/pip) NÃO
+ *     deslocam PTS — compartilham o relógio da base, então frame@t mostra
+ *     face-time=t (lip sync preservado).
+ *
+ * Mapeamento de inputs (espelha buildTalkingHeadVideo):
+ *   input 0      = rosto (com marca removida se aplicável)
+ *   inputs 1..N  = b-roll PNGs (1 frame cada → zoompan expande)
+ *
+ * Splits do rosto: 1 cópia para a BASE + 1 por segmento split (rosto embaixo)
+ * + 1 por segmento pip (avatar). Segmentos `face` NÃO consomem cópia: a base já
+ * mostra o rosto naquele intervalo.
+ *
+ * F1.B: a BASE recebe KEN BURNS sutil (kenBurnsVideoClause) — o rosto deixa de
+ * ficar estático SEM reintroduzir drift (zoompan d=1 segue o relógio do clipe).
+ * O HOOK VERMELHO (buildRedHookFilters) entra no FIM da cadeia, no terço
+ * superior (y≈20%), sem colidir com a legenda (y≈80%).
+ *
+ * @returns array de cláusulas do complexFilter terminando em [vout].
+ */
+export function buildContinuousTalkingHeadGraph(
+  segs: ThSegment[],
+  words: TranscribedWord[],
+  hookFrase?: string | null
+): string[] {
+  const filters: string[] = [];
+
+  // Cópias do rosto necessárias: BASE + bottom de cada split + avatar de cada pip.
+  const faceCopyCount = segs.filter(
+    (s) => s.mode === "split" || s.mode === "pip"
+  ).length;
+  const totalFaceStreams = 1 + faceCopyCount; // +1 = base
+  const faceLabels = Array.from(
+    { length: totalFaceStreams },
+    (_, i) => `face${i}`
+  );
+  if (totalFaceStreams === 1) {
+    filters.push(`[0:v]null[${faceLabels[0]}]`);
+  } else {
+    filters.push(`[0:v]split=${totalFaceStreams}[${faceLabels.join("][")}]`);
+  }
+
+  // BASE contínua: o rosto inteiro 0→fim, normalizado. UM relógio só.
+  // F1.B: Ken Burns sutil ENTRE o crop a 1080x1920 e o format final — zoompan
+  // d=1 segue o relógio do clipe (NÃO mexe em PTS → o `t` da base segue sendo o
+  // relógio real do rosto/áudio, drift continua morto).
+  filters.push(
+    `[${faceLabels[0]}]scale=1080:1920:force_original_aspect_ratio=increase,` +
+      `crop=1080:1920,setsar=1,fps=30,` +
+      `${kenBurnsVideoClause(1080, 1920)},` +
+      `setsar=1,format=yuv420p[base]`
+  );
+
+  // Cursor das cópias do rosto (face1, face2, ...) consumidas por split/pip.
+  let faceCopyCursor = 1;
+  // Label encadeado da composição (começa na base; cada overlay alimenta o próximo).
+  let prevLabel = "base";
+
+  for (let i = 0; i < segs.length; i++) {
+    const seg = segs[i];
+    if (seg.mode === "face") continue; // base já cobre o intervalo.
+
+    const t0 = seg.t0.toFixed(3);
+    const t1 = seg.t1.toFixed(3);
+    const enable = `enable='between(t\\,${t0}\\,${t1})'`;
+    const dFrames = Math.max(1, Math.round((seg.t1 - seg.t0) * 30));
+    const bi = (seg.brollIndex ?? 0) + 1; // input do b-roll no ffmpeg
+
+    if (seg.mode === "full") {
+      // b-roll tela cheia com zoompan, posicionado em t0.
+      filters.push(
+        `[${bi}:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,` +
+          `zoompan=z='min(zoom+0.0010\\,1.15)':d=${dFrames}:` +
+          `x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':fps=30:s=1080x1920,` +
+          `setsar=1,setpts=PTS-STARTPTS+${t0}/TB,format=yuva420p[ov${i}]`
+      );
+      filters.push(
+        `[${prevLabel}][ov${i}]overlay=0:0:${enable}:format=auto,` +
+          `setsar=1[comp${i}]`
+      );
+      prevLabel = `comp${i}`;
+    } else if (seg.mode === "pip") {
+      // pip: b-roll cheio (zoompan) cobrindo a tela + avatar pequeno do rosto
+      // 430x764 com borda branca 5px no canto inf-esq (overlay 48,1090). O
+      // avatar compartilha o relógio da base (sem shift) → lip sync.
+      const fl = faceLabels[faceCopyCursor++];
+      filters.push(
+        `[${bi}:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,` +
+          `zoompan=z='min(zoom+0.0010\\,1.15)':d=${dFrames}:` +
+          `x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':fps=30:s=1080x1920,` +
+          `setsar=1,setpts=PTS-STARTPTS+${t0}/TB,format=yuva420p[ovbg${i}]`
+      );
+      filters.push(
+        `[${fl}]scale=430:764:force_original_aspect_ratio=increase,crop=430:764,` +
+          `setsar=1,fps=30,pad=440:774:5:5:white,format=yuva420p[ovav${i}]`
+      );
+      filters.push(
+        `[${prevLabel}][ovbg${i}]overlay=0:0:${enable}:format=auto[pipbg${i}]`
+      );
+      filters.push(
+        `[pipbg${i}][ovav${i}]overlay=48:1090:${enable}:format=auto,` +
+          `setsar=1[comp${i}]`
+      );
+      prevLabel = `comp${i}`;
+    } else {
+      // split: b-roll na METADE DE CIMA (1080x960, y=0) + cópia do rosto na
+      // METADE DE BAIXO (1080x960, y=960) + divisória branca em y=958. O rosto
+      // de baixo compartilha o relógio da base (sem shift) → lip sync.
+      const fl = faceLabels[faceCopyCursor++];
+      filters.push(
+        `[${bi}:v]scale=1080:960:force_original_aspect_ratio=increase,crop=1080:960,` +
+          `zoompan=z='min(zoom+0.0008\\,1.12)':d=${dFrames}:` +
+          `x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':fps=30:s=1080x960,` +
+          `setsar=1,setpts=PTS-STARTPTS+${t0}/TB,format=yuva420p[ovtop${i}]`
+      );
+      filters.push(
+        `[${fl}]scale=1080:960:force_original_aspect_ratio=increase,crop=1080:960,` +
+          `setsar=1,fps=30,format=yuva420p[ovbot${i}]`
+      );
+      filters.push(
+        `[${prevLabel}][ovtop${i}]overlay=0:0:${enable}:format=auto[sptop${i}]`
+      );
+      filters.push(
+        `[sptop${i}][ovbot${i}]overlay=0:960:${enable}:format=auto,` +
+          `drawbox=x=0:y=958:w=1080:h=4:color=white@0.85:t=fill:${enable},` +
+          `setsar=1[comp${i}]`
+      );
+      prevLabel = `comp${i}`;
+    }
+  }
+
+  // LEGENDA (rodízio de altura por modo) + HOOK ficam no FIM da cadeia, sobre o
+  // vídeo composto. `t` é o relógio real da base → timestamps absolutos casam.
+  // F1.B: o HOOK VERMELHO (terço superior, y≈20%, 0.2-3s) é concatenado APÓS a
+  // legenda (y≈80%) — zonas distintas, sem colisão. hookFrase vazia → "".
+  const caption = buildKaraokeCaptionFilters(words, segs);
+  const overlay = [caption, buildRedHookFilters(hookFrase)]
+    .filter(Boolean)
+    .join(",");
+  filters.push(
+    overlay ? `[${prevLabel}]${overlay}[vout]` : `[${prevLabel}]null[vout]`
+  );
+  return filters;
+}
+
+/**
  * Monta o reel TALKING-HEAD 9:16 (1080x1920) a partir do vídeo do rosto +
  * b-roll por IA + legenda karaokê, replicando a EDL do protótipo. Áudio = áudio
  * REAL do vídeo do rosto; música opcional com ducking. Retorna Buffer do MP4.
@@ -997,7 +1264,13 @@ export function planTalkingHeadEdl(
 export async function buildTalkingHeadVideo(
   params: TalkingHeadParams
 ): Promise<Buffer> {
-  const { brollBuffers, words, musicBuffer = null, jobId } = params;
+  const {
+    brollBuffers,
+    words,
+    musicBuffer = null,
+    jobId,
+    hookFrase = null,
+  } = params;
   const tmpDir = os.tmpdir();
 
   if (!params.faceVideoPath && !params.faceVideoBuffer) {
@@ -1013,6 +1286,7 @@ export async function buildTalkingHeadVideo(
   const brollPaths: string[] = [];
   const musicPath = musicBuffer ? path.join(tmpDir, `thmusic-${jobId}.mp3`) : null;
   const audioMixPath = path.join(tmpDir, `thmix-${jobId}.aac`);
+  const sfxAudioPath = path.join(tmpDir, `thsfx-${jobId}.aac`);
   const outputPath = path.join(tmpDir, `threel-${jobId}.mp4`);
 
   // Caminho do clipe do rosto APÓS remoção de marca d'água (pode ser igual a facePath).
@@ -1116,12 +1390,6 @@ export async function buildTalkingHeadVideo(
       throw new Error("buildTalkingHeadVideo: EDL vazia");
     }
 
-    // Quantas cópias do rosto precisamos: face (cheio), bot de cada split e
-    // avatar de cada pip — todos consomem 1 stream do rosto.
-    const faceUses = segs.filter(
-      (s) => s.mode === "face" || s.mode === "split" || s.mode === "pip"
-    ).length;
-
     // === Mixagem de áudio: áudio do rosto (+ música com ducking) ===
     // Usa faceForEdl para extrair o áudio (o clipe pré-processado mantém o áudio original).
     if (musicPath) {
@@ -1147,90 +1415,31 @@ export async function buildTalkingHeadVideo(
       );
     }
 
-    // === Filtergraph de vídeo (replica build_graph do compose.py) ===
-    const faceLabels = Array.from({ length: faceUses }, (_, i) => `f${i}`);
-    const filters: string[] = [];
-    // input 0 = rosto (com marca removida); split em N cópias (uma por uso).
-    if (faceUses === 1) {
-      filters.push(`[0:v]null[${faceLabels[0]}]`);
-    } else {
-      filters.push(`[0:v]split=${faceUses}[${faceLabels.join("][")}]`);
-    }
+    // === SFX sintéticos (M-54/F1.B, gated por REEL_SFX) ===
+    // Impacto no hook + whoosh nas trocas de cena da EDL + riser antes do CTA
+    // (última cena). Timeline derivada da EDL (sfxTimelineFromEdl). Em qualquer
+    // falha (ou REEL_SFX off) retorna o próprio audioMixPath — o reel nunca
+    // quebra por causa do SFX (igual buildBrollVideo).
+    const { cutsSec, totalSec, ctaStartSec } = sfxTimelineFromEdl(segs);
+    const finalAudioPath = await applyReelSfx({
+      inputAudioPath: audioMixPath,
+      outputAudioPath: sfxAudioPath,
+      cutsSec,
+      totalSec,
+      ctaStartSec,
+    });
 
-    let faceCursor = 0;
-    // input do b-roll i no ffmpeg = brollIndex + 1 (input 0 é o rosto).
-    for (let i = 0; i < segs.length; i++) {
-      const seg = segs[i];
-      const t0 = seg.t0.toFixed(3);
-      const t1 = seg.t1.toFixed(3);
-      const dFrames = Math.max(1, Math.round((seg.t1 - seg.t0) * 30));
-      if (seg.mode === "face") {
-        const fl = faceLabels[faceCursor++];
-        filters.push(
-          `[${fl}]trim=${t0}:${t1},setpts=PTS-STARTPTS,` +
-            `scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,` +
-            `setsar=1,fps=30,format=yuv420p[seg${i}]`
-        );
-      } else if (seg.mode === "full") {
-        const bi = (seg.brollIndex ?? 0) + 1;
-        filters.push(
-          `[${bi}:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,` +
-            `zoompan=z='min(zoom+0.0010\\,1.15)':d=${dFrames}:` +
-            `x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':fps=30:s=1080x1920,` +
-            `setsar=1,format=yuv420p[seg${i}]`
-        );
-      } else if (seg.mode === "pip") {
-        // pip: b-roll cheio (zoompan) ATRÁS + avatar do rosto 430x764 com
-        // borda branca 5px (via pad=440:774:5:5) no canto inf-esq (overlay
-        // 48,1090). Espelha o ramo "pip" do build_graph do protótipo.
-        const bi = (seg.brollIndex ?? 0) + 1;
-        const fl = faceLabels[faceCursor++];
-        filters.push(
-          `[${bi}:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,` +
-            `zoompan=z='min(zoom+0.0010\\,1.15)':d=${dFrames}:` +
-            `x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':fps=30:s=1080x1920,` +
-            `setsar=1,format=yuv420p[bg${i}]`
-        );
-        filters.push(
-          `[${fl}]trim=${t0}:${t1},setpts=PTS-STARTPTS,` +
-            `scale=430:764:force_original_aspect_ratio=increase,crop=430:764,` +
-            `setsar=1,fps=30,pad=440:774:5:5:white,format=yuv420p[av${i}]`
-        );
-        filters.push(
-          `[bg${i}][av${i}]overlay=48:1090,setsar=1,format=yuv420p[seg${i}]`
-        );
-      } else {
-        // split: b-roll em cima (zoompan) + rosto embaixo (mesmo timecode).
-        const bi = (seg.brollIndex ?? 0) + 1;
-        const fl = faceLabels[faceCursor++];
-        filters.push(
-          `[${bi}:v]scale=1080:960:force_original_aspect_ratio=increase,crop=1080:960,` +
-            `zoompan=z='min(zoom+0.0008\\,1.12)':d=${dFrames}:` +
-            `x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':fps=30:s=1080x960,` +
-            `setsar=1,format=yuv420p[top${i}]`
-        );
-        filters.push(
-          `[${fl}]trim=${t0}:${t1},setpts=PTS-STARTPTS,` +
-            `scale=1080:960:force_original_aspect_ratio=increase,crop=1080:960,` +
-            `setsar=1,fps=30,format=yuv420p[bot${i}]`
-        );
-        filters.push(
-          `[top${i}][bot${i}]vstack=inputs=2,` +
-            `drawbox=x=0:y=958:w=1080:h=4:color=white@0.85:t=fill,` +
-            `setsar=1,format=yuv420p[seg${i}]`
-        );
-      }
-    }
-    const concatInputs = segs.map((_, i) => `[seg${i}]`).join("");
-    filters.push(`${concatInputs}concat=n=${segs.length}:v=1:a=0[vcat]`);
-    // RODÍZIO de altura por estrutura: a EDL determina o Y de cada chunk.
-    const caption = buildKaraokeCaptionFilters(words, segs);
-    filters.push(caption ? `[vcat]${caption}[vout]` : `[vcat]null[vout]`);
+    // === Filtergraph de vídeo: TIMELINE CONTÍNUA (base + overlays) ===
+    // Reescrito de "trim+concat de segmentos" para BASE contínua + overlays
+    // temporizados. Mantém UM relógio só (o do rosto/áudio) → mata o drift da
+    // legenda na raiz. Ver buildContinuousTalkingHeadGraph. F1.B: Ken Burns na
+    // base + hook vermelho no fim da cadeia.
+    const filters = buildContinuousTalkingHeadGraph(segs, words, hookFrase);
 
     await runFfmpeg((cmd) => {
       let c = cmd.input(faceForEdl); // input 0 (rosto, com marca removida se aplicável)
       for (const bp of brollPaths) c = c.input(bp); // inputs 1..N (imagens)
-      c = c.input(audioMixPath); // input N+1 = áudio mixado
+      c = c.input(finalAudioPath); // input N+1 = áudio mixado (+ SFX se ligado)
       const audioInputIdx = brollPaths.length + 1;
       return c
         .complexFilter(filters)
@@ -1257,7 +1466,7 @@ export async function buildTalkingHeadVideo(
     }
     return videoBuffer;
   } finally {
-    const allTempFiles = [...brollPaths, audioMixPath, outputPath];
+    const allTempFiles = [...brollPaths, audioMixPath, sfxAudioPath, outputPath];
     if (faceIsTemp) allTempFiles.push(facePath);
     // Se a marca d'água foi removida, faceForEdl aponta para um temp diferente de facePath.
     if (faceForEdl && faceForEdl !== facePath) allTempFiles.push(faceForEdl);
@@ -1307,6 +1516,34 @@ export function sfxTimeline(segments: NarrationSegment[]): {
     cutsSec,
     totalSec: accMs / 1000,
     ctaStartSec: ctaStartMs / 1000,
+  };
+}
+
+/**
+ * F1.B — versão da timeline de SFX para o TALKING-HEAD, derivada da EDL (blocos
+ * contíguos `ThSegment`) em vez de NarrationSegment:
+ *   - cutsSec     = `t0` de cada bloco com i>0 (as trocas de cena da EDL).
+ *   - totalSec    = `t1` do ÚLTIMO bloco (duração total coberta pela EDL).
+ *   - ctaStartSec = `t0` do ÚLTIMO bloco (a última cena = payoff/CTA → riser).
+ * EDL vazia → tudo zero/[ ] (applyReelSfx degrada graciosamente). PURA.
+ */
+export function sfxTimelineFromEdl(segs: ThSegment[]): {
+  cutsSec: number[];
+  totalSec: number;
+  ctaStartSec: number;
+} {
+  if (!Array.isArray(segs) || segs.length === 0) {
+    return { cutsSec: [], totalSec: 0, ctaStartSec: 0 };
+  }
+  const cutsSec: number[] = [];
+  for (let i = 0; i < segs.length; i++) {
+    if (i > 0) cutsSec.push(segs[i].t0);
+  }
+  const last = segs[segs.length - 1];
+  return {
+    cutsSec,
+    totalSec: last.t1,
+    ctaStartSec: last.t0,
   };
 }
 
@@ -1402,7 +1639,12 @@ export async function applyReelSfx(params: {
       ...sources,
       `${sfxBedInputs}amix=inputs=${mixLabels.length}:duration=longest:normalize=0[bed]`,
       `[bed]volume=${SFX_BED_VOLUME}[bedlow]`,
-      `[0:a][bedlow]amix=inputs=2:duration=first:dropout_transition=0,` +
+      // normalize=0: amix soma as entradas SEM dividir por 2 — a NARRAÇÃO fica
+      // no nível cheio (sem o ~6 dB de atenuação que o normalize=1 padrão causa)
+      // e o leito de SFX (já baixo em SFX_BED_VOLUME) só SOMA por baixo. O
+      // alimiter segura picos coincidentes (voz+SFX) sem clipar.
+      `[0:a][bedlow]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,` +
+        `alimiter=limit=0.98,` +
         `aformat=sample_rates=44100:channel_layouts=stereo[outsfx]`,
     ];
 
