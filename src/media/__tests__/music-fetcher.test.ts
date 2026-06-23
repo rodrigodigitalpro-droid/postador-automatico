@@ -51,4 +51,17 @@ describe("music-fetcher (M-41)", () => {
     expect(await fetchBackgroundMusic("saude")).toBe(buf);
     expect(await fetchBackgroundMusic("saude")).toBeNull();
   });
+
+  it("M-66: mood do post (3º arg) vem ANTES da tendência e do nicho", async () => {
+    await fetchBackgroundMusic("saude", "dark", "cinematic");
+    const order = fetchLibraryTrackMock.mock.calls[0][0];
+    expect(order[0]).toBe("cinematic"); // tom do post manda
+    expect(order[1]).toBe("dark"); // depois a tendência do dia
+  });
+
+  it("M-66: mood do post inválido é ignorado (cai na tendência)", async () => {
+    await fetchBackgroundMusic("saude", "dark", "épico demais");
+    const order = fetchLibraryTrackMock.mock.calls[0][0];
+    expect(order[0]).toBe("dark");
+  });
 });

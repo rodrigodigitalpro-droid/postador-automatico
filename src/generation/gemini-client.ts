@@ -261,7 +261,9 @@ For carousel in DRAMATIC style (bold magazine-cover visual — see <dramatic_for
 "slideDomains" (DRAMATIC carousels about NAMED TOOLS/APPS only): one entry PER slide, SAME order/length as "slides". For a slide whose title is a real, recognizable tool/app/brand, put its OFFICIAL root domain (lowercase, no http/www, e.g. "canva.com", "notion.so", "chatgpt.com") so the renderer can stamp the REAL logo. Use "" for the cover, the reflective text slide, the CTA, and for any slide that is NOT about a specific tool (a generic claim/tip). Omit the whole "slideDomains" field if the post is not a tool roundup. Give the canonical domain you are confident about — a wrong domain is worse than none.
 
 For video format (@odanilogato doutrina — see <format_playbook> video beats):
-{"format":"video","hookFrase":"<5-9 word ALL-CAPS anchor phrase for the RED HOOK BANNER (promise/shock/question, no final punctuation)>","script":"<60-150s narration as ONE cohesive video (HOOK → BODY → CTA, in that order): open loop → 6-12 stacked value items with proof, each line SEWN into the next (no CTA/follow/interaction anywhere in the body) → a SINGLE final CTA at the very end (follow + 'os links estão na legenda' IF there are real links, else pure engagement; NEVER 'link na bio', NEVER invent a URL), written for the ear>","caption":"<caption with CTA; if the post cites real linkable resources, LIST the real links here>","hashtags":["<tag1>","<tag2>",...],"imageQuery":"<2-4 EN keywords for a real, on-topic background photo>"}
+{"format":"video","hookFrase":"<5-9 word ALL-CAPS anchor phrase for the RED HOOK BANNER (promise/shock/question, no final punctuation)>","script":"<60-150s narration as ONE cohesive video (HOOK → BODY → CTA, in that order): open loop → 6-12 stacked value items with proof, each line SEWN into the next (no CTA/follow/interaction anywhere in the body) → a SINGLE final CTA at the very end (follow + 'os links estão na legenda' IF there are real links, else pure engagement; NEVER 'link na bio', NEVER invent a URL), written for the ear>","caption":"<caption with CTA; if the post cites real linkable resources, LIST the real links here>","hashtags":["<tag1>","<tag2>",...],"imageQuery":"<2-4 EN keywords for a real, on-topic background photo>","musicMood":"<one of: energetic|uplifting|chill|cinematic|dark|electronic|acoustic>"}
+
+The "musicMood" (video only) is the BACKGROUND-MUSIC vibe that MATCHES THIS VIDEO'S TONE — pick EXACTLY one of: energetic, uplifting, chill, cinematic, dark, electronic, acoustic. Match the content's feeling: hype/tips/listicle => energetic or electronic; inspirational/transformation => uplifting; calm tutorial/storytelling => chill or acoustic; serious/cautionary/"dark side" => cinematic or dark. It is NOT the niche default — it is THIS post's mood.
 
 The "imageQuery" is 2-4 ENGLISH keywords for the stock-photo search that picks THIS post's background. Make it a REAL, concrete scene tied to the post's subject (e.g. "person planning week calendar", "hands typing laptop cafe", "team meeting whiteboard") — never abstract, never "robot"/"futuristic"/"AI brain". Omit it only for thread/"fio" posts (they use no photo).
 
@@ -384,6 +386,16 @@ async function refineContent(
       !refined.hookFrase
     ) {
       refined.hookFrase = draft.hookFrase;
+    }
+    // M-66: preserva o mood da trilha do rascunho se o refino o descartar
+    // (senão um round de refino zera a escolha e o vídeo cai no mood do nicho).
+    if (
+      draft.format === "video" &&
+      refined.format === "video" &&
+      draft.musicMood &&
+      !refined.musicMood
+    ) {
+      refined.musicMood = draft.musicMood;
     }
     return refined;
   } catch (err) {

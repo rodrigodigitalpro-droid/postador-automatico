@@ -46,6 +46,11 @@ export const GeneratedContentSchema = z.discriminatedUnion("format", [
     // alta) renderizada como TARJA VERMELHA nos 0-3s do reel. Opcional —
     // ausente → o builder cai na 1ª frase do roteiro (fallback, nunca vazio).
     hookFrase: z.string().max(120).optional(),
+    // M-66 — mood da TRILHA DE FUNDO que combina com o TOM deste vídeo (a mesma
+    // IA que escreveu o roteiro escolhe). Deve ser um dos 7 moods da biblioteca;
+    // normalizado depois (normalizeMood). Ausente/inválido → cai na tendência do
+    // nicho (comportamento atual) — degradação graciosa.
+    musicMood: z.string().max(40).optional(),
   }),
   z.object({
     // Post de TEXTO PURO nativo do Threads (text-first): UMA frase/ideia curta de

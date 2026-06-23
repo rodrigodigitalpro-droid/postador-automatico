@@ -67,6 +67,8 @@ export interface ProduceMediaTasks {
     imageQuery?: string;
     /** M-54 — frase-âncora do hook (TARJA VERMELHA 0-3s) gerada pela IA. */
     hookFrase?: string;
+    /** M-66 — mood da trilha de fundo casado ao tom do vídeo (escolhido pela IA). */
+    musicMood?: string;
   }) => Promise<TaskInvocationResult<{ url: string; durationMs: number }>>;
 }
 
@@ -173,6 +175,9 @@ export async function produceMedia(
         // M-54 — frase-âncora do hook (TARJA VERMELHA 0-3s). Ausente → o
         // video-task cai na 1ª frase do roteiro (fallback).
         hookFrase: generatedContent.hookFrase,
+        // M-66 — mood da trilha casado ao tom do post; vira a 1ª preferência
+        // do fetchBackgroundMusic (antes da tendência/nicho).
+        musicMood: generatedContent.musicMood,
       });
 
       if (!videoResult.ok) {

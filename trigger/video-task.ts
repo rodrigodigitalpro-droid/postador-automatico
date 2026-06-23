@@ -64,6 +64,12 @@ export const videoTask = task({
      * → cai na 1ª frase do roteiro (fallback) — nunca fica sem hook.
      */
     hookFrase?: string;
+    /**
+     * M-66 — mood da trilha de fundo casado ao TOM deste vídeo (escolhido pela
+     * IA que gerou o roteiro). 1ª preferência na busca da música; ausente/
+     * inválido → cai na tendência do nicho (comportamento atual).
+     */
+    musicMood?: string;
   }) => {
     // === Validacao ===
 
@@ -146,7 +152,11 @@ export const videoTask = task({
     if (trendMood) {
       console.log(`[video-task] mood de trilha em alta hoje: ${trendMood}`);
     }
-    const musicBuffer = await fetchBackgroundMusic(config.nicho, trendMood);
+    const musicBuffer = await fetchBackgroundMusic(
+      config.nicho,
+      trendMood,
+      payload.musicMood
+    );
     if (musicBuffer) {
       console.log(
         `[video-task] musica encontrada: ${musicBuffer.length} bytes`
