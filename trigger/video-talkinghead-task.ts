@@ -12,6 +12,7 @@ import {
   generateReelHeadline,
   planTalkingHeadContent,
 } from "../src/generation/gemini-client.js";
+import { FACE_ONLY_TIPOS } from "../src/generation/talkinghead-planner.js";
 import { tryGeminiImage, generateImage } from "../src/media/image-generator.js";
 import { fetchToolScreenshot } from "../src/media/tool-image-fetcher.js";
 import {
@@ -126,8 +127,19 @@ export const videoTalkingHeadTask = task({
     // Sem plano: heurística (frases-chave da transcrição). Falha de uma imagem
     // não derruba o reel.
     const BROLL_BLOCKS = Number(process.env.VIDEO_TALKINGHEAD_BROLL ?? "5");
+    // M-65 #4: a seleção AQUI precisa ser IDÊNTICA à do edlFromContentPlan
+    // (video-builder), que só consome b-roll quando `!faceOnly && tratamento
+    // 'broll' && brollNeeded`. Sem a exclusão de FACE_ONLY_TIPOS (hook/intro/
+    // cta/payoff), o task gerava MAIS imagens do que o EDL consome → os índices
+    // dessincronizavam e um trecho exibia a imagem de OUTRA cena. Mesma ordem
+    // (t0) garante o alinhamento com o brollIndex sequencial do EDL.
     const brollTrechos = (contentPlan?.trechos ?? [])
-      .filter((t) => t.tratamento === "broll" && t.brollNeeded)
+      .filter(
+        (t) =>
+          t.tratamento === "broll" &&
+          t.brollNeeded &&
+          !FACE_ONLY_TIPOS.has(t.tipo)
+      )
       .sort((a, b) => a.t0 - b.t0);
 
     const brollBuffers: Buffer[] = [];

@@ -90,8 +90,9 @@ describe("gemini-client", () => {
     const result = await generateContent(fakeConfig);
 
     // Mesmo com o refino falhando, retorna o rascunho válido sem lançar erro.
-    expect(result.format).toBe("image");
-    expect(result.caption).toBe("Test caption with CTA");
+    // M-65 #5: generateContent agora devolve { content, quality }.
+    expect(result.content.format).toBe("image");
+    expect(result.content.caption).toBe("Test caption with CTA");
   });
 
   it("does not call any real network endpoint", async () => {

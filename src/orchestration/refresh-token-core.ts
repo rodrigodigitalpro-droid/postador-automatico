@@ -70,7 +70,12 @@ export async function refreshLongLivedToken(
   });
   const url = `${GRAPH_API_BASE}/oauth/access_token?${params.toString()}`;
 
-  const res = await fetchFn(url, { method: "GET" });
+  // M-65 #7: timeout client-side. fetchFn injetável nos testes ignora o signal;
+  // em produção evita um run do refresh diário pendurado numa conexão da Meta.
+  const res = await fetchFn(url, {
+    method: "GET",
+    signal: AbortSignal.timeout(15_000),
+  });
 
   let data: FbExchangeResponse;
   try {

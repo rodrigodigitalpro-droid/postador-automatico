@@ -50,6 +50,9 @@ export interface OptimizeResult {
   content: GeneratedContent;
   /** Nota final (0-100) da melhor versão; null quando a pontuação ficou indisponível. */
   score: number | null;
+  /** Notas/crítica da melhor versão (M-65 #5: reaproveitadas pelo gate do enqueue
+   *  para NÃO re-avaliar o mesmo post). null quando a pontuação ficou indisponível. */
+  notes: string | null;
   /** Trajetória das notas avaliadas (ex.: [62, 74, 81, 81]) — mostra subida e plateau. */
   trajectory: number[];
 }
@@ -102,7 +105,7 @@ export async function optimizeContent(
       "[content-optimizer] avaliador indisponível — caindo para 1 refino simples"
     );
     const refined = await refine(draft, "").catch(() => draft);
-    return { content: refined, score: null, trajectory: [] };
+    return { content: refined, score: null, notes: null, trajectory: [] };
   }
 
   let best = { content: draft, score: initial.score, notes: initial.notes };
@@ -144,5 +147,5 @@ export async function optimizeContent(
     }
   }
 
-  return { content: best.content, score: best.score, trajectory };
+  return { content: best.content, score: best.score, notes: best.notes, trajectory };
 }

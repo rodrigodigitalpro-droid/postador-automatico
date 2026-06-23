@@ -20,6 +20,23 @@ import type { GeneratedContent } from "../schemas/generated-content.js";
 import type { ClientConfig } from "../schemas/client-config.js";
 import { scriptToSlides } from "./script-to-slides.js";
 
+/**
+ * M-65 #3 — alinha os domínios de logo ao número de slides. A IA deve devolver
+ * `slideDomains` alinhado por índice com `slides`; isto força o tamanho EXATO
+ * (trunca excesso, completa faltantes com "") para um logo nunca cair no slide
+ * errado por desalinhamento de comprimento. undefined/vazio → undefined (sem
+ * logos, comportamento atual).
+ */
+export function normalizeSlideDomains(
+  domains: string[] | undefined,
+  slideCount: number
+): string[] | undefined {
+  if (!domains || domains.length === 0) return undefined;
+  const out = domains.slice(0, slideCount);
+  while (out.length < slideCount) out.push("");
+  return out;
+}
+
 /** Resultado de uma task que retorna ok/output (espelha o triggerAndWait do Trigger.dev). */
 export type TaskInvocationResult<T> =
   | { ok: true; output: T }
@@ -116,7 +133,10 @@ export async function produceMedia(
         clientConfig: rawClientConfig,
         template: generatedContent.template,
         imageQuery: generatedContent.imageQuery,
-        slideDomains: generatedContent.slideDomains,
+        slideDomains: normalizeSlideDomains(
+          generatedContent.slideDomains,
+          generatedContent.slides.length
+        ),
       });
 
       if (!carouselResult.ok) {

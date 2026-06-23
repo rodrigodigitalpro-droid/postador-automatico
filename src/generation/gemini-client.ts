@@ -363,6 +363,11 @@ async function refineContent(
     // (fio ↔ default) — preserva o do rascunho.
     if (refined.format === "carousel" && draft.format === "carousel") {
       refined.template = draft.template;
+      // M-65 #3: o refino reescreve a COPY dos slides, não as FERRAMENTAS. Preserva
+      // os logos por slide (slideDomains) do rascunho — senão um round de refino
+      // pode descartá-los (opcionais no schema) ou desalinhá-los, e o slide sai com
+      // o logo errado/ausente (fere a honestidade da marca real).
+      refined.slideDomains = draft.slideDomains;
     }
     // M-45: o refino reescreve a COPY, não a intenção da foto de fundo. Preserva
     // o imageQuery do rascunho — senão um round de refino pode descartá-lo
@@ -414,7 +419,10 @@ export async function generateContent(
   marketPulse?: string,
   performancePulse?: string,
   recentContent?: string
-): Promise<GeneratedContent> {
+): Promise<{
+  content: GeneratedContent;
+  quality: { score: number; notes: string } | null;
+}> {
   const genAI = getGeminiClient();
   const systemPrompt = buildSystemPrompt(
     clientConfig,
@@ -441,7 +449,7 @@ export async function generateContent(
   const draft = parseGeneratedContent(result.response.text());
 
   if (!REFINE_ENABLED) {
-    return draft;
+    return { content: draft, quality: null };
   }
 
   // M-42 — otimização iterativa "nota → crítica → reescrita": pontua o rascunho,
@@ -464,7 +472,14 @@ export async function generateContent(
     );
   }
 
-  return optimized.content;
+  // M-65 #5: devolve a NOTA do otimizador junto do conteúdo. O gate do
+  // enqueue-content (modo "gate") reaproveita esta nota em vez de chamar o
+  // quality-gate DE NOVO (o mesmo post era avaliado 2x — desperdício de quota).
+  const quality =
+    optimized.score != null
+      ? { score: optimized.score, notes: optimized.notes ?? "" }
+      : null;
+  return { content: optimized.content, quality };
 }
 
 // ============================================================

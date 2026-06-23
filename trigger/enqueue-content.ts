@@ -174,10 +174,13 @@ export const enqueueContentTask = task({
       if (mode === "auto") {
         status = "approved";
       } else if (mode === "gate") {
-        const verdict = await scoreContentQuality(
-          generatedContent,
-          clientConfig.nicho
-        );
+        // M-65 #5: reaproveita a NOTA já calculada pelo otimizador na geração
+        // (generatedContent.quality). Só re-avalia se ela não veio (refino
+        // desligado OU gate indisponível na geração) — elimina a 2ª chamada
+        // Gemini por post no modo gate.
+        const verdict =
+          generatedContent.quality ??
+          (await scoreContentQuality(generatedContent, clientConfig.nicho));
         if (verdict) {
           qualityScore = verdict.score;
           qualityNotes = verdict.notes;

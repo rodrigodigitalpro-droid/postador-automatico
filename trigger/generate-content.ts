@@ -31,6 +31,8 @@ export type EditorialMeta = {
 /** Conteúdo gerado + metadados editoriais opcionais (Fases 1B/3/4). */
 export type GenerateContentResult = GeneratedContent & {
   editorial?: EditorialMeta;
+  // M-65 #5: nota do otimizador (modo "gate" reaproveita no enqueue, sem re-avaliar).
+  quality?: { score: number; notes: string } | null;
 };
 
 /**
@@ -156,7 +158,7 @@ export const generateContentTask = task({
     }
 
     // generateContent handles JSON parsing and Zod validation internally
-    const content = await generateContent(
+    const { content, quality } = await generateContent(
       client,
       payload.recentFormats,
       strategyContext,
@@ -169,6 +171,6 @@ export const generateContentTask = task({
       `[generate-content] format=${content.format} hashtags=${(content.hashtags ?? []).length}`
     );
 
-    return { ...content, editorial };
+    return { ...content, editorial, quality };
   },
 });

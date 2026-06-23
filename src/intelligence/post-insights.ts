@@ -143,7 +143,9 @@ export async function fetchMediaInsights(
     const fieldsUrl =
       `${META_API_BASE}/${mediaId}` +
       `?fields=like_count,comments_count&access_token=${accessToken}`;
-    const res = await fetch(fieldsUrl);
+    // M-65 #7: timeout client-side — sem ele uma conexão pendurada à Graph API
+    // consome o run de collect-insights e pode cortar o lote no meio.
+    const res = await fetch(fieldsUrl, { signal: AbortSignal.timeout(15_000) });
     if (res.ok) {
       const data = (await res.json()) as MetaMediaFieldsResponse;
       const parsed = parseMediaFields(data);
@@ -160,7 +162,8 @@ export async function fetchMediaInsights(
     const insightsUrl =
       `${META_API_BASE}/${mediaId}/insights` +
       `?metric=${INSIGHT_METRICS.join(",")}&access_token=${accessToken}`;
-    const res = await fetch(insightsUrl);
+    // M-65 #7: timeout client-side (idem ao bloco de campos acima).
+    const res = await fetch(insightsUrl, { signal: AbortSignal.timeout(15_000) });
     if (res.ok) {
       const data = (await res.json()) as MetaInsightsResponse;
       const parsed = parseInsightsResponse(data);
