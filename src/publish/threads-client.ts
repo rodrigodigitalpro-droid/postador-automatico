@@ -4,13 +4,22 @@
 // mesmo padrão container→publish do Instagram, host graph.threads.net.
 //   1. POST /{threads-user-id}/threads        (cria o container)
 //   2. POST /{threads-user-id}/threads_publish (publica)
-// Texto ≤ 500 chars; suporta TEXT, IMAGE e VIDEO.
+// Texto ≤ 500 chars; suporta TEXT, IMAGE, VIDEO e CAROUSEL (mín. 2; teto
+// PRÁTICO de 7 — ver THREADS_CAROUSEL_MAX; a API aceitaria 20).
 //
 // O accessToken NUNCA é logado.
 
 import { throwClassifiedError } from "./error-classifier.js";
 
 const THREADS_API_BASE = "https://graph.threads.net/v1.0";
+
+/**
+ * Teto PRÁTICO de imagens no carrossel do Threads. A API aceita até 20, mas
+ * acima de ~7 alguns apps do Threads não exibem o carrossel completo (alguns
+ * seguidores veem o post cortado) — observação do fundador em posts reais.
+ * Limitamos a 7 para garantir que TODO mundo veja o carrossel inteiro.
+ */
+const THREADS_CAROUSEL_MAX = 7;
 
 /** Threads corta em 500 chars — trunca preservando palavras + reticências. */
 export function fitThreadsText(text: string, max = 500): string {
@@ -19,6 +28,40 @@ export function fitThreadsText(text: string, max = 500): string {
   const cut = clean.slice(0, max - 1);
   const lastSpace = cut.lastIndexOf(" ");
   return `${cut.slice(0, lastSpace > max * 0.6 ? lastSpace : max - 1).trimEnd()}…`;
+}
+
+/**
+ * Monta uma legenda NATIVA do Threads — text-first, ENXUTA (observação do
+ * fundador: no Threads a maioria são frases curtas; legendas menores que no IG).
+ * O carrossel/reel/imagem carrega o conteúdo, então a legenda fica com o HOOK
+ * (1º parágrafo) + a CTA (último parágrafo, se distinto), sem o miolo que
+ * duplica os slides e SEM o bloco de hashtags do IG (que no Threads fica
+ * spammy). PRESERVA links reais encontrados na legenda (regra de CTA: links
+ * verdadeiros vão na legenda). Teto final de 500 chars (fitThreadsText). PURA.
+ */
+export function buildThreadsCaption(
+  caption: string | null,
+  hashtags: string | null
+): string {
+  const raw = (caption ?? "").trim();
+  if (!raw) {
+    // Sem legenda: usa as hashtags só como último recurso (raro).
+    return fitThreadsText((hashtags ?? "").trim());
+  }
+  const paras = raw
+    .split(/\n\s*\n/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const hook = paras[0] ?? raw;
+  const cta = paras.length > 1 ? paras[paras.length - 1] : "";
+  const parts = [hook];
+  if (cta && cta !== hook) parts.push(cta);
+  // Garante que nenhum LINK real se perca (pode estar no miolo que cortamos).
+  const links = raw.match(/https?:\/\/\S+/g) ?? [];
+  for (const link of links) {
+    if (!parts.some((p) => p.includes(link))) parts.push(link);
+  }
+  return fitThreadsText(parts.join("\n\n"));
 }
 
 export class ThreadsApiClient {
@@ -55,6 +98,52 @@ export class ThreadsApiClient {
     });
     await this.waitContainerReady(containerId);
     return this.publishContainer(containerId);
+  }
+
+  /**
+   * Post em CARROSSEL (2–20 imagens) + texto. O Threads suporta carrossel NATIVO
+   * no MESMO padrão container→publish do Instagram:
+   *   1. cria 1 item-container por imagem (is_carousel_item=true)
+   *   2. cria o container CAROUSEL com children=<ids> + texto
+   *   3. publica (creation_id = id do container CAROUSEL)
+   * A rede aceita até 20 itens, mas limitamos a THREADS_CAROUSEL_MAX (7) para
+   * que o carrossel apareça COMPLETO para todos os seguidores (acima disso
+   * alguns apps cortam). O texto segue o teto de 500 chars.
+   * Antes desta função o dispatcher só mandava a CAPA — o carrossel se perdia.
+   */
+  async publishCarousel(imageUrls: string[], text: string): Promise<string> {
+    if (imageUrls.length < 2) {
+      throw new Error("Threads: carrossel precisa de pelo menos 2 imagens");
+    }
+    if (imageUrls.length > THREADS_CAROUSEL_MAX) {
+      // Transparência: registramos quando descartamos slides (acima de 7 alguns
+      // apps do Threads cortam o carrossel). NÃO logamos URLs.
+      console.warn(
+        `[threads] carrossel com ${imageUrls.length} imagens → truncado para ${THREADS_CAROUSEL_MAX}`
+      );
+    }
+    // 1. item-containers (sem texto — a legenda vai só no container pai). Teto
+    // de 7 imagens (THREADS_CAROUSEL_MAX) para não cortar o carrossel.
+    const childIds: string[] = [];
+    for (const imageUrl of imageUrls.slice(0, THREADS_CAROUSEL_MAX)) {
+      const childId = await this.createContainer({
+        media_type: "IMAGE",
+        image_url: imageUrl,
+        is_carousel_item: "true",
+      });
+      childIds.push(childId);
+    }
+    // 2. container CAROUSEL agregando os filhos (ordem = ordem do CSV) + legenda.
+    const carouselId = await this.createContainer({
+      media_type: "CAROUSEL",
+      children: childIds.join(","),
+      text: fitThreadsText(text),
+    });
+    // 3. publica. Carrosséis de IMAGEM são processados de forma SÍNCRONA pela API
+    // (diferente de vídeo) → dispensam waitContainerReady, igual ao publishImage e
+    // ao publishCarousel do Instagram. Se um dia houver VÍDEO em carrossel, pollar
+    // o container CAROUSEL aqui (como publishVideo faz).
+    return this.publishContainer(carouselId);
   }
 
   // --- privados ---

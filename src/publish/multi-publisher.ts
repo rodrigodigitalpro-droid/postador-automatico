@@ -3,7 +3,7 @@
 // DISPATCHER MULTIPLATAFORMA (v4.2): publica UMA publicação em UMA
 // plataforma, adaptando o conteúdo ao que a rede aceita:
 //   instagram → fluxo Meta existente (image/carousel/reel)
-//   threads   → imagem única (capa do carrossel) / vídeo / texto + legenda ≤500
+//   threads   → texto / imagem / vídeo / CARROSSEL nativo (2–20 imgs) + legenda ≤500
 //   youtube   → Shorts (apenas reel)
 //   tiktok/linkedin → aguardando credenciais externas (F-10/F-11)
 //   kwai      → sem API pública oficial de publicação
@@ -12,7 +12,7 @@
 
 import type { Platform } from "./platforms.js";
 import { MetaApiClient } from "./meta-client.js";
-import { ThreadsApiClient } from "./threads-client.js";
+import { ThreadsApiClient, buildThreadsCaption } from "./threads-client.js";
 import { publishShort } from "./youtube-client.js";
 import {
   publishApprovedPublication,
@@ -33,15 +33,26 @@ export interface ConnectedAccount {
  */
 export class PlatformUnavailableError extends Error {}
 
-function firstCarouselUrl(pub: PublishablePublication): string | null {
+/** Faz o parse do JSON `mediaUrls` da publicação → lista de URLs (ou null). */
+function parseCarouselUrls(pub: PublishablePublication): string[] | null {
   if (!pub.mediaUrls) return null;
   try {
     const urls: unknown = JSON.parse(pub.mediaUrls);
-    if (Array.isArray(urls) && typeof urls[0] === "string") return urls[0];
+    if (Array.isArray(urls)) {
+      // descarta não-strings E strings vazias/em-branco (URLs inválidas)
+      const strs = urls.filter(
+        (u): u is string => typeof u === "string" && u.trim().length > 0
+      );
+      return strs.length > 0 ? strs : null;
+    }
   } catch {
     /* cai no null */
   }
   return null;
+}
+
+function firstCarouselUrl(pub: PublishablePublication): string | null {
+  return parseCarouselUrls(pub)?.[0] ?? null;
 }
 
 /**
@@ -69,15 +80,30 @@ export async function publishToPlatform(
         account.platformAccountId,
         account.accessToken
       );
+      // Threads é TEXT-FIRST: legenda ENXUTA (hook + CTA, sem o bloco de
+      // hashtags do IG), não o cross-post cru. Ver buildThreadsCaption.
+      const threadsCaption = buildThreadsCaption(pub.caption, pub.hashtags);
       if (pub.format === "reel" && pub.mediaUrl) {
-        return client.publishVideo(pub.mediaUrl, caption);
+        return client.publishVideo(pub.mediaUrl, threadsCaption);
+      }
+      // Carrossel NATIVO no Threads — antes ia só a capa, agora sobe o carrossel
+      // inteiro (o client limita a 7). Degrada graciosamente: 1 imagem vira post
+      // de imagem única; mediaUrls vazio/inválido cai em publishText.
+      if (pub.format === "carousel") {
+        const urls = parseCarouselUrls(pub);
+        if (urls && urls.length >= 2) {
+          return client.publishCarousel(urls, threadsCaption);
+        }
+        if (urls && urls.length === 1) {
+          return client.publishImage(urls[0], threadsCaption);
+        }
       }
       const imageUrl =
         pub.format === "carousel" ? firstCarouselUrl(pub) : pub.mediaUrl;
       if (imageUrl) {
-        return client.publishImage(imageUrl, caption);
+        return client.publishImage(imageUrl, threadsCaption);
       }
-      return client.publishText(caption);
+      return client.publishText(threadsCaption);
     }
 
     case "youtube": {

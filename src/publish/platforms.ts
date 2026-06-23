@@ -49,8 +49,9 @@ export const PLATFORM_AUTOMATION: Record<
 /** Quais FORMATOS de conteúdo cada plataforma aceita do nosso pipeline. */
 const PLATFORM_FORMATS: Record<Platform, ReadonlySet<string>> = {
   instagram: new Set(["image", "carousel", "reel"]),
-  // Threads: texto, imagem única ou vídeo. Carrossel vira imagem de capa +
-  // legenda (o conteúdo completo vive no texto do post).
+  // Threads: texto, imagem, vídeo OU carrossel NATIVO (2–20 imagens, padrão
+  // container→publish da Meta — ver ThreadsApiClient.publishCarousel). A legenda
+  // segue o teto de 500 chars da rede.
   threads: new Set(["image", "carousel", "reel"]),
   // YouTube Shorts: apenas vídeo vertical.
   youtube: new Set(["reel"]),
