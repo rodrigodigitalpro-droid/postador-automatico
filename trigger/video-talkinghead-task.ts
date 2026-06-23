@@ -10,6 +10,7 @@ import { publications } from "../src/db/schema.js";
 import {
   transcribeAudioWithTimestamps,
   generateReelHeadline,
+  planTalkingHeadContent,
 } from "../src/generation/gemini-client.js";
 import { tryGeminiImage, generateImage } from "../src/media/image-generator.js";
 import {
@@ -104,12 +105,33 @@ export const videoTalkingHeadTask = task({
       words: transcription.words.length,
     });
 
-    // === Step 3: b-roll por IA (1 imagem por bloco) ===
-    // Frases-chave: dividimos a transcrição em N trechos e geramos um prompt
-    // cinematográfico vertical "no text" por trecho. Falha de uma imagem não
-    // derruba o reel — o planner usa só as imagens que existirem.
+    // === Step 2b: PLANO DE CONTEÚDO (F1.C) — o editor "pensa antes de cortar":
+    // hook/intro/CTA = avatar direto; explicação/demo = b-roll (com brollQuery).
+    // Falha → null e cai na EDL heurística + b-roll genérico (degradação graciosa).
+    const planDuration =
+      transcription.words[transcription.words.length - 1]?.end ?? 0;
+    const contentPlan = await planTalkingHeadContent(
+      transcription.words,
+      planDuration
+    );
+    logger.info("video-talkinghead: plano de conteúdo", {
+      hasPlan: !!contentPlan,
+      trechos: contentPlan?.trechos.length ?? 0,
+    });
+
+    // === Step 3: b-roll por IA — SOB DEMANDA pelo plano ===
+    // Com plano: 1 imagem POR TRECHO de b-roll (ordenado por t0, alinhado ao
+    // brollIndex sequencial do edlFromContentPlan), usando o brollQuery do trecho.
+    // Sem plano: heurística (frases-chave da transcrição). Falha de uma imagem
+    // não derruba o reel.
     const BROLL_BLOCKS = Number(process.env.VIDEO_TALKINGHEAD_BROLL ?? "5");
-    const phrases = pickKeyPhrases(transcription.text, BROLL_BLOCKS);
+    const brollTrechos = (contentPlan?.trechos ?? [])
+      .filter((t) => t.tratamento === "broll" && t.brollNeeded)
+      .sort((a, b) => a.t0 - b.t0);
+    const phrases =
+      brollTrechos.length > 0
+        ? brollTrechos.map((t) => t.brollQuery?.trim() || nicho)
+        : pickKeyPhrases(transcription.text, BROLL_BLOCKS);
     const brollBuffers: Buffer[] = [];
     for (let i = 0; i < phrases.length; i++) {
       try {
@@ -144,7 +166,10 @@ export const videoTalkingHeadTask = task({
     // F1.B: a frase-âncora do HOOK VERMELHO vem da 1ª FALA do vídeo (primeiras
     // ~7 palavras transcritas). buildTalkingHeadVideo/toRedHook normalizam
     // (CAIXA ALTA, sem pontuação final, wrap). Vazio → sem hook (fallback).
-    const hookFrase = hookFraseFromWords(transcription.words);
+    // F1.B/F1.C: o hook vem do PLANO (se houver) ou das 1ªs palavras (fallback).
+    const hookFrase =
+      contentPlan?.hookFrase?.trim() ||
+      hookFraseFromWords(transcription.words);
     const jobId = randomUUID().replace(/-/g, "");
     const videoBuffer = await buildTalkingHeadVideo({
       faceVideoBuffer,
@@ -153,6 +178,7 @@ export const videoTalkingHeadTask = task({
       musicBuffer,
       jobId,
       hookFrase,
+      contentPlan,
     });
     logger.info("video-talkinghead: reel montado", {
       mb: (videoBuffer.length / 1024 / 1024).toFixed(1),

@@ -37,6 +37,7 @@ import {
   hookFraseFromWords,
   type TranscribedWord,
 } from "../video-builder.js";
+import type { ContentPlan } from "../../generation/talkinghead-planner.js";
 
 // ----------------------------------------------------------------
 // Paths — resolução do clipe de amostra
@@ -59,6 +60,8 @@ const BROLL_FILES = [
 const OUT_MP4 = path.join(REEL_DIR, "th_check_render.mp4");
 // F1.B: render separado COM hook vermelho + SFX + Ken Burns.
 const OUT_B_MP4 = path.join(REEL_DIR, "th_b_render.mp4");
+// F1.C: render com PLANO de conteúdo (hook=face, explicação=b-roll).
+const OUT_C_MP4 = path.join(REEL_DIR, "th_c_render.mp4");
 
 // ----------------------------------------------------------------
 // Helpers ffmpeg/ffprobe
@@ -219,6 +222,12 @@ let kbLumaStart = NaN;
 let kbLumaEnd = NaN;
 let volNoSfx = NaN; // mean_volume do render F1.A (SEM SFX).
 let volWithSfx = NaN; // mean_volume do render F1.B (COM SFX).
+// ----- F1.C (plano de conteúdo) -----
+let cRendered = false;
+let cRenderError = "";
+let cOutDuration = 0;
+let cHookPng = ""; // frame no hook → deve ser FACE (rosto cheio).
+let cBrollPng = ""; // frame na explicação → deve ser SPLIT (b-roll em cima).
 
 beforeAll(async () => {
   if (!SRC_MP4) {
@@ -363,6 +372,44 @@ beforeAll(async () => {
       ).toFixed(2)} dB`
     );
   }
+
+  // ================================================================
+  // F1.C — render dirigido por PLANO DE CONTEÚDO. A EDL vem de
+  // edlFromContentPlan (não da heurística): hook=face, explicação=b-roll (split),
+  // CTA=face. Prova que o plano dita o tratamento por trecho.
+  // ================================================================
+  const planForC: ContentPlan = {
+    hookFrase: HOOK_FRASE,
+    trechos: [
+      { tipo: "hook", t0: 0, t1: srcDuration * 0.25, tratamento: "face-direct", brollNeeded: false },
+      { tipo: "explicacao", t0: srcDuration * 0.25, t1: srcDuration * 0.65, tratamento: "broll", brollNeeded: true, brollQuery: "ferramenta ui" },
+      { tipo: "cta", t0: srcDuration * 0.65, t1: srcDuration, tratamento: "face-direct", brollNeeded: false },
+    ],
+  };
+  try {
+    const out = await buildTalkingHeadVideo({
+      faceVideoBuffer: faceBuffer,
+      brollBuffers,
+      words,
+      jobId: `${JOB_ID}c`,
+      contentPlan: planForC,
+    });
+    fs.writeFileSync(OUT_C_MP4, out);
+    cRendered = true;
+    cOutDuration = probeDuration(OUT_C_MP4);
+    cHookPng = path.join(REEL_DIR, "th_c_hook_face.png");
+    cBrollPng = path.join(REEL_DIR, "th_c_broll_split.png");
+    extractFrame(OUT_C_MP4, 1.0, cHookPng); // dentro do hook → FACE
+    extractFrame(OUT_C_MP4, srcDuration * 0.45, cBrollPng); // explicação → SPLIT
+    console.log(
+      `\n=== render F1.C OK (plano→EDL) ===\noutput: ${OUT_C_MP4}\ndrift: ${(
+        cOutDuration - srcDuration
+      ).toFixed(3)}s\n  HOOK(face) → ${cHookPng}\n  EXPLIC(split) → ${cBrollPng}`
+    );
+  } catch (e) {
+    cRenderError = e instanceof Error ? e.message : String(e);
+    console.error(`\n=== render F1.C FALHOU ===\n${cRenderError}`);
+  }
 }, 600_000);
 
 // ----------------------------------------------------------------
@@ -463,5 +510,27 @@ describe("harness talking-head F1.B (Ken Burns + hook + SFX)", () => {
       volWithSfx,
       `SFX atenuou a narração (${volNoSfx.toFixed(2)}→${volWithSfx.toFixed(2)} dB)`
     ).toBeGreaterThan(volNoSfx - 1.0);
+  });
+});
+
+// ----------------------------------------------------------------
+// F1.C — render dirigido por PLANO DE CONTEÚDO
+// ----------------------------------------------------------------
+describe("harness talking-head F1.C (plano → EDL)", () => {
+  it("o render com contentPlan completou sem erro", () => {
+    if (!rendered) return;
+    expect(cRenderError, cRenderError).toBe("");
+    expect(cRendered).toBe(true);
+  });
+
+  it("SEM DRIFT no render F1.C: duração ≈ clipe (±0.3s)", () => {
+    if (!cRendered) return;
+    expect(Math.abs(cOutDuration - srcDuration)).toBeLessThanOrEqual(0.3);
+  });
+
+  it("frames do HOOK (face) e da EXPLICAÇÃO (split/b-roll) foram extraídos", () => {
+    if (!cRendered) return;
+    expect(fs.existsSync(cHookPng), `hook png ausente: ${cHookPng}`).toBe(true);
+    expect(fs.existsSync(cBrollPng), `broll png ausente: ${cBrollPng}`).toBe(true);
   });
 });

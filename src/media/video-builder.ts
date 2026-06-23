@@ -806,6 +806,12 @@ export interface TalkingHeadParams {
    * sem hook (buildRedHookFilters trata string vazia → "").
    */
   hookFrase?: string | null;
+  /**
+   * F1.C — plano de conteúdo por trecho (do LLM, planTalkingHeadContent). Com
+   * plano, a EDL vem de edlFromContentPlan (hook/CTA=face direto, explicação/demo
+   * =b-roll). Ausente/vazio → fallback para a EDL heurística (planTalkingHeadEdl).
+   */
+  contentPlan?: ContentPlan | null;
 }
 
 /** Palavra com timestamps em segundos (espelha gemini-client.TranscribedWord). */
@@ -1455,7 +1461,14 @@ export async function buildTalkingHeadVideo(
       throw new Error(`Vídeo do rosto muito longo (${duration}s, máx 90s)`);
     }
 
-    const segs = planTalkingHeadEdl(words, duration, brollPaths.length);
+    // F1.C — a EDL vem do PLANO de conteúdo (hook/CTA=face, explicação=b-roll)
+    // quando há plano; senão (ou se o plano mapear vazio) cai na heurística.
+    let segs = params.contentPlan
+      ? edlFromContentPlan(params.contentPlan, duration, brollPaths.length)
+      : [];
+    if (segs.length === 0) {
+      segs = planTalkingHeadEdl(words, duration, brollPaths.length);
+    }
     if (segs.length === 0) {
       throw new Error("buildTalkingHeadVideo: EDL vazia");
     }
