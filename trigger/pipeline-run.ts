@@ -110,7 +110,7 @@ export const pipelineRunTask = task({
           format: "image" as const,
           mediaUrl: produced.mediaUrl,
           caption: generatedContent.caption,
-          hashtags: generatedContent.hashtags,
+          hashtags: generatedContent.hashtags ?? [],
           clientConfig: payload.clientConfig,
         };
         break;
@@ -119,7 +119,7 @@ export const pipelineRunTask = task({
           format: "carousel" as const,
           mediaUrls: produced.mediaUrls,
           caption: generatedContent.caption,
-          hashtags: generatedContent.hashtags,
+          hashtags: generatedContent.hashtags ?? [],
           clientConfig: payload.clientConfig,
         };
         break;
@@ -128,10 +128,16 @@ export const pipelineRunTask = task({
           format: "reel" as const,
           mediaUrl: produced.mediaUrl,
           caption: generatedContent.caption,
-          hashtags: generatedContent.hashtags,
+          hashtags: generatedContent.hashtags ?? [],
           clientConfig: payload.clientConfig,
         };
         break;
+      default:
+        // O pipeline single-client (legado) só publica image/carousel/reel.
+        // Posts de texto puro (Threads) vivem no fluxo SaaS (enqueue-content).
+        throw new Error(
+          `pipeline-run (single-client) não publica format '${produced.format}'`
+        );
     }
 
     // === Step 3: Publicacao ===

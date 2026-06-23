@@ -92,9 +92,10 @@ export function buildPublicationRow(
     id,
     userId,
     socialAccountId,
-    format: produced.format, // 'image' | 'carousel' | 'reel'
+    format: produced.format, // 'image' | 'carousel' | 'reel' | 'text'
     caption: stripMarkdown(generatedContent.caption),
-    hashtags: formatHashtags(generatedContent.hashtags),
+    // text (Threads) pode não ter hashtags → guarda. Demais formatos sempre têm.
+    hashtags: formatHashtags(generatedContent.hashtags ?? []),
     mediaUrl: null,
     mediaUrls: null,
     slides: null,

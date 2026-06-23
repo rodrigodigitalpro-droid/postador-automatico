@@ -48,7 +48,9 @@ export function buildQualityGatePrompt(
   const body =
     content.format === "carousel"
       ? `SLIDES:\n${(content.slides ?? []).map((s, i) => `${i + 1}. ${s}`).join("\n")}`
-      : `SCRIPT/TEXTO PRINCIPAL:\n${content.script ?? "(vazio)"}`;
+      : content.format === "text"
+        ? `TEXTO:\n${content.caption}`
+        : `SCRIPT/TEXTO PRINCIPAL:\n${content.script ?? "(vazio)"}`;
 
   // M-46 — Conselho de Especialistas: as checagens das lentes do formato entram
   // aqui; a fraqueza mais grave que elas apontarem (e o conserto) deve cair no
@@ -89,7 +91,7 @@ ${body}
 LEGENDA:
 ${content.caption}
 
-HASHTAGS: ${content.hashtags.join(" ")}
+HASHTAGS: ${(content.hashtags ?? []).join(" ")}
 ${lensSection}${reelSection}
 Responda APENAS com JSON válido (sem markdown):
 {"score": <0-100>, "notes": "<1-2 frases em pt-BR ACIONÁVEIS: aponte a MAIOR fraqueza e o conserto concreto (ex.: 'hook fraco — abra com um número específico'; 'sem artefato — cite a ferramenta'). Este texto vira a instrução de reescrita, então diga O QUE mudar, não só a nota.>"}`;
@@ -117,12 +119,13 @@ function collectContentText(content: GeneratedContent): string {
   const parts: string[] = [content.caption ?? ""];
   if (content.format === "carousel") {
     parts.push(...(content.slides ?? []));
-  } else {
+  } else if (content.format === "image" || content.format === "video") {
     parts.push(content.script ?? "");
     if (content.format === "video" && content.hookFrase) {
       parts.push(content.hookFrase);
     }
   }
+  // text (Threads): só a caption (já incluída acima) — sem script/slides.
   return parts.join("\n").toLowerCase();
 }
 

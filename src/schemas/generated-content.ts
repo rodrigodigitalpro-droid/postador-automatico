@@ -47,6 +47,17 @@ export const GeneratedContentSchema = z.discriminatedUnion("format", [
     // ausente → o builder cai na 1ª frase do roteiro (fallback, nunca vazio).
     hookFrase: z.string().max(120).optional(),
   }),
+  z.object({
+    // Post de TEXTO PURO nativo do Threads (text-first): UMA frase/ideia curta de
+    // impacto. SEM mídia, script ou slides — o corpo do post É a `caption`. Vai
+    // só pra redes que aceitam texto (Threads); IG/Shorts pulam (platformsupports
+    // não inclui "text"). Cadência alta (ver agendador de texto).
+    format: z.literal("text"),
+    caption: z.string().min(1, "caption é obrigatório").max(500),
+    // Threads usa poucas/nenhuma hashtag (buildThreadsCaption descarta o bloco) —
+    // opcional aqui.
+    hashtags: z.array(z.string().min(1)).max(30).optional(),
+  }),
 ]);
 
 export type GeneratedContent = z.infer<typeof GeneratedContentSchema>;

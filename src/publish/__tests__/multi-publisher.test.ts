@@ -149,6 +149,19 @@ describe("publishToPlatform — Threads outros formatos", () => {
       expect.any(String)
     );
   });
+
+  it("text (post de texto puro) → publishText com a legenda enxuta", async () => {
+    await publishToPlatform(
+      "threads",
+      pub({ format: "text", caption: "A IA não te substitui." }),
+      account
+    );
+    expect(threadsMocks.publishText).toHaveBeenCalledTimes(1);
+    expect(threadsMocks.publishText).toHaveBeenCalledWith(
+      expect.stringContaining("A IA não te substitui.")
+    );
+    expect(threadsMocks.publishImage).not.toHaveBeenCalled();
+  });
 });
 
 describe("publishToPlatform — Instagram (sem regressão)", () => {

@@ -57,7 +57,9 @@ export interface ProduceMediaTasks {
 export type ProducedMedia =
   | { format: "image"; mediaUrl: string }
   | { format: "carousel"; mediaUrls: string[]; slides: string[] }
-  | { format: "reel"; mediaUrl: string; durationMs: number };
+  | { format: "reel"; mediaUrl: string; durationMs: number }
+  // Post de texto puro (Threads): sem mídia — o corpo é a caption.
+  | { format: "text" };
 
 /** Logger mínimo opcional (compatível com logger do Trigger.dev). */
 export interface ProduceMediaLogger {
@@ -169,6 +171,15 @@ export async function produceMedia(
         mediaUrl: videoResult.output.url,
         durationMs: videoResult.output.durationMs,
       };
+    }
+
+    case "text": {
+      // Post de TEXTO PURO (Threads): não há mídia a produzir — o corpo do post
+      // é a própria caption. Apenas normaliza o formato.
+      logger?.info("produce-media: formato text (sem mídia)", {
+        clientId: clientConfig.clientId,
+      });
+      return { format: "text" };
     }
   }
 }

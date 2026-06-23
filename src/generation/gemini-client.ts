@@ -366,7 +366,7 @@ async function refineContent(
     // M-45: o refino reescreve a COPY, não a intenção da foto de fundo. Preserva
     // o imageQuery do rascunho — senão um round de refino pode descartá-lo
     // (opcional no schema) e o post cai na foto genérica do nicho.
-    if (draft.imageQuery) {
+    if ("imageQuery" in draft && draft.imageQuery && "imageQuery" in refined) {
       refined.imageQuery = draft.imageQuery;
     }
     // M-54: preserva a frase-âncora do HOOK (TARJA VERMELHA) do rascunho se o

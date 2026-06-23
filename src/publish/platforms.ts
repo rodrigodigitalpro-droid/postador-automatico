@@ -49,10 +49,11 @@ export const PLATFORM_AUTOMATION: Record<
 /** Quais FORMATOS de conteúdo cada plataforma aceita do nosso pipeline. */
 const PLATFORM_FORMATS: Record<Platform, ReadonlySet<string>> = {
   instagram: new Set(["image", "carousel", "reel"]),
-  // Threads: texto, imagem, vídeo OU carrossel NATIVO (2–20 imagens, padrão
+  // Threads: TEXTO PURO, imagem, vídeo OU carrossel NATIVO (2–20 imagens, padrão
   // container→publish da Meta — ver ThreadsApiClient.publishCarousel). A legenda
-  // segue o teto de 500 chars da rede.
-  threads: new Set(["image", "carousel", "reel"]),
+  // segue o teto de 500 chars da rede. "text" = post nativo só-Threads (frase de
+  // impacto) — IG/Shorts NÃO aceitam post sem mídia, então pulam (skipped).
+  threads: new Set(["image", "carousel", "reel", "text"]),
   // YouTube Shorts: apenas vídeo vertical.
   youtube: new Set(["reel"]),
   tiktok: new Set(["reel"]),

@@ -123,6 +123,44 @@ describe("GeneratedContentSchema", () => {
     });
   });
 
+  describe("text variant (post de texto puro do Threads)", () => {
+    it("aceita text com caption; hashtags opcional", () => {
+      const result = GeneratedContentSchema.safeParse({
+        format: "text",
+        caption: "A IA não vai te substituir. Quem usa IA vai.",
+      });
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(result.data.format).toBe("text");
+      }
+    });
+
+    it("aceita text com hashtags opcionais", () => {
+      const result = GeneratedContentSchema.safeParse({
+        format: "text",
+        caption: "Frase de impacto.",
+        hashtags: ["#ia"],
+      });
+      expect(result.success).toBe(true);
+    });
+
+    it("rejeita text sem caption", () => {
+      const result = GeneratedContentSchema.safeParse({
+        format: "text",
+        hashtags: ["#ia"],
+      });
+      expect(result.success).toBe(false);
+    });
+
+    it("rejeita text com caption > 500 chars (limite Threads)", () => {
+      const result = GeneratedContentSchema.safeParse({
+        format: "text",
+        caption: "x".repeat(501),
+      });
+      expect(result.success).toBe(false);
+    });
+  });
+
   describe("common validation", () => {
     it("rejects any variant with fewer than 5 hashtags", () => {
       const result = GeneratedContentSchema.safeParse({

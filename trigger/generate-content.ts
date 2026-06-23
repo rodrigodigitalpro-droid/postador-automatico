@@ -146,7 +146,7 @@ export const generateContentTask = task({
     );
 
     console.log(
-      `[generate-content] format=${content.format} hashtags=${content.hashtags.length}`
+      `[generate-content] format=${content.format} hashtags=${(content.hashtags ?? []).length}`
     );
 
     return { ...content, editorial };

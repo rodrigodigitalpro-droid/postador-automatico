@@ -51,6 +51,13 @@ describe("platformSupportsFormat", () => {
     expect(platformSupportsFormat("linkedin", "carousel")).toBe(true);
     expect(platformSupportsFormat("linkedin", "reel")).toBe(false);
   });
+
+  it("'text' (post de texto puro) só no Threads; demais redes pulam", () => {
+    expect(platformSupportsFormat("threads", "text")).toBe(true);
+    for (const p of ["instagram", "youtube", "tiktok", "linkedin", "kwai"] as const) {
+      expect(platformSupportsFormat(p, "text")).toBe(false);
+    }
+  });
 });
 
 describe("isPlatform", () => {
