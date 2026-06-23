@@ -98,7 +98,8 @@ export function toolScreenshotEnabled(): boolean {
  * @returns Buffer PNG do screenshot, ou null (fallback gracioso).
  */
 export async function fetchToolScreenshot(
-  domain: string | null | undefined
+  domain: string | null | undefined,
+  opts?: { vertical?: boolean }
 ): Promise<Buffer | null> {
   if (!toolScreenshotEnabled()) return null;
   const clean = sanitizeDomain(domain);
@@ -107,7 +108,12 @@ export async function fetchToolScreenshot(
   try {
     const target = encodeURIComponent(`https://${clean}`);
     const apiKey = process.env.MICROLINK_API_KEY;
-    const api = `${MICROLINK_BASE}?url=${target}&screenshot=true&meta=false`;
+    // vertical=true → viewport MOBILE retrato: encaixa no 9:16 do reel e mostra a
+    // UI mobile real da ferramenta. Default = desktop (fundo de slide/carrossel).
+    const vp = opts?.vertical
+      ? "&viewport.isMobile=true&viewport.width=412&viewport.height=915"
+      : "";
+    const api = `${MICROLINK_BASE}?url=${target}&screenshot=true&meta=false${vp}`;
     const res = await fetch(api, {
       headers: apiKey ? { "x-api-key": apiKey } : {},
       signal: AbortSignal.timeout(30_000),

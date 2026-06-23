@@ -49,6 +49,12 @@ export const ThTrechoSchema = z.object({
   brollNeeded: z.boolean().default(false),
   /** 2-5 palavras EN do QUE mostrar no b-roll (ex.: "canva editor ui"). */
   brollQuery: z.string().max(120).optional(),
+  /**
+   * F2 — domínio OFICIAL da ferramenta mostrada neste b-roll (ex.: "canva.com").
+   * Quando presente, o b-roll usa a UI REAL (screenshot da homepage) em vez de
+   * imagem genérica de IA. "" / ausente → cai pra IA (brollQuery).
+   */
+  brollDomain: z.string().max(120).optional(),
   /** dica de zoom sutil (informativo; Ken Burns já é aplicado na base). */
   zoom: z.boolean().optional(),
 });

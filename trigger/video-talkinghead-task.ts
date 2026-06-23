@@ -13,6 +13,7 @@ import {
   planTalkingHeadContent,
 } from "../src/generation/gemini-client.js";
 import { tryGeminiImage, generateImage } from "../src/media/image-generator.js";
+import { fetchToolScreenshot } from "../src/media/tool-image-fetcher.js";
 import {
   buildTalkingHeadVideo,
   hookFraseFromWords,
@@ -128,27 +129,55 @@ export const videoTalkingHeadTask = task({
     const brollTrechos = (contentPlan?.trechos ?? [])
       .filter((t) => t.tratamento === "broll" && t.brollNeeded)
       .sort((a, b) => a.t0 - b.t0);
-    const phrases =
-      brollTrechos.length > 0
-        ? brollTrechos.map((t) => t.brollQuery?.trim() || nicho)
-        : pickKeyPhrases(transcription.text, BROLL_BLOCKS);
+
     const brollBuffers: Buffer[] = [];
-    for (let i = 0; i < phrases.length; i++) {
-      try {
-        const img = await tryGeminiImage(buildBrollPrompt(phrases[i], nicho), 1080, 1920);
-        if (img && img.length > 0) {
-          brollBuffers.push(img);
+    if (brollTrechos.length > 0) {
+      // F2 — UI REAL por trecho (UI-first, diretriz do fundador p/ reels):
+      // screenshot MOBILE da ferramenta (brollDomain) → IA (brollQuery) só como
+      // fallback. Mata o b-roll genérico quando o trecho cita uma ferramenta.
+      for (const t of brollTrechos) {
+        let img: Buffer | null = null;
+        if (t.brollDomain) {
+          try {
+            img = await fetchToolScreenshot(t.brollDomain, { vertical: true });
+          } catch {
+            /* cai pra IA */
+          }
         }
-      } catch (err) {
-        logger.warn("video-talkinghead: b-roll falhou (ignorando bloco)", {
-          index: i,
-          error: err instanceof Error ? err.message : String(err),
-        });
+        if (!img || img.length === 0) {
+          try {
+            img =
+              (await tryGeminiImage(
+                buildBrollPrompt(t.brollQuery?.trim() || nicho, nicho),
+                1080,
+                1920
+              )) ?? null;
+          } catch (err) {
+            logger.warn("video-talkinghead: b-roll IA falhou (ignorando trecho)", {
+              error: err instanceof Error ? err.message : String(err),
+            });
+          }
+        }
+        if (img && img.length > 0) brollBuffers.push(img);
+      }
+    } else {
+      // Sem plano: fallback heurístico (frases-chave → IA), comportamento atual.
+      const phrases = pickKeyPhrases(transcription.text, BROLL_BLOCKS);
+      for (const phrase of phrases) {
+        try {
+          const img = await tryGeminiImage(buildBrollPrompt(phrase, nicho), 1080, 1920);
+          if (img && img.length > 0) brollBuffers.push(img);
+        } catch (err) {
+          logger.warn("video-talkinghead: b-roll falhou (ignorando bloco)", {
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
       }
     }
     logger.info("video-talkinghead: b-roll gerado", {
-      requested: phrases.length,
+      trechos: brollTrechos.length,
       generated: brollBuffers.length,
+      realUi: brollTrechos.filter((t) => t.brollDomain).length,
     });
 
     // === Step 4: música de fundo (opcional, com ducking) ===

@@ -26,6 +26,23 @@ describe("parseContentPlan (F1.C — plano de conteúdo)", () => {
     expect(p?.hookFrase).toBe("");
   });
 
+  it("aceita brollDomain no trecho de b-roll (F2 — UI real)", () => {
+    const p = parseContentPlan({
+      trechos: [
+        {
+          tipo: "explicacao",
+          t0: 0,
+          t1: 6,
+          tratamento: "broll",
+          brollNeeded: true,
+          brollQuery: "canva ui",
+          brollDomain: "canva.com",
+        },
+      ],
+    });
+    expect(p?.trechos[0].brollDomain).toBe("canva.com");
+  });
+
   it("rejeita tipo/tratamento inválido → null", () => {
     expect(
       parseContentPlan({ trechos: [{ tipo: "x", t0: 0, t1: 5, tratamento: "broll" }] })

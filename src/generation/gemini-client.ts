@@ -546,7 +546,7 @@ export async function generateThreadsTextPost(
 // ============================================================
 
 const TALKINGHEAD_PLAN_JSON_INSTRUCTION = `Return ONLY valid JSON (no markdown), EXACTLY:
-{"hookFrase":"<5-9 word ALL-CAPS hook phrase, NO final punctuation>","trechos":[{"tipo":"hook|intro|explicacao|demo|transicao|cta|payoff","t0":<seconds>,"t1":<seconds>,"tratamento":"face-direct|broll","brollNeeded":<true|false>,"brollQuery":"<2-5 EN words of WHAT to show, only when broll>","zoom":<true|false>}]}`;
+{"hookFrase":"<5-9 word ALL-CAPS hook phrase, NO final punctuation>","trechos":[{"tipo":"hook|intro|explicacao|demo|transicao|cta|payoff","t0":<seconds>,"t1":<seconds>,"tratamento":"face-direct|broll","brollNeeded":<true|false>,"brollQuery":"<2-5 EN words of WHAT to show, only when broll>","brollDomain":"<official root domain of the tool shown, e.g. canva.com — only when the broll shows a NAMED tool/app>","zoom":<true|false>}]}`;
 
 /** Agrupa words em sentenças (pontuação terminal) com timestamps p/ o
  * planejador. PURA. Cada linha: "[s.s-e.e] texto". Exportada p/ teste. */
@@ -586,7 +586,7 @@ export function buildTalkingHeadPlanPrompt(
     )}, and each t1 equals the next t0 (no gaps, no overlaps). Each trecho >= 2 seconds.`,
     `Decide the visual treatment per trecho:`,
     `- HOOK (opening line), INTRO, CTA and PAYOFF => tratamento "face-direct" (avatar talks STRAIGHT to camera, NO b-roll). brollNeeded=false.`,
-    `- EXPLICACAO / DEMO of a tool/app/feature => tratamento "broll", brollNeeded=true, brollQuery = 2-5 ENGLISH words naming the EXACT thing to show (prefer the real tool, e.g. "canva magic studio ui", "notion ai writing").`,
+    `- EXPLICACAO / DEMO of a tool/app/feature => tratamento "broll", brollNeeded=true, brollQuery = 2-5 ENGLISH words naming the EXACT thing to show (prefer the real tool, e.g. "canva magic studio ui", "notion ai writing"), AND brollDomain = the tool's official ROOT domain (lowercase, e.g. "canva.com", "notion.so", "chatgpt.com") so the editor shows the REAL UI instead of a generic image. Give the canonical domain you are confident about; omit it if unsure.`,
     `- TRANSICAO (short connective bridges) => "face-direct".`,
     `hookFrase = the opening promise as a 5-9 word ALL-CAPS phrase (no final punctuation).`,
     ``,

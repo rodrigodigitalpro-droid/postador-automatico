@@ -142,6 +142,29 @@ describe("toolScreenshotEnabled / fetchToolScreenshot (Microlink)", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it("vertical=true → viewport MOBILE na URL do Microlink (reel 9:16)", async () => {
+    process.env.TOOL_SCREENSHOT = "on";
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.includes("api.microlink.io")) {
+        expect(url).toContain("viewport.isMobile=true");
+        return {
+          ok: true,
+          json: async () => ({
+            status: "success",
+            data: { screenshot: { url: "https://cdn/s.png" } },
+          }),
+        } as unknown as Response;
+      }
+      return {
+        ok: true,
+        arrayBuffer: async () => Buffer.from([1, 2, 3]).buffer.slice(0),
+      } as unknown as Response;
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const out = await fetchToolScreenshot("canva.com", { vertical: true });
+    expect(out).toBeInstanceOf(Buffer);
+  });
+
   it("on + microlink sem sucesso → null", async () => {
     process.env.TOOL_SCREENSHOT = "on";
     vi.stubGlobal(
