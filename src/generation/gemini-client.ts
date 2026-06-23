@@ -6,6 +6,7 @@ import type {
   EditorialPick,
 } from "../orchestration/editorial-planner.js";
 import { GeneratedContentSchema, type GeneratedContent } from "../schemas/generated-content.js";
+import { type ContentPlan, parseContentPlan } from "./talkinghead-planner.js";
 import {
   buildSystemPrompt,
   buildUserPrompt,
@@ -528,4 +529,110 @@ export async function generateThreadsTextPost(
     );
   }
   return content;
+}
+
+// ============================================================
+// F1.C — PLANEJADOR DE CONTEÚDO do reel talking-head ("pensa antes de cortar").
+// Analisa a transcrição (com timestamps) e decide o TRATAMENTO por trecho:
+// hook/intro/CTA = avatar direto pra câmera (face-direct, sem b-roll);
+// explicação/demo = b-roll demonstrativo (com brollQuery do QUE mostrar). Saída
+// = ContentPlan (validado). Fallback gracioso: null → o chamador usa a EDL
+// heurística (planTalkingHeadEdl). Ver talkinghead-planner / edlFromContentPlan.
+// ============================================================
+
+const TALKINGHEAD_PLAN_JSON_INSTRUCTION = `Return ONLY valid JSON (no markdown), EXACTLY:
+{"hookFrase":"<5-9 word ALL-CAPS hook phrase, NO final punctuation>","trechos":[{"tipo":"hook|intro|explicacao|demo|transicao|cta|payoff","t0":<seconds>,"t1":<seconds>,"tratamento":"face-direct|broll","brollNeeded":<true|false>,"brollQuery":"<2-5 EN words of WHAT to show, only when broll>","zoom":<true|false>}]}`;
+
+/** Agrupa words em sentenças (pontuação terminal) com timestamps p/ o
+ * planejador. PURA. Cada linha: "[s.s-e.e] texto". Exportada p/ teste. */
+export function transcriptBySentences(words: TranscribedWord[]): string {
+  const END = [".", "!", "?"];
+  const lines: string[] = [];
+  let cur: TranscribedWord[] = [];
+  const flush = () => {
+    if (!cur.length) return;
+    const s = cur[0].start;
+    const e = cur[cur.length - 1].end;
+    lines.push(`[${s.toFixed(1)}-${e.toFixed(1)}] ${cur.map((x) => x.word).join(" ")}`);
+    cur = [];
+  };
+  for (const w of words) {
+    cur.push(w);
+    const tok = w.word.replace(/["”’]+$/, "");
+    if (END.some((p) => tok.endsWith(p)) || cur.length >= 14) flush();
+  }
+  flush();
+  return lines.join("\n");
+}
+
+/** Prompt do planejador (PURA, exportada p/ teste). */
+export function buildTalkingHeadPlanPrompt(
+  words: TranscribedWord[],
+  duration: number
+): string {
+  return [
+    `You are a senior short-form video editor. Below is the timestamped transcript (in seconds) of a ${duration.toFixed(
+      1
+    )}s talking-head video (one person speaking to camera).`,
+    `Segment it into CONTIGUOUS "trechos" that COVER [0, ${duration.toFixed(
+      1
+    )}]: the first t0 = 0, the last t1 = ${duration.toFixed(
+      1
+    )}, and each t1 equals the next t0 (no gaps, no overlaps). Each trecho >= 2 seconds.`,
+    `Decide the visual treatment per trecho:`,
+    `- HOOK (opening line), INTRO, CTA and PAYOFF => tratamento "face-direct" (avatar talks STRAIGHT to camera, NO b-roll). brollNeeded=false.`,
+    `- EXPLICACAO / DEMO of a tool/app/feature => tratamento "broll", brollNeeded=true, brollQuery = 2-5 ENGLISH words naming the EXACT thing to show (prefer the real tool, e.g. "canva magic studio ui", "notion ai writing").`,
+    `- TRANSICAO (short connective bridges) => "face-direct".`,
+    `hookFrase = the opening promise as a 5-9 word ALL-CAPS phrase (no final punctuation).`,
+    ``,
+    `TRANSCRIPT:`,
+    transcriptBySentences(words),
+  ].join("\n");
+}
+
+/**
+ * Gera o PLANO DE CONTEÚDO do talking-head via LLM. Retorna ContentPlan validado
+ * ou `null` em QUALQUER falha (sem chave, quota, JSON inválido, schema) — o
+ * chamador cai no fallback heurístico (planTalkingHeadEdl). NÃO lança. Modelo via
+ * TALKINGHEAD_PLAN_MODEL (default = MODEL); temperatura baixa (plano, não copy).
+ */
+export async function planTalkingHeadContent(
+  words: TranscribedWord[],
+  duration: number
+): Promise<ContentPlan | null> {
+  if (!Array.isArray(words) || words.length === 0 || duration <= 0) return null;
+  try {
+    const genAI = getGeminiClient();
+    const model = genAI.getGenerativeModel({
+      model: process.env.TALKINGHEAD_PLAN_MODEL ?? MODEL,
+      systemInstruction:
+        "You turn a talking-head transcript into a per-segment editing plan. " +
+        TALKINGHEAD_PLAN_JSON_INSTRUCTION,
+      generationConfig: {
+        responseMimeType: "application/json",
+        temperature: 0.4,
+      },
+    });
+    const result = await withQuotaBackoff(() =>
+      model.generateContent(buildTalkingHeadPlanPrompt(words, duration))
+    );
+    const rawText = result.response.text();
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(
+        rawText.trim().replace(/^```(?:json)?\n?/, "").replace(/\n?```$/, "")
+      );
+    } catch {
+      const block = extractLargestJsonBlock(rawText);
+      if (!block) return null;
+      try {
+        parsed = JSON.parse(block);
+      } catch {
+        return null;
+      }
+    }
+    return parseContentPlan(parsed);
+  } catch {
+    return null;
+  }
 }
