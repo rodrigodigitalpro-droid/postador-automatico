@@ -1,7 +1,14 @@
 'use client';
 
 import { useState, useTransition } from 'react';
-import { CalendarClock, Loader2, Save, Sparkles, Clock } from 'lucide-react';
+import {
+  CalendarClock,
+  Loader2,
+  Save,
+  Sparkles,
+  Clock,
+  MessageSquareText,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -35,6 +42,8 @@ interface AutopilotScheduleCardProps {
     scheduleTimes: string[]; // [] = modo picos
     postsPerDay: number;
     defaultPlatforms: string[];
+    /** M-60 — cadência do texto puro do Threads, em horas. 0 = desligado. */
+    threadsTextIntervalHours: number;
   };
   /** plataformas com conexão ativa (habilita os checkboxes de rede). */
   connectedPlatforms: string[];
@@ -55,6 +64,9 @@ export function AutopilotScheduleCard({
   const [postsPerDay, setPostsPerDay] = useState(initial.postsPerDay || 1);
   const [platforms, setPlatforms] = useState<Set<string>>(
     () => new Set(initial.defaultPlatforms),
+  );
+  const [threadsTextHours, setThreadsTextHours] = useState(
+    initial.threadsTextIntervalHours ?? 0,
   );
   const [isPending, startTransition] = useTransition();
 
@@ -89,6 +101,7 @@ export function AutopilotScheduleCard({
         scheduleTimes: mode === 'fixed' ? times.filter(Boolean) : [],
         postsPerDay,
         defaultPlatforms: Array.from(platforms),
+        threadsTextIntervalHours: threadsTextHours,
       });
       if (result.success) {
         toast.success('Agenda salva — o piloto automático segue este plano todos os dias.');
@@ -296,6 +309,46 @@ export function AutopilotScheduleCard({
             })}
           </div>
         </div>
+
+        {/* M-60 — Threads: texto puro (alta cadência), independente da agenda visual */}
+        {connectedPlatforms.includes('threads') && (
+          <div className="border-t pt-5">
+            <p className="mb-1 flex items-center gap-2 text-sm font-medium">
+              <MessageSquareText className="size-4 text-primary" />
+              Threads — texto puro
+            </p>
+            <p className="mb-2 text-xs text-muted-foreground">
+              Frases de impacto curtas (sem imagem), publicadas direto no Threads
+              em alta cadência. Independente da agenda visual acima.
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <label htmlFor="threads-text-cadence" className="text-sm">
+                Publicar a cada:
+              </label>
+              <select
+                id="threads-text-cadence"
+                value={threadsTextHours}
+                onChange={(e) => setThreadsTextHours(Number(e.target.value))}
+                className="h-8 rounded-md border bg-background px-2 text-sm"
+              >
+                <option value={0}>Desligado</option>
+                <option value={1}>1 hora</option>
+                <option value={2}>2 horas</option>
+                <option value={3}>3 horas</option>
+                <option value={4}>4 horas</option>
+                <option value={6}>6 horas</option>
+                <option value={8}>8 horas</option>
+                <option value={12}>12 horas</option>
+                <option value={24}>24 horas</option>
+              </select>
+            </div>
+            <p className="mt-1 text-xs font-medium text-cyan-400/80">
+              {threadsTextHours > 0
+                ? `≈ ${Math.round(24 / threadsTextHours)} post(s) de texto/dia no Threads.`
+                : 'Desligado — nenhum post de texto puro.'}
+            </p>
+          </div>
+        )}
 
         <Button onClick={handleSave} disabled={isPending}>
           {isPending ? (

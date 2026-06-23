@@ -119,6 +119,8 @@ const scheduleSchema = z.object({
   /** Posts por dia no modo 'peak' (picos automáticos do nicho). */
   postsPerDay: z.coerce.number().int().min(1).max(3),
   defaultPlatforms: z.array(z.string()).min(1).max(6),
+  /** M-60 — cadência do texto puro do Threads, em horas. 0 = desligado (fallback env). */
+  threadsTextIntervalHours: z.coerce.number().int().min(0).max(24),
 });
 
 export type UpdateScheduleResult =
@@ -138,8 +140,14 @@ export async function updateAutopilotSchedule(
   if (!parsed.success) {
     return { success: false, error: 'Dados inválidos — revise a agenda.' };
   }
-  const { socialAccountId, scheduleDays, mode, scheduleTimes, postsPerDay } =
-    parsed.data;
+  const {
+    socialAccountId,
+    scheduleDays,
+    mode,
+    scheduleTimes,
+    postsPerDay,
+    threadsTextIntervalHours,
+  } = parsed.data;
 
   if (mode === 'fixed' && scheduleTimes.length === 0) {
     return {
@@ -185,6 +193,7 @@ export async function updateAutopilotSchedule(
         scheduleTimes: timesJson,
         postsPerDay,
         defaultPlatforms: JSON.stringify(platforms),
+        threadsTextIntervalHours,
         updatedAt: new Date(),
       })
       .where(

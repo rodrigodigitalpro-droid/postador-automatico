@@ -74,6 +74,7 @@ export default async function SettingsPage() {
             defaultPlatforms: parseJsonArray<string>(primary.defaultPlatforms, [
               'instagram',
             ]),
+            threadsTextIntervalHours: primary.threadsTextIntervalHours ?? 0,
           }}
           connectedPlatforms={Object.keys(connections)}
         />

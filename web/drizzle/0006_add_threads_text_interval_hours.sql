@@ -1,0 +1,1 @@
+ALTER TABLE "social_accounts" ADD COLUMN "threads_text_interval_hours" integer DEFAULT 0 NOT NULL;

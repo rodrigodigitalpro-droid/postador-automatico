@@ -17,15 +17,17 @@ import {
   QUALITY_GATE_THRESHOLD,
 } from "../src/generation/quality-gate.js";
 import { buildPublicationRow } from "../src/orchestration/publication-row.js";
+import { resolveThreadsTextIntervalHours } from "../src/orchestration/threads-text-cadence.js";
 
 /**
  * enqueue-threads-text — Opção 2: posts de TEXTO PURO nativos do Threads.
  *
  * Threads é text-first; o fundador quer cadência ALTA de frases de impacto curtas
  * (mais frequente que os posts visuais). Esta task agendada roda DE HORA EM HORA,
- * mas o intervalo EFETIVO é controlado pelo env `THREADS_TEXT_INTERVAL_HOURS`:
- *   - ausente / 0 / <=0  → DESLIGADO (default seguro: nenhum post, nenhum custo)
- *   - 1 / 2 / 4 / ...     → gera 1 post de texto por conta a cada N horas
+ * mas o intervalo EFETIVO é POR CONTA (M-60):
+ *   - coluna `threadsTextIntervalHours` do painel (>0) → MANDA (selecionável em /settings)
+ *   - senão, fallback global do env `THREADS_TEXT_INTERVAL_HOURS`
+ *   - ambos <=0 / ausentes → DESLIGADO (default seguro: nenhum post, nenhum custo)
  * Como o cron roda toda hora, "a cada N horas" é decidido por conta comparando o
  * ÚLTIMO post de texto: só gera se faz >= N horas (controle fino sem redeploy).
  *
@@ -39,13 +41,9 @@ import { buildPublicationRow } from "../src/orchestration/publication-row.js";
  */
 export const enqueueThreadsTextTask = schedules.task({
   id: "enqueue-threads-text",
-  cron: "0 * * * *", // toda hora; o intervalo real vem do env + último post
+  cron: "0 * * * *", // toda hora; o intervalo real vem da conta (painel) + env + último post
   run: async () => {
-    const intervalHours = Number(process.env.THREADS_TEXT_INTERVAL_HOURS ?? 0);
-    if (!Number.isFinite(intervalHours) || intervalHours <= 0) {
-      logger.info("enqueue-threads-text: desligado (THREADS_TEXT_INTERVAL_HOURS<=0)");
-      return { disabled: true, enqueued: 0, skipped: 0 };
-    }
+    const envInterval = Number(process.env.THREADS_TEXT_INTERVAL_HOURS ?? 0);
 
     // Fontes do tom de marca = contas Instagram ativas.
     const accounts = await db
@@ -59,6 +57,22 @@ export const enqueueThreadsTextTask = schedules.task({
       );
     if (accounts.length === 0) {
       return { disabled: false, enqueued: 0, skipped: 0 };
+    }
+
+    // Intervalo efetivo por conta (coluna do painel > 0, senão env). 0 = desligada.
+    const intervalByAccount = new Map<string, number>();
+    for (const a of accounts) {
+      const hrs = resolveThreadsTextIntervalHours(
+        a.threadsTextIntervalHours,
+        envInterval
+      );
+      if (hrs > 0) intervalByAccount.set(a.id, hrs);
+    }
+    if (intervalByAccount.size === 0) {
+      logger.info(
+        "enqueue-threads-text: desligado (nenhuma conta com cadência no painel nem env)"
+      );
+      return { disabled: true, enqueued: 0, skipped: 0 };
     }
 
     const ownerIds = [...new Set(accounts.map((a) => a.userId))];
@@ -89,12 +103,16 @@ export const enqueueThreadsTextTask = schedules.task({
       );
     const hasThreads = new Set(threadsAccounts.map((a) => a.userId));
 
-    const intervalMs = intervalHours * 3_600_000;
     let enqueued = 0;
     let skipped = 0;
 
     for (const account of accounts) {
       try {
+        const intervalHours = intervalByAccount.get(account.id);
+        if (!intervalHours) {
+          skipped++; // cadência de texto desligada nesta conta
+          continue;
+        }
         if (!entitled.has(account.userId)) {
           skipped++;
           continue;
@@ -104,6 +122,7 @@ export const enqueueThreadsTextTask = schedules.task({
           continue;
         }
 
+        const intervalMs = intervalHours * 3_600_000;
         // Intervalo: já houve post de texto há menos de N horas? → ainda não é hora.
         const [last] = await db
           .select({ createdAt: publications.createdAt })
