@@ -79,6 +79,60 @@ describe("carousel-task logic", () => {
     );
   });
 
+  it("logoDomain é passado ALINHADO por índice (slideDomains[i]) para cada slide", async () => {
+    const slides = ["CAPA", "Canva::sub", "Notion AI::sub", "CTA"];
+    const slideDomains = ["", "canva.com", "notion.so", ""];
+
+    // Espelha o loop da carousel-task: logoDomain = payload.slideDomains?.[i]
+    for (let i = 0; i < slides.length; i++) {
+      await generateImage({
+        text: slides[i],
+        width: 1080,
+        height: 1080,
+        niche: "ia",
+        slideNumber: i + 1,
+        totalSlides: slides.length,
+        template: "dramatic",
+        logoDomain: slideDomains[i],
+      });
+    }
+
+    expect(generateImage).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ logoDomain: "canva.com" })
+    );
+    expect(generateImage).toHaveBeenNthCalledWith(
+      3,
+      expect.objectContaining({ logoDomain: "notion.so" })
+    );
+    // capa e CTA sem domínio → sem logo
+    expect(generateImage).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ logoDomain: "" })
+    );
+  });
+
+  it("slideDomains ausente → logoDomain undefined (sem logo)", async () => {
+    const slides = ["A", "B"];
+    const slideDomains: string[] | undefined = undefined;
+    for (let i = 0; i < slides.length; i++) {
+      await generateImage({
+        text: slides[i],
+        width: 1080,
+        height: 1080,
+        niche: "ia",
+        slideNumber: i + 1,
+        totalSlides: slides.length,
+        template: "dramatic",
+        logoDomain: slideDomains?.[i],
+      });
+    }
+    expect(generateImage).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ logoDomain: undefined })
+    );
+  });
+
   it("urls.length deve ser igual a slides.length", async () => {
     const slides = ["A", "B"];
     const urls = [];

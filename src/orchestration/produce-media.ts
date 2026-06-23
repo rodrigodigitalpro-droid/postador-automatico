@@ -40,6 +40,8 @@ export interface ProduceMediaTasks {
     template?: string;
     /** M-45 — query da foto de fundo derivada do tema do post. */
     imageQuery?: string;
+    /** Logo real da ferramenta por slide (domínio alinhado a slides). */
+    slideDomains?: string[];
   }) => Promise<TaskInvocationResult<{ urls: string[] }>>;
   videoTask: (payload: {
     slides: string[];
@@ -112,6 +114,7 @@ export async function produceMedia(
         clientConfig: rawClientConfig,
         template: generatedContent.template,
         imageQuery: generatedContent.imageQuery,
+        slideDomains: generatedContent.slideDomains,
       });
 
       if (!carouselResult.ok) {

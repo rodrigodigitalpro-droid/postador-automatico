@@ -28,6 +28,12 @@ export const GeneratedContentSchema = z.discriminatedUnion("format", [
     template: z.enum(["default", "thread", "dramatic"]).optional(),
     // M-45 — palavras-chave do tema p/ a foto de fundo (ver variant image).
     imageQuery: z.string().max(120).optional(),
+    // Logo real da ferramenta nos slides (template "dramatic"): domínio OFICIAL
+    // por slide, ALINHADO por índice com `slides` (ex.: slides[1]="Canva::..."
+    // -> slideDomains[1]="canva.com"). "" nos slides sem ferramenta (capa, texto,
+    // CTA). Opcional; ausente -> nenhum logo (comportamento atual). O domínio é o
+    // caminho CONFIÁVEL p/ o logo.dev (por nome traria marca errada).
+    slideDomains: z.array(z.string()).optional(),
   }),
   z.object({
     format: z.literal("video"),

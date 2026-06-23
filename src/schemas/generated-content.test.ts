@@ -70,6 +70,43 @@ describe("GeneratedContentSchema", () => {
       });
       expect(result.success).toBe(false);
     });
+
+    it("accepts dramatic carousel com slideDomains (logo real da ferramenta)", () => {
+      const result = GeneratedContentSchema.safeParse({
+        format: "carousel",
+        template: "dramatic",
+        slides: [
+          "PARE DE PERDER TEMPO",
+          "Canva Magic Studio::Design pro em minutos.",
+          "Notion AI::Organiza tudo.",
+          "Reflexão antes do fim.",
+          "Salva e me segue.",
+        ],
+        caption: "Legenda com CTA.",
+        hashtags: VALID_HASHTAGS,
+        slideDomains: ["", "canva.com", "notion.so", "", ""],
+      });
+      expect(result.success).toBe(true);
+      if (result.success && result.data.format === "carousel") {
+        expect(result.data.slideDomains).toEqual([
+          "",
+          "canva.com",
+          "notion.so",
+          "",
+          "",
+        ]);
+      }
+    });
+
+    it("carousel sem slideDomains continua válido (campo opcional)", () => {
+      const result = GeneratedContentSchema.safeParse({
+        format: "carousel",
+        slides: ["a", "b"],
+        caption: "cap",
+        hashtags: VALID_HASHTAGS,
+      });
+      expect(result.success).toBe(true);
+    });
   });
 
   describe("video variant", () => {

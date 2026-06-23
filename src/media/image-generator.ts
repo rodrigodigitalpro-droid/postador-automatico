@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { writeFile, unlink } from "node:fs/promises";
 import { fetchPixabayPhoto } from "./image-fetcher.js";
+import { fetchToolLogo, toolImageEnabled } from "./tool-image-fetcher.js";
 
 export interface ImageParams {
   text: string;
@@ -32,6 +33,13 @@ export interface ImageParams {
    * chamador é dono do arquivo (esta função NÃO o apaga).
    */
   backgroundPath?: string;
+  /**
+   * Domínio OFICIAL da ferramenta deste slide (ex.: "canva.com"). Quando
+   * presente no template "dramatic" e com LOGO_DEV_TOKEN configurado, o LOGO
+   * REAL (logo.dev) é composto como selo no slide. Ausente/sem token/marca
+   * desconhecida → slide normal (fallback gracioso).
+   */
+  logoDomain?: string;
 }
 
 /**
@@ -84,6 +92,18 @@ export async function generateImage(params: ImageParams): Promise<Buffer> {
     backgroundPath = await tryFetchPixabayBackground(params, width, height);
   }
 
+  // Logo REAL da ferramenta (logo.dev) — só no template "dramatic", quando o
+  // slide traz um domínio de ferramenta e o LOGO_DEV_TOKEN está configurado.
+  // 100% automático, gated, fallback gracioso (sem logo → slide normal).
+  let logoPath: string | undefined;
+  if (
+    params.template === "dramatic" &&
+    params.logoDomain &&
+    toolImageEnabled()
+  ) {
+    logoPath = await tryFetchToolLogo(params.logoDomain);
+  }
+
   const args = {
     text: params.text,
     width,
@@ -94,6 +114,8 @@ export async function generateImage(params: ImageParams): Promise<Buffer> {
     total_slides: params.totalSlides,
     // Campo OPCIONAL: só presente quando o caminho de IA produziu um arquivo.
     background_path: backgroundPath,
+    // OPCIONAL: logo real da ferramenta (selo no slide dramatic numerado).
+    logo_path: logoPath,
     // W-28 — molde "fio" (card de tweet). O renderer ignora estes no default.
     template: params.template,
     author_name: params.authorName,
@@ -119,6 +141,26 @@ export async function generateImage(params: ImageParams): Promise<Buffer> {
     if (backgroundPath && backgroundPath !== callerProvidedBg) {
       await unlink(backgroundPath).catch(() => {});
     }
+    if (logoPath) {
+      await unlink(logoPath).catch(() => {});
+    }
+  }
+}
+
+/**
+ * Busca o LOGO real da ferramenta (logo.dev, por domínio) e salva num arquivo
+ * temporário. Retorna o caminho ou `undefined` em qualquer falha (fallback
+ * gracioso → slide sem logo). Gating/sanitização ficam no tool-image-fetcher.
+ */
+async function tryFetchToolLogo(domain: string): Promise<string | undefined> {
+  const bytes = await fetchToolLogo(domain);
+  if (!bytes || bytes.length === 0) return undefined;
+  try {
+    const filePath = join(tmpdir(), `tool-logo-${randomUUID()}.png`);
+    await writeFile(filePath, bytes);
+    return filePath;
+  } catch {
+    return undefined;
   }
 }
 

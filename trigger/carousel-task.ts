@@ -52,6 +52,12 @@ export const carouselTask = task({
     template?: string;
     /** M-45 — query da foto de fundo derivada do tema do post (fallback nicho). */
     imageQuery?: string;
+    /**
+     * Logo real da ferramenta por slide (template "dramatic"): domínio oficial
+     * ALINHADO por índice com `slides` ("" sem ferramenta). Gated por
+     * LOGO_DEV_TOKEN; ausente → slides sem logo (comportamento atual).
+     */
+    slideDomains?: string[];
   }) => {
     // Validar slides — mínimo 2, máximo 10 (threat model: memory exhaustion)
     if (!Array.isArray(payload.slides) || payload.slides.length < 2) {
@@ -143,6 +149,8 @@ export const carouselTask = task({
           authorName,
           avatarPath,
           imageQuery: payload.imageQuery,
+          // Logo real da ferramenta deste slide (domínio alinhado por índice).
+          logoDomain: payload.slideDomains?.[i],
         });
 
         // M-12: falha LOCAL e clara se a imagem estourar o limite da Meta —
