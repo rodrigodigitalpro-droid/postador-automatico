@@ -9,6 +9,13 @@ import {
   type ContentPlan,
   FACE_ONLY_TIPOS,
 } from "../generation/talkinghead-planner.js";
+import {
+  detectSilences,
+  keptSegments,
+  remapWordsAfterSilenceCut,
+  remapTime,
+  totalRemoved,
+} from "./silence-cut.js";
 
 // Configurar FFMPEG_PATH se disponivel (injetado pela extension em prod)
 if (process.env.FFMPEG_PATH) {
@@ -1332,6 +1339,66 @@ export function buildContinuousTalkingHeadGraph(
   return filters;
 }
 
+/** Corte de silêncio ligado? Default OFF (opt-in via TALKINGHEAD_SILENCE_CUT). */
+export function silenceCutEnabled(): boolean {
+  return ["on", "1", "true", "yes"].includes(
+    (process.env.TALKINGHEAD_SILENCE_CUT ?? "off").toLowerCase()
+  );
+}
+
+/**
+ * F1.D — reescreve o clipe (vídeo+áudio JUNTOS) mantendo só os `kept` segmentos
+ * (remove as pausas longas → ritmo). Usa trim+concat (robusto e frame-accurate):
+ * cada segmento vira um trim (vídeo) + atrim (áudio) com setpts=PTS-STARTPTS
+ * (zera o relógio do segmento), e os segmentos são CONCATENADOS na ordem. Vídeo
+ * e áudio são recortados nas MESMAS janelas → A/V em sync por construção. (O
+ * select/aselect anterior não compactava a timeline — duração ficava cheia.)
+ * Retorna o caminho do clipe encurtado. Lança em falha (o chamador trata como
+ * fallback → clipe original).
+ */
+export async function applySilenceCut(
+  facePath: string,
+  kept: Array<{ start: number; end: number }>,
+  jobId: string
+): Promise<string> {
+  if (kept.length === 0) {
+    throw new Error("applySilenceCut: nenhum segmento a manter");
+  }
+  const outPath = path.join(os.tmpdir(), `thcut-${jobId}.mp4`);
+  const n = kept.length;
+  const vTrims = kept.map(
+    (k, i) =>
+      `[0:v]trim=start=${k.start.toFixed(3)}:end=${k.end.toFixed(3)},` +
+      `setpts=PTS-STARTPTS[v${i}]`
+  );
+  const aTrims = kept.map(
+    (k, i) =>
+      `[0:a]atrim=start=${k.start.toFixed(3)}:end=${k.end.toFixed(3)},` +
+      `asetpts=PTS-STARTPTS[a${i}]`
+  );
+  const vConcat =
+    kept.map((_, i) => `[v${i}]`).join("") + `concat=n=${n}:v=1:a=0[v]`;
+  const aConcat =
+    kept.map((_, i) => `[a${i}]`).join("") + `concat=n=${n}:v=0:a=1[a]`;
+  await runFfmpeg((cmd) =>
+    cmd
+      .input(facePath)
+      .complexFilter([...vTrims, ...aTrims, vConcat, aConcat])
+      .outputOptions([
+        "-map [v]",
+        "-map [a]",
+        "-c:v libx264",
+        "-preset fast",
+        "-crf 20",
+        "-pix_fmt yuv420p",
+        "-c:a aac",
+        "-b:a 192k",
+      ])
+      .output(outPath)
+  );
+  return outPath;
+}
+
 /**
  * Monta o reel TALKING-HEAD 9:16 (1080x1920) a partir do vídeo do rosto +
  * b-roll por IA + legenda karaokê, replicando a EDL do protótipo. Áudio = áudio
@@ -1342,11 +1409,12 @@ export async function buildTalkingHeadVideo(
 ): Promise<Buffer> {
   const {
     brollBuffers,
-    words,
     musicBuffer = null,
     jobId,
     hookFrase = null,
   } = params;
+  // F1.D pode REESCREVER words (remap após o corte de silêncio) → mutável.
+  let words = params.words;
   const tmpDir = os.tmpdir();
 
   if (!params.faceVideoPath && !params.faceVideoBuffer) {
@@ -1453,7 +1521,7 @@ export async function buildTalkingHeadVideo(
 
     // Duração real do vídeo do rosto (ffprobe) — base da EDL.
     // Usa faceForEdl (clipe com marca removida se disponível, ou original).
-    const duration = await probeDurationSec(faceForEdl);
+    let duration = await probeDurationSec(faceForEdl);
     if (!Number.isFinite(duration) || duration < MIN_DURATION_MS / 1000) {
       throw new Error(`Vídeo do rosto muito curto (${duration}s)`);
     }
@@ -1461,10 +1529,54 @@ export async function buildTalkingHeadVideo(
       throw new Error(`Vídeo do rosto muito longo (${duration}s, máx 90s)`);
     }
 
+    // === F1.D — CORTE DE SILÊNCIO (gated TALKINGHEAD_SILENCE_CUT, default off) ===
+    // Reescreve o clipe base removendo pausas longas + remapeia words E o PLANO
+    // (trechos) pra nova timeline encurtada. Fallback TOTAL: qualquer falha
+    // mantém clipe/words/duração originais (nunca quebra o reel).
+    let effectivePlan = params.contentPlan ?? null;
+    if (silenceCutEnabled()) {
+      try {
+        const gaps = detectSilences(words);
+        if (gaps.length > 0) {
+          const cutPath = await applySilenceCut(
+            faceForEdl,
+            keptSegments(gaps, duration),
+            jobId
+          );
+          faceForEdl = cutPath;
+          words = remapWordsAfterSilenceCut(words, gaps);
+          if (effectivePlan) {
+            effectivePlan = {
+              ...effectivePlan,
+              trechos: effectivePlan.trechos.map((t) => ({
+                ...t,
+                t0: remapTime(t.t0, gaps),
+                t1: remapTime(t.t1, gaps),
+              })),
+            };
+          }
+          const probed = await probeDurationSec(faceForEdl);
+          duration =
+            Number.isFinite(probed) && probed > 0
+              ? probed
+              : duration - totalRemoved(gaps);
+          console.info(
+            `[video-builder] corte de silêncio: -${totalRemoved(gaps)}s (${gaps.length} pausas) -> ${duration.toFixed(2)}s`
+          );
+        }
+      } catch (scErr) {
+        console.warn(
+          `[video-builder] corte de silêncio falhou, clipe original: ${
+            scErr instanceof Error ? scErr.message : String(scErr)
+          }`
+        );
+      }
+    }
+
     // F1.C — a EDL vem do PLANO de conteúdo (hook/CTA=face, explicação=b-roll)
     // quando há plano; senão (ou se o plano mapear vazio) cai na heurística.
-    let segs = params.contentPlan
-      ? edlFromContentPlan(params.contentPlan, duration, brollPaths.length)
+    let segs = effectivePlan
+      ? edlFromContentPlan(effectivePlan, duration, brollPaths.length)
       : [];
     if (segs.length === 0) {
       segs = planTalkingHeadEdl(words, duration, brollPaths.length);

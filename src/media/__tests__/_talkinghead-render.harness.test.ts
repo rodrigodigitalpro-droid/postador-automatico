@@ -35,6 +35,7 @@ import {
   planTalkingHeadEdl,
   buildKaraokeCaptionFilters,
   hookFraseFromWords,
+  applySilenceCut,
   type TranscribedWord,
 } from "../video-builder.js";
 import type { ContentPlan } from "../../generation/talkinghead-planner.js";
@@ -228,6 +229,10 @@ let cRenderError = "";
 let cOutDuration = 0;
 let cHookPng = ""; // frame no hook → deve ser FACE (rosto cheio).
 let cBrollPng = ""; // frame na explicação → deve ser SPLIT (b-roll em cima).
+// ----- F1.D (corte de silêncio) -----
+let dCutDuration = 0;
+let dExpected = 0;
+let dCutError = "";
 
 beforeAll(async () => {
   if (!SRC_MP4) {
@@ -410,6 +415,29 @@ beforeAll(async () => {
     cRenderError = e instanceof Error ? e.message : String(e);
     console.error(`\n=== render F1.C FALHOU ===\n${cRenderError}`);
   }
+
+  // ================================================================
+  // F1.D — corte de silêncio: aplica applySilenceCut com segmentos conhecidos
+  // (mantém 0–30% e 60–100%, remove o meio 30%). Prova que o clipe encurta certo
+  // (vídeo+áudio cortados juntos) → duração ≈ soma dos kept.
+  // ================================================================
+  try {
+    const kept = [
+      { start: 0, end: srcDuration * 0.3 },
+      { start: srcDuration * 0.6, end: srcDuration },
+    ];
+    dExpected = srcDuration * 0.7; // 30% + 40% mantidos
+    const cutPath = await applySilenceCut(SRC_MP4, kept, `${JOB_ID}d`);
+    dCutDuration = probeDuration(cutPath);
+    console.log(
+      `\n=== F1.D corte de silêncio ===\nesperado≈${dExpected.toFixed(
+        2
+      )}s | obtido=${dCutDuration.toFixed(2)}s`
+    );
+  } catch (e) {
+    dCutError = e instanceof Error ? e.message : String(e);
+    console.error(`F1.D applySilenceCut FALHOU: ${dCutError}`);
+  }
 }, 600_000);
 
 // ----------------------------------------------------------------
@@ -532,5 +560,17 @@ describe("harness talking-head F1.C (plano → EDL)", () => {
     if (!cRendered) return;
     expect(fs.existsSync(cHookPng), `hook png ausente: ${cHookPng}`).toBe(true);
     expect(fs.existsSync(cBrollPng), `broll png ausente: ${cBrollPng}`).toBe(true);
+  });
+});
+
+// ----------------------------------------------------------------
+// F1.D — corte de silêncio (applySilenceCut)
+// ----------------------------------------------------------------
+describe("harness talking-head F1.D (corte de silêncio)", () => {
+  it("applySilenceCut encurta o clipe ≈ soma dos segmentos mantidos (A/V juntos)", () => {
+    if (!SRC_MP4) return;
+    expect(dCutError, dCutError).toBe("");
+    expect(dCutDuration).toBeGreaterThan(0);
+    expect(Math.abs(dCutDuration - dExpected)).toBeLessThanOrEqual(0.5);
   });
 });
