@@ -710,7 +710,38 @@ def _dramatic_cover(width, height, headline, bg_path, handle, palette):
     return base.convert("RGB")
 
 
-def _dramatic_numbered(width, height, number, title, subtitle, bg_path, handle, palette):
+def _dramatic_logo_badge(base, logo_path, width, height):
+    """Cola o LOGO REAL da ferramenta (logo.dev) como um selo branco arredondado
+    no terço superior do slide — a 'cara' real da ferramenta valida a coerência
+    do conteúdo (pedido do fundador). `base` é RGBA. Falha graciosamente
+    (retorna base intacta) se o arquivo não abrir / for inválido."""
+    try:
+        logo = Image.open(logo_path).convert("RGBA")
+    except Exception:
+        return base
+    lw, lh = logo.size
+    if lw <= 0 or lh <= 0:
+        return base
+    badge_w = int(440 * width / 1080.0)
+    pad = int(52 * width / 1080.0)
+    inner = badge_w - 2 * pad
+    scale = min(inner / lw, inner / lh)
+    nw, nh = max(1, int(lw * scale)), max(1, int(lh * scale))
+    logo = logo.resize((nw, nh), Image.LANCZOS)
+    badge_h = nh + 2 * pad
+    bx = (width - badge_w) // 2
+    by = int(height * 0.135)
+    card = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    cd = ImageDraw.Draw(card)
+    cd.rounded_rectangle(
+        [bx, by, bx + badge_w, by + badge_h],
+        radius=int(30 * width / 1080.0), fill=(255, 255, 255, 247),
+    )
+    card.paste(logo, (bx + (badge_w - nw) // 2, by + (badge_h - nh) // 2), logo)
+    return Image.alpha_composite(base, card)
+
+
+def _dramatic_numbered(width, height, number, title, subtitle, bg_path, handle, palette, logo_path=None):
     M = int(84 * width / 1080.0)
     base = _dramatic_base(width, height, bg_path, palette)
     base = Image.alpha_composite(
@@ -740,6 +771,8 @@ def _dramatic_numbered(width, height, number, title, subtitle, bg_path, handle, 
         _dramatic_draw_lines(d, slines, sfnt, M, y, slh, (232, 234, 238))
     _dramatic_brand(d, width - int(215 * width / 1080.0), int(70 * width / 1080.0),
                     handle, scale=0.92, light=True)
+    if logo_path:
+        base = _dramatic_logo_badge(base, logo_path, width, height)
     return base.convert("RGB")
 
 
@@ -893,7 +926,12 @@ def render_dramatic(args: dict, width: int, height: int, palette: dict) -> Image
     parts = text.split("::", 1)
     title = _strip_leading_number(parts[0].strip())
     subtitle = parts[1].strip() if len(parts) > 1 else ""
-    return _dramatic_numbered(width, height, sn - 1, title, subtitle, bg_path, handle, palette)
+    # logo_path (OPCIONAL): logo real da ferramenta (logo.dev), quando o slide
+    # cita uma ferramenta nomeada. Ausente → slide normal (sem selo).
+    return _dramatic_numbered(
+        width, height, sn - 1, title, subtitle, bg_path, handle, palette,
+        logo_path=args.get("logo_path"),
+    )
 
 
 def main():
