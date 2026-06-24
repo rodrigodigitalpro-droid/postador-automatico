@@ -18,6 +18,7 @@ import {
 } from "../src/generation/quality-gate.js";
 import { buildPublicationRow } from "../src/orchestration/publication-row.js";
 import { resolveThreadsTextIntervalHours } from "../src/orchestration/threads-text-cadence.js";
+import { isScheduledDay } from "../src/scheduling/schedule-plan.js";
 
 /**
  * enqueue-threads-text — Opção 2: posts de TEXTO PURO nativos do Threads.
@@ -119,6 +120,13 @@ export const enqueueThreadsTextTask = schedules.task({
         }
         if (!hasThreads.has(account.userId)) {
           skipped++; // dono não conectou o Threads → nada a fazer
+          continue;
+        }
+        // M-68 #3 — respeita os DIAS da agenda (igual ao autopilot visual em
+        // enqueue-for-active-accounts). Sem isto, o texto puro saía em dias que
+        // o usuário pausou via scheduleDays.
+        if (!isScheduledDay(account.scheduleDays)) {
+          skipped++;
           continue;
         }
 

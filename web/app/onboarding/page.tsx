@@ -49,19 +49,22 @@ const NICHO_OPTIONS = [
   { value: 'outro', label: 'Outro' },
 ] as const;
 
+// M-68 — vocabulário ÚNICO de tom/idioma, igual ao do MOTOR
+// (src/schemas/client-config.ts) e ao Settings. Antes o onboarding usava valores
+// próprios (profissional/descontraido/... + en/es) que o motor NÃO reconhecia →
+// normalizeTom/normalizeIdioma descartavam a escolha (tom virava 'inspirador',
+// idioma virava 'pt-BR'). Agora a escolha do onboarding é respeitada de verdade.
 const TOM_OPTIONS = [
-  { value: 'profissional', label: 'Profissional e Formal' },
-  { value: 'descontraido', label: 'Descontraído e Amigável' },
-  { value: 'motivacional', label: 'Motivacional e Inspirador' },
-  { value: 'educativo', label: 'Educativo e Informativo' },
-  { value: 'divertido', label: 'Divertido e Bem-Humorado' },
-  { value: 'emocional', label: 'Emocional e Pessoal' },
+  { value: 'formal', label: 'Formal e profissional' },
+  { value: 'casual', label: 'Casual e conversacional' },
+  { value: 'inspirador', label: 'Motivacional e inspirador' },
+  { value: 'humoristico', label: 'Leve e bem-humorado' },
 ] as const;
 
 const IDIOMA_OPTIONS = [
   { value: 'pt-BR', label: 'Português (Brasil)' },
-  { value: 'en', label: 'English' },
-  { value: 'es', label: 'Español' },
+  { value: 'en-US', label: 'Inglês (EUA)' },
+  { value: 'es-ES', label: 'Espanhol' },
 ] as const;
 
 const FREQUENCIA_OPTIONS = [

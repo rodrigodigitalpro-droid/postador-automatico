@@ -77,7 +77,20 @@ export async function updateCaption(rawData: unknown): Promise<UpdateCaptionResu
   const userId = session.user.id;
 
   try {
-    await getOwnedPublication(publicationId, userId);
+    const pub = await getOwnedPublication(publicationId, userId);
+
+    // M-68 #6 — guarda de status: a UI esconde "Editar" para published/publishing/
+    // failed, mas a server action é a fronteira REAL de confiança. Sem isto, um
+    // POST direto edita a legenda de um post já publicado (no-op enganoso — a
+    // edição nunca chega ao Instagram, o post já está no ar).
+    const NAO_EDITAVEIS = ['published', 'publishing', 'failed'];
+    if (NAO_EDITAVEIS.includes(pub.status)) {
+      return {
+        success: false,
+        error:
+          'Este post já foi publicado (ou está sendo publicado) — não dá para editar a legenda.',
+      };
+    }
 
     await db
       .update(publications)

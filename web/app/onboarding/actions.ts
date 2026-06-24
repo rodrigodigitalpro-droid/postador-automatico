@@ -14,11 +14,11 @@ const VALID_NICHOS = [
   'inteligência artificial', 'tecnologia', 'fotografia', 'culinaria', 'pets', 'viagens', 'outro',
 ] as const;
 
-const VALID_TOMS = [
-  'profissional', 'descontraido', 'motivacional', 'educativo', 'divertido', 'emocional',
-] as const;
+// M-68 — vocabulário ÚNICO, espelha src/schemas/client-config.ts (motor) e o
+// Settings. Antes era disjunto → o motor descartava a escolha (normalizeTom/Idioma).
+const VALID_TOMS = ['formal', 'casual', 'inspirador', 'humoristico'] as const;
 
-const VALID_IDIOMAS = ['pt-BR', 'en', 'es'] as const;
+const VALID_IDIOMAS = ['pt-BR', 'en-US', 'es-ES'] as const;
 
 const onboardingSchema = z.object({
   nicho: z.enum(VALID_NICHOS),

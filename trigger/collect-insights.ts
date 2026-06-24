@@ -77,7 +77,9 @@ export const collectInsightsTask = schedules.task({
           .update(publications)
           .set({
             reach: metrics.reach,
-            impressions: metrics.impressions,
+            // M-68 #8 — 'impressions' foi DEPRECIADO pela Meta na Graph API v22
+            // para mídia, então metrics.impressions é SEMPRE null. Não gravamos
+            // mais (a coluna permanece no schema, default null, sem migração).
             likes: metrics.likes,
             comments: metrics.comments,
             saves: metrics.saves,

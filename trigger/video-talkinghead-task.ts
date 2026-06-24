@@ -142,7 +142,7 @@ export const videoTalkingHeadTask = task({
       )
       .sort((a, b) => a.t0 - b.t0);
 
-    const brollBuffers: Buffer[] = [];
+    const brollBuffers: (Buffer | null)[] = [];
     if (brollTrechos.length > 0) {
       // F2 — UI REAL por trecho (UI-first, diretriz do fundador p/ reels):
       // screenshot MOBILE da ferramenta (brollDomain) → IA (brollQuery) só como
@@ -170,7 +170,10 @@ export const videoTalkingHeadTask = task({
             });
           }
         }
-        if (img && img.length > 0) brollBuffers.push(img);
+        // M-68 #2 — push 1:1 com brollTrechos: null no slot cuja imagem falhou,
+        // preservando o alinhamento trecho↔imagem (o builder cai pra 'face' nos
+        // slots null em vez de exibir a imagem de OUTRO trecho).
+        brollBuffers.push(img && img.length > 0 ? img : null);
       }
     } else {
       // Sem plano: fallback heurístico (frases-chave → IA), comportamento atual.
@@ -188,7 +191,7 @@ export const videoTalkingHeadTask = task({
     }
     logger.info("video-talkinghead: b-roll gerado", {
       trechos: brollTrechos.length,
-      generated: brollBuffers.length,
+      generated: brollBuffers.filter((b) => b && b.length > 0).length,
       realUi: brollTrechos.filter((t) => t.brollDomain).length,
     });
 

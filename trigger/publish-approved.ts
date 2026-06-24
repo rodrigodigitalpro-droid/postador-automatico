@@ -66,6 +66,11 @@ const DAILY_LIMIT_DEFER_MS = 6 * 60 * 60 * 1000; // 6 h
 export const publishApprovedTask = schedules.task({
   id: "publish-approved",
   cron: "*/10 * * * *",
+  // M-68 #4 — sobe o teto de 300s (global) para 480s: um reel lento (poll do
+  // container na Meta pode levar ~270s) não estoura mais o run e vira "failed"
+  // falso. 480 < 600s (intervalo do cron */10), preservando a invariante do
+  // Passo 0 (linha 'publishing' no início de um run = run MORTO, não concorrente).
+  maxDuration: 480,
   run: async () => {
     const now = new Date();
 

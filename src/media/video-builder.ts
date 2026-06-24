@@ -799,8 +799,12 @@ export interface TalkingHeadParams {
   faceVideoPath?: string;
   /** Buffer do vídeo do rosto (gravado em disco se faceVideoPath ausente). */
   faceVideoBuffer?: Buffer;
-  /** 1 PNG por BLOCO de b-roll (split/full). Pode ser menor que o nº de blocos. */
-  brollBuffers: Buffer[];
+  /** M-68 #2 — b-roll 1:1 com os trechos elegíveis (em ordem t0): cada slot é a
+   *  imagem daquele trecho, ou null se a geração falhou. O null preserva o
+   *  alinhamento trecho↔imagem (o EDL cai pra 'face' no slot sem imagem em vez de
+   *  exibir a imagem de outro trecho). No caminho heurístico (sem plano) o array
+   *  é denso (só imagens), consumido por contagem em planTalkingHeadEdl. */
+  brollBuffers: (Buffer | null)[];
   /** Timestamps por palavra (segundos) — legenda karaokê e cortes da EDL. */
   words: TranscribedWord[];
   /** Trilha opcional (ducking via sidechaincompress). Null = só o áudio do rosto. */
@@ -1132,7 +1136,10 @@ export function planTalkingHeadEdl(
 export function edlFromContentPlan(
   plan: ContentPlan,
   duration: number,
-  brollCount: number
+  // M-68 #2 — mapa ordinal-do-trecho-elegível → índice do input de b-roll
+  // (-1 = imagem faltou). O ordinal é a posição do trecho entre os elegíveis a
+  // b-roll, em ordem t0 — a MESMA enumeração que o task usou ao gerar as imagens.
+  brollInputByOrdinal: number[]
 ): ThSegment[] {
   if (duration <= 0 || !plan?.trechos?.length) return [];
 
@@ -1142,38 +1149,42 @@ export function edlFromContentPlan(
       t0: Math.max(0, Math.min(t.t0, duration)),
       t1: Math.max(0, Math.min(t.t1, duration)),
     }))
-    .filter((t) => t.t1 > t.t0)
     .sort((a, b) => a.t0 - b.t0);
   if (trechos.length === 0) return [];
 
   const segs: ThSegment[] = [];
-  let brollUsed = 0;
+  // Ordinal do trecho ENTRE OS ELEGÍVEIS a b-roll. Avança para TODO trecho
+  // elegível (inclusive os descartados/fundidos) para casar 1:1 com a ordem em
+  // que o task gerou as imagens — senão uma falha/fusão deslocaria os índices.
+  let brollOrdinal = 0;
   let cursor = 0;
   for (let i = 0; i < trechos.length; i++) {
     const t = trechos[i];
+    const eligible =
+      !FACE_ONLY_TIPOS.has(t.tipo) && t.tratamento === "broll" && t.brollNeeded;
     const t0 = i === 0 ? 0 : cursor;
     const t1 = i === trechos.length - 1 ? duration : Math.max(t0, t.t1);
-    if (t1 <= t0) continue;
+    if (t1 <= t0) {
+      if (eligible) brollOrdinal++; // consome o slot do trecho descartado
+      continue;
+    }
 
     // Trecho curto demais → funde no anterior (evita blocos minúsculos).
     if (t1 - t0 < TH_MIN_SEGMENT_SEC && segs.length > 0) {
       segs[segs.length - 1].t1 = t1;
       cursor = t1;
+      if (eligible) brollOrdinal++; // o task gerou imagem p/ este trecho fundido
       continue;
     }
 
-    // Tratamento → modo. Regra dura: hook/intro/cta/payoff = face SEMPRE.
-    const faceOnly = FACE_ONLY_TIPOS.has(t.tipo);
-    const wantsBroll =
-      !faceOnly &&
-      t.tratamento === "broll" &&
-      t.brollNeeded &&
-      brollUsed < brollCount;
+    // Tratamento → modo. Regra dura: hook/intro/cta/payoff = face SEMPRE; e um
+    // trecho elegível cuja imagem faltou (input -1) também cai pra face (mostra o
+    // avatar, nunca a imagem de outra cena).
+    const input = eligible ? brollInputByOrdinal[brollOrdinal] : undefined;
+    const wantsBroll = input !== undefined && input >= 0;
     const seg: ThSegment = { mode: wantsBroll ? "split" : "face", t0, t1 };
-    if (wantsBroll) {
-      seg.brollIndex = brollUsed % Math.max(1, brollCount);
-      brollUsed++;
-    }
+    if (wantsBroll) seg.brollIndex = input;
+    if (eligible) brollOrdinal++;
     segs.push(seg);
     cursor = t1;
   }
@@ -1510,10 +1521,21 @@ export async function buildTalkingHeadVideo(
       }
     }
 
+    // M-68 #2 — escreve PNG só para slots COM imagem e guarda o mapa
+    // ordinal-do-trecho → índice do input de b-roll (-1 = imagem faltou). Assim
+    // o EDL casa cada trecho com a SUA imagem (não com a do trecho seguinte
+    // quando uma geração falha) e cai pra 'face' quando o slot é -1.
+    const brollInputByOrdinal: number[] = [];
     for (let i = 0; i < brollBuffers.length; i++) {
-      const p = path.join(tmpDir, `thbroll-${jobId}-${i}.png`);
-      await fs.writeFile(p, brollBuffers[i]);
-      brollPaths.push(p);
+      const buf = brollBuffers[i];
+      if (buf && buf.length > 0) {
+        const p = path.join(tmpDir, `thbroll-${jobId}-${i}.png`);
+        await fs.writeFile(p, buf);
+        brollInputByOrdinal.push(brollPaths.length);
+        brollPaths.push(p);
+      } else {
+        brollInputByOrdinal.push(-1);
+      }
     }
     if (musicBuffer && musicPath) {
       await fs.writeFile(musicPath, musicBuffer);
@@ -1576,7 +1598,7 @@ export async function buildTalkingHeadVideo(
     // F1.C — a EDL vem do PLANO de conteúdo (hook/CTA=face, explicação=b-roll)
     // quando há plano; senão (ou se o plano mapear vazio) cai na heurística.
     let segs = effectivePlan
-      ? edlFromContentPlan(effectivePlan, duration, brollPaths.length)
+      ? edlFromContentPlan(effectivePlan, duration, brollInputByOrdinal)
       : [];
     if (segs.length === 0) {
       segs = planTalkingHeadEdl(words, duration, brollPaths.length);
