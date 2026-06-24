@@ -13,6 +13,12 @@ const FB_DIALOG_BASE = 'https://www.facebook.com/v21.0/dialog/oauth';
 const SCOPES = [
   'instagram_basic',
   'instagram_content_publish',
+  // M-67 — sem este escopo a Graph API recusa /insights com "(#10) Application
+  // does not have permission" → reach/saves/shares ficam null e o ESTRATEGISTA
+  // (M-40) opera cego ao alcance. Likes/comentários vêm dos campos da mídia (não
+  // exigem este escopo), por isso só o ALCANCE zerava. Exige reconexão da conta
+  // pra o token novo carregar a permissão (token antigo não tem).
+  'instagram_manage_insights',
   'pages_show_list',
   'pages_read_engagement',
   'business_management',
