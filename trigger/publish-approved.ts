@@ -27,8 +27,22 @@ import {
 import { decryptToken } from "../src/crypto/token-crypto.js";
 import { sendEmail, EMAIL_FROM } from "../src/notifications/resend.js";
 import { buildAlreadyPublishedMap } from "../src/orchestration/publish-idempotency.js";
+import { detectCtaViolationsInText } from "../src/generation/quality-gate.js";
 
 const BATCH_LIMIT = 20;
+
+/** Junta os textos dos slides (JSON) p/ a checagem anti-slop de publicação. */
+function joinSlidesText(raw: string | null): string {
+  if (!raw) return "";
+  try {
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr)
+      ? arr.filter((s) => typeof s === "string").join("\n")
+      : "";
+  } catch {
+    return raw;
+  }
+}
 
 // Defer em rate-limit: curto para throttle (passa em minutos),
 // longo para limite DIÁRIO de publicações (reseta no dia seguinte).
@@ -168,6 +182,33 @@ export const publishApprovedTask = schedules.task({
 
     for (const pub of toPublish) {
       try {
+        // ── M-73 — REDE ANTI-SLOP NO MOMENTO DE PUBLICAR (backstop final) ──
+        // A trava de GERAÇÃO (M-70) pode não pegar uma frase nova de "isca", e
+        // posts já na fila (gerados antes de um fix) escapam dela. Aqui, ANTES de
+        // QUALQUER rede ver o post, re-checamos legenda+slides por CTA desonesta
+        // (link na bio / entrega por DM / oferta inexistente — guia/material que
+        // não existe). Se violar, NÃO publica em rede nenhuma: marca 'failed' com
+        // motivo claro. Garante que isso NUNCA chega na audiência, custe o que custar.
+        const ctaText = (pub.caption ?? "") + "\n" + joinSlidesText(pub.slides);
+        const ctaViolations = detectCtaViolationsInText(ctaText);
+        if (ctaViolations.length > 0) {
+          await db
+            .update(publications)
+            .set({
+              status: "failed",
+              failureReason: `Bloqueado na publicação por CTA desonesta (${ctaViolations.join(
+                ", "
+              )}). A conta não entrega material/guia e não controla a bio. Regenere ou edite a legenda (CTA só de engajamento) e reaprove.`,
+            })
+            .where(eq(publications.id, pub.id));
+          failed++;
+          logger.error(
+            "publish-approved: BLOQUEADO por CTA desonesta ANTES de publicar (backstop M-73)",
+            { publicationId: pub.id, violations: ctaViolations }
+          );
+          continue;
+        }
+
         // ── v4.2 MULTIPLATAFORMA: fan-out pelos alvos escolhidos na
         // aprovação. Instagram mantém a semântica original (rate-limit
         // defere a publicação inteira; 190 desativa a conta); redes

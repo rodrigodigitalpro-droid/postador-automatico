@@ -13,6 +13,11 @@ import {
   summarizeRecentContentForPrompt,
 } from "../src/generation/recent-content.js";
 import {
+  getOrCreateDailyBrief,
+  formatMarketBriefForPrompt,
+  todayUTC,
+} from "../src/intelligence/market-intel.js";
+import {
   scoreContentQuality,
   QUALITY_GATE_THRESHOLD,
 } from "../src/generation/quality-gate.js";
@@ -173,11 +178,24 @@ export const enqueueThreadsTextTask = schedules.task({
           await loadRecentContent(account.id)
         );
 
-        // Geração do post de texto (1 chamada, sem refino — cadência alta).
+        // M-72 — PULSO DE MERCADO (grounded, M-34): ancora o post no que está
+        // acontecendo HOJE na IA (mata o "2024"/genérico). Mesma infra do visual,
+        // CACHEADA por nicho/dia (quase sempre cache hit = custo zero). best-effort.
+        let marketPulse: string | undefined;
+        try {
+          const brief = await getOrCreateDailyBrief(parsed.data.nicho);
+          if (brief) marketPulse = formatMarketBriefForPrompt(brief);
+        } catch {
+          // pulso nunca derruba o cron — sem ele, o prompt cai no modo "sem data/sem número inventado"
+        }
+
+        // Geração do post de texto (1 chamada, sem refino — cadência alta). M-72:
+        // dateISO mata o ano de memória; variationSeed varia ângulo+molde entre posts/dia.
         const content = await generateThreadsTextPost(
           parsed.data,
-          undefined,
-          recentContent || undefined
+          marketPulse,
+          recentContent || undefined,
+          { dateISO: todayUTC(now), variationSeed: now.getTime() }
         );
 
         // M-70 — TRAVA ANTI-SLOP: o texto puro é 1 chamada SEM otimizador e é a

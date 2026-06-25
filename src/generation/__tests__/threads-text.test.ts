@@ -18,4 +18,53 @@ describe("buildThreadsTextUserPrompt (post de texto puro do Threads)", () => {
     expect(p).toContain("dm");
     expect(p).toContain("url");
   });
+
+  // ── M-72 — atual (data) + polêmico/viral + grounded ──
+
+  it("é ciente da DATA e proíbe ano antigo de memória (mata o '2024')", () => {
+    const p = buildThreadsTextUserPrompt({ dateISO: "2026-06-25" });
+    expect(p).toContain("TODAY IS 2026-06-25");
+    expect(p).toContain("current year is 2026");
+    expect(p.toLowerCase()).toContain("2024"); // proíbe explicitamente escrever "em 2024"
+    expect(p).toMatch(/never default to a year earlier/i);
+  });
+
+  it("usa o <market_pulse> grounded como ÚNICA fonte de fatos atuais", () => {
+    const p = buildThreadsTextUserPrompt().toLowerCase();
+    expect(p).toContain("market_pulse");
+    expect(p).toMatch(/only source of current facts/);
+    expect(p).toMatch(/if .*market_pulse.* is absent/);
+  });
+
+  it("nível 'ousado' (default) pede take que divide opinião", () => {
+    const p = buildThreadsTextUserPrompt();
+    expect(p).toMatch(/SPLITS THE ROOM/);
+    expect(p).toMatch(/CONTROVERSY, NOT DEFAMATION/);
+    expect(p).toMatch(/never.*fake news/i);
+  });
+
+  it("o nível de polêmica muda a linha de objetivo", () => {
+    expect(buildThreadsTextUserPrompt({ controversyLevel: "moderado" })).toMatch(
+      /measured stance/
+    );
+    expect(buildThreadsTextUserPrompt({ controversyLevel: "agressivo" })).toMatch(
+      /PROVOCATIVE, HIGHLY DIVISIVE/
+    );
+    // valor inválido cai no default ousado
+    expect(buildThreadsTextUserPrompt({ controversyLevel: "xpto" })).toMatch(
+      /SPLITS THE ROOM/
+    );
+  });
+
+  it("o molde de hook varia pela seed (não soa como bot de 1 template)", () => {
+    const a = buildThreadsTextUserPrompt({ variationSeed: 0 });
+    const b = buildThreadsTextUserPrompt({ variationSeed: 1 });
+    expect(a).toContain("CONTRARIAN");
+    expect(b).toContain("TWO-SIDED DEBATE");
+    expect(a).not.toEqual(b);
+  });
+
+  it("proíbe filosofia vaga (fortune-cookie)", () => {
+    expect(buildThreadsTextUserPrompt()).toMatch(/NO VAGUE PHILOSOPHY/);
+  });
 });

@@ -199,6 +199,44 @@ describe("detectCtaViolations — integridade da CTA (programática)", () => {
     ).toEqual([]);
   });
 
+  // ── M-73 — buraco real: "EU PREPAREI um material gratuito" (verbo ≠ "baixe") ──
+
+  it("PEGA 'eu preparei um material completo com guias... prompts PRONTOS' (frase do post real)", () => {
+    const v = detectCtaViolations(
+      video(
+        "Eu preparei um material completo com guias, dicas e prompts PRONTOS para você aplicar. É gratuito."
+      )
+    );
+    expect(v).toContain("oferta-inexistente");
+  });
+
+  it("PEGA verbos de CRIAÇÃO além de download (criei/montei/disponibilizei)", () => {
+    expect(detectCtaViolations(video("Criei um e-book exclusivo de IA pra você."))).toContain(
+      "oferta-inexistente"
+    );
+    expect(detectCtaViolations(video("Montei um kit de prompts gratuito."))).toContain(
+      "oferta-inexistente"
+    );
+  });
+
+  it("PEGA promessa de entrega futura recorrente ('os próximos guias')", () => {
+    expect(
+      detectCtaViolations(video("Me segue pra não perder os próximos guias práticos!"))
+    ).toContain("oferta-inexistente");
+  });
+
+  it("PEGA 'material gratuito' / 'guias prontos' (deliverable + isca)", () => {
+    expect(detectCtaViolations(video("Tenho um material gratuito sobre isso."))).toContain(
+      "oferta-inexistente"
+    );
+  });
+
+  it("NÃO flaga 'preparei esse post com carinho' (post ≠ deliverable de conteúdo)", () => {
+    expect(detectCtaViolations(video("Preparei esse post com muito carinho pra vocês."))).toEqual(
+      []
+    );
+  });
+
   // ── Novos testes BIO_PROMISE_RE: perfil + possessivos ────────────────────────
 
   it("PEGA 'no meu perfil' (possessivo masculino)", () => {

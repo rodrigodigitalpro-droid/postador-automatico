@@ -145,14 +145,35 @@ const DM_DELIVERY_RE =
 
 /**
  * OFERTA INEXISTENTE — promete um MATERIAL/DELIVERABLE que a conta NÃO tem
- * (guia, e-book, PDF, planilha, checklist, template, aula, curso, kit...) via
- * "baixe/garanta/acesse/pegue ... <deliverable>" OU "<deliverable> grátis/
- * completo ... link/baixar/descrição". A conta não entrega NADA automático, então
- * é promessa FALSA (regra cta-honestidade do fundador). NÃO casa "baixe o app/
- * ferramenta X" (apps reais), só os deliverables de conteúdo que não existem.
+ * (guia, e-book, PDF, planilha, checklist, template, aula, curso, kit, material...).
+ * A conta não entrega NADA automático, então QUALQUER oferta desse tipo é promessa
+ * FALSA (regra cta-honestidade do fundador). Cobre a FAMÍLIA de iscas:
+ *   - verbo de oferta/criação + deliverable: "baixe o guia", "PREPAREI um material",
+ *     "criei um e-book", "montei um kit" (M-71 só pegava "baixe" → buraco real).
+ *   - deliverable + isca: "material gratuito", "guias ... prompts PRONTOS".
+ *   - isca + deliverable: "grátis ... guia".
+ *   - entrega futura recorrente: "os próximos guias/materiais".
+ * NÃO casa "baixe o app/ferramenta X" (apps REAIS não estão na lista de deliverables).
  */
-const FABRICATED_OFFER_RE =
-  /\b(?:baix\w+|garant\w+|assegur\w+|receb\w+|peg\w+|adquir\w+|resgat\w+|fa[çc]a\s+o\s+download|link\s+(?:pra|para|de)\s+(?:baixar|download))\b[^.\n]{0,40}\b(?:guia|guias|e-?books?|pdf|planilha|checklist|template|modelo|apostila|infogr[áa]fico|cronograma|kit|aulas?|mini-?cursos?|cursos?|treinamento|workbook|gui[ãa]o|lista\s+completa)\b|\b(?:guia|e-?book|planilha|checklist|material|kit|apostila|template|aula|infogr[áa]fico)\s+(?:completo|completa|gratuito|gratuita|gr[áa]tis|exclusivo|exclusiva)\b[^.\n]{0,40}\b(?:link|baix\w+|download|descri[çc][ãa]o|legenda|coment[áa]rios?)\b/i;
+const DELIVERABLE =
+  "guias?|e-?books?|pdfs?|planilhas?|checklists?|templates?|apostilas?|infogr[áa]ficos?|cronogramas?|kits?|aulas?|mini-?cursos?|cursos?|treinamentos?|workbooks?|gui[ãa]o|materi(?:al|ais)|lista\\s+completa";
+const OFFER_MAKER =
+  "baix\\w+|garant\\w+|assegur\\w+|receb\\w+|peg\\w+|adquir\\w+|resgat\\w+|disponibiliz\\w+|prepar\\w+|criei|criamos|criar|mont(?:ei|amos|ar)|fiz|fizemos|desenvolv\\w+|reuni|separ(?:ei|amos|ar)|organiz\\w+|liber(?:ei|amos|ar|o)|fa[çc]a\\s+o\\s+download";
+const FREE_READY = "gratuit\\w+|gr[áa]tis|pront[oa]s?|exclusiv\\w+|complet[oa]s?";
+// Onde a "isca" supostamente é entregue — deliverable + isto = entrega fabricada.
+const DELIVERY_LOC = "link|descri[çc][ãa]o|legenda|baix\\w+|download";
+
+const FABRICATED_OFFER_RES: RegExp[] = [
+  new RegExp(`\\b(?:${OFFER_MAKER})\\b[^.\\n]{0,40}\\b(?:${DELIVERABLE})\\b`, "i"),
+  new RegExp(`\\b(?:${DELIVERABLE})\\b[^.\\n]{0,25}\\b(?:${FREE_READY})\\b`, "i"),
+  new RegExp(`\\b(?:${FREE_READY})\\b[^.\\n]{0,15}\\b(?:${DELIVERABLE})\\b`, "i"),
+  new RegExp(`\\bpr[óo]ximos?\\s+(?:${DELIVERABLE})\\b`, "i"),
+  new RegExp(`\\b(?:${DELIVERABLE})\\b[^.\\n]{0,30}\\b(?:${DELIVERY_LOC})\\b`, "i"),
+];
+
+function isFabricatedOffer(text: string): boolean {
+  return FABRICATED_OFFER_RES.some((re) => re.test(text));
+}
 
 /**
  * Verificação PURA de integridade da CTA em TEXTO LIVRE (testável sem rede).
@@ -163,7 +184,7 @@ export function detectCtaViolationsInText(text: string): CtaViolation[] {
   const violations: CtaViolation[] = [];
   if (BIO_PROMISE_RE.test(text)) violations.push("link-na-bio");
   if (DM_DELIVERY_RE.test(text)) violations.push("entrega-dm-comentario");
-  if (FABRICATED_OFFER_RE.test(text)) violations.push("oferta-inexistente");
+  if (isFabricatedOffer(text)) violations.push("oferta-inexistente");
   return violations;
 }
 

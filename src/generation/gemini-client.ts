@@ -509,20 +509,67 @@ export async function generateContent(
 const THREADS_TEXT_JSON_INSTRUCTION = `Return ONLY valid JSON (no markdown), EXACTLY this shape:
 {"format":"text","caption":"<the Threads post text>"}`;
 
+/** M-72 — botão de ousadia do texto do Threads (env, default "ousado"). */
+const THREADS_CONTROVERSY_LEVEL = (
+  process.env.THREADS_CONTROVERSY_LEVEL ?? "ousado"
+).toLowerCase();
+
+/** Linha de objetivo por nível de polêmica (escolha do fundador: ousado). */
+const CONTROVERSY_LINE: Record<string, string> = {
+  moderado:
+    "GOAL: write a clear, OPINIONATED take that invites discussion — a strong but measured stance on a real, current fact. Spark conversation without heavy provocation. A bland, agreeable platitude is still a FAILURE.",
+  ousado:
+    "GOAL: write a SHORT, opinionated, CONTROVERSIAL take that SPLITS THE ROOM and sparks debate — a hot take, a contrarian read, an uncomfortable truth, a hype-buster. Make AI-interested people stop, argue in the replies, and follow the account across networks. A safe, agreeable, philosophical platitude is a FAILURE.",
+  agressivo:
+    "GOAL: write a PROVOCATIVE, HIGHLY DIVISIVE take that forces people to react — call out hype, herd behavior and empty 'expert' noise hard, with bite. Maximum debate and reach. (Still: real facts only; aim at ideas/hype/companies, NEVER at a real person's character.)",
+};
+
+/** 6 moldes de hook — rotacionados por seed p/ a conta não soar como bot de 1 template. */
+const THREADS_HOOK_MOLDS = [
+  "CONTRARIAN: state the consensus, then flip it ('todo mundo diz X — e tá errado').",
+  "TWO-SIDED DEBATE: frame the real tension and leave a clear slot for the reader to pick a side.",
+  "FALSE-CONSENSUS BREAK: call out a belief everyone repeats but few have checked.",
+  "STATUS / FOMO: the thing that just happened that the reader can't afford to have missed.",
+  "INSIDER READ: the non-obvious take someone actually using the tool would have.",
+  "CALLOUT / PREDICTION: a bold, falsifiable claim about where this is heading.",
+];
+
 /**
- * Prompt do post de texto puro do Threads. PURA (exportada p/ teste). Não cita o
- * nicho específico — isso vem do systemPrompt (tom de marca). Reforça: curto,
- * hook forte, sem mídia, sem bloco de hashtags, e as MESMAS regras de CTA
- * honesta (nunca "link na bio"/entrega por DM/URL inventada).
+ * Prompt do post de texto puro do Threads. PURA (exportada p/ teste). M-72 —
+ * agora é ATUAL (ciente da data + ancorada no <market_pulse> grounded), POLÊMICA/
+ * VIRAL (take com opinião forte sobre fato real, molde de hook rotativo por seed)
+ * e ESTRATÉGICA (debate → comentário → follow). Mantém as regras de CTA honesta.
+ * O nicho/tom vem do systemPrompt (tom de marca).
  */
-export function buildThreadsTextUserPrompt(): string {
+export function buildThreadsTextUserPrompt(params?: {
+  /** Data de HOJE em ISO (YYYY-MM-DD). Ancora no presente e mata o "2024" de memória. */
+  dateISO?: string;
+  /** Seed por post (ex.: timestamp). Faz cada post do dia escolher ângulo + molde DIFERENTES. */
+  variationSeed?: number;
+  /** Nível de polêmica (moderado|ousado|agressivo). Default: env / "ousado". */
+  controversyLevel?: string;
+}): string {
+  const today = params?.dateISO ?? new Date().toISOString().slice(0, 10);
+  const year = today.slice(0, 4);
+  const seed = params?.variationSeed ?? Date.now();
+  const level = params?.controversyLevel ?? THREADS_CONTROVERSY_LEVEL;
+  const goalLine = CONTROVERSY_LINE[level] ?? CONTROVERSY_LINE.ousado;
+  const mold = THREADS_HOOK_MOLDS[Math.abs(seed) % THREADS_HOOK_MOLDS.length];
+
   return [
-    "Write ONE native Threads post for TODAY, in the account's niche and brand voice.",
-    "Threads is TEXT-FIRST: a SHORT, scroll-stopping text post — a single sharp idea or impactful phrase (1-3 short lines; aim under 280 characters, HARD max 500).",
-    "It MUST pass the hook test: hit at least one of — a specific number, a named concrete thing (tool/app/person/brand), a real tension/curiosity gap, or a vivid niche-specific detail.",
-    "Words ONLY: no image, no slides, no hashtag block (Threads is text-first; at most ONE natural term if it truly fits).",
-    "End with AT MOST ONE light engagement nudge (a question, or 'comenta/salva/segue') and ONLY if it fits naturally. NEVER promise 'link na bio'/'link no perfil', NEVER promise to send anything via DM or comment, NEVER invent a URL.",
-    "Sound human and conversational — written for the feed, not a caption under an image.",
+    `TODAY IS ${today}. This is a LIVE, native Threads post for RIGHT NOW — for this AI account.`,
+    `HARD RULE — RECENCY: The current year is ${year}. Anchor everything in the present. NEVER write 'in 2024'/'em 2024' or frame any past year as if it were now, NEVER default to a year earlier than ${year}, and NEVER state a fact, number, date or quote you are not sure is still true today. If a line could have been posted on any random day of any year, REWRITE it until it could ONLY have been posted THIS week.`,
+    `SOURCE OF TRUTH: If the <market_pulse> block is present, it is your ONLY source of current facts — build the post on ONE concrete item from it (a real, NAMED, recent launch/announcement/debate/decision). Do NOT add any number, statistic, date, or quote that is not in that block. If <market_pulse> is ABSENT, do NOT invent news: speak to the ongoing AI debate in general terms with NO date claim, NO fabricated number, and NO invented launch.`,
+    goalLine,
+    `PICK YOUR ANGLE: from the <market_pulse> angles, choose the ONE that is most DEBATABLE right now (a real launch people are divided on, a contested claim, a hype-vs-reality tension). Prefer angle types [debate], [lançamento], [evento], [tendência] over neutral ones. Then take a clear, defensible STANCE on it — agree hard, push back hard, or reframe it provocatively — but the underlying fact MUST stay exactly as given.`,
+    `HOOK MOLD for THIS post — ${mold}`,
+    `VARY ACROSS POSTS: several text posts share the same daily brief. Use the rotation seed (${seed}) and the <recent_content> block to pick a DIFFERENT angle and a DIFFERENT opening than recent posts — never reuse the same hook, tool, take, or mold twice in a row.`,
+    `FORM: Threads is TEXT-FIRST. One sharp idea, 1-4 short lines, aim under 280 characters (HARD max 500). Words ONLY — no image, no slides, no hashtag block (at most ONE natural term if it truly fits).`,
+    `HOOK TEST (must pass at least 2): (a) a real, NAMED concrete thing (a real AI tool/model/company — e.g. GPT, Gemini, Claude, or a product from the brief), (b) a specific number or fact taken FROM THE BRIEF (never invented), (c) a real tension/curiosity gap, (d) a bold stance that splits the room.`,
+    `CONTROVERSY, NOT DEFAMATION (HARD): the edge comes from your VIEWPOINT on a REAL, current fact — a hot take, a contrarian read, an uncomfortable truth, a hype-buster. Aim at IDEAS, decisions, hype and companies — NEVER at a real person's character. NEVER fabricate news, NEVER invent a statistic or quote, NEVER accuse a real person/company of something untrue, NEVER spread fake news.`,
+    `NO VAGUE PHILOSOPHY: banned — abstract fortune-cookie lines like 'o segredo da IA é pensar como humano curioso'. If a line has no real, current, named anchor, delete it.`,
+    `End with AT MOST ONE light engagement nudge — ideally a question that makes people pick a side ('concorda?', 'tô viajando?', 'qual lado você tá?') or 'comenta o seu lado' — ONLY if it fits naturally. Occasionally (NOT every post) you MAY add one honest follow line like 'sigo trazendo o que tá pegando em IA todo dia'. NEVER promise 'link na bio'/'link no perfil', NEVER promise to send anything via DM or comment, NEVER invent a URL or downloadable.`,
+    `Write in Brazilian Portuguese. Sound like a real person with a strong opinion typing fast in the feed — not a brochure, not an essay, not a caption under an image.`,
   ].join(" ");
 }
 
@@ -535,7 +582,8 @@ export function buildThreadsTextUserPrompt(): string {
 export async function generateThreadsTextPost(
   clientConfig: ClientConfig,
   marketPulse?: string,
-  recentContent?: string
+  recentContent?: string,
+  promptOpts?: { dateISO?: string; variationSeed?: number; controversyLevel?: string }
 ): Promise<GeneratedContent> {
   const genAI = getGeminiClient();
   const systemPrompt = buildSystemPrompt(
@@ -556,7 +604,7 @@ export async function generateThreadsTextPost(
   });
 
   const result = await withQuotaBackoff(() =>
-    model.generateContent(buildThreadsTextUserPrompt())
+    model.generateContent(buildThreadsTextUserPrompt(promptOpts))
   );
   const content = parseGeneratedContent(result.response.text());
   if (content.format !== "text") {
