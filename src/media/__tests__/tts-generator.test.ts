@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 
 // Mock do EdgeTTS — evita QUALQUER chamada de rede ao serviço Edge TTS, que era a
 // fonte do flake (timeout intermitente de 5000ms). O cliente é substituido por um
@@ -57,5 +57,67 @@ describe("tts-generator", () => {
     const segments = await generateNarrationSegments(["Teste"], "pt-BR");
     expect(segments).toHaveLength(1);
     // Se chegou aqui sem erro, a voz foi aceita
+  });
+
+  // ── M-74 — provider LMNT (voz clonada do dono) ──
+  describe("LMNT (M-74)", () => {
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      delete process.env.TTS_PROVIDER;
+      delete process.env.LMNT_API_KEY;
+      delete process.env.LMNT_VOICE_ID;
+    });
+
+    const abOf = (s: string) => {
+      const u8 = new TextEncoder().encode(s);
+      return u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength);
+    };
+
+    it("usa o LMNT (voz clonada default do fundador) quando TTS_PROVIDER=lmnt", async () => {
+      process.env.TTS_PROVIDER = "lmnt";
+      process.env.LMNT_API_KEY = "lmnt-key";
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValue({ ok: true, arrayBuffer: async () => abOf("lmnt-mp3") });
+      vi.stubGlobal("fetch", fetchMock);
+
+      const segments = await generateNarrationSegments(["Olá pessoal"], "pt-BR");
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      const [url, opts] = fetchMock.mock.calls[0] as [string, RequestInit];
+      expect(url).toContain("api.lmnt.com/v1/ai/speech/bytes");
+      expect((opts.headers as Record<string, string>)["X-API-Key"]).toBe("lmnt-key");
+      const body = JSON.parse(opts.body as string);
+      expect(body.voice).toBe("v_fS5pVoQrmzRaozkusveg8i"); // voz default do fundador
+      expect(body.language).toBe("pt"); // ISO 639-1 de "pt-BR"
+      expect(body.format).toBe("mp3");
+      expect(segments[0].audioBuffer.toString()).toBe("lmnt-mp3");
+    });
+
+    it("respeita LMNT_VOICE_ID custom", async () => {
+      process.env.TTS_PROVIDER = "lmnt";
+      process.env.LMNT_API_KEY = "k";
+      process.env.LMNT_VOICE_ID = "v_outra";
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValue({ ok: true, arrayBuffer: async () => abOf("x") });
+      vi.stubGlobal("fetch", fetchMock);
+
+      await generateNarrationSegments(["t"], "pt-BR");
+      const body = JSON.parse((fetchMock.mock.calls[0][1] as RequestInit).body as string);
+      expect(body.voice).toBe("v_outra");
+    });
+
+    it("cai pro Edge TTS se o LMNT falhar (degradação graciosa, nunca quebra o reel)", async () => {
+      process.env.TTS_PROVIDER = "lmnt";
+      process.env.LMNT_API_KEY = "k";
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockResolvedValue({ ok: false, status: 429, json: async () => ({}) })
+      );
+      const segments = await generateNarrationSegments(["t"], "pt-BR");
+      expect(segments).toHaveLength(1);
+      expect(segments[0].audioBuffer).toBeInstanceOf(Buffer); // Edge mock cobriu
+    });
   });
 });
