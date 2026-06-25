@@ -50,6 +50,9 @@ export const regenerateForAccountTask = task({
     publicationId?: string;
     /** W-39 — geração sob demanda: força 'pending' (não auto-publica). */
     forcePending?: boolean;
+    /** M-69/M-74 — força o formato ("image"|"carousel"|"video"). Usado pra
+     *  "gerar reel agora" (ex.: testar a voz clonada do LMNT). */
+    forceFormat?: string;
   }) => {
     if (!payload.socialAccountId) {
       throw new AbortTaskRunError(
@@ -109,6 +112,7 @@ export const regenerateForAccountTask = task({
       targetPlatforms,
       replacePublicationId: payload.publicationId,
       forcePending: payload.forcePending,
+      forceFormat: payload.forceFormat,
     });
 
     if (!result.ok) {
