@@ -112,7 +112,10 @@ Responda APENAS com JSON válido (sem markdown):
  * "no direct", "te mando no dm", "comenta que eu envio"...). Varre legenda +
  * slides/script + hookFrase. Retorna a lista de violações (vazia = limpo).
  */
-export type CtaViolation = "link-na-bio" | "entrega-dm-comentario";
+export type CtaViolation =
+  | "link-na-bio"
+  | "entrega-dm-comentario"
+  | "oferta-inexistente";
 
 /** Junta todo o texto avaliável do conteúdo (legenda + corpo + hook). */
 function collectContentText(content: GeneratedContent): string {
@@ -141,15 +144,35 @@ const DM_DELIVERY_RE =
   /\b(?:te\s+)?(?:mando|envio|mandar|enviar|mando-te|envio-te|libero)\b[^.\n]*\b(?:no\s+)?(?:direct|dm|coment[áa]rios?|priv|pv)\b|\b(?:no|pelo|via)\s+(?:direct|dm|priv|pv)\b|\bmanda(?:r)?\s+(?:no|um)?\s*(?:direct|dm)\b|\b(?:coment[ae]|escreve|escreva|responde|responda|manda|diga|fala)\b[^.\n]*\bcoment[áa]rios?\b[^.\n]*\b(?:mando|envio|libero|te\s+mando|te\s+envio)\b|\b(?:coment[ae]|escreve|escreva|responde|responda|manda|diga|fala)\b[^.\n]*\b(?:que|e)\b[^.\n]*\b(?:mando|envio|libero|te\s+mando|te\s+envio)\b[^.\n]*\b(?:direct|dm|material|pdf|ebook|arquivo|link|priv|pv)\b|\bdeixa\b[^.\n]*\bcoment[áa]rios?\b[^.\n]*\b(?:mando|envio|libero)\b/i;
 
 /**
+ * OFERTA INEXISTENTE — promete um MATERIAL/DELIVERABLE que a conta NÃO tem
+ * (guia, e-book, PDF, planilha, checklist, template, aula, curso, kit...) via
+ * "baixe/garanta/acesse/pegue ... <deliverable>" OU "<deliverable> grátis/
+ * completo ... link/baixar/descrição". A conta não entrega NADA automático, então
+ * é promessa FALSA (regra cta-honestidade do fundador). NÃO casa "baixe o app/
+ * ferramenta X" (apps reais), só os deliverables de conteúdo que não existem.
+ */
+const FABRICATED_OFFER_RE =
+  /\b(?:baix\w+|garant\w+|assegur\w+|receb\w+|peg\w+|adquir\w+|resgat\w+|fa[çc]a\s+o\s+download|link\s+(?:pra|para|de)\s+(?:baixar|download))\b[^.\n]{0,40}\b(?:guia|guias|e-?books?|pdf|planilha|checklist|template|modelo|apostila|infogr[áa]fico|cronograma|kit|aulas?|mini-?cursos?|cursos?|treinamento|workbook|gui[ãa]o|lista\s+completa)\b|\b(?:guia|e-?book|planilha|checklist|material|kit|apostila|template|aula|infogr[áa]fico)\s+(?:completo|completa|gratuito|gratuita|gr[áa]tis|exclusivo|exclusiva)\b[^.\n]{0,40}\b(?:link|baix\w+|download|descri[çc][ãa]o|legenda|coment[áa]rios?)\b/i;
+
+/**
+ * Verificação PURA de integridade da CTA em TEXTO LIVRE (testável sem rede).
+ * Reusada pelo anti-slop-guard (M-70) para caminhos que não têm GeneratedContent
+ * (ex.: respostas a comentários, texto solto). Retorna as classes encontradas.
+ */
+export function detectCtaViolationsInText(text: string): CtaViolation[] {
+  const violations: CtaViolation[] = [];
+  if (BIO_PROMISE_RE.test(text)) violations.push("link-na-bio");
+  if (DM_DELIVERY_RE.test(text)) violations.push("entrega-dm-comentario");
+  if (FABRICATED_OFFER_RE.test(text)) violations.push("oferta-inexistente");
+  return violations;
+}
+
+/**
  * Verificação PURA de integridade da CTA (testável sem rede). Retorna as classes
  * de promessa proibida encontradas no conteúdo.
  */
 export function detectCtaViolations(content: GeneratedContent): CtaViolation[] {
-  const text = collectContentText(content);
-  const violations: CtaViolation[] = [];
-  if (BIO_PROMISE_RE.test(text)) violations.push("link-na-bio");
-  if (DM_DELIVERY_RE.test(text)) violations.push("entrega-dm-comentario");
-  return violations;
+  return detectCtaViolationsInText(collectContentText(content));
 }
 
 /** Mensagem ACIONÁVEL (vira a crítica do refino M-42) por classe de violação. */
@@ -158,6 +181,8 @@ const VIOLATION_NOTE: Record<CtaViolation, string> = {
     'CTA proibida: promete "link na bio/perfil" (a conta NÃO controla a bio). Troque por "os links estão na legenda" e LISTE os links reais na legenda — ou, se não houver links, CTA puro de engajamento (seguir/salvar/comentar).',
   "entrega-dm-comentario":
     "CTA proibida: promete enviar material por DM/comentário (a conta não entrega automático). Troque por CTA puro de engajamento (seguir/salvar/comentar) sem prometer envio.",
+  "oferta-inexistente":
+    'CTA proibida: promete um material que NÃO existe (guia/e-book/PDF/planilha/checklist/aula para baixar). A conta não tem esse deliverable nem entrega automática — é promessa FALSA. Remova a oferta e troque por CTA puro de engajamento (salvar/compartilhar/comentar/seguir).',
 };
 
 /** Veredito de reprovação programática por CTA desonesta (nota 0 + crítica). */

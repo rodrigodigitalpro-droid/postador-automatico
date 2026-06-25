@@ -1,6 +1,6 @@
 // trigger/video-script-task.ts
 import { task, logger, AbortTaskRunError } from "@trigger.dev/sdk";
-import { and, eq, gte, sql } from "drizzle-orm";
+import { and, desc, eq, gte, sql } from "drizzle-orm";
 import { randomUUID } from "crypto";
 import { db } from "../src/db/client.js";
 import { socialAccounts, videoScripts } from "../src/db/schema.js";
@@ -140,12 +140,23 @@ export const videoScriptTask = task({
     const niche = payload.niche?.trim() || account.nicho?.trim() || "IA no dia a dia";
     const instagramHandle = account.platformUsername?.trim() || "perfil";
 
+    // M-70 — ANTI-REPETIÇÃO DE TÓPICO: temas dos roteiros recentes da conta → o
+    // gerador traz ângulo/ferramentas DIFERENTES (a rotação só cobre formato).
+    const recent = await db
+      .select({ topic: videoScripts.topic })
+      .from(videoScripts)
+      .where(eq(videoScripts.userId, account.userId))
+      .orderBy(desc(videoScripts.createdAt))
+      .limit(8);
+    const recentTopics = recent.map((r) => r.topic).filter((t): t is string => Boolean(t));
+
     const script = await generateVideoScript({
       niche,
       budgetCredits: perVideoBudget,
       instagramHandle,
       format,
       loop,
+      recentTopics,
     });
 
     const id = randomUUID();

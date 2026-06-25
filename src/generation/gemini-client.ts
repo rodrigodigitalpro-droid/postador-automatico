@@ -265,7 +265,7 @@ For video format (@odanilogato doutrina — see <format_playbook> video beats):
 
 The "musicMood" (video only) is the BACKGROUND-MUSIC vibe that MATCHES THIS VIDEO'S TONE — pick EXACTLY one of: energetic, uplifting, chill, cinematic, dark, electronic, acoustic. Match the content's feeling: hype/tips/listicle => energetic or electronic; inspirational/transformation => uplifting; calm tutorial/storytelling => chill or acoustic; serious/cautionary/"dark side" => cinematic or dark. It is NOT the niche default — it is THIS post's mood.
 
-The "imageQuery" is 2-4 ENGLISH keywords for the stock-photo search that picks THIS post's background. Make it a REAL, concrete scene tied to the post's subject (e.g. "person planning week calendar", "hands typing laptop cafe", "team meeting whiteboard") — never abstract, never "robot"/"futuristic"/"AI brain". Omit it only for thread/"fio" posts (they use no photo).
+The "imageQuery" is 2-4 ENGLISH keywords for the stock-photo search that picks THIS post's background. Make it a REAL, concrete scene CLEARLY tied to the post's subject/niche (e.g. "person planning week calendar", "hands typing laptop cafe", "team meeting whiteboard") — never abstract, never "robot"/"futuristic"/"AI brain". The keywords MUST anchor on the topic: include a concrete subject of the niche (a person doing the activity, the workspace, the device/tool in use). NEVER an unrelated stock cliché — no animals, pets, wildlife, nature/landscape, or random objects that have nothing to do with the post. Omit it only for thread/"fio" posts (they use no photo).
 
 Respond with valid JSON only. No markdown code blocks. No explanation.`;
 
@@ -422,6 +422,9 @@ async function refineContent(
  *   present, both the draft and the refine pass are conditioned by the strategy.
  * @param marketPulse - Optional preformatted <market_pulse> block (Fase 2). When
  *   present, conditions the DRAFT with timely angles for the niche.
+ * @param forceFormat - M-69: quando o autopilot já decidiu o formato (rodízio que
+ *   garante reels), força o modelo a gerar EXATAMENTE esse formato ("image" |
+ *   "carousel" | "video"). Ignorado nos fluxos sob demanda (sem rodízio).
  * @returns Validated GeneratedContent object
  */
 export async function generateContent(
@@ -430,7 +433,8 @@ export async function generateContent(
   strategyContext?: StrategyContext,
   marketPulse?: string,
   performancePulse?: string,
-  recentContent?: string
+  recentContent?: string,
+  forceFormat?: string
 ): Promise<{
   content: GeneratedContent;
   quality: { score: number; notes: string } | null;
@@ -444,7 +448,7 @@ export async function generateContent(
     performancePulse,
     recentContent
   );
-  const userPrompt = buildUserPrompt(recentFormats);
+  const userPrompt = buildUserPrompt(recentFormats, forceFormat);
 
   const model = genAI.getGenerativeModel({
     model: MODEL,

@@ -58,6 +58,19 @@ describe("buildReplyPrompt", () => {
     expect(p).toContain("3 chás que ajudam na rotina");
   });
 
+  it("M-70: NÃO permite mais prometer 'link na bio' e proíbe entrega por DM", () => {
+    const p = buildReplyPrompt({
+      comment: comment({ text: "onde compro?" }),
+      postCaption: null,
+      niche: "x",
+      strategy: null,
+    });
+    // a permissão antiga ("SEM pedir ... a menos que o comentário PEÇA") saiu.
+    expect(p).not.toMatch(/a menos que o coment[áa]rio/i);
+    expect(p).toMatch(/NUNCA diga "link na bio"/i);
+    expect(p).toMatch(/DM\/coment[áa]rio/i);
+  });
+
   it("injeta a voz da marca quando há estratégia", () => {
     const p = buildReplyPrompt({
       comment: comment({}),

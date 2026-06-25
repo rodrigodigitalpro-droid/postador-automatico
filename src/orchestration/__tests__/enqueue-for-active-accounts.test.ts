@@ -157,6 +157,24 @@ describe("enqueue-for-active-accounts", () => {
     expect(JSON.stringify(arg)).not.toContain("SECRET-TOKEN");
   });
 
+  it("M-69: histórico sem reel (só carrossel/imagem) força o autopilot a pedir um REEL", async () => {
+    dbState.activeAccounts = [makeAccount({ id: "acc-1" })];
+    // cenário REAL do fundador: carrossel dominando, alguma imagem, ZERO reel
+    // → o rodízio força video (o único nunca usado).
+    dbState.recentFormats = [
+      { format: "carousel" },
+      { format: "image" },
+      { format: "carousel" },
+      { format: "image" },
+      { format: "carousel" },
+    ];
+
+    await run();
+
+    const arg = mockTrigger.mock.calls[0][0];
+    expect(arg.forceFormat).toBe("video");
+  });
+
   it("uma conta com erro ao disparar não aborta as demais", async () => {
     dbState.activeAccounts = [
       makeAccount({ id: "acc-1" }),

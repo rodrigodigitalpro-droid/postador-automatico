@@ -63,6 +63,9 @@ export const generateContentTask = task({
   run: async (payload: {
     clientConfig: unknown;
     recentFormats?: string[];
+    // M-69: formato decidido pelo autopilot (rodízio que garante reels). Quando
+    // presente, força a geração nesse formato; ausente = modelo escolhe (sob demanda).
+    forceFormat?: string;
   }): Promise<GenerateContentResult> => {
     // Validate client config — bad input is NOT retriable
     const configResult = ClientConfigSchema.safeParse(payload.clientConfig);
@@ -157,6 +160,10 @@ export const generateContentTask = task({
       }
     }
 
+    if (payload.forceFormat) {
+      console.log(`[generate-content] force_format=${payload.forceFormat} (rodízio M-69)`);
+    }
+
     // generateContent handles JSON parsing and Zod validation internally
     const { content, quality } = await generateContent(
       client,
@@ -164,7 +171,8 @@ export const generateContentTask = task({
       strategyContext,
       marketPulse,
       performancePulse,
-      recentContent
+      recentContent,
+      payload.forceFormat
     );
 
     console.log(

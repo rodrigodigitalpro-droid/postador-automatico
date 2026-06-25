@@ -38,6 +38,7 @@
 // ============================================================
 
 import { GoogleGenerativeAI, type Tool } from "@google/generative-ai";
+import { detectHardSlopInText } from "./anti-slop-guard.js";
 
 /** Modelo do roteirista (override por env). gemini-2.5-flash aceita grounding 2.x. */
 const MODEL = process.env.GEMINI_MODEL ?? "gemini-2.5-flash";
@@ -505,7 +506,8 @@ function buildScriptPrompt(
   sceneCount: number,
   durationS: number,
   format: ScriptFormat,
-  loop: boolean
+  loop: boolean,
+  recentTopics: string[] = []
 ): string {
   // Palavras-alvo UNIFORMES: todas as cenas têm a MESMA duração (durationS). As
   // Cenas 2..N herdam a duração da Cena 1 no modo referência (não há 8s fixo).
@@ -513,10 +515,19 @@ function buildScriptPrompt(
   // ROTEIRO EM LOOP (ortogonal ao formato): só injeta o bloco quando ligado.
   // Quando desligado, a string vazia some do prompt (comportamento atual).
   const loopBlock = loop ? `\n${LOOP_INSTRUCTION}\n` : "";
+  // M-70 — ANTI-REPETIÇÃO: lista os temas recentes pra o modelo trazer ângulo e
+  // ferramentas DIFERENTES (a rotação só cobre FORMATO, não tópico).
+  const antiRepeticao =
+    recentTopics.length > 0
+      ? `\nANTI-REPETIÇÃO (roteiros RECENTES desta conta — NÃO repita o mesmo tema/ângulo NEM as mesmas ferramentas; escolha ferramentas e abordagem DIFERENTES):\n${recentTopics
+          .slice(0, 8)
+          .map((t) => `- ${t}`)
+          .join("\n")}\n`
+      : "";
   return `Você é um ROTEIRISTA-MESTRE de conteúdo orgânico para Instagram Reels.
 ${ANTI_IMPERSONATION}
 Você escreve NA VOZ do criador @${instagramHandle} (nicho: "${niche}", PT-BR, didático, direto, sem termos técnicos).
-
+${antiRepeticao}
 PESQUISA (use como base — material atual já levantado para este formato):
 """
 ${research}
@@ -756,6 +767,11 @@ export interface GenerateVideoScriptInput {
    * Opcional: default false (comportamento atual). A UI passa o toggle aqui.
    */
   loop?: boolean;
+  /**
+   * M-70 — ANTI-REPETIÇÃO DE TÓPICO: temas dos roteiros recentes da conta, pra o
+   * modelo NÃO repetir tema/ângulo/ferramentas. A TASK busca e passa. Opcional.
+   */
+  recentTopics?: string[];
 }
 
 /**
@@ -824,16 +840,34 @@ export async function generateVideoScript(
       plan.sceneCount,
       plan.sceneDurationS,
       format,
-      loop
+      loop,
+      input.recentTopics ?? []
     )
   );
   const parsed = extractJsonObject(result.response.text());
 
-  return toVideoScript(
+  const script = toVideoScript(
     parsed,
     plan.sceneDurationS,
     `Tendência de ${niche}`,
     format,
     loop
   );
+
+  // M-70 — checagem determinística de CTA-desonesta/clichê de IA no roteiro
+  // montado. O roteiro NÃO é auto-postado (o dono revisa em /roteiros e grava o
+  // vídeo), mas isto pega "link na bio"/entrega por DM na FALA e clichês — loga
+  // pra revisão (o prompt já proíbe; isto é o piso quando o modelo desobedece).
+  const slopText = [
+    script.hookFrase ?? "",
+    ...script.scenes.map((s) => s.fala),
+  ].join("\n");
+  const slop = detectHardSlopInText(slopText);
+  if (slop.length > 0) {
+    console.warn(
+      `[script-writer] roteiro com possível slop (${slop.join(", ")}) — revisar antes de gravar`
+    );
+  }
+
+  return script;
 }

@@ -206,6 +206,7 @@ You must decide the format: "image", "carousel", or "video".
   • Middle slides = ONE concrete idea each (a step, tip, number, or mini-insight), written as a tight phrase of ≤ 7 words ideal, 12 words max. No full sentences stacked together, no sub-bullets inside a slide. If it needs a comma-spliced second clause, split it into two slides instead.
   • Final slide = a short, explicit CTA (≤ 10 words) + a reason to SAVE or SHARE.
   • Put the depth and nuance in the CAPTION, not on the slides. The slides tease; the caption delivers.
+  • TEMPLATE — STRONGLY PREFER a DESIGNED template: "thread" (tweet-card story) or "dramatic" (editorial magazine cover). These look premium and DO NOT depend on a stock background photo (which often comes out generic or off-topic). Reach for the plain photo-background carousel (template "default") only as a last resort, when the idea genuinely needs a literal photo backdrop and neither thread nor dramatic fits.
 - video: a narrated reel script (60–150 seconds spoken — long enough to STACK value, per the @odanilogato doutrina and 2026 retention benchmarks), written FOR THE EAR.
   • HOOK ANCHOR (hookFrase): produce a separate "hookFrase" — a 5–9 word ANCHOR PHRASE in ALL CAPS (a promise, a shock, or a question) that is rendered as a bold RED BANNER over the first 3 seconds. It must pass the HOOK TEST. Example shapes: "ANOTA ESTAS 7 IAS GRATUITAS", "VOCÊ ESTÁ USANDO O CHATGPT ERRADO". No final punctuation, no quotes, no emoji.
   • ONE COHESIVE VIDEO: the whole script is a SINGLE continuous video, not several mini-posts glued together. Its overall shape is HOOK → BODY → CTA, in that order. Every line FLOWS into the next with natural transitions ("agora que você viu o X, vem o segundo...", "e não para por aí...") so it reads as one story.
@@ -220,7 +221,7 @@ Choose the format that best serves THIS idea, and vary it — do not pick the sa
 </format_playbook>
 
 <thread_format>
-Sometimes the strongest way to tell a story is a THREAD ("fio") — a carousel rendered like a sequence of THIS ACCOUNT'S OWN tweets (a clean tweet card per slide). Choose it when the idea is a narrative, a strong first-person opinion/hot-take, a "lessons I learned" story, or a myth-bust that unfolds beat by beat. Use it for VARIETY — not every carousel, and never when the idea is a simple list/how-to (that's the default carousel).
+Sometimes the strongest way to tell a story is a THREAD ("fio") — a carousel rendered like a sequence of THIS ACCOUNT'S OWN tweets (a clean tweet card per slide). Choose it when the idea is a narrative, a strong first-person opinion/hot-take, a "lessons I learned" story, or a myth-bust that unfolds beat by beat. PREFER it (with "dramatic") over the plain photo-background carousel — it's a premium designed look that needs no stock photo. Don't use it when the idea is a simple list/how-to — that fits "dramatic" better.
 
 When you choose it, set "template":"thread" and write the slides as SHORT TWEETS (this is DIFFERENT from the default carousel's ≤7-word phrases):
 - Each slide = ONE tweet: 1–3 short, punchy sentences in FIRST PERSON, the way a real person actually tweets.
@@ -232,7 +233,7 @@ CRITICAL: these are the ACCOUNT'S OWN words. NEVER write a slide as a quote, scr
 </thread_format>
 
 <dramatic_format>
-Another high-impact carousel style is "dramatic" (bold editorial / magazine-cover look — giant uppercase headline over a photo, then numbered insight slides). Choose it when the idea is a punchy LIST / HOW-TO / "X reasons" / "X tools" that benefits from a strong cinematic cover and a clear engagement CTA (never a fake "comment for a freebie" promise). Use it for VARIETY — not every carousel; never for a narrative first-person story (that's "thread").
+Another high-impact carousel style is "dramatic" (bold editorial / magazine-cover look — giant uppercase headline over a photo, then numbered insight slides). Choose it when the idea is a punchy LIST / HOW-TO / "X reasons" / "X tools" that benefits from a strong cinematic cover and a clear engagement CTA (never a fake "comment for a freebie" promise). PREFER it (with "thread") over the plain photo-background carousel — it's a premium designed look (bold cover + gradient slides) that doesn't depend on stock photos. Don't use it for a narrative first-person story — that's "thread".
 
 When you choose it, set "template":"dramatic" and write the slides with this EXACT positional convention (the renderer decides each slide's layout by its POSITION and the "::" delimiter — do NOT add labels or numbers yourself):
 - Slide 1 (COVER) = a short, dramatic, scroll-stopping HEADLINE (≤ 12 words). One impactful line. No "::". It is rendered HUGE in uppercase over the photo.
@@ -250,7 +251,7 @@ The caption MUST:
 4. End with ONE clear, directive CTA whose job is GROWTH, not a sale — drive exactly one of: a SAVE, a SHARE, a COMMENT, or a FOLLOW (pick the one that fits the post).
    Examples: "Save this for the next time you need it.", "Send this to someone who needs to see it.", "Comment your #1 blocker and I'll reply.", "Follow so you don't miss the next one."
    Pitch the offer ONLY when this post is assigned to the bottom of the funnel; on every other post, never sell.
-5. NEVER promise to send or deliver anything — no guide, ebook, PDF, file, checklist, template, link, or list — via comment or DM. The account has NO automatic delivery and no such material exists, so any "comment X and I'll send you Y" is a FALSE promise and is forbidden. CTAs are pure engagement only (save / share / follow / comment-your-opinion / tag a friend).
+5. NEVER promise to send, deliver, or make downloadable ANY material — no guide, ebook, PDF, file, checklist, planilha/spreadsheet, template, course, aula, kit, or list — by ANY channel: not via comment, not via DM, and NOT via a "download link" / "link na descrição" / "baixe o guia". The account has NO such material and NO delivery mechanism, so ANY "baixe o guia", "garanta seu e-book", "comment X and I'll send you Y", or "o checklist tá no link" is a FALSE promise and is STRICTLY forbidden. (You MAY mention a real tool/app by name — "baixe o app Notion" is fine because the app actually exists; what is forbidden is a fabricated downloadable deliverable from the account.) CTAs are pure engagement only (save / share / follow / comment-your-opinion / tag a friend).
 6. NEVER promise "link na bio" / "link no perfil" / "tá na bio" / "link no perfil acima" or anything that depends on the account's bio — the account does NOT control its bio, so it is a dishonest promise. The ONLY honest way to point to a link is the caption itself: when this post cites real, linkable resources (tools/apps/sources WITH real URLs), LIST those real links inside the caption and let the CTA say "os links estão na legenda / aqui embaixo". When there are no real links, the CTA is pure engagement and points to NO link anywhere. NEVER invent or fabricate a URL — only ever write links you were actually given.
 The CTA must be unmistakably directive — not vague encouragement. Use emojis sparingly and purposefully (0–3), never as decoration.
 </caption_rules>
@@ -272,7 +273,22 @@ Every piece you produce must clear the STRONG bar.
   ).trim();
 }
 
-export function buildUserPrompt(recentFormats?: string[]): string {
+/** Descrição curta do formato forçado, pra deixar a regra dura inequívoca. */
+const FORCED_FORMAT_LABEL: Record<string, string> = {
+  image: 'a single "image" post',
+  carousel: 'a "carousel" post',
+  video: 'a "video" post — i.e. a narrated REEL script (with a hookFrase banner)',
+};
+
+export function buildUserPrompt(recentFormats?: string[], forceFormat?: string): string {
+  // M-69 — quando o autopilot já DECIDIU o formato (rodízio que garante reels),
+  // a escolha vira REGRA DURA: o modelo não opina mais sobre formato, só executa
+  // o melhor conteúdo NAQUELE formato. Sobrepõe o "varie" mole do format_playbook.
+  if (forceFormat && FORCED_FORMAT_LABEL[forceFormat]) {
+    return `Generate a complete, premium-quality Instagram post for today, specific to the niche, with a strong hook that clears the STRONG quality bar.
+HARD REQUIREMENT: this post MUST be ${FORCED_FORMAT_LABEL[forceFormat]}. Set "format" to exactly "${forceFormat}" — do NOT choose any other format, regardless of what the idea might suit. Your only job is to make the BEST possible ${forceFormat} for this idea.`;
+  }
+
   const hint =
     recentFormats && recentFormats.length > 0
       ? ` Note: The last ${recentFormats.length} post(s) used: ${recentFormats.join(", ")}. Choose a different format if possible to maintain content variety.`

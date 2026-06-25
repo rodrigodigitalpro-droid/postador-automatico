@@ -11,10 +11,21 @@ import {
   planPublishTimes,
   parseDefaultPlatforms,
 } from "../src/scheduling/schedule-plan.js";
+import { pickNextFormat } from "../src/generation/format-rotation.js";
 import { enqueueContentTask } from "./enqueue-content.js";
 
 /** Quantos formatos recentes buscar por conta para diversificar a geração. */
-const RECENT_FORMATS_LIMIT = 5;
+const RECENT_FORMATS_LIMIT = 6;
+
+/**
+ * M-69 — kill-switch do rodízio de formato. Default LIGADO: o autopilot DECIDE
+ * o formato por post (rodízio que garante reels ~1/3), em vez de deixar a IA
+ * escolher (que puxava tudo pra carrossel). Desligar (FORMAT_ROTATION=off) volta
+ * ao comportamento antigo: hint mole de recentFormats, formato escolhido pela IA.
+ */
+const FORMAT_ROTATION_ON = !["off", "0", "false"].includes(
+  (process.env.FORMAT_ROTATION ?? "").toLowerCase()
+);
 
 /**
  * enqueue-for-active-accounts — Orquestração MULTIUSUÁRIO (autopilot).
@@ -137,6 +148,10 @@ export const enqueueForActiveAccountsTask = schedules.task({
           .orderBy(desc(publications.createdAt))
           .limit(RECENT_FORMATS_LIMIT);
         const recentFormats = recent.map((r) => r.format);
+        // M-69 — rodízio: histórico em ordem antiga→nova (a query vem nova→antiga).
+        // Avança DENTRO do dia (cada post gerado entra no histórico) pra os N
+        // horários do dia também se alternarem, não só dia-a-dia.
+        const rotationHistory = [...recentFormats].reverse();
 
         // v4.3 AGENDA: horários do dia — fixos do usuário OU picos do nicho
         // (postsPerDay janelas). 1 post gerado POR HORÁRIO.
@@ -158,11 +173,20 @@ export const enqueueForActiveAccountsTask = schedules.task({
         const targetPlatforms = parseDefaultPlatforms(account.defaultPlatforms);
 
         for (const scheduledFor of publishTimes) {
+          // M-69 — decide o formato deste post (rodízio que garante reels) e
+          // avança o histórico local pra o próximo horário do dia se alternar.
+          let forceFormat: string | undefined;
+          if (FORMAT_ROTATION_ON) {
+            forceFormat = pickNextFormat(rotationHistory);
+            rotationHistory.push(forceFormat === "video" ? "reel" : forceFormat);
+          }
+
           await enqueueContentTask.trigger({
             clientConfig: parsed.data,
             recentFormats,
             scheduledFor: scheduledFor.toISOString(),
             targetPlatforms,
+            forceFormat,
           });
           enqueued++;
           logger.info("enqueue-for-active-accounts: conteúdo enfileirado", {
@@ -171,6 +195,7 @@ export const enqueueForActiveAccountsTask = schedules.task({
             userId: parsed.data.userId,
             scheduledFor: scheduledFor.toISOString(),
             targetPlatforms,
+            forceFormat: forceFormat ?? "(ia escolhe)",
           });
         }
       } catch (error) {

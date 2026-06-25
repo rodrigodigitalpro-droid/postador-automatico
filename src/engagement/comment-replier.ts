@@ -17,6 +17,7 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { META_GRAPH_BASE } from "../publish/meta-api-version.js";
 import type { Strategy } from "../orchestration/editorial-planner.js";
+import { detectHardSlopInText } from "../generation/anti-slop-guard.js";
 
 const REPLY_MODEL = process.env.GEMINI_MODEL ?? "gemini-2.5-flash";
 
@@ -81,7 +82,7 @@ COMENTÁRIO DE @${comment.username ?? "usuario"}:
 
 REGRAS INEGOCIÁVEIS:
 - Máximo 220 caracteres. Caloroso, específico ao comentário, soa humano (nada de resposta corporativa genérica).
-- 0 ou 1 emoji. SEM hashtags. SEM links. SEM pedir para "ver o link da bio" a menos que o comentário PEÇA onde comprar/saber mais.
+- 0 ou 1 emoji. SEM hashtags. SEM links. NUNCA diga "link na bio" / "no perfil" nem prometa enviar algo por DM/comentário (a conta NÃO controla a bio e não entrega automático — seria promessa falsa). Se perguntarem onde comprar/saber mais, oriente a ver a LEGENDA do post ou responda de forma útil, sem prometer link.
 - NUNCA prometa resultados de saúde, cura, emagrecimento garantido ou ganho financeiro. Sem conselho médico — em dúvida de saúde, sugira gentilmente um profissional.
 - Se fizer sentido, termine com uma pergunta leve que convide a continuar a conversa.
 - Se o comentário for spam, ofensivo, hostil, só menção a outra conta, ou não houver NADA útil a dizer: responda EXATAMENTE com a palavra SKIP.
@@ -199,7 +200,18 @@ export async function generateCommentReply(input: {
     });
     const result = await model.generateContent(buildReplyPrompt(input));
     const text = parseReplyText(result.response.text());
-    return text ? { kind: "reply", text } : { kind: "skip" };
+    if (!text) return { kind: "skip" };
+    // M-70 — TRAVA ANTI-SLOP: mesmo instruída, se a IA prometeu "link na bio",
+    // entrega por DM/comentário ou soltou clichê de IA, NÃO publicamos a resposta
+    // (skip é seguro — melhor não responder do que responder com slop em público).
+    const slop = detectHardSlopInText(text);
+    if (slop.length > 0) {
+      console.warn(
+        `[comment-replier] resposta bloqueada por anti-slop (${slop.join(", ")}): "${text}"`
+      );
+      return { kind: "skip" };
+    }
+    return { kind: "reply", text };
   } catch (err) {
     console.warn(
       `[comment-replier] geração falhou (comentário fica para o próximo ciclo): ${

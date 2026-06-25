@@ -10,6 +10,10 @@ import {
   scoreContentQuality,
   QUALITY_GATE_THRESHOLD,
 } from "../src/generation/quality-gate.js";
+import {
+  evaluateGeneratedContent,
+  hasHardSlop,
+} from "../src/generation/anti-slop-guard.js";
 import { db } from "../src/db/client.js";
 import { publications, socialAccounts } from "../src/db/schema.js";
 import {
@@ -64,6 +68,12 @@ export const enqueueContentTask = task({
        * publicar sozinho.
        */
       forcePending?: boolean;
+      /**
+       * M-69 — formato decidido pelo autopilot (rodízio que garante reels).
+       * Quando presente, força a geração nesse formato ("image"|"carousel"|
+       * "video"); ausente = o modelo escolhe (regeneração / gerar-agora).
+       */
+      forceFormat?: string;
     },
     { ctx }
   ) => {
@@ -93,6 +103,7 @@ export const enqueueContentTask = task({
     const generateResult = await generateContentTask.triggerAndWait({
       clientConfig: payload.clientConfig,
       recentFormats: payload.recentFormats,
+      forceFormat: payload.forceFormat,
     });
 
     if (!generateResult.ok) {
@@ -171,8 +182,26 @@ export const enqueueContentTask = task({
         .limit(1);
       const mode = account?.autoPublishMode ?? "manual";
 
+      // M-70 — TRAVA ANTI-SLOP determinística: roda em TODO caminho de
+      // auto-publicação (auto E gate). Violação DURA (CTA desonesta, clichê de
+      // abertura, clichê de IA) NUNCA auto-publica → cai pra revisão humana
+      // (pending). É o piso que falta debaixo do prompt e do juiz-LLM.
+      const slop = evaluateGeneratedContent(generatedContent);
+      if (hasHardSlop(slop)) {
+        logger.warn("enqueue-content: anti-slop bloqueou auto-publicação", {
+          publicationFormat: generatedContent.format,
+          violations: slop.hardViolations,
+          mode,
+        });
+      } else if (slop.softViolations.length > 0) {
+        logger.info("enqueue-content: anti-slop sinais fracos (não bloqueia)", {
+          soft: slop.softViolations,
+        });
+      }
+
       if (mode === "auto") {
-        status = "approved";
+        // auto publica sozinho — MAS nunca com slop duro.
+        status = hasHardSlop(slop) ? "pending" : "approved";
       } else if (mode === "gate") {
         // M-65 #5: reaproveita a NOTA já calculada pelo otimizador na geração
         // (generatedContent.quality). Só re-avalia se ela não veio (refino
@@ -184,7 +213,9 @@ export const enqueueContentTask = task({
         if (verdict) {
           qualityScore = verdict.score;
           qualityNotes = verdict.notes;
-          if (verdict.score >= QUALITY_GATE_THRESHOLD) {
+          // Piso determinístico (M-70) ABAIXO do juiz-LLM: nota alta NÃO basta se
+          // houver slop duro (o juiz pode dar 76 num post com clichê/CTA proibida).
+          if (verdict.score >= QUALITY_GATE_THRESHOLD && !hasHardSlop(slop)) {
             status = "approved";
           }
         }

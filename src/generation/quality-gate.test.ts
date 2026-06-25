@@ -165,6 +165,40 @@ describe("detectCtaViolations — integridade da CTA (programática)", () => {
     ).toEqual([]);
   });
 
+  // ── M-71 — OFERTA INEXISTENTE: prometer baixar guia/material que não existe ──
+
+  it("PEGA 'baixe o guia gratuito' (deliverable que a conta não tem)", () => {
+    expect(
+      detectCtaViolations(video("Gostou? Baixe o guia gratuito de prompts agora!"))
+    ).toContain("oferta-inexistente");
+  });
+
+  it("PEGA 'garanta seu e-book' e 'o checklist completo tá no link'", () => {
+    expect(
+      detectCtaViolations(video("Garanta seu e-book exclusivo de IA."))
+    ).toContain("oferta-inexistente");
+    expect(
+      detectCtaViolations(video("O checklist completo tá no link da descrição."))
+    ).toContain("oferta-inexistente");
+  });
+
+  it("PEGA no SLIDE do carrossel (CTA final 'baixe a planilha')", () => {
+    const carousel = {
+      format: "carousel",
+      slides: ["Hook", "Dica 1", "Baixe a planilha completa pra organizar tudo"],
+      caption: "Legenda limpa.",
+      hashtags: ["#x"],
+    } as GeneratedContent;
+    expect(detectCtaViolations(carousel)).toContain("oferta-inexistente");
+  });
+
+  it("NÃO flaga 'baixe o app Notion' (app REAL, não um deliverable fabricado)", () => {
+    expect(detectCtaViolations(video("Baixe o app Notion e teste hoje."))).toEqual([]);
+    expect(
+      detectCtaViolations(video("É só baixar o ChatGPT no celular e usar."))
+    ).toEqual([]);
+  });
+
   // ── Novos testes BIO_PROMISE_RE: perfil + possessivos ────────────────────────
 
   it("PEGA 'no meu perfil' (possessivo masculino)", () => {

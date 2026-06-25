@@ -101,10 +101,14 @@ export async function fetchPixabayPhoto(
     const fresh = hits.filter((h) => h.id == null || !used.has(String(h.id)));
     const pool = fresh.length > 0 ? fresh : hits;
 
-    // Índice (slide) + deslocamento aleatório sobre o pool INTEIRO:
-    // variedade dentro do carrossel E entre dias.
-    const offset = Math.floor(Math.random() * pool.length);
-    const idx = ((opts.index ?? 0) + offset) % pool.length;
+    // RELEVÂNCIA (M-71): os PRIMEIROS resultados são os mais populares/relevantes
+    // pra query; pegar qualquer um dos 80 (random no pool INTEIRO) era o que
+    // deixava entrar foto fora do tema — ex.: o animal lá na posição ~70. Agora
+    // restringe ao TOPO do pool e varia por slide + um jitter pequeno: relevante
+    // E variado. A memória anti-repetição (M-39) já garante variedade entre dias.
+    const TOP = Math.min(pool.length, 24);
+    const jitter = Math.floor(Math.random() * Math.min(TOP, 6));
+    const idx = ((opts.index ?? 0) + jitter) % TOP;
     const hit = pool[idx];
     const photoUrl = hit.largeImageURL || hit.webformatURL || hit.imageURL;
     if (!photoUrl) {

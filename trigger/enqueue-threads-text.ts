@@ -16,6 +16,10 @@ import {
   scoreContentQuality,
   QUALITY_GATE_THRESHOLD,
 } from "../src/generation/quality-gate.js";
+import {
+  evaluateGeneratedContent,
+  hasHardSlop,
+} from "../src/generation/anti-slop-guard.js";
 import { buildPublicationRow } from "../src/orchestration/publication-row.js";
 import { resolveThreadsTextIntervalHours } from "../src/orchestration/threads-text-cadence.js";
 import { isScheduledDay } from "../src/scheduling/schedule-plan.js";
@@ -176,19 +180,31 @@ export const enqueueThreadsTextTask = schedules.task({
           recentContent || undefined
         );
 
+        // M-70 — TRAVA ANTI-SLOP: o texto puro é 1 chamada SEM otimizador e é a
+        // cadência MAIS ALTA → o piso determinístico é ainda mais importante aqui.
+        // Violação dura (CTA desonesta / clichê) nunca auto-publica.
+        const slop = evaluateGeneratedContent(content);
+        if (hasHardSlop(slop)) {
+          logger.warn("enqueue-threads-text: anti-slop bloqueou auto-publicação", {
+            socialAccountId: account.id,
+            violations: slop.hardViolations,
+          });
+        }
+
         // Status: respeita o autoPublishMode da conta (igual ao enqueue-content).
         let status: "pending" | "approved" = "pending";
         let qualityScore: number | null = null;
         let qualityNotes: string | null = null;
         const mode = account.autoPublishMode ?? "manual";
         if (mode === "auto") {
-          status = "approved";
+          status = hasHardSlop(slop) ? "pending" : "approved";
         } else if (mode === "gate") {
           const verdict = await scoreContentQuality(content, parsed.data.nicho);
           if (verdict) {
             qualityScore = verdict.score;
             qualityNotes = verdict.notes;
-            if (verdict.score >= QUALITY_GATE_THRESHOLD) status = "approved";
+            if (verdict.score >= QUALITY_GATE_THRESHOLD && !hasHardSlop(slop))
+              status = "approved";
           }
         }
 
