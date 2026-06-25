@@ -261,11 +261,13 @@ For carousel in DRAMATIC style (bold magazine-cover visual — see <dramatic_for
 "slideDomains" (DRAMATIC carousels about NAMED TOOLS/APPS only): one entry PER slide, SAME order/length as "slides". For a slide whose title is a real, recognizable tool/app/brand, put its OFFICIAL root domain (lowercase, no http/www, e.g. "canva.com", "notion.so", "chatgpt.com") so the renderer can stamp the REAL logo. Use "" for the cover, the reflective text slide, the CTA, and for any slide that is NOT about a specific tool (a generic claim/tip). Omit the whole "slideDomains" field if the post is not a tool roundup. Give the canonical domain you are confident about — a wrong domain is worse than none.
 
 For video format (@odanilogato doutrina — see <format_playbook> video beats):
-{"format":"video","hookFrase":"<5-9 word ALL-CAPS anchor phrase for the RED HOOK BANNER (promise/shock/question, no final punctuation)>","script":"<60-150s narration as ONE cohesive video (HOOK → BODY → CTA, in that order): open loop → 6-12 stacked value items with proof, each line SEWN into the next (no CTA/follow/interaction anywhere in the body) → a SINGLE final CTA at the very end (follow + 'os links estão na legenda' IF there are real links, else pure engagement; NEVER 'link na bio', NEVER invent a URL), written for the ear>","caption":"<caption with CTA; if the post cites real linkable resources, LIST the real links here>","hashtags":["<tag1>","<tag2>",...],"imageQuery":"<2-4 EN keywords for a real, on-topic background photo>","musicMood":"<one of: energetic|uplifting|chill|cinematic|dark|electronic|acoustic>"}
+{"format":"video","hookFrase":"<5-9 word ALL-CAPS anchor phrase for the RED HOOK BANNER (promise/shock/question, no final punctuation)>","script":"<60-150s narration as ONE cohesive video (HOOK → BODY → CTA, in that order): open loop → 6-12 stacked value items with proof, each line SEWN into the next (no CTA/follow/interaction anywhere in the body) → a SINGLE final CTA at the very end (follow + 'os links estão na legenda' IF there are real links, else pure engagement; NEVER 'link na bio', NEVER invent a URL), written for the ear>","caption":"<caption with CTA; if the post cites real linkable resources, LIST the real links here>","hashtags":["<tag1>","<tag2>",...],"imageQuery":"<2-4 EN keywords for a real, on-topic background photo>","musicMood":"<one of: energetic|uplifting|chill|cinematic|dark|electronic|acoustic>","brollQueries":["<2-5 EN words of WHAT to show for sentence 1 of the script>","<...for sentence 2>","..."],"brollDomains":["<official root domain if sentence 1 names a tool, e.g. canva.com, else \"\">","..."]}
 
 The "musicMood" (video only) is the BACKGROUND-MUSIC vibe that MATCHES THIS VIDEO'S TONE — pick EXACTLY one of: energetic, uplifting, chill, cinematic, dark, electronic, acoustic. Match the content's feeling: hype/tips/listicle => energetic or electronic; inspirational/transformation => uplifting; calm tutorial/storytelling => chill or acoustic; serious/cautionary/"dark side" => cinematic or dark. It is NOT the niche default — it is THIS post's mood.
 
 The "imageQuery" is 2-4 ENGLISH keywords for the stock-photo search that picks THIS post's background. Make it a REAL, concrete scene CLEARLY tied to the post's subject/niche (e.g. "person planning week calendar", "hands typing laptop cafe", "team meeting whiteboard") — never abstract, never "robot"/"futuristic"/"AI brain". The keywords MUST anchor on the topic: include a concrete subject of the niche (a person doing the activity, the workspace, the device/tool in use). NEVER an unrelated stock cliché — no animals, pets, wildlife, nature/landscape, or random objects that have nothing to do with the post. Omit it only for thread/"fio" posts (they use no photo).
+
+The "brollQueries"/"brollDomains" (video ONLY) personalize the moving B-ROLL per scene. Split your "script" into its sentences; for EACH sentence (in the SAME order, one entry per sentence) give "brollQueries[i]" = 2-5 ENGLISH keywords for the concrete clip/UI that ILLUSTRATES what that sentence says (e.g. "chatgpt code editor screen", "person editing video canva", "hand scheduling phone calendar") — concrete and on-topic, NEVER a generic cliché (no animals, nature, "robot", "futuristic AI"). When a sentence names a REAL, recognizable tool/app/brand, put its official root domain (lowercase, no http/www, e.g. "canva.com", "chatgpt.com") in "brollDomains[i]" so the reel can show the tool's REAL UI; use "" for sentences that don't name a tool. Give the canonical domain you are sure of — a wrong domain is worse than none. These apply ONLY to "video"; omit for other formats.
 
 Respond with valid JSON only. No markdown code blocks. No explanation.`;
 
@@ -396,6 +398,14 @@ async function refineContent(
       !refined.musicMood
     ) {
       refined.musicMood = draft.musicMood;
+    }
+    // M-75: preserva o b-roll POR CENA do rascunho se o refino o descartar —
+    // senão um round de refino zera os arrays e o reel volta ao b-roll genérico.
+    if (draft.format === "video" && refined.format === "video") {
+      if (draft.brollQueries && !refined.brollQueries)
+        refined.brollQueries = draft.brollQueries;
+      if (draft.brollDomains && !refined.brollDomains)
+        refined.brollDomains = draft.brollDomains;
     }
     return refined;
   } catch (err) {

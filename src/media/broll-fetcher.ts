@@ -43,11 +43,14 @@ const MAX_CLIP_BYTES = 40 * 1024 * 1024;
  * @param niche nicho do cliente (query vinda do perfil único — M-16)
  * @param opts.index índice do segmento → clipe DIFERENTE por cena
  * @param opts.minDurationSec duração mínima desejada do clipe (default 4s)
+ * @param opts.query M-75 — query do TEMA DA CENA (vinda da IA). Quando presente,
+ *   busca por ela (clipe relevante ao que está sendo dito); sem ela, cai para a
+ *   query genérica do nicho (comportamento anterior).
  * @returns Buffer MP4 ou null (fallback gracioso para slideshow).
  */
 export async function fetchBrollClip(
   niche: string,
-  opts: { index?: number; minDurationSec?: number } = {}
+  opts: { index?: number; minDurationSec?: number; query?: string } = {}
 ): Promise<Buffer | null> {
   const apiKey = process.env.PIXABAY_API_KEY;
   if (!apiKey) {
@@ -55,7 +58,9 @@ export async function fetchBrollClip(
     return null;
   }
 
-  const query = resolveNicheProfile(niche).videoQuery;
+  // M-75 — o tema da CENA (query da IA) tem prioridade; sem ele, cai para a
+  // query fixa do nicho (espelha o M-45 do image-fetcher).
+  const query = opts.query?.trim() || resolveNicheProfile(niche).videoQuery;
   const minDur = opts.minDurationSec ?? 4;
   // M-39: pool fundo (80) + memória anti-repetição (cenas não reciclam).
   const url =
@@ -90,9 +95,14 @@ export async function fetchBrollClip(
     );
     const pool = fresh.length > 0 ? fresh : usable;
 
-    // Índice (cena) + deslocamento aleatório sobre o pool inteiro.
-    const offset = Math.floor(Math.random() * pool.length);
-    const hit = pool[((opts.index ?? 0) + offset) % pool.length];
+    // RELEVÂNCIA (M-75, igual ao M-71 do image-fetcher): o Pixabay já devolve por
+    // order=popular, então os PRIMEIROS são os mais relevantes à query. Pegar
+    // qualquer um dos 80 (aleatório no pool inteiro) trazia clipe fora do tema.
+    // Restringe ao TOPO do pool + jitter pequeno: relevante por cena E variado. A
+    // memória anti-repetição (M-39, filtro fresh acima) cuida da variedade entre dias.
+    const TOP = Math.min(pool.length, 24);
+    const jitter = Math.floor(Math.random() * Math.min(TOP, 6));
+    const hit = pool[((opts.index ?? 0) + jitter) % TOP];
 
     // "medium" equilibra qualidade (≈1080p) e tamanho; cai para vizinhos.
     const variant =

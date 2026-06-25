@@ -7,6 +7,10 @@ import {
 } from "../src/media/tts-generator.js";
 import { fetchBackgroundMusic } from "../src/media/music-fetcher.js";
 import { fetchBrollClip } from "../src/media/broll-fetcher.js";
+import {
+  fetchToolScreenshot,
+  toolScreenshotEnabled,
+} from "../src/media/tool-image-fetcher.js";
 import { getCachedMusicTrend } from "../src/intelligence/market-intel.js";
 import {
   buildVideo,
@@ -64,6 +68,13 @@ export const videoTask = task({
      * → cai na 1ª frase do roteiro (fallback) — nunca fica sem hook.
      */
     hookFrase?: string;
+    /**
+     * M-75 — b-roll POR CENA (alinhado por índice aos slides): query do tema da
+     * cena (o QUE mostrar) e domínio oficial quando a cena cita ferramenta
+     * nomeada (p/ UI real). Ausentes → b-roll cai na query genérica do nicho.
+     */
+    brollQueries?: string[];
+    brollDomains?: string[];
     /**
      * M-66 — mood da trilha de fundo casado ao TOM deste vídeo (escolhido pela
      * IA que gerou o roteiro). 1ª preferência na busca da música; ausente/
@@ -192,14 +203,33 @@ export const videoTask = task({
     if (brollEnabled) {
       console.log("[video-task] buscando cenas de b-roll...");
       const clipBuffers: (Buffer | null)[] = [];
+      // M-75 — b-roll POR CENA: cada cena tenta (a) a UI REAL da ferramenta (se a
+      // IA deu o domínio e o screenshot está ligado — gated F-22), entrando como
+      // STILL daquela cena; senão (b) um clipe Pixabay RELEVANTE ao tema da cena
+      // (brollQueries). Cap de screenshots/reel protege o free tier do Microlink.
+      // Tudo cai gracioso pro clipe do nicho → still → slideshow (nada quebra).
+      let shotsUsed = 0;
+      const MAX_SHOTS = 3;
       for (let i = 0; i < narrationSegments.length; i++) {
+        const minDurationSec = Math.min(
+          8,
+          Math.ceil(narrationSegments[i].durationMs / 1000)
+        );
+        const domain = payload.brollDomains?.[i];
+        if (domain && shotsUsed < MAX_SHOTS && toolScreenshotEnabled()) {
+          const shot = await fetchToolScreenshot(domain, { vertical: true });
+          if (shot) {
+            slideBuffers[i] = shot; // a cena mostra a UI real (still + caption)
+            clipBuffers.push(null); // sem clipe → o builder usa o still desta cena
+            shotsUsed++;
+            continue;
+          }
+        }
         clipBuffers.push(
           await fetchBrollClip(config.nicho, {
             index: i,
-            minDurationSec: Math.min(
-              8,
-              Math.ceil(narrationSegments[i].durationMs / 1000)
-            ),
+            minDurationSec,
+            query: payload.brollQueries?.[i], // M-75 — tema desta cena
           })
         );
       }

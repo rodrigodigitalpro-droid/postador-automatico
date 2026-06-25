@@ -110,6 +110,40 @@ describe("produceMedia", () => {
     expect(call.slides).toEqual(["Frase um.", "Frase dois.", "Frase tres."]);
   });
 
+  it("video M-75: alinha brollQueries/brollDomains ao nº de cenas pós-split", async () => {
+    const tasks = makeTasks();
+    const content = {
+      format: "video",
+      script: "Frase um. Frase dois. Frase tres.", // → 3 cenas
+      caption: "cap",
+      hashtags: ["h1", "h2", "h3", "h4", "h5"],
+      brollQueries: ["chatgpt code screen", "person editing canva"], // 2 → completa p/ 3 com ""
+      brollDomains: ["chatgpt.com", "canva.com", "notion.so", "extra.com"], // 4 → trunca p/ 3
+    } as GeneratedContent;
+
+    await produceMedia(content, baseConfig, baseConfig, tasks);
+
+    const call = (tasks.videoTask as ReturnType<typeof vi.fn>).mock.calls[0][0];
+    expect(call.brollQueries).toEqual(["chatgpt code screen", "person editing canva", ""]);
+    expect(call.brollDomains).toEqual(["chatgpt.com", "canva.com", "notion.so"]);
+  });
+
+  it("video sem brollQueries/brollDomains → undefined (cai no nicho, comportamento atual)", async () => {
+    const tasks = makeTasks();
+    const content = {
+      format: "video",
+      script: "Uma frase só.",
+      caption: "cap",
+      hashtags: ["h1", "h2", "h3", "h4", "h5"],
+    } as GeneratedContent;
+
+    await produceMedia(content, baseConfig, baseConfig, tasks);
+
+    const call = (tasks.videoTask as ReturnType<typeof vi.fn>).mock.calls[0][0];
+    expect(call.brollQueries).toBeUndefined();
+    expect(call.brollDomains).toBeUndefined();
+  });
+
   it("task falha (ok:false) → lança Error", async () => {
     const tasks = makeTasks({
       imageTask: vi.fn<ProduceMediaTasks["imageTask"]>(async () => ({

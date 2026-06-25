@@ -51,6 +51,15 @@ export const GeneratedContentSchema = z.discriminatedUnion("format", [
     // normalizado depois (normalizeMood). Ausente/inválido → cai na tendência do
     // nicho (comportamento atual) — degradação graciosa.
     musicMood: z.string().max(40).optional(),
+    // M-75 — B-ROLL POR CENA: a IA emite uma query EN concreta (2-5 palavras) do
+    // QUE mostrar para CADA FRASE do roteiro, NA MESMA ORDEM (espelha brollQuery
+    // do talking-head). produce-media alinha ao nº de cenas pós-scriptToSlides.
+    // Ausente → b-roll cai na query genérica do nicho (comportamento atual).
+    brollQueries: z.array(z.string().max(120)).optional(),
+    // M-75 — domínio OFICIAL por cena quando a frase cita uma ferramenta nomeada
+    // (ex.: "canva.com"), p/ a UI REAL (screenshot via Microlink, gated F-22).
+    // "" nas cenas sem ferramenta. Espelha slideDomains do carrossel.
+    brollDomains: z.array(z.string()).optional(),
   }),
   z.object({
     // Post de TEXTO PURO nativo do Threads (text-first): UMA frase/ideia curta de

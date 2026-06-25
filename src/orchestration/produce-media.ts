@@ -27,15 +27,18 @@ import { scriptToSlides } from "./script-to-slides.js";
  * errado por desalinhamento de comprimento. undefined/vazio → undefined (sem
  * logos, comportamento atual).
  */
-export function normalizeSlideDomains(
-  domains: string[] | undefined,
-  slideCount: number
+export function normalizeToCount(
+  arr: string[] | undefined,
+  count: number
 ): string[] | undefined {
-  if (!domains || domains.length === 0) return undefined;
-  const out = domains.slice(0, slideCount);
-  while (out.length < slideCount) out.push("");
+  if (!arr || arr.length === 0) return undefined;
+  const out = arr.slice(0, count);
+  while (out.length < count) out.push("");
   return out;
 }
+
+/** @deprecated alias — use `normalizeToCount`. Mantido p/ compat (M-65 #3, carrossel, testes). */
+export const normalizeSlideDomains = normalizeToCount;
 
 /** Resultado de uma task que retorna ok/output (espelha o triggerAndWait do Trigger.dev). */
 export type TaskInvocationResult<T> =
@@ -69,6 +72,10 @@ export interface ProduceMediaTasks {
     hookFrase?: string;
     /** M-66 — mood da trilha de fundo casado ao tom do vídeo (escolhido pela IA). */
     musicMood?: string;
+    /** M-75 — query de b-roll POR CENA (tema), alinhada por índice aos slides. */
+    brollQueries?: string[];
+    /** M-75 — domínio oficial por cena (ferramenta nomeada) p/ UI real, alinhado. */
+    brollDomains?: string[];
   }) => Promise<TaskInvocationResult<{ url: string; durationMs: number }>>;
 }
 
@@ -178,6 +185,17 @@ export async function produceMedia(
         // M-66 — mood da trilha casado ao tom do post; vira a 1ª preferência
         // do fetchBackgroundMusic (antes da tendência/nicho).
         musicMood: generatedContent.musicMood,
+        // M-75 — b-roll POR CENA: alinha os arrays da IA ao nº de cenas pós-split
+        // (scriptToSlides pode fundir/re-splitar frases). Faltantes → "" (cai pro
+        // nicho naquela cena, gracioso); excesso → truncado.
+        brollQueries: normalizeToCount(
+          generatedContent.brollQueries,
+          slides.length
+        ),
+        brollDomains: normalizeToCount(
+          generatedContent.brollDomains,
+          slides.length
+        ),
       });
 
       if (!videoResult.ok) {

@@ -217,6 +217,7 @@ You must decide the format: "image", "carousel", or "video".
     4. SINGLE FINAL CTA (only at the very end) — (a) follow ("me segue, posto todo dia") + (b) IF the post cites real resources/tools with REAL links, point to the caption ("os links estão na legenda / aqui embaixo"); otherwise pure engagement (save/comment). NEVER promise "link na bio"/"link no perfil"/"tá na bio" (the account does NOT control its bio — that would be dishonest). NEVER promise to send material by DM or comment, and NEVER invent/fabricate a URL (the account has no automatic delivery — those would be false promises).
   • First 3 seconds = a verbal hook (matching hookFrase) that creates tension or promise.
   • Short spoken sentences. Conversational. No on-screen-only formatting.
+  • B-ROLL PER SCENE: as you write each sentence of the script, picture the concrete clip/UI that ILLUSTRATES it, and emit "brollQueries" (one 2-5 EN-word query per sentence, in order) + "brollDomains" (the named tool's official domain for that sentence, else ""). The footage must match what is being SAID in that scene (the tool on screen, the action happening) — NEVER a generic stock cliché (no animals, nature, "robot", "futuristic AI").
 Choose the format that best serves THIS idea, and vary it — do not pick the same format every time. Each format serves different content goals and audience behaviors.
 </format_playbook>
 
