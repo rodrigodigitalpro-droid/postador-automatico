@@ -1,6 +1,6 @@
 // trigger/enqueue-for-active-accounts.ts
 import { schedules, logger } from "@trigger.dev/sdk";
-import { and, eq, desc, inArray } from "drizzle-orm";
+import { and, eq, ne, desc, inArray } from "drizzle-orm";
 import { db } from "../src/db/client.js";
 import { publications, socialAccounts, subscriptions } from "../src/db/schema.js";
 import { hasActiveAccess } from "../src/billing/access.js";
@@ -140,11 +140,19 @@ export const enqueueForActiveAccountsTask = schedules.task({
           continue;
         }
 
-        // recentFormats: hint de diversificação (últimas publicações da conta).
+        // recentFormats: memória do rodízio M-69. Só VISUAIS (image/carousel/
+        // reel) — o texto puro do Threads é outra lane (alta cadência) e, se
+        // entrasse aqui, enchia a janela de 6 e o rodízio visual ficava cego ao
+        // histórico real (caía sempre em carrossel, reel nunca saía — bug 2026-06-26).
         const recent = await db
           .select({ format: publications.format })
           .from(publications)
-          .where(eq(publications.socialAccountId, account.id))
+          .where(
+            and(
+              eq(publications.socialAccountId, account.id),
+              ne(publications.format, "text")
+            )
+          )
           .orderBy(desc(publications.createdAt))
           .limit(RECENT_FORMATS_LIMIT);
         const recentFormats = recent.map((r) => r.format);
