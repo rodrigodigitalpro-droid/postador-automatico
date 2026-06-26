@@ -307,12 +307,19 @@ export async function requestRegeneration(publicationId: string): Promise<Reques
 // ACTION: generateNow (W-39) — gerar 1 post sob demanda (fila vazia / on-demand)
 // ============================================================
 
-export async function generateNow(): Promise<RequestRegenerationResult> {
+export async function generateNow(
+  forceFormat?: string,
+): Promise<RequestRegenerationResult> {
   const session = await auth.api.getSession({ headers: await headers() });
   if (!session?.user?.id) {
     redirect('/login');
   }
   const userId = session.user.id;
+  // M-75/M-76 — "Gerar reel agora": força o formato vídeo (ou outro válido). Valor
+  // inválido é ignorado (a IA escolhe). O motor (regenerate-for-account) repassa.
+  const fmt = ['image', 'carousel', 'video'].includes(forceFormat ?? '')
+    ? forceFormat
+    : undefined;
 
   try {
     // Conta social ativa do usuário (primeira ativa).
@@ -374,6 +381,7 @@ export async function generateNow(): Promise<RequestRegenerationResult> {
       socialAccountId: account.id,
       userId,
       forcePending: true,
+      forceFormat: fmt,
     });
 
     if (!trigger.ok) {

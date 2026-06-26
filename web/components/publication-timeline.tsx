@@ -181,9 +181,15 @@ export function PublicationTimeline({
             Passado, presente e futuro do que o Postador faz por você.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <UploadVideoButton />
           <GenerateNowButton />
+          {/* M-75/M-76 — gerar um reel sob demanda (voz LMNT + música + b-roll por cena). */}
+          <GenerateNowButton
+            forceFormat="video"
+            label="Gerar reel agora"
+            variant="outline"
+          />
         </div>
       </div>
 
