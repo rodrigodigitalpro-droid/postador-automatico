@@ -3,9 +3,43 @@ import {
   buildMarketIntelPrompt,
   parseMarketBrief,
   formatMarketBriefForPrompt,
+  hasHotNewsAngle,
+  looksSeasonalVague,
+  isStrongNewsBrief,
   todayUTC,
   type MarketBrief,
 } from "../market-intel.js";
+
+describe("looksSeasonalVague + isStrongNewsBrief (M-90)", () => {
+  const brief = (angles: MarketBrief["angles"]): MarketBrief => ({
+    niche: "inteligência artificial",
+    date: "2026-06-28",
+    angles,
+  });
+
+  it("brief sazonal ('Verão da IA', mid-year, playlist) é detectado como vago", () => {
+    const sazonal = brief([
+      { hook: "Your summer AI playlist just got an upgrade", angle: "summer entertainment", type: "sazonal" },
+      { hook: "Mid-year AI ethics check", angle: "midpoint of 2026 review", type: "debate" },
+      { hook: "The summer hiring boom for AI pros", angle: "Q3 hiring ramps up", type: "recorrente" },
+    ]);
+    expect(looksSeasonalVague(sazonal)).toBe(true);
+    expect(isStrongNewsBrief(sazonal)).toBe(false); // tem "debate" mas é sazonal → não forte
+  });
+
+  it("brief com evento REAL nomeado não é sazonal e é forte", () => {
+    const real = brief([
+      { hook: "Claude Opus 4.8 vs GPT-5.5 Pro race heats up", angle: "frontier model competition", type: "tendência" },
+      { hook: "EU AI Act fully applies in August", angle: "regulation is now an obligation", type: "evento" },
+    ]);
+    expect(looksSeasonalVague(real)).toBe(false);
+    expect(isStrongNewsBrief(real)).toBe(true);
+  });
+
+  it("ângulos vazios → tratado como vago (força reuso)", () => {
+    expect(looksSeasonalVague(brief([]))).toBe(true);
+  });
+});
 
 describe("buildMarketIntelPrompt", () => {
   it("inclui o nicho e a data", () => {
@@ -94,9 +128,64 @@ describe("formatMarketBriefForPrompt", () => {
     expect(out).toContain("[debate] Mito da proteína — debate recorrente");
   });
 
-  it("instrui a usar no máximo um ângulo", () => {
+  it("instrui a usar no máximo um ângulo (modo tempero, default)", () => {
     const out = formatMarketBriefForPrompt(brief);
     expect(out.toLowerCase()).toContain("at most one");
+  });
+
+  it("M-77 — em newsMode, inverte a trava: a notícia vira o TEMA do post", () => {
+    const out = formatMarketBriefForPrompt(brief, true);
+    expect(out.toLowerCase()).not.toContain("at most one");
+    expect(out).toContain("BUILD today's post AROUND");
+    expect(out.toLowerCase()).toContain("topic of the post");
+  });
+});
+
+describe("hasHotNewsAngle (M-77)", () => {
+  const make = (type: string): MarketBrief => ({
+    niche: "IA",
+    date: "2026-06-26",
+    angles: [{ hook: "H", angle: "A", type }],
+  });
+
+  it("detecta lançamento/evento/tendência/debate/notícia como quente", () => {
+    for (const t of ["lançamento", "evento", "tendência", "debate", "notícia"]) {
+      expect(hasHotNewsAngle(make(t))).toBe(true);
+    }
+  });
+
+  it("ignora acento e caixa no tipo livre da IA", () => {
+    expect(hasHotNewsAngle(make("LANÇAMENTO"))).toBe(true);
+    expect(hasHotNewsAngle(make("Tendencia"))).toBe(true);
+  });
+
+  it("evergreen puro (sazonal/recorrente) NÃO é quente", () => {
+    expect(hasHotNewsAngle(make("sazonal"))).toBe(false);
+    expect(hasHotNewsAngle(make("recorrente"))).toBe(false);
+  });
+
+  it("tolera pontuação, palavra extra e plural no tipo livre da IA", () => {
+    expect(hasHotNewsAngle(make("Lançamento!"))).toBe(true);
+    expect(hasHotNewsAngle(make("notícia urgente"))).toBe(true);
+    expect(hasHotNewsAngle(make("tendências de mercado"))).toBe(true);
+    expect(hasHotNewsAngle(make("lançamento de produto"))).toBe(true);
+  });
+
+  it("NÃO casa quente dentro de palavra não-relacionada", () => {
+    expect(hasHotNewsAngle(make("eventualmente recorrente"))).toBe(false);
+    expect(hasHotNewsAngle(make("sazonalidade"))).toBe(false);
+  });
+
+  it("basta UM ângulo quente entre vários evergreen", () => {
+    const brief: MarketBrief = {
+      niche: "IA",
+      date: "2026-06-26",
+      angles: [
+        { hook: "H1", angle: "A1", type: "sazonal" },
+        { hook: "H2", angle: "A2", type: "lançamento" },
+      ],
+    };
+    expect(hasHotNewsAngle(brief)).toBe(true);
   });
 });
 
@@ -145,5 +234,41 @@ describe("tendência de trilha sonora (M-41)", () => {
     const brief = parseMarketBrief(raw, niche, date);
     expect(brief).not.toBeNull();
     expect(brief!.music).toBeUndefined();
+  });
+});
+
+describe("trendjacking amplo + brand safety (pedido do fundador)", () => {
+  it("o prompt grounded pede tendências AMPLAS com ponte pro nicho", () => {
+    const p = buildMarketIntelPrompt("inteligência artificial", "2026-06-29", undefined, true);
+    expect(p).toContain("TRENDJACKING");
+    expect(p).toContain("BRIDGE");
+    expect(p.toLowerCase()).toContain("sports"); // exemplos de trend amplo
+  });
+
+  it("o prompt (grounded e não-grounded) tem trava de BRAND SAFETY contra o sensível", () => {
+    const g = buildMarketIntelPrompt("ia", "2026-06-29", undefined, true);
+    const ng = buildMarketIntelPrompt("ia", "2026-06-29", undefined, false);
+    for (const p of [g, ng]) {
+      expect(p).toContain("BRAND SAFETY");
+      expect(p.toLowerCase()).toContain("tragedies");
+    }
+  });
+
+  it("mantém a proibição de inventar fato/placar", () => {
+    const p = buildMarketIntelPrompt("ia", "2026-06-29", undefined, true);
+    expect(p.toLowerCase()).toMatch(/never invent|real, current facts/i);
+  });
+
+  it("newsMode instrui a fazer a PONTE do trend pro nicho (hook→payoff)", () => {
+    const brief: MarketBrief = {
+      niche: "ia",
+      date: "2026-06-29",
+      angles: [{ hook: "Brasil virou sobre o Japão", angle: "lição de iteração", type: "evento" }],
+    };
+    const out = formatMarketBriefForPrompt(brief, true).toLowerCase();
+    expect(out).toContain("bridged to the niche");
+    expect(out).toContain("payoff");
+    // preserva o contrato M-77
+    expect(out).toContain("topic of the post");
   });
 });

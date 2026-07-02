@@ -34,6 +34,13 @@ export const GeneratedContentSchema = z.discriminatedUnion("format", [
     // CTA). Opcional; ausente -> nenhum logo (comportamento atual). O domínio é o
     // caminho CONFIÁVEL p/ o logo.dev (por nome traria marca errada).
     slideDomains: z.array(z.string()).optional(),
+    // M-103 — query de IMAGEM DE FUNDO por slide (EN, 2-4 palavras), ALINHADA por
+    // índice com `slides`, casada com o TEXTO DAQUELE slide (não o tema geral do
+    // post). "" na capa (reusa imageQuery), no slide de texto e no CTA (ficam no
+    // gradiente limpo). Espelha slideDomains/brollQueries. Ausente → cai no
+    // imageQuery global (comportamento pré-M-103). Corrige a raiz da incoerência:
+    // antes UMA query servia todos os slides → foto do tema, não do slide.
+    slideQueries: z.array(z.string().max(120)).optional(),
   }),
   z.object({
     format: z.literal("video"),

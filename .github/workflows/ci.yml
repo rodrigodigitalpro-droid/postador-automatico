@@ -20,6 +20,9 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci --legacy-peer-deps
+      # AUD-F5 — falha se o espelho src/db/schema.ts sair de sincronia com o
+      # canônico web/db/schema.ts (drift já causou incidente em produção).
+      - run: node scripts/check-schema-drift.mjs
       - run: npm run typecheck
       # tts-generator excluído: sensível a ambiente/rede (M-20 no MELHORIAS.md).
       - run: npx vitest run --exclude "**/tts-generator.test.ts"

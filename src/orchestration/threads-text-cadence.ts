@@ -20,3 +20,28 @@ export function resolveThreadsTextIntervalHours(
   const env = Number(envHours ?? 0);
   return Number.isFinite(env) && env > 0 ? env : 0;
 }
+
+/**
+ * AUD-F7 — já passou tempo suficiente desde o último post de texto PUBLICADO?
+ * (decisão pura, testável — a query do banco fica no trigger).
+ *
+ * A âncora é o `publishedAt` do último post de texto com status='published',
+ * NÃO o `createdAt`. PORQUÊ: um post aprovado com ATRASO (criado 8h, publicado
+ * 14h) media o intervalo a partir das 8h e deixava o próximo texto sair colado
+ * no das 14h. Ancorar no momento de PUBLICAÇÃO real espaça de fato os posts.
+ * Posts nunca publicados não têm publishedAt (passam como null) e NÃO contam:
+ * sem publicação anterior, está sempre na hora (return true).
+ *
+ * @param lastPublishedAt publishedAt do último post de texto publicado (ou null/undefined)
+ * @param intervalHours   intervalo efetivo em horas (>0; ver resolveThreadsTextIntervalHours)
+ * @param now             instante de referência
+ */
+export function isThreadsTextDue(
+  lastPublishedAt: Date | null | undefined,
+  intervalHours: number,
+  now: Date
+): boolean {
+  if (!lastPublishedAt) return true;
+  const intervalMs = intervalHours * 3_600_000;
+  return now.getTime() - lastPublishedAt.getTime() >= intervalMs;
+}

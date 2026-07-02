@@ -19,6 +19,7 @@
 import type { GeneratedContent } from "../schemas/generated-content.js";
 import type { ClientConfig } from "../schemas/client-config.js";
 import { scriptToSlides } from "./script-to-slides.js";
+import { fixHookAnglicisms } from "../generation/anti-slop-guard.js";
 
 /**
  * M-65 #3 — alinha os domínios de logo ao número de slides. A IA deve devolver
@@ -39,6 +40,30 @@ export function normalizeToCount(
 
 /** @deprecated alias — use `normalizeToCount`. Mantido p/ compat (M-65 #3, carrossel, testes). */
 export const normalizeSlideDomains = normalizeToCount;
+
+/**
+ * M-89/Item-A (SINCRONIA cena↔fala) — re-alinha um array da IA (1 entrada por
+ * FRASE) ao nº de CENAS pós-`scriptToSlides` (que funde/re-splita frases,
+ * mudando a contagem). `normalizeToCount` só truncava/preenchia → a query da
+ * cena saía DESLOCADA (queixa do fundador: "a UI do ChatGPT aparece ANTES da
+ * narração falar dele"). Aqui mapeia por POSIÇÃO PROPORCIONAL: cena i recebe a
+ * entrada da fração equivalente no array de origem. Quando as contagens batem
+ * (caso comum) é identidade. undefined/vazio → undefined (cai pro nicho).
+ */
+export function remapToCount(
+  arr: string[] | undefined,
+  count: number
+): string[] | undefined {
+  if (!arr || arr.length === 0 || count <= 0) return undefined;
+  if (arr.length === count) return arr.slice();
+  const out: string[] = [];
+  for (let i = 0; i < count; i++) {
+    const frac = count === 1 ? 0 : i / (count - 1);
+    const srcIdx = Math.round(frac * (arr.length - 1));
+    out.push(arr[srcIdx] ?? "");
+  }
+  return out;
+}
 
 /** Resultado de uma task que retorna ok/output (espelha o triggerAndWait do Trigger.dev). */
 export type TaskInvocationResult<T> =
@@ -62,6 +87,8 @@ export interface ProduceMediaTasks {
     imageQuery?: string;
     /** Logo real da ferramenta por slide (domínio alinhado a slides). */
     slideDomains?: string[];
+    /** M-103 — query de imagem de fundo POR SLIDE (tema do slide), alinhada a slides. */
+    slideQueries?: string[];
   }) => Promise<TaskInvocationResult<{ urls: string[] }>>;
   videoTask: (payload: {
     slides: string[];
@@ -140,10 +167,22 @@ export async function produceMedia(
       const carouselResult = await tasks.carouselTask({
         slides: generatedContent.slides,
         clientConfig: rawClientConfig,
-        template: generatedContent.template,
+        // M-98 — PADRÃO VISUAL ÚNICO: força o template "dramatic" (capa/manchete
+        // gigante + gradiente da marca) em TODO carrossel. Antes a IA escolhia
+        // (dramatic/thread/default) → o "default" saía feio (texto pequeno) e a
+        // mistura quebrava o padrão visual (queixa do fundador). Kill-switch
+        // CAROUSEL_TEMPLATE se um dia quisermos variar de novo.
+        template: process.env.CAROUSEL_TEMPLATE || "dramatic",
         imageQuery: generatedContent.imageQuery,
         slideDomains: normalizeSlideDomains(
           generatedContent.slideDomains,
+          generatedContent.slides.length
+        ),
+        // M-103 — query de imagem POR SLIDE alinhada 1:1 a slides (trunca/preenche
+        // "" — NÃO remapToCount, que é proporcional p/ cenas do reel). Cada slide
+        // recebe a foto do SEU tema; ausente → carousel-task resolve (capa=tema).
+        slideQueries: normalizeToCount(
+          generatedContent.slideQueries,
           generatedContent.slides.length
         ),
       });
@@ -170,6 +209,19 @@ export async function produceMedia(
       // Contract 2: script:string → slides:string[] via scriptToSlides()
       const slides = scriptToSlides(generatedContent.script);
 
+      // M-89/Item-C — sonda de desalinhamento: discrimina se a IA emitiu o nº
+      // ERRADO de queries ou se o scriptToSlides MUDOU a contagem (funde/splita).
+      if (
+        generatedContent.brollQueries &&
+        generatedContent.brollQueries.length !== slides.length
+      ) {
+        logger?.info("produce-media: brollQueries desalinhado de slides (remap)", {
+          clientId: clientConfig.clientId,
+          queries: generatedContent.brollQueries.length,
+          slides: slides.length,
+        });
+      }
+
       logger?.info("produce-media: roteando para video-task", {
         clientId: clientConfig.clientId,
         slideCount: slides.length,
@@ -181,21 +233,22 @@ export async function produceMedia(
         imageQuery: generatedContent.imageQuery,
         // M-54 — frase-âncora do hook (TARJA VERMELHA 0-3s). Ausente → o
         // video-task cai na 1ª frase do roteiro (fallback).
-        hookFrase: generatedContent.hookFrase,
+        // M-79 — rede de segurança: corrige anglicismos vazados ("AGENTS"→"AGENTES")
+        // mesmo se a IA desobedecer o lock de idioma do prompt.
+        hookFrase: generatedContent.hookFrase
+          ? fixHookAnglicisms(generatedContent.hookFrase)
+          : generatedContent.hookFrase,
         // M-66 — mood da trilha casado ao tom do post; vira a 1ª preferência
         // do fetchBackgroundMusic (antes da tendência/nicho).
         musicMood: generatedContent.musicMood,
         // M-75 — b-roll POR CENA: alinha os arrays da IA ao nº de cenas pós-split
         // (scriptToSlides pode fundir/re-splitar frases). Faltantes → "" (cai pro
         // nicho naquela cena, gracioso); excesso → truncado.
-        brollQueries: normalizeToCount(
-          generatedContent.brollQueries,
-          slides.length
-        ),
-        brollDomains: normalizeToCount(
-          generatedContent.brollDomains,
-          slides.length
-        ),
+        // M-89/Item-A — remap PROPORCIONAL (não truncate/pad) p/ a query da cena
+        // casar com a fala daquela cena mesmo quando o scriptToSlides muda a
+        // contagem de frases → mata o "UI aparece antes da narração falar dela".
+        brollQueries: remapToCount(generatedContent.brollQueries, slides.length),
+        brollDomains: remapToCount(generatedContent.brollDomains, slides.length),
       });
 
       if (!videoResult.ok) {
@@ -203,6 +256,39 @@ export async function produceMedia(
           clientId: clientConfig.clientId,
           error: videoResult.error,
         });
+        // M-86 — REDE DE SEGURANÇA: o reel automático falhou. Em vez de derrubar
+        // o slot inteiro (Instagram SEM post naquele horário), caímos pra uma
+        // IMAGEM com o MESMO roteiro. Foi isso que secou o IG: o rodízio (M-69)
+        // força 1 slot/dia pra vídeo, e o video-task NUNCA produziu 1 reel em
+        // prod (provável: máquina large-1x não provisiona) → o slot morria e
+        // sobrava 1 post/dia. NÃO é degradação silenciosa: logamos como erro e a
+        // linha entra como 'image' (visível no painel). Kill-switch:
+        // REEL_IMAGE_FALLBACK=off volta a falhar o slot (comportamento antigo).
+        const fallbackEnabled =
+          (process.env.REEL_IMAGE_FALLBACK ?? "").toLowerCase() !== "off";
+        if (fallbackEnabled) {
+          logger?.error(
+            "produce-media: rede de segurança M-86 — caindo de reel → imagem",
+            { clientId: clientConfig.clientId }
+          );
+          const imageFallback = await tasks.imageTask({
+            // M-92 — usa o HOOK curto (não a narração longa do reel), senão a
+            // imagem do fallback vira parede de texto. generate_image também
+            // trava (1ª frase), mas o hook é um título deliberado melhor.
+            script: generatedContent.hookFrase
+              ? fixHookAnglicisms(generatedContent.hookFrase)
+              : generatedContent.script,
+            clientConfig: rawClientConfig,
+            imageQuery: generatedContent.imageQuery,
+          });
+          if (imageFallback.ok) {
+            return { format: "image", mediaUrl: imageFallback.output.url };
+          }
+          logger?.error(
+            "produce-media: fallback de imagem TAMBÉM falhou — slot perdido",
+            { clientId: clientConfig.clientId, error: imageFallback.error }
+          );
+        }
         throw new Error(
           `video-task falhou: ${JSON.stringify(videoResult.error)}`
         );

@@ -4,6 +4,13 @@ import fs from "fs/promises";
 import path from "path";
 import os from "os";
 import { randomUUID } from "crypto";
+import { execFile } from "child_process";
+import { promisify } from "util";
+
+const execFileAsync = promisify(execFile);
+function ffmpegBin(): string {
+  return process.env.FFMPEG_PATH || "ffmpeg";
+}
 
 // Configurar FFPROBE_PATH se disponivel (injetado pela extension em prod) — usado para
 // medir duracao de MP3 gerado pela ElevenLabs.
@@ -16,10 +23,13 @@ if (process.env.FFPROBE_PATH) {
  * Preferimos vozes "Multilingual" (mais naturais e expressivas). Override por env:
  *   TTS_VOICE_PT_BR, TTS_VOICE_EN_US, TTS_VOICE_ES_ES.
  */
+// M-88 — voz MASCULINA por padrão no PT-BR (coerência com o perfil do fundador;
+// feedback direto). Antônio é a voz neural masculina nativa do Edge em pt-BR.
+// Override por env TTS_VOICE_PT_BR (ex.: a voz clonada quando houver créditos).
 const DEFAULT_VOICE_MAP: Record<string, string> = {
-  "pt-BR": "pt-BR-ThalitaMultilingualNeural",
-  "en-US": "en-US-AvaMultilingualNeural",
-  "es-ES": "es-ES-XimenaMultilingualNeural",
+  "pt-BR": "pt-BR-AntonioNeural",
+  "en-US": "en-US-AndrewMultilingualNeural",
+  "es-ES": "es-ES-AlvaroNeural",
 };
 
 const VOICE_ENV_MAP: Record<string, string> = {
@@ -62,6 +72,31 @@ export async function generateNarrationSegments(
   texts: string[],
   language: string
 ): Promise<NarrationSegment[]> {
+  // M-101 — VOZ NATURAL do Google (Gemini TTS, voz Charon) quando há uma chave
+  // DEDICADA (GEMINI_TTS_API_KEY, separada da geração de conteúdo pra não roubar
+  // cota). Opção A do fundador: grátis, best-effort. É ALL-OR-NOTHING por reel —
+  // se QUALQUER segmento falhar (429/cota/erro), o reel INTEIRO cai pro Edge, pra
+  // NUNCA trocar de voz no meio do reel (que soaria quebrado). Voz do Google
+  // quando a cota permite; Edge (grátis, ilimitado) quando estoura.
+  const geminiKey = process.env.GEMINI_TTS_API_KEY;
+  if (geminiKey && (process.env.TTS_PROVIDER ?? "").toLowerCase() !== "edge") {
+    try {
+      const voice = process.env.GEMINI_TTS_VOICE || "Charon";
+      const segs: NarrationSegment[] = [];
+      for (const text of texts) {
+        segs.push(await synthesizeGemini(text, geminiKey, voice));
+      }
+      return segs;
+    } catch (error) {
+      console.warn(
+        `[tts-generator] Gemini TTS indisponível (${
+          error instanceof Error ? error.message.slice(0, 90) : String(error)
+        }) — reel inteiro no Edge (voz consistente)`
+      );
+      // cai pro caminho Edge/LMNT/ElevenLabs abaixo
+    }
+  }
+
   const provider = (process.env.TTS_PROVIDER ?? "").toLowerCase();
   // M-74 — LMNT: voz CLONADA do dono nos reels automáticos (b-roll, sem rosto).
   const useLmnt = provider === "lmnt" && !!process.env.LMNT_API_KEY;
@@ -254,6 +289,111 @@ async function synthesizeLmnt(
 }
 
 /**
+ * M-101 — sintetiza via Gemini TTS (voz natural do Google, ex.: Charon). Devolve
+ * MP3 (converte o PCM 24kHz/16-bit/mono da API pra MP3 = uniforme com o resto do
+ * pipeline, pra o concat do reel funcionar). LANÇA em qualquer erro (429/cota/
+ * rede) → o caller cai pro Edge. Doc: ai.google.dev/gemini-api/docs/speech-generation.
+ */
+async function synthesizeGemini(
+  text: string,
+  apiKey: string,
+  voice: string
+): Promise<NarrationSegment> {
+  const model = process.env.GEMINI_TTS_MODEL || "gemini-2.5-flash-preview-tts";
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+    model
+  )}:generateContent`;
+  const body = JSON.stringify({
+    contents: [{ parts: [{ text }] }],
+    generationConfig: {
+      responseModalities: ["AUDIO"],
+      speechConfig: {
+        voiceConfig: { prebuiltVoiceConfig: { voiceName: voice } },
+      },
+    },
+  });
+  // Retry leve no 429 (limite por MINUTO do free-tier é baixo; um reel são várias
+  // falas em sequência). Espera o Retry-After (ou ~12s) e tenta 1x mais. Se ainda
+  // 429/erro, LANÇA → o reel inteiro cai pro Edge (all-or-nothing).
+  let res: Response | null = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
+      body,
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (res.status !== 429) break;
+    if (attempt === 0) {
+      const ra = Number(res.headers.get("retry-after"));
+      await new Promise((r) =>
+        setTimeout(r, Number.isFinite(ra) && ra > 0 ? Math.min(ra * 1000, 20_000) : 12_000)
+      );
+    }
+  }
+  if (!res || !res.ok) throw new Error(`Gemini TTS HTTP ${res?.status ?? "sem resposta"}`);
+  const data = (await res.json()) as {
+    candidates?: {
+      content?: {
+        parts?: Array<{
+          inlineData?: { data?: string };
+          inline_data?: { data?: string };
+        }>;
+      };
+    }[];
+  };
+  const part = data.candidates?.[0]?.content?.parts?.[0];
+  const b64 = part?.inlineData?.data ?? part?.inline_data?.data;
+  if (!b64) throw new Error("Gemini TTS: resposta sem áudio");
+  const audioBuffer = await pcmToMp3(Buffer.from(b64, "base64"), 24000);
+  let durationMs: number;
+  try {
+    durationMs = await probeDurationMs(audioBuffer);
+  } catch {
+    durationMs = estimateDurationMs(text);
+  }
+  return { text, audioBuffer, durationMs };
+}
+
+/** Cabeçalho WAV de 44 bytes para PCM 16-bit mono (embrulha o PCM cru do Gemini). */
+function pcmToWav(pcm: Buffer, sampleRate: number): Buffer {
+  const b = Buffer.alloc(44 + pcm.length);
+  b.write("RIFF", 0);
+  b.writeUInt32LE(36 + pcm.length, 4);
+  b.write("WAVE", 8);
+  b.write("fmt ", 12);
+  b.writeUInt32LE(16, 16);
+  b.writeUInt16LE(1, 20); // PCM
+  b.writeUInt16LE(1, 22); // mono
+  b.writeUInt32LE(sampleRate, 24);
+  b.writeUInt32LE(sampleRate * 2, 28); // byte rate (mono 16-bit)
+  b.writeUInt16LE(2, 32); // block align
+  b.writeUInt16LE(16, 34); // bits/sample
+  b.write("data", 36);
+  b.writeUInt32LE(pcm.length, 40);
+  pcm.copy(b, 44);
+  return b;
+}
+
+/** Converte PCM cru (Gemini) → MP3 via ffmpeg (uniformidade com Edge/ElevenLabs). */
+async function pcmToMp3(pcm: Buffer, sampleRate: number): Promise<Buffer> {
+  const wavPath = path.join(os.tmpdir(), `gtts-${randomUUID()}.wav`);
+  const mp3Path = path.join(os.tmpdir(), `gtts-${randomUUID()}.mp3`);
+  try {
+    await fs.writeFile(wavPath, pcmToWav(pcm, sampleRate));
+    await execFileAsync(
+      ffmpegBin(),
+      ["-y", "-i", wavPath, "-codec:a", "libmp3lame", "-b:a", "96k", mp3Path],
+      { maxBuffer: 64 * 1024 * 1024 }
+    );
+    return await fs.readFile(mp3Path);
+  } finally {
+    await fs.unlink(wavPath).catch(() => {});
+    await fs.unlink(mp3Path).catch(() => {});
+  }
+}
+
+/**
  * Mede a duracao (ms) de um buffer MP3 gravando em arquivo temp e usando ffprobe.
  */
 async function probeDurationMs(audioBuffer: Buffer): Promise<number> {
@@ -294,4 +434,23 @@ function estimateDurationMs(text: string): number {
  */
 export function totalDurationMs(segments: NarrationSegment[]): number {
   return segments.reduce((sum, s) => sum + s.durationMs, 0);
+}
+
+/**
+ * M-87 — quantas cenas iniciais cabem em `maxMs` de narração. Em vez de ABORTAR
+ * o reel quando o roteiro passa do teto (o autopilot perdia o reel inteiro),
+ * o caller apara as cenas finais até caber → reel mais curto, mas existe.
+ * Retorna o nº de cenas a MANTER (≥1). Função PURA. Se a 1ª cena sozinha já
+ * estoura o teto, retorna 1 (caso anômalo — o caller decide se ainda aborta).
+ */
+export function fitSegmentCount(
+  segments: NarrationSegment[],
+  maxMs: number
+): number {
+  let acc = 0;
+  for (let i = 0; i < segments.length; i++) {
+    acc += segments[i].durationMs;
+    if (acc > maxMs) return Math.max(1, i); // mantém as cenas ANTES de estourar
+  }
+  return segments.length;
 }

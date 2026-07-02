@@ -10,6 +10,33 @@
  * O token NUNCA é logado.
  */
 
+// AUD-F2 — janela de "claim em voo". Um claim (status='publishing') mais NOVO
+// que STALE_CLAIM_MS pode pertencer a um run VIVO (o cron dá até maxDuration=480s
+// por run; um disparo manual pode rodar concorrente). Só recuperamos como órfão
+// claims mais velhos que isto — 10min > 480s do run + margem. Falhar um claim em
+// voo perderia um item legítimo (e, pior, poderia forçar reaprovação de um post
+// que já saiu na Meta → duplicata).
+export const STALE_CLAIM_MS = 10 * 60_000; // 10 min
+
+/**
+ * AUD-F2 — decide se um claim 'publishing' é ÓRFÃO (de run morto) e pode ser
+ * recuperado como 'failed', ou se ainda pode estar EM VOO num run vivo.
+ *
+ * `claimedAt` = publications.updatedAt no momento da reserva (o Passo 1 carimba).
+ *   - null → linha antiga sem carimbo (pré-AUD-F2): trata como órfão (true), pois
+ *     não temos como provar que está em voo — o comportamento seguro histórico.
+ *   - claim recente (dentro da janela) → EM VOO (false): não mexer.
+ *   - claim velho (fora da janela) → órfão (true): recuperar.
+ */
+export function isStaleClaim(
+  claimedAt: Date | null,
+  now: Date,
+  staleMs: number = STALE_CLAIM_MS
+): boolean {
+  if (!claimedAt) return true;
+  return now.getTime() - claimedAt.getTime() >= staleMs;
+}
+
 /** Cliente Meta mínimo (subset de MetaApiClient) — facilita mocking nos testes. */
 export interface MetaPublisher {
   publishImage(imageUrl: string, caption: string): Promise<string>;

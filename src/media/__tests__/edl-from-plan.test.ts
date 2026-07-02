@@ -71,9 +71,10 @@ describe("edlFromContentPlan (F1.C — plano → EDL)", () => {
   it("funde trecho curto (< min) no anterior, sem gaps", () => {
     const edl = edlFromContentPlan(
       plan([
-        { tipo: "hook", t0: 0, t1: 4, tratamento: "face-direct" },
-        { tipo: "transicao", t0: 4, t1: 4.5, tratamento: "face-direct" }, // 0.5s curto
-        { tipo: "cta", t0: 4.5, t1: 10, tratamento: "face-direct" },
+        { tipo: "hook", t0: 0, t1: 4, tratamento: "face-direct", brollNeeded: false },
+        // 0.5s curto
+        { tipo: "transicao", t0: 4, t1: 4.5, tratamento: "face-direct", brollNeeded: false },
+        { tipo: "cta", t0: 4.5, t1: 10, tratamento: "face-direct", brollNeeded: false },
       ]),
       10,
       []
@@ -90,7 +91,7 @@ describe("edlFromContentPlan (F1.C — plano → EDL)", () => {
     expect(edlFromContentPlan(plan([]), 10, [])).toEqual([]);
     expect(
       edlFromContentPlan(
-        plan([{ tipo: "hook", t0: 0, t1: 5, tratamento: "face-direct" }]),
+        plan([{ tipo: "hook", t0: 0, t1: 5, tratamento: "face-direct", brollNeeded: false }]),
         0,
         []
       )

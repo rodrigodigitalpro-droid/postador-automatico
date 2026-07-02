@@ -12,7 +12,22 @@ import {
   parseDefaultPlatforms,
 } from "../src/scheduling/schedule-plan.js";
 import { pickNextFormat } from "../src/generation/format-rotation.js";
+import {
+  resolveNicheProfile,
+  DEFAULT_PROFILE,
+} from "../src/niches/niche-profile.js";
 import { enqueueContentTask } from "./enqueue-content.js";
+
+/**
+ * AUD-F7 — o nicho casa com uma chave do registro do motor (perfil dedicado)
+ * ou cai no perfil default? Usado só pra ENRIQUECER o WARN de agenda vazia (não
+ * bloqueia nada — o nicho é livre por design; ver src/niches/niche-profile.ts).
+ * resolveNicheProfile retorna a MESMA referência DEFAULT_PROFILE quando nenhuma
+ * chave casa, então a comparação por identidade basta (sem tocar no registro).
+ */
+function isNicheKnown(niche: string): boolean {
+  return resolveNicheProfile(niche) !== DEFAULT_PROFILE;
+}
 
 /** Quantos formatos recentes buscar por conta para diversificar a geração. */
 const RECENT_FORMATS_LIMIT = 6;
@@ -91,6 +106,42 @@ export const enqueueForActiveAccountsTask = schedules.task({
       subs.filter((s) => hasActiveAccess(s, now)).map((s) => s.userId)
     );
 
+    // AUD-F7 — formatos recentes em UMA query batch (antes: 1 query POR conta =
+    // N+1). Busca os visuais recentes de TODAS as contas de uma vez e agrupa em
+    // memória. PORQUÊ do limite generoso: `limit` corta o resultado TOTAL; se
+    // uma conta muito ativa monopolizasse as primeiras linhas, contas menos
+    // ativas ficariam sem histórico. Reservar RECENT_FORMATS_LIMIT por conta no
+    // teto garante que cada conta receba sua janela cheia. Semântica preservada:
+    // só VISUAIS (ne 'text'), ordem nova→antiga, RECENT_FORMATS_LIMIT por conta.
+    const accountIds = accounts.map((a) => a.id);
+    const recentByAccount = new Map<string, string[]>();
+    if (accountIds.length > 0) {
+      const recentRows = await db
+        .select({
+          socialAccountId: publications.socialAccountId,
+          format: publications.format,
+        })
+        .from(publications)
+        .where(
+          and(
+            inArray(publications.socialAccountId, accountIds),
+            ne(publications.format, "text")
+          )
+        )
+        .orderBy(desc(publications.createdAt))
+        .limit(accountIds.length * RECENT_FORMATS_LIMIT);
+      // Agrupa mantendo os RECENT_FORMATS_LIMIT mais recentes por conta (as linhas
+      // já vêm nova→antiga, então basta parar quando a conta encher a janela).
+      for (const row of recentRows) {
+        const list = recentByAccount.get(row.socialAccountId);
+        if (list) {
+          if (list.length < RECENT_FORMATS_LIMIT) list.push(row.format);
+        } else {
+          recentByAccount.set(row.socialAccountId, [row.format]);
+        }
+      }
+    }
+
     let enqueued = 0;
     let skipped = 0;
     let skippedNoPlan = 0;
@@ -144,18 +195,9 @@ export const enqueueForActiveAccountsTask = schedules.task({
         // reel) — o texto puro do Threads é outra lane (alta cadência) e, se
         // entrasse aqui, enchia a janela de 6 e o rodízio visual ficava cego ao
         // histórico real (caía sempre em carrossel, reel nunca saía — bug 2026-06-26).
-        const recent = await db
-          .select({ format: publications.format })
-          .from(publications)
-          .where(
-            and(
-              eq(publications.socialAccountId, account.id),
-              ne(publications.format, "text")
-            )
-          )
-          .orderBy(desc(publications.createdAt))
-          .limit(RECENT_FORMATS_LIMIT);
-        const recentFormats = recent.map((r) => r.format);
+        // AUD-F7 — lê do batch pré-carregado (recentByAccount), não mais 1 query
+        // por conta. Ordem nova→antiga preservada.
+        const recentFormats = recentByAccount.get(account.id) ?? [];
         // M-69 — rodízio: histórico em ordem antiga→nova (a query vem nova→antiga).
         // Avança DENTRO do dia (cada post gerado entra no histórico) pra os N
         // horários do dia também se alternarem, não só dia-a-dia.
@@ -163,16 +205,30 @@ export const enqueueForActiveAccountsTask = schedules.task({
 
         // v4.3 AGENDA: horários do dia — fixos do usuário OU picos do nicho
         // (postsPerDay janelas). 1 post gerado POR HORÁRIO.
+        const niche = account.nicho ?? "";
         const publishTimes = planPublishTimes({
-          niche: account.nicho ?? "",
+          niche,
           scheduleTimes: account.scheduleTimes,
           postsPerDay: account.postsPerDay ?? 1,
         });
         if (publishTimes.length === 0) {
           skipped++;
+          // AUD-F7 — WARN EXPLÍCITO em vez de pular silenciosamente. Sem horários
+          // = NENHUM post gerado hoje pra esta conta; o operador precisa saber
+          // POR QUÊ. Duas causas comuns: (a) nicho fora do registro (cai no
+          // perfil default, ainda tem janelas, mas sinalizamos pra investigar) e
+          // (b) todas as janelas do dia já passaram / agenda vazia.
+          const nicheKnown = isNicheKnown(niche);
           logger.warn(
-            "enqueue-for-active-accounts: nenhum horário viável hoje",
-            { socialAccountId: account.id }
+            "enqueue-for-active-accounts: conta SEM horários de publicação — nenhum post será gerado hoje",
+            {
+              socialAccountId: account.id,
+              nicho: niche || "(vazio)",
+              nichoReconhecido: nicheKnown,
+              motivo: nicheKnown
+                ? "todas as janelas do dia já passaram ou agenda vazia"
+                : `nicho '${niche || "(vazio)"}' não reconhecido no registro — perfil default e todas as janelas já passaram / agenda vazia`,
+            }
           );
           continue;
         }

@@ -15,6 +15,7 @@ import {
   getMetaErrorCode,
   isRateLimitMetaError,
   isDailyLimitMetaError,
+  isMediaNotReadyMetaError,
 } from "../src/publish/error-classifier.js";
 import {
   parseTargetPlatforms,
@@ -24,9 +25,21 @@ import {
   publishToPlatform,
   PlatformUnavailableError,
 } from "../src/publish/multi-publisher.js";
-import { decryptToken } from "../src/crypto/token-crypto.js";
+import { decryptToken, encryptToken } from "../src/crypto/token-crypto.js";
 import { sendEmail, EMAIL_FROM } from "../src/notifications/resend.js";
-import { buildAlreadyPublishedMap } from "../src/orchestration/publish-idempotency.js";
+import {
+  buildAlreadyPublishedMap,
+  buildUncertainProcessingSet,
+  UNCERTAIN_STATE_REASON,
+} from "../src/orchestration/publish-idempotency.js";
+import {
+  isStaleClaim,
+  STALE_CLAIM_MS,
+} from "../src/orchestration/publish-approved-core.js";
+import {
+  refreshLongLivedToken,
+  decideOn190,
+} from "../src/orchestration/refresh-token-core.js";
 import { detectCtaViolationsInText } from "../src/generation/quality-gate.js";
 
 const BATCH_LIMIT = 20;
@@ -48,6 +61,60 @@ function joinSlidesText(raw: string | null): string {
 // longo para limite DIÁRIO de publicações (reseta no dia seguinte).
 const RATE_LIMIT_DEFER_MS = 15 * 60 * 1000; // 15 min
 const DAILY_LIMIT_DEFER_MS = 6 * 60 * 60 * 1000; // 6 h
+// M-83 — mídia ainda processando (#601): defer CURTO; o IG costuma indexar em
+// poucos minutos. NÃO interrompe o lote (não é saturação de API, é só esta mídia).
+const MEDIA_NOT_READY_DEFER_MS = 4 * 60 * 1000; // 4 min
+// AUD-F2 — após renovar o token no erro 190, devolvemos a publicação à fila com
+// defer curto (2min) para o próximo run publicar já com o token novo em mãos.
+const TOKEN_REFRESHED_DEFER_MS = 2 * 60 * 1000; // 2 min
+// AUD-F2 (review) — timeout de rede (AbortSignal.timeout dos fetches da Meta):
+// transitório, NÃO falha definitiva. Defer curto e segue o lote.
+const NETWORK_TIMEOUT_DEFER_MS = 5 * 60 * 1000; // 5 min
+
+/**
+ * AUD-F2 (review) — o AbortSignal.timeout lança DOMException name='TimeoutError'
+ * (ou 'AbortError' em runtimes antigos), que NÃO carrega metaErrorCode — sem este
+ * guard, um timeout transiente da Meta caía no fallthrough genérico e virava
+ * 'failed' DEFINITIVO em vez de defer.
+ */
+function isNetworkTimeoutError(err: unknown): boolean {
+  return (
+    err instanceof Error &&
+    (err.name === "TimeoutError" || err.name === "AbortError")
+  );
+}
+
+/**
+ * AUD-F2 (review) — reverte os targets 'processing' de uma publicação para
+ * 'pending'. OBRIGATÓRIO em TODO caminho de DEFER (rate-limit, media-not-ready,
+ * timeout de rede, 190-renovado): nesses casos a rede RECUSOU/não completou a
+ * operação, então o envio comprovadamente NÃO aconteceu — deixar o target em
+ * 'processing' faria o retry tratá-lo como "estado incerto" (anti-duplicata) e
+ * falhá-lo, matando um defer legítimo. 'processing' só deve sobreviver quando o
+ * RUN MORREU no meio do envio (aí sim o estado é incerto de verdade).
+ */
+async function revertProcessingTargets(publicationId: string): Promise<void> {
+  try {
+    await db
+      .update(publicationTargets)
+      .set({ status: "pending" })
+      .where(
+        and(
+          eq(publicationTargets.publicationId, publicationId),
+          eq(publicationTargets.status, "processing")
+        )
+      );
+  } catch (revertErr) {
+    logger.error(
+      "publish-approved: falha ao reverter target 'processing' no defer",
+      {
+        publicationId,
+        error:
+          revertErr instanceof Error ? revertErr.message : String(revertErr),
+      }
+    );
+  }
+}
 
 /**
  * publish-approved — Fluxo SaaS: publica itens aprovados no Instagram.
@@ -58,11 +125,13 @@ const DAILY_LIMIT_DEFER_MS = 6 * 60 * 60 * 1000; // 6 h
  * CONCORRÊNCIA (anti-duplicação): o lote é RESERVADO atomicamente —
  * UPDATE status 'approved'→'publishing' num único statement (o recheck de
  * row-lock do Postgres garante que dois runs sobrepostos nunca reservam a
- * mesma linha). Como maxDuration (300s) < intervalo do cron (10 min), uma
- * linha ainda em 'publishing' no início de um run É de um run morto:
- * recuperamos para 'failed' com motivo explícito (falha BARULHENTA — o cron
- * de notificações envia e-mail) em vez de re-publicar às cegas (que poderia
- * duplicar um post que JÁ chegou ao Instagram antes do crash).
+ * mesma linha). Como maxDuration (480s) < intervalo do cron (10 min), uma
+ * linha em 'publishing' VELHA (carimbada há mais que STALE_CLAIM_MS via
+ * updatedAt) é de um run morto: recuperamos para 'failed' com motivo explícito
+ * (falha BARULHENTA — o cron de notificações envia e-mail) em vez de re-publicar
+ * às cegas (que poderia duplicar um post que JÁ chegou ao Instagram antes do
+ * crash). Claims RECENTES são deixados quietos (podem estar em voo num run vivo /
+ * disparo manual concorrente) — ver isStaleClaim/STALE_CLAIM_MS.
  *
  * TRATAMENTO POR TIPO DE ERRO:
  *   - rate-limit (4/17/32/613/429) → volta para 'approved' com
@@ -88,18 +157,71 @@ export const publishApprovedTask = schedules.task({
   run: async () => {
     const now = new Date();
 
-    // ── Passo 0: recuperar claims órfãos de runs mortos ──
-    // (ver bloco de CONCORRÊNCIA acima: 'publishing' aqui = run que crashou)
-    const stale = await db
-      .update(publications)
-      .set({
-        status: "failed",
-        failureReason:
-          "Publicação interrompida no meio do processo (falha de infraestrutura). " +
-          "ATENÇÃO: verifique no Instagram se o post saiu antes de reaprovar.",
-      })
-      .where(eq(publications.status, "publishing"))
-      .returning({ id: publications.id });
+    // ── Passo 0: recuperar claims ÓRFÃOS de runs mortos ──
+    // (ver bloco de CONCORRÊNCIA acima). AUD-F2: NÃO falhamos QUALQUER
+    // 'publishing' — só os VELHOS (claim carimbado há mais que STALE_CLAIM_MS
+    // via updatedAt). Um 'publishing' recente pode estar EM VOO num run vivo
+    // (disparo manual concorrente); falhá-lo perderia um item legítimo e poderia
+    // duplicar um post que já saiu. Selecionamos candidatos e decidimos com a
+    // função PURA isStaleClaim (testável em isolamento).
+    const publishingRows = await db
+      .select({ id: publications.id, updatedAt: publications.updatedAt })
+      .from(publications)
+      .where(eq(publications.status, "publishing"));
+
+    const staleIds = publishingRows
+      .filter((r) => isStaleClaim(r.updatedAt, now))
+      .map((r) => r.id);
+
+    let stale: { id: string }[] = [];
+    if (staleIds.length > 0) {
+      stale = await db
+        .update(publications)
+        .set({
+          status: "failed",
+          failureReason:
+            "Publicação interrompida no meio do processo (falha de infraestrutura). " +
+            "ATENÇÃO: verifique no Instagram se o post saiu antes de reaprovar.",
+        })
+        // Guard de status: só toca linhas AINDA em 'publishing' (evita corrida
+        // com um run que finalizou a linha entre o SELECT e este UPDATE).
+        .where(
+          and(
+            eq(publications.status, "publishing"),
+            inArray(publications.id, staleIds)
+          )
+        )
+        .returning({ id: publications.id });
+
+      // AUD-F2 — targets ÓRFÃOS: um target 'processing' de um claim órfão teve o
+      // envio ARRANCADO mas nunca concluído. Estado INCERTO (o post pode ter saído
+      // naquela rede): marca 'failed' com aviso claro em vez de deixar 'processing'
+      // pendurado (o que faria o retry pular ou republicar às cegas).
+      const recoveredIds = stale.map((s) => s.id);
+      if (recoveredIds.length > 0) {
+        try {
+          await db
+            .update(publicationTargets)
+            .set({ status: "failed", failureReason: UNCERTAIN_STATE_REASON })
+            .where(
+              and(
+                eq(publicationTargets.status, "processing"),
+                inArray(publicationTargets.publicationId, recoveredIds)
+              )
+            );
+        } catch (targetRecoverErr) {
+          logger.error(
+            "publish-approved: falha ao recuperar targets 'processing' órfãos",
+            {
+              error:
+                targetRecoverErr instanceof Error
+                  ? targetRecoverErr.message
+                  : String(targetRecoverErr),
+            }
+          );
+        }
+      }
+    }
 
     if (stale.length > 0) {
       logger.error("publish-approved: claims órfãos recuperados como 'failed'", {
@@ -111,7 +233,12 @@ export const publishApprovedTask = schedules.task({
     // ── Passo 1: RESERVA atômica do lote ('approved' → 'publishing') ──
     const claimed = await db
       .update(publications)
-      .set({ status: "publishing" })
+      // AUD-F2 — carimba QUANDO a linha foi reservada. O Passo 0 usa este
+      // updatedAt (via isStaleClaim) para distinguir claim de run morto (velho)
+      // de claim em voo de um run vivo (recente). Sem o carimbo, um run travado
+      // ficaria eternamente "recente" e nunca seria recuperado — por isso o
+      // .set() explícito (não confiamos no $onUpdate para o carimbo do claim).
+      .set({ status: "publishing", updatedAt: now })
       .where(
         and(
           // Recheck no UPDATE: sob corrida, o row-lock + reavaliação do WHERE
@@ -233,16 +360,19 @@ export const publishApprovedTask = schedules.task({
         // para NÃO republicar um alvo que JÁ saiu num run anterior (retry após
         // defer de rate-limit, ou re-aprovação de um claim órfão que já tinha
         // publicado numa rede secundária) — senão sai um post DUPLICADO público.
-        const alreadyPublished = buildAlreadyPublishedMap(
-          await db
-            .select({
-              platform: publicationTargets.platform,
-              status: publicationTargets.status,
-              platformMediaId: publicationTargets.platformMediaId,
-            })
-            .from(publicationTargets)
-            .where(eq(publicationTargets.publicationId, pub.id))
-        );
+        const targetRows = await db
+          .select({
+            platform: publicationTargets.platform,
+            status: publicationTargets.status,
+            platformMediaId: publicationTargets.platformMediaId,
+          })
+          .from(publicationTargets)
+          .where(eq(publicationTargets.publicationId, pub.id));
+        const alreadyPublished = buildAlreadyPublishedMap(targetRows);
+        // AUD-F2 — alvos 'processing' encontrados num retry = envio ARRANCOU num
+        // run anterior mas nunca terminou (estado INCERTO). NÃO republicamos
+        // nessas redes (risco de duplicata): marcamos 'failed' com aviso.
+        const uncertainProcessing = buildUncertainProcessingSet(targetRows);
 
         let igMediaId: string | null = null;
         let anyPublished = false;
@@ -257,6 +387,29 @@ export const publishApprovedTask = schedules.task({
             }
             logger.info(
               "publish-approved: alvo já publicado, pulando (idempotência)",
+              { publicationId: pub.id, platform }
+            );
+            continue;
+          }
+          // AUD-F2 — alvo 'processing' de um run anterior: estado INCERTO. NÃO
+          // republica (poderia duplicar): marca 'failed' com aviso claro e segue.
+          // Se for o Instagram, sinaliza igError para a publicação NÃO virar
+          // 'published' às cegas (mantém a semântica: IG dita o status final).
+          if (uncertainProcessing.has(platform)) {
+            await db
+              .update(publicationTargets)
+              .set({ status: "failed", failureReason: UNCERTAIN_STATE_REASON })
+              .where(
+                and(
+                  eq(publicationTargets.publicationId, pub.id),
+                  eq(publicationTargets.platform, platform)
+                )
+              );
+            if (platform === "instagram") {
+              igError = new Error(UNCERTAIN_STATE_REASON);
+            }
+            logger.error(
+              "publish-approved: alvo em estado INCERTO (processing de run morto) — NÃO republicado",
               { publicationId: pub.id, platform }
             );
             continue;
@@ -320,6 +473,22 @@ export const publishApprovedTask = schedules.task({
           }
 
           try {
+            // AUD-F2 — marca o alvo 'processing' ANTES de bater na rede (guard:
+            // só de 'pending'). Se o run morrer no meio da chamada, o target fica
+            // 'processing' → o próximo run o trata como estado INCERTO (não
+            // republica; ver buildUncertainProcessingSet) em vez de retentar às
+            // cegas e arriscar duplicata.
+            await db
+              .update(publicationTargets)
+              .set({ status: "processing" })
+              .where(
+                and(
+                  eq(publicationTargets.publicationId, pub.id),
+                  eq(publicationTargets.platform, platform),
+                  eq(publicationTargets.status, "pending")
+                )
+              );
+
             // Token cifrado em repouso — decifra na hora; NÃO logar.
             const mediaId = await publishToPlatform(platform, pub, {
               platformAccountId: account.platformAccountId,
@@ -498,6 +667,10 @@ export const publishApprovedTask = schedules.task({
           const retryAt = new Date(Date.now() + deferMs);
 
           try {
+            // AUD-F2 (review) — o 429 GARANTE que o alvo em voo não publicou:
+            // reverte 'processing'→'pending' senão o retry o marcaria como
+            // "estado incerto" e falharia um defer legítimo.
+            await revertProcessingTargets(pub.id);
             // Este item volta com defer; os demais reservados voltam imediatos.
             await db
               .update(publications)
@@ -537,25 +710,191 @@ export const publishApprovedTask = schedules.task({
           break; // interrompe o lote
         }
 
-        // ── Token morto (190): falha + DESATIVA a conta (exige reconexão).
-        if (metaCode === 190) {
+        // ── M-83: mídia ainda processando no IG (#601/9007) — janela de corrida
+        // (container FINISHED mas media_publish "Media ID not available"). NÃO é
+        // falha: devolve SÓ este reel à fila com defer curto e SEGUE o lote (não é
+        // saturação de API — os outros posts podem publicar normalmente).
+        if (metaCode !== undefined && isMediaNotReadyMetaError(metaCode)) {
+          const retryAt = new Date(Date.now() + MEDIA_NOT_READY_DEFER_MS);
           try {
+            // AUD-F2 (review) — mídia não pronta = comprovadamente NÃO publicou:
+            // reverte 'processing'→'pending' pro retry não virar falso-incerto.
+            await revertProcessingTargets(pub.id);
             await db
-              .update(socialAccounts)
-              .set({ isActive: false })
-              .where(eq(socialAccounts.id, pub.socialAccountId));
+              .update(publications)
+              .set({ status: "approved", scheduledFor: retryAt })
+              .where(eq(publications.id, pub.id));
+          } catch (revertErr) {
             logger.error(
-              "publish-approved: TOKEN INVÁLIDO — conta social DESATIVADA, requer reconexão no dashboard",
-              { socialAccountId: pub.socialAccountId }
+              "publish-approved: falha ao devolver reel à fila (media not ready)",
+              {
+                error:
+                  revertErr instanceof Error
+                    ? revertErr.message
+                    : String(revertErr),
+              }
             );
-          } catch (deactivateErr) {
-            logger.error("publish-approved: falha ao desativar conta", {
-              socialAccountId: pub.socialAccountId,
-              error:
-                deactivateErr instanceof Error
-                  ? deactivateErr.message
-                  : String(deactivateErr),
-            });
+          }
+          deferred++;
+          logger.warn(
+            "publish-approved: mídia ainda processando na Meta — reel devolvido à fila",
+            { publicationId: pub.id, metaCode, retryAt: retryAt.toISOString() }
+          );
+          continue; // SEGUE o lote (não interrompe — só esta mídia espera)
+        }
+
+        // ── AUD-F2 (review): TIMEOUT DE REDE (AbortSignal.timeout) — transitório.
+        // O DOMException 'TimeoutError' não carrega metaErrorCode, então sem este
+        // guard caía no fallthrough e virava 'failed' definitivo. Defer curto e
+        // segue o lote (não é saturação: só esta chamada pendurou).
+        if (metaCode === undefined && isNetworkTimeoutError(error)) {
+          const retryAt = new Date(Date.now() + NETWORK_TIMEOUT_DEFER_MS);
+          try {
+            // Timeout = a chamada não completou; o alvo em voo não publicou de
+            // forma CONFIRMADA — mas também não temos certeza do contrário (o
+            // request pode ter chegado à Meta). Conservador: reverter para
+            // 'pending' e deixar o mapa de idempotência do retry decidir (se
+            // publicou, a Meta devolve o mesmo erro de container consumido e o
+            // alvo falha explicitamente, sem duplicar às cegas).
+            await revertProcessingTargets(pub.id);
+            await db
+              .update(publications)
+              .set({ status: "approved", scheduledFor: retryAt })
+              .where(eq(publications.id, pub.id));
+          } catch (revertErr) {
+            logger.error(
+              "publish-approved: falha ao devolver item à fila (timeout de rede)",
+              {
+                error:
+                  revertErr instanceof Error
+                    ? revertErr.message
+                    : String(revertErr),
+              }
+            );
+          }
+          deferred++;
+          logger.warn(
+            "publish-approved: timeout de rede na Meta — item devolvido à fila",
+            { publicationId: pub.id, retryAt: retryAt.toISOString() }
+          );
+          continue;
+        }
+
+        // ── Token morto (190): AUD-F2 — antes de DESATIVAR a conta (o que trava
+        // toda a geração dela), tenta UMA renovação do token de longa duração.
+        // Em SUCESSO: grava o token novo (cifrado) + expiração, devolve ESTA
+        // publicação à fila (defer curto) e NÃO desativa. Em FALHA (ou envs
+        // ausentes): comportamento antigo (desativa + failed).
+        if (metaCode === 190) {
+          const metaAppId = process.env.META_APP_ID;
+          const metaAppSecret = process.env.META_APP_SECRET;
+          const hasAppCredentials = Boolean(metaAppId && metaAppSecret);
+
+          let refreshSucceeded = false;
+          let newToken: string | null = null;
+          let newExpiresAt: Date | null = null;
+
+          if (hasAppCredentials) {
+            try {
+              // Carrega a conta para pegar o token atual (cifrado em repouso).
+              const [account] = await db
+                .select()
+                .from(socialAccounts)
+                .where(eq(socialAccounts.id, pub.socialAccountId))
+                .limit(1);
+              if (account) {
+                const result = await refreshLongLivedToken({
+                  currentToken: decryptToken(account.accessToken),
+                  metaAppId: metaAppId!,
+                  metaAppSecret: metaAppSecret!,
+                });
+                newToken = result.accessToken;
+                newExpiresAt = result.expiresAt;
+                refreshSucceeded = true;
+              }
+            } catch (refreshErr) {
+              // NÃO logar o token; só o erro. Cai no caminho de desativação.
+              logger.warn(
+                "publish-approved: refresh do token após 190 FALHOU — vai desativar a conta",
+                {
+                  socialAccountId: pub.socialAccountId,
+                  error:
+                    refreshErr instanceof Error
+                      ? refreshErr.message
+                      : String(refreshErr),
+                }
+              );
+            }
+          }
+
+          const action = decideOn190({ hasAppCredentials, refreshSucceeded });
+
+          if (action === "defer" && newToken && newExpiresAt) {
+            // Token renovado: grava cifrado + devolve a publicação à fila. O
+            // `continue` fica DENTRO do try (review AUD-F2): se a persistência
+            // falhar, NÃO podemos fingir que o defer aconteceu — caímos no
+            // fallthrough 'failed' abaixo (SEM desativar a conta: o token pode
+            // até ter sido gravado; desativar seria punir uma conta saudável).
+            const retryAt = new Date(Date.now() + TOKEN_REFRESHED_DEFER_MS);
+            try {
+              await db
+                .update(socialAccounts)
+                .set({
+                  accessToken: encryptToken(newToken),
+                  tokenExpiresAt: newExpiresAt,
+                })
+                .where(eq(socialAccounts.id, pub.socialAccountId));
+              // O 190 garante que o alvo em voo NÃO publicou — reverte
+              // 'processing'→'pending' pro retry não virar falso-incerto.
+              await revertProcessingTargets(pub.id);
+              await db
+                .update(publications)
+                .set({ status: "approved", scheduledFor: retryAt })
+                .where(eq(publications.id, pub.id));
+              deferred++;
+              logger.warn(
+                "publish-approved: token renovado após 190 — publicação devolvida à fila",
+                {
+                  publicationId: pub.id,
+                  socialAccountId: pub.socialAccountId,
+                  retryAt: retryAt.toISOString(),
+                }
+              );
+              continue; // NÃO desativa, NÃO conta como failed
+            } catch (persistErr) {
+              logger.error(
+                "publish-approved: falha ao persistir defer do 190 — item cai para 'failed' (conta NÃO desativada)",
+                {
+                  socialAccountId: pub.socialAccountId,
+                  error:
+                    persistErr instanceof Error
+                      ? persistErr.message
+                      : String(persistErr),
+                }
+              );
+              // cai no fallthrough failed++ abaixo (sem desativar).
+            }
+          } else {
+            // action === 'deactivate' (envs ausentes OU refresh falhou):
+            // comportamento antigo — desativa a conta (exige reconexão).
+            try {
+              await db
+                .update(socialAccounts)
+                .set({ isActive: false })
+                .where(eq(socialAccounts.id, pub.socialAccountId));
+              logger.error(
+                "publish-approved: TOKEN INVÁLIDO — refresh tentado e FALHOU (ou credenciais do app ausentes); conta social DESATIVADA, requer reconexão no dashboard",
+                { socialAccountId: pub.socialAccountId, hasAppCredentials }
+              );
+            } catch (deactivateErr) {
+              logger.error("publish-approved: falha ao desativar conta", {
+                socialAccountId: pub.socialAccountId,
+                error:
+                  deactivateErr instanceof Error
+                    ? deactivateErr.message
+                    : String(deactivateErr),
+              });
+            }
           }
         }
 

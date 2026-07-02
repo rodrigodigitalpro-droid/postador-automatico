@@ -18,7 +18,7 @@
 import { GoogleGenerativeAI, type Tool } from "@google/generative-ai";
 import { z } from "zod";
 import { randomUUID } from "crypto";
-import { and, eq } from "drizzle-orm";
+import { and, eq, lt, desc } from "drizzle-orm";
 import { marketIntel } from "../db/schema.js";
 import { MUSIC_MOODS } from "../media/music-library.js";
 
@@ -75,6 +75,19 @@ export function todayUTC(now: Date = new Date()): string {
 }
 
 /**
+ * AUD-F9 — TTL do brief diário. O trendjacking é uma REGRA DE PRODUTO: os
+ * assuntos precisam ser ATUAIS. O cache era só por (nicho, DIA), então um brief
+ * gerado à 00h30 servia posts das 20h com a "pauta de ontem de manhã". Reduzimos
+ * a janela útil pra 6 HORAS: brief mais velho que isso é tratado como cache MISS
+ * e regenerado (pega notícia fresca). Override por env (minutos) p/ ajuste sem
+ * redeploy; default 360min = 6h.
+ */
+export const BRIEF_TTL_MS = (() => {
+  const min = Number(process.env.MARKET_INTEL_TTL_MIN);
+  return Number.isFinite(min) && min > 0 ? min * 60_000 : 6 * 60 * 60_000;
+})();
+
+/**
  * Monta o prompt do pulso de mercado. PURA e testável.
  * `positioning` (opcional) deixa os ângulos coerentes com a marca.
  * `grounded` (M-34): quando o modelo tem Google Search, o prompt muda de
@@ -93,19 +106,24 @@ export function buildMarketIntelPrompt(
     : "";
 
   const sourcing = grounded
-    ? `Use Google Search to find what ACTUALLY happened in the "${niche}" world in the LAST 7 DAYS: real product launches, real announcements, real research/news, and the debates people are actually having right now. Name the real products/companies/events. Prefer the 2-3 hottest, most-discussed topics. If genuinely nothing notable happened, fall back to seasonality and recurring debates — NEVER invent news.`
-    : `Base your angles on what is genuinely time-sensitive for this date: seasonality, recurring calendar moments (holidays, season changes, back-to-school, new-year cycles, monthly/quarterly habits), and well-known recurring debates or shifts in the "${niche}" world. Do NOT invent fake breaking news, fake statistics, or fake product launches.`;
+    ? `Use Google Search to find the BIGGEST, most VIRAL, most-DISCUSSED things happening RIGHT NOW (last 1-3 days), from TWO sources:
+(1) NICHE NEWS — the hottest real stories in the "${niche}" world: product launches, bans/restrictions, lawsuits, leadership drama, shocking benchmarks/results, policy fights, heated public debates. ALWAYS name the real product/company/person and what actually changed.
+(2) BROAD TRENDJACKING — the biggest trending moments a HUGE audience is talking about today even if NOT about "${niche}": major sports results/matches, viral moments, record-breaking or milestone events, pop-culture buzz, widely-shared debates. For EACH broad trend you MUST include the BRIDGE inside the "angle": a smart, non-forced connection to "${niche}" (e.g. a dramatic sports COMEBACK → a lesson about iterating/persisting with AI). The trend is the HOOK that stops the scroll; the "${niche}" insight is the PAYOFF.
+RANK everything by how much buzz/virality it is generating RIGHT NOW and pick the 3-4 with the HIGHEST viral potential.
+BRAND SAFETY (critical): ride ONLY positive, exciting, fun, or healthy-debate hype — sports wins, launches, milestones, viral wins, memes, tech debates. NEVER exploit tragedies, deaths, accidents, disasters, war/violence victims, crime, illness, grief, or divisive partisan politics/religion to chase engagement: bridging human suffering to a niche for clout is tone-deaf and damages the brand. If the biggest trend is sensitive, SKIP it and pick the next SAFE one.
+ALWAYS use REAL, current facts — NEVER invent a result, score, statistic, launch or event. Do NOT use vague seasonal/calendar framings ("summer", "AI summer", "mid-year", "back-to-school", "playlist", "new-year") — FORBIDDEN.`
+    : `WITHOUT live search, anchor the angles on (1) well-known REAL, still-relevant "${niche}" events/launches/HEATED controversies you are confident about (name the real product/company/person — frontier models, agent tools, regulation fights, big public debates), AND (2) big, widely-known cultural/sports/tech MOMENTS of this exact period that you can BRIDGE to "${niche}" with a smart, non-forced angle (the trend is the HOOK, the "${niche}" insight is the PAYOFF — put the bridge inside the "angle"). BRAND SAFETY: ride ONLY positive/exciting/healthy-debate hype — NEVER tragedies, deaths, disasters, violence, crime, grief, or divisive partisan politics/religion. Do NOT invent fake breaking news, fake scores/statistics or fake launches, and do NOT fall back to vague seasonal/calendar framings ("summer", "mid-year", "back-to-school", "playlist") — FORBIDDEN.`;
 
   const musicSourcing = grounded
     ? `Also use Google Search to identify the SOUNDTRACK style currently trending on Instagram Reels and TikTok for the "${niche}" niche (genre, energy, mood — e.g. what kind of audio the viral posts of this niche are using this week).`
     : `Also pick the SOUNDTRACK mood that best fits the "${niche}" niche for this date (vibe + seasonality).`;
 
   return `You are a sharp social-media trend strategist for the "${niche}" niche.
-Today's date is ${dateISO}. Produce 4 TIMELY content angles a creator could post about RIGHT NOW to feel current and relevant.${brandLine}
+Today's date is ${dateISO}. Produce 4 TIMELY content angles a creator could post about RIGHT NOW to RIDE THE HYPE and maximize engagement/virality.${brandLine}
 
 ${sourcing}
 
-Each angle must be SPECIFIC to "${niche}" — never generic. Avoid AI cliché openers.
+Each angle must be SPECIFIC and concrete (a NAMED event/topic) and tie back to "${niche}" — directly for niche news, or via the BRIDGE for a broad trend. Never generic. Avoid AI cliché openers.
 
 ${musicSourcing} NEVER name copyrighted songs or artists — translate the trend into ONE mood from this exact list: ${MUSIC_MOODS.join("|")}.
 
@@ -157,20 +175,101 @@ export function parseMarketBrief(
 }
 
 /**
- * Formata o brief como um bloco <market_pulse> para o prompt de geração.
- * PURA. Instrui o modelo a usar NO MÁXIMO um ângulo e nunca forçar.
+ * Formata o brief como um bloco <market_pulse> para o prompt de geração. PURA.
+ * M-77 — `newsMode`: quando LIGADO (nicho rápido tipo IA, decidido por NEWS_RATE),
+ * a notícia/lançamento do dia é o ESQUELETO do post (não tempero) — espelha o
+ * que o texto do Threads já faz. Desligado (default) = comportamento anterior
+ * (tempero opcional, "use no máximo um, nunca force").
  */
-export function formatMarketBriefForPrompt(brief: MarketBrief): string {
+export function formatMarketBriefForPrompt(
+  brief: MarketBrief,
+  newsMode = false
+): string {
   const lines = brief.angles
     .map((a) => `- [${a.type}] ${a.hook} — ${a.angle}`)
     .join("\n");
   const note = brief.note ? `\n${brief.note}` : "";
 
+  const driver = newsMode
+    ? `BUILD today's post AROUND the single HOTTEST angle below to ride its hype. It can be a REAL, NAMED niche launch/announcement/debate, OR a big BROAD trending moment (sports/viral/pop-culture) BRIDGED to the niche — use the trend as the scroll-stopping HOOK and the niche insight as the PAYOFF (exactly like turning a dramatic sports comeback into a lesson about using AI). Either way it is the TOPIC of the post, built on REAL current facts (name the real event/product/people + what actually happened + WHY it matters now) — NEVER invented, NEVER a score/stat you are unsure of. This is the SUBJECT of the post, not a decoration.`
+    : `Weave in AT MOST ONE of them if it genuinely strengthens today's post — never force it, and never sacrifice the core idea or the brand strategy just to sound topical.`;
+
   return `<market_pulse>
 Today is ${brief.date}. These are current, timely angles for the "${brief.niche}" niche.
-Weave in AT MOST ONE of them if it genuinely strengthens today's post — never force it, and never sacrifice the core idea or the brand strategy just to sound topical.
+${driver}
 ${lines}${note}
 </market_pulse>`;
+}
+
+/**
+ * Tipos de ângulo "quentes" (notícia/lançamento/debate) que justificam um post
+ * news-driven. `type` é texto livre da IA, então comparamos sem acento.
+ */
+const HOT_ANGLE_TYPES = [
+  "lancamento",
+  "evento",
+  "tendencia",
+  "debate",
+  "noticia",
+];
+
+/**
+ * Normaliza um tipo livre da IA: minúsculo, sem acento, pontuação/dígitos viram
+ * espaço (o `type` é texto livre — pode vir "Lançamento!" ou "notícia urgente").
+ * Devolve palavras separadas por espaço único.
+ */
+function normalizeAngleType(t: string): string {
+  return t
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .replace(/[^a-z\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * M-77 — o brief do dia tem ALGUM ângulo QUENTE (lançamento/evento/tendência/
+ * debate/notícia real)? Só evergreen (sazonal/recorrente) → false (não força
+ * news mode num dia sem novidade). PURA e testável.
+ *
+ * Match por PALAVRA via startsWith (cobre plural e tipos com pontuação/palavra
+ * extra: "Lançamento!", "notícia urgente", "tendências de mercado") — sem casar
+ * dentro de palavra não-relacionada (ex.: "eventualmente" ≠ "evento").
+ */
+export function hasHotNewsAngle(brief: MarketBrief): boolean {
+  return brief.angles.some((a) => {
+    const words = normalizeAngleType(a.type).split(" ");
+    return words.some((w) => HOT_ANGLE_TYPES.some((h) => w.startsWith(h)));
+  });
+}
+
+/**
+ * M-90 — molduras SAZONAIS/vagas que o fundador rejeita ("Verão da IA", mid-year,
+ * back-to-school, playlist de verão...). O `hasHotNewsAngle` é leniente (um ângulo
+ * "debate" vago conta como quente), então mesmo um brief sazonal passava — daí o
+ * "Verão da IA" no ar. Este detector olha o TEXTO (hook+angle): se METADE+ dos
+ * ângulos têm marcador sazonal/vago, o brief é FRACO e deve ser substituído por
+ * um recente com notícia real. PT+EN, palavra inteira. PURA e testável.
+ */
+const SEASONAL_VAGUE_RE =
+  /\b(summer|winter|spring|autumn|fall|ver[aã]o|inverno|primavera|outono|mid-?year|meio do ano|back[- ]?to[- ]?school|volta [àa]s aulas|new[- ]?year|ano novo|fim de ano|holidays?|f[ée]rias|playlist|seasonal|season|estaç[ãa]o|temporada)\b/i;
+
+export function looksSeasonalVague(brief: MarketBrief): boolean {
+  if (!brief.angles.length) return true;
+  const hits = brief.angles.filter((a) =>
+    SEASONAL_VAGUE_RE.test(`${a.hook} ${a.angle}`)
+  ).length;
+  return hits * 2 >= brief.angles.length; // metade ou mais = sazonal/vago
+}
+
+/**
+ * M-90 — o brief é FORTE o bastante pra ancorar um post news-driven? Quente
+ * (hasHotNewsAngle) E NÃO sazonal/vago. É o critério de "vale a pena" tanto pra
+ * ligar o newsMode quanto pra eleger um brief recente como alvo de reuso.
+ */
+export function isStrongNewsBrief(brief: MarketBrief): boolean {
+  return hasHotNewsAngle(brief) && !looksSeasonalVague(brief);
 }
 
 /**
@@ -260,29 +359,39 @@ export async function getOrCreateDailyBrief(
   if (!normalizedNiche) return null;
 
   try {
-    // 1) Cache hit?
-    const cached = await readCachedBrief(normalizedNiche, dateISO);
-    if (cached) return cached;
+    // 1) Cache hit (e DENTRO do TTL de 6h)? senão sintetiza e persiste.
+    let brief = await readCachedBrief(normalizedNiche, dateISO);
+    if (!brief) {
+      brief = await synthesizeMarketBrief(normalizedNiche, dateISO, positioning);
+      const { db } = await import("../db/client.js");
+      // AUD-F9 — onConflictDoUpdate (era DoNothing): o MISS pode ser um brief do
+      // mesmo dia porém VENCIDO (>6h) que ainda ocupa a linha (niche, briefDate).
+      // Sobrescrevemos brief + createdAt pra que a pauta ATUAL substitua a velha;
+      // com DoNothing a linha vencida permaneceria e o TTL nunca "pegaria". Em
+      // corrida entre contas do mesmo nicho o UPDATE é idempotente (mesma pauta do
+      // dia) — sem risco de perder dado.
+      await db
+        .insert(marketIntel)
+        .values({
+          id: randomUUID(),
+          niche: normalizedNiche,
+          briefDate: dateISO,
+          brief: JSON.stringify(brief),
+        })
+        .onConflictDoUpdate({
+          target: [marketIntel.niche, marketIntel.briefDate],
+          set: { brief: JSON.stringify(brief), createdAt: new Date() },
+        });
+    }
 
-    // 2) Sintetiza e persiste.
-    const brief = await synthesizeMarketBrief(
-      normalizedNiche,
-      dateISO,
-      positioning
-    );
-
-    const { db } = await import("../db/client.js");
-    await db
-      .insert(marketIntel)
-      .values({
-        id: randomUUID(),
-        niche: normalizedNiche,
-        briefDate: dateISO,
-        brief: JSON.stringify(brief),
-      })
-      .onConflictDoNothing({
-        target: [marketIntel.niche, marketIntel.briefDate],
-      });
+    // M-90 — se o brief de hoje é SAZONAL/VAGO ("Verão da IA" — sinal do fallback
+    // sem grounding quando a quota estoura), REUSA o brief recente com NOTÍCIA
+    // REAL (até MAX_BRIEF_REUSE_DAYS atrás) em vez de postar moldura inventada.
+    // Mantém o conteúdo ancorado em FATO grande/real (queixa direta do fundador).
+    if (brief && looksSeasonalVague(brief)) {
+      const recentHot = await readRecentHotBrief(normalizedNiche, dateISO);
+      if (recentHot) return recentHot;
+    }
 
     return brief;
   } catch {
@@ -310,24 +419,81 @@ export async function getCachedMusicTrend(
   const normalized = niche.trim();
   if (!normalized) return null;
   try {
-    const brief = await readCachedBrief(normalized, dateISO);
+    // AUD-F9 — respectTtl=false: este leitor NUNCA sintetiza (roda depois da
+    // geração de conteúdo, que já criou/atualizou o brief do dia). O mood da
+    // trilha muda devagar; um brief levemente vencido ainda dá um mood válido —
+    // melhor que null (que cairia no mood padrão do nicho). O TTL de 6h vale pra
+    // FRESCOR DE PAUTA (getOrCreateDailyBrief), não pra escolha de trilha.
+    const brief = await readCachedBrief(normalized, dateISO, false);
     return brief?.music?.mood ?? null;
   } catch {
     return null;
   }
 }
 
-/** Lê e parseia o brief cacheado (ou null). */
+/**
+ * Lê e parseia o brief cacheado (ou null).
+ *
+ * AUD-F9 — `respectTtl` (default true): quando ligado, um brief mais VELHO que
+ * BRIEF_TTL_MS (6h) é tratado como MISS (retorna null → o caller regenera com
+ * notícia fresca). Desligado no leitor de mood de trilha (getCachedMusicTrend):
+ * lá um mood um pouco vencido é aceitável e não vale forçar síntese.
+ */
 async function readCachedBrief(
   niche: string,
-  dateISO: string
+  dateISO: string,
+  respectTtl = true
 ): Promise<MarketBrief | null> {
   const { db } = await import("../db/client.js");
   const rows = await db
-    .select({ brief: marketIntel.brief })
+    .select({ brief: marketIntel.brief, createdAt: marketIntel.createdAt })
     .from(marketIntel)
     .where(and(eq(marketIntel.niche, niche), eq(marketIntel.briefDate, dateISO)))
     .limit(1);
 
-  return parseMarketBrief(rows[0]?.brief ?? null, niche, dateISO);
+  const row = rows[0];
+  if (!row) return null;
+
+  // AUD-F9 — TTL: brief vencido (>6h) = MISS → regera (assunto ATUAL, não a
+  // pauta da madrugada). `createdAt` é timestamp do Postgres → Date.
+  if (respectTtl && row.createdAt instanceof Date) {
+    const ageMs = Date.now() - row.createdAt.getTime();
+    if (ageMs > BRIEF_TTL_MS) return null;
+  }
+
+  return parseMarketBrief(row.brief ?? null, niche, dateISO);
+}
+
+/** M-90 — quantos dias atrás procurar um brief com notícia real ao reaproveitar. */
+const MAX_BRIEF_REUSE_DAYS = 5;
+
+/**
+ * M-90 — o brief recente (até MAX_BRIEF_REUSE_DAYS ANTES de hoje, mais novo
+ * primeiro) que tem ângulo QUENTE (evento/lançamento/notícia real). Usado quando
+ * o brief do dia caiu no fallback sazonal — reusar fato real recente é MUITO
+ * melhor que postar "Verão da IA". Datas são "YYYY-MM-DD" (ordena lexicograf.).
+ * Nunca lança.
+ */
+async function readRecentHotBrief(
+  niche: string,
+  beforeDateISO: string
+): Promise<MarketBrief | null> {
+  try {
+    const { db } = await import("../db/client.js");
+    const rows = await db
+      .select({ briefDate: marketIntel.briefDate, brief: marketIntel.brief })
+      .from(marketIntel)
+      .where(
+        and(eq(marketIntel.niche, niche), lt(marketIntel.briefDate, beforeDateISO))
+      )
+      .orderBy(desc(marketIntel.briefDate))
+      .limit(MAX_BRIEF_REUSE_DAYS);
+    for (const row of rows) {
+      const b = parseMarketBrief(row.brief, niche, row.briefDate);
+      if (b && isStrongNewsBrief(b)) return b; // quente E não-sazonal
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }

@@ -15,26 +15,61 @@ import {
   uniqueIndex,
 } from "drizzle-orm/pg-core";
 
-// Espelho MÍNIMO e READ-ONLY de web/db/schema.ts `users` (tabela 'user').
-// O motor só LÊ email/name para o relatório semanal (send-weekly-report).
-// NÃO dar drizzle-kit push a partir do motor.
-export const users = pgTable("user", {
-  id: text("id").primaryKey(),
-  name: text("name").notNull(),
-  email: text("email").notNull(),
-});
+// Espelho 1:1 e READ-ONLY de web/db/schema.ts `users` (tabela 'user').
+// O motor só LÊ email/name para o relatório semanal (send-weekly-report),
+// mas o espelho reproduz TODAS as colunas do canônico (política de espelho
+// 1:1 validada por scripts/check-schema-drift.mjs — ver docs/SCHEMA-SYNC.md).
+// READ-ONLY: NUNCA modificar estas tabelas destas tasks nem dar drizzle-kit
+// push a partir do motor. A fonte canônica é web/db/schema.ts.
+export const users = pgTable(
+  "user",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    email: text("email").notNull().unique(),
+    emailVerified: boolean("email_verified").default(false).notNull(),
+    image: text("image"),
+    onboardingCompleted: boolean("onboarding_completed")
+      .default(false)
+      .notNull(),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at")
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (t) => [index("users_created_at_idx").on(t.createdAt)]
+);
 
-// Espelho READ-ONLY de web/db/schema.ts `subscriptions` (W-26 — paywall).
+// Espelho 1:1 e READ-ONLY de web/db/schema.ts `subscriptions` (W-26 — paywall).
 // O motor só LÊ status/trialEndsAt para decidir elegibilidade (publicar só
-// para quem tem plano ativo OU trial válido). Subconjunto de colunas — não
-// dar drizzle-kit push a partir do motor.
-export const subscriptions = pgTable("subscriptions", {
-  id: text("id").primaryKey(),
-  userId: text("user_id").notNull(),
-  plan: text("plan").notNull().default("trial"),
-  status: text("status").notNull().default("trialing"),
-  trialEndsAt: timestamp("trial_ends_at"),
-});
+// para quem tem plano ativo OU trial válido), MAS o espelho reproduz TODAS as
+// colunas do canônico — inclusive as gerenciadas só pelo webhook do Stripe
+// (stripeCustomerId, currentPeriodEnd, trialReminderSentAt, lastStripeEventAt).
+// Política de espelho 1:1 validada por scripts/check-schema-drift.mjs.
+// READ-ONLY: NUNCA modificar destas tasks nem dar drizzle-kit push do motor.
+export const subscriptions = pgTable(
+  "subscriptions",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id").notNull(),
+    plan: text("plan").notNull().default("trial"),
+    status: text("status").notNull().default("trialing"),
+    stripeCustomerId: text("stripe_customer_id"),
+    stripeSubscriptionId: text("stripe_subscription_id"),
+    currentPeriodEnd: timestamp("current_period_end"),
+    trialEndsAt: timestamp("trial_ends_at"),
+    trialReminderSentAt: timestamp("trial_reminder_sent_at"),
+    // AUD-F4 — guard de ordem do webhook do Stripe (event.created aplicado).
+    lastStripeEventAt: timestamp("last_stripe_event_at"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at")
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (t) => [uniqueIndex("subscriptions_user_id_idx").on(t.userId)]
+);
 
 export const socialAccounts = pgTable(
   "social_accounts",
@@ -116,8 +151,9 @@ export const publications = pgTable(
     funnelStage: text("funnel_stage"),
     intent: text("intent"),
     // Fase 3 — métricas de performance coletadas do Instagram.
+    // AUD-F5: coluna `impressions` REMOVIDA (depreciada pela Meta na Graph API
+    // v22; sempre null, nunca escrita — ver trigger/collect-insights.ts).
     reach: integer("reach"),
-    impressions: integer("impressions"),
     likes: integer("likes"),
     comments: integer("comments"),
     saves: integer("saves"),
@@ -145,6 +181,9 @@ export const publications = pgTable(
     index("publications_scheduled_for_idx").on(t.scheduledFor),
     index("publications_short_code_idx").on(t.shortCode),
     index("publications_user_status_idx").on(t.userId, t.status),
+    // AUD-F5 — query quente do publish-approved (status='approved' AND
+    // (scheduled_for IS NULL OR scheduled_for <= now)). Migração 0008.
+    index("publications_status_scheduled_idx").on(t.status, t.scheduledFor),
   ]
 );
 
@@ -263,6 +302,14 @@ export const mediaUsage = pgTable(
   (t) => [
     index("media_usage_provider_used_idx").on(t.provider, t.usedAt),
     index("media_usage_asset_idx").on(t.assetId),
+    // AUD-F5 — índice COVERING da checagem anti-repetição (getRecentAssetIds:
+    // WHERE provider=? AND used_at>=? SELECT asset_id → index-only scan).
+    // Nome distinto do 2-col acima para evitar colisão. Migração 0008.
+    index("media_usage_provider_used_asset_idx").on(
+      t.provider,
+      t.usedAt,
+      t.assetId
+    ),
   ]
 );
 

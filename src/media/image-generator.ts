@@ -3,7 +3,9 @@ import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { writeFile, unlink } from "node:fs/promises";
-import { fetchPixabayPhoto } from "./image-fetcher.js";
+import { fetchPixabayPhoto, fetchPixabayPhotoRanked } from "./image-fetcher.js";
+import { fetchPexelsPhoto } from "./pexels-fetcher.js";
+import { envFlag, envInt } from "../config/env.js";
 import {
   fetchToolLogo,
   toolImageEnabled,
@@ -45,6 +47,29 @@ export interface ImageParams {
    * desconhecida → slide normal (fallback gracioso).
    */
   logoDomain?: string;
+  /**
+   * M-103 — ORÇAMENTO de imagem COMPARTILHADO entre os slides de um carrossel.
+   * Os contadores são objetos-por-referência (mutados por slide) para que o teto
+   * de cota valha para o carrossel INTEIRO, não por slide isolado. `maxShots`/
+   * `maxGemini` = teto por carrossel; `shotsUsed` conta no SUCESSO (screenshot é
+   * grátis); `geminiUsed` conta na TENTATIVA (a cota é escassa — limitar tries
+   * protege em 429-storm). Ausente (imagem única) → a cascata do carrossel nem
+   * roda. Controlado pelo carousel-task, espelha MAX_SHOTS/MAX_GEMINI do reel v2.
+   */
+  carouselBudget?: {
+    maxShots: number;
+    shotsUsed: { n: number };
+    maxGemini: number;
+    geminiUsed: { n: number };
+    /**
+     * M-105 — teto de fotos de STOCK grátis (Pexels/Pixabay COM relevância+piso)
+     * por carrossel; `stockUsed` conta no SUCESSO (a foto entrou). Garante imagem
+     * coerente no miolo mesmo com a cota Gemini estourada (429), sem repetir o
+     * M-98: só passa quando a foto casa com a query do slide (piso de score).
+     */
+    maxStock: number;
+    stockUsed: { n: number };
+  };
 }
 
 /**
@@ -85,23 +110,123 @@ export async function generateImage(params: ImageParams): Promise<Buffer> {
   // (o caller é dono). Pula toda a seleção interna de fundo.
   const callerProvidedBg = params.backgroundPath;
   let backgroundPath: string | undefined = callerProvidedBg;
+
+  const isCarousel = !!(params.slideNumber && params.totalSlides);
+
+  // M-103/M-105 — CASCATA POR SLIDE DO CARROSSEL (mata a incoerência do miolo).
+  // Raiz do problema (confirmada): antes UMA imageQuery global servia todos os
+  // slides E só a CAPA tentava imagem (M-102b) — o miolo caía direto no gradiente
+  // ("removeram as fotos", queixa do fundador). Agora CADA slide tenta, em ordem
+  // de custo, uma imagem CASADA COM O SEU PRÓPRIO texto (params.imageQuery já
+  // chega como a slideQuery daquele slide, via carousel-task). Degraus:
+  //   (1) SCREENSHOT real (grátis) da ferramenta que o slide cita — coerência
+  //       perfeita, zero cota;
+  //   (2) Gemini SOB MEDIDA a partir da query do slide, dentro de um TETO de cota
+  //       por carrossel (contadores compartilhados via carouselBudget);
+  //   (3) M-105 — STOCK grátis (Pexels→Pixabay) COM RELEVÂNCIA + PISO DE SCORE:
+  //       garante imagem coerente no miolo mesmo quando a cota Gemini estoura
+  //       (429) o dia inteiro. Isto MUDA a política anterior (que PROIBIA Pixabay
+  //       no carrossel por causa do M-98): a defesa agora é query-por-slide +
+  //       denylist + ranking + piso — a foto só entra se CASAR com a query do
+  //       slide; se nem o topo casa, a fonte desiste e cai pro gradiente. É a
+  //       diferença do M-98 (que pegava foto só por keyword, sem piso);
+  //   (4) sem fonte/orçamento → fundo VAZIO de propósito → o Python cai no
+  //       gradiente da marca (coerente por ser cor/identidade, NUNCA foto errada).
+  // ORDEM por posição:
+  //   • CAPA (isCover): screenshot → Gemini → stock → gradiente. Gemini sob-medida
+  //     PRIMEIRO na capa (o slide mais valioso merece a imagem feita à mão).
+  //   • MIOLO (!isCover): screenshot → STOCK → Gemini → gradiente. Stock primeiro
+  //     garante cobertura mesmo com Gemini em 429; Gemini só se o stock não passar
+  //     o piso.
+  // Kill-switches: CAROUSEL_COVER_IMAGE=off → tudo no gradiente; CAROUSEL_STOCK_ENABLED=off
+  // pula SÓ os degraus de stock (Pexels/Pixabay). Fail-closed: a cascata SÓ roda
+  // com `budget` presente (o carousel-task sempre passa); sem budget → gradiente.
+  const carouselImages =
+    (process.env.CAROUSEL_COVER_IMAGE ?? "on").toLowerCase() !== "off";
+  // AUD-F8 — leituras via helpers centrais (src/config/env). envFlag preserva
+  // o on/off e AVISA em typo (antes qualquer valor != "off" ligava calado).
+  const stockEnabled = envFlag("CAROUSEL_STOCK_ENABLED", true);
+  // AUD-F8 — o piso de relevância é comparado com word-overlap INTEIRO
+  // (relevanceScore), então envInt (piso 0, default 1) preserva o comportamento
+  // e mata o bug do NaN: env malformado ("low"/typo/negativo) DESLIGAVA o piso
+  // silenciosamente (score < NaN é SEMPRE falso → qualquer foto passa = M-98).
+  // Agora cai em 1 COM warn.
+  const stockMinScore = envInt("CAROUSEL_STOCK_MIN_SCORE", 1);
+  const budget = params.carouselBudget;
+  if (!backgroundPath && isCarousel && carouselImages && budget) {
+    // Degrau STOCK (M-105): Pexels primeiro, Pixabay depois — ambos COM a query do
+    // slide, orientação vertical/portrait e o PISO de relevância. Conta stockUsed
+    // no SUCESSO, respeitando o teto por carrossel. Cada fonte é fail-safe (null).
+    const tryStock = async (): Promise<string | undefined> => {
+      if (!stockEnabled) return undefined;
+      if (budget.stockUsed.n >= budget.maxStock) return undefined;
+      const q = params.imageQuery?.trim();
+      if (!q) return undefined;
+      const path = await tryFetchStockBackground(q, params, stockMinScore);
+      if (path) budget.stockUsed.n++;
+      return path;
+    };
+
+    // (1) UI real da ferramenta citada neste slide (slideDomains[i]). Grátis →
+    //     conta no SUCESSO (queremos tentar em cada slide de ferramenta).
+    if (
+      params.logoDomain &&
+      toolScreenshotEnabled() &&
+      budget.shotsUsed.n < budget.maxShots
+    ) {
+      backgroundPath = await tryFetchToolScreenshot(params.logoDomain);
+      if (backgroundPath) budget.shotsUsed.n++;
+    }
+
+    // (2) Gemini sob medida (buildBackgroundPrompt usa params.imageQuery = query
+    //     do slide) dentro do teto de cota do carrossel. Conta a TENTATIVA (não só
+    //     o sucesso): a cota é o recurso escasso e 429 significa "recuar" — contar
+    //     o attempt limita as TENTATIVAS por carrossel (protege em 429-storm) e
+    //     impede o crédito da capa "vazar" pro miolo quando a capa falha (M-102b).
+    const tryGemini = async () => {
+      if (
+        !backgroundPath &&
+        (process.env.GEMINI_API_KEY || process.env.AI_IMAGE_API_KEY) &&
+        budget.geminiUsed.n < budget.maxGemini
+      ) {
+        budget.geminiUsed.n++;
+        backgroundPath = await tryGenerateAiBackground(params, width, height);
+      }
+    };
+
+    if (isCover) {
+      // CAPA: Gemini sob-medida antes do stock (imagem feita à mão no slide mais
+      // valioso); stock só se a capa não vier do Gemini.
+      await tryGemini();
+      if (!backgroundPath) backgroundPath = await tryStock();
+    } else {
+      // MIOLO: STOCK antes do Gemini — cobertura garantida mesmo em 429-storm.
+      backgroundPath = await tryStock();
+      await tryGemini();
+    }
+    // (4) Sem fonte/orçamento → backgroundPath fica undefined → gradiente da marca.
+  }
+
   // Fundo = SCREENSHOT real da homepage da ferramenta (Microlink) quando o slide
   // é "dramatic" + tem domínio + TOOL_SCREENSHOT on. Mostra a UI REAL ("ferramenta
   // em uso"); automático, sem upload. Fallback gracioso → IA/Pixabay/gradiente.
+  // (Imagem ÚNICA — o carrossel já foi tratado na cascata por slide acima.)
   if (
     !backgroundPath &&
+    !isCarousel &&
     params.template === "dramatic" &&
     params.logoDomain &&
     toolScreenshotEnabled()
   ) {
     backgroundPath = await tryFetchToolScreenshot(params.logoDomain);
   }
-  if (!backgroundPath && wantsAi) {
+  if (!backgroundPath && !isCarousel && wantsAi) {
     backgroundPath = await tryGenerateAiBackground(params, width, height);
   }
-  // Fallback (e caminho dos slides não-capa no modo ai-cover): foto do Pixabay.
+  // Fallback (imagem única): foto do Pixabay pelo tema (imageQuery).
   if (
     !backgroundPath &&
+    !isCarousel &&
     provider !== "none" &&
     process.env.PIXABAY_API_KEY
   ) {
@@ -192,6 +317,54 @@ async function tryFetchToolScreenshot(
   if (!bytes || bytes.length === 0) return undefined;
   try {
     const filePath = join(tmpdir(), `tool-shot-${randomUUID()}.img`);
+    await writeFile(filePath, bytes);
+    return filePath;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * M-105 — busca uma FOTO de STOCK grátis COM RELEVÂNCIA para o slide de conteúdo
+ * do carrossel e a salva num temp. Tenta Pexels primeiro, Pixabay depois; ambos
+ * aplicam denylist + ranking + PISO de score (minScore) — a foto só entra se
+ * CASAR com a query do slide, senão a fonte desiste (a defesa contra o M-98).
+ * Retorna o caminho ou `undefined` (→ próximo degrau / gradiente da marca).
+ */
+async function tryFetchStockBackground(
+  query: string,
+  params: ImageParams,
+  minScore: number
+): Promise<string | undefined> {
+  const width = params.width ?? 1080;
+  const height = params.height ?? 1080;
+  const isPortrait = height >= width * 1.4;
+  const index = params.slideNumber ?? 0;
+
+  let bytes: Buffer | null = null;
+  try {
+    bytes = await fetchPexelsPhoto(query, {
+      orientation: isPortrait ? "portrait" : "square",
+      index,
+      minScore,
+    });
+  } catch {
+    bytes = null;
+  }
+  if (!bytes || bytes.length === 0) {
+    try {
+      bytes = await fetchPixabayPhotoRanked(query, {
+        orientation: isPortrait ? "vertical" : "all",
+        index,
+        minScore,
+      });
+    } catch {
+      bytes = null;
+    }
+  }
+  if (!bytes || bytes.length === 0) return undefined;
+  try {
+    const filePath = join(tmpdir(), `stock-bg-${randomUUID()}.img`);
     await writeFile(filePath, bytes);
     return filePath;
   } catch {
@@ -411,6 +584,21 @@ function pickString(
 }
 
 /**
+ * M-102 (reel v2) — prompt de CENA do reel: uma imagem que ILUSTRA o ponto da
+ * fala, on-brand e CONSISTENTE entre cenas (STYLE_SUFFIX congelado). `subject` vem
+ * do brollQuery da cena (o QUE mostrar). `tryGeminiImage` já pede vertical 9:16.
+ * Negativos anti-clichê matam o "robô/cérebro de circuito" que o fundador rejeita;
+ * espaço negativo no topo reserva área pro texto do template por cima.
+ */
+const REEL_STYLE_SUFFIX =
+  "Cinematic editorial photograph, dark teal-blue atmosphere with subtle cyan (#22d3ee) and violet (#7c5cff) accent light, 35mm lens, gentle film grain, high contrast. The concrete subject sits in the LOWER portion of the frame, leaving clean DARK negative space at the TOP for a text overlay. Absolutely NO text, letters, numbers, logos, watermark or on-screen UI. NO humanoid robot, NO circuit-board brain, NO generic glowing-blue AI cliché, NO extra fingers, NO plastic skin, NO glossy 3D render.";
+
+export function buildScenePrompt(subject: string): string {
+  const s = (subject || "").trim() || "a focused person working on a laptop in a modern workspace";
+  return `A concrete, real-world scene that visually illustrates: "${s}". ${REEL_STYLE_SUFFIX}`;
+}
+
+/**
  * Deriva um prompt de fundo a partir do nicho e do texto do slide.
  * Pede explicitamente um fundo abstrato/atmosférico (sem texto) para não
  * competir com a tipografia renderizada por cima.
@@ -419,11 +607,17 @@ function buildBackgroundPrompt(params: ImageParams): string {
   // M-45/M-47 — o tema do post (imageQuery) manda; sem ele, cai para o nicho.
   const subject =
     params.imageQuery?.trim() || params.niche?.trim() || "tecnologia e IA no dia a dia";
+  // M-102b — CAPA on-brand casada ao conteúdo (mesma direção do reel v2): cena
+  // concreta e específica do assunto, paleta escura ciano/violeta da marca, cara
+  // de foto profissional (não stock genérico, não "cara de IA"). O assunto fica
+  // em cima e a base escura reserva espaço pro título grande (gradiente do
+  // template escurece o rodapé por cima). Negativos matam os clichês de IA.
   return [
-    `Imagem de CAPA editorial para um post de Instagram sobre "${subject}".`,
-    "Cena concreta e on-topic que PARA o scroll: render 3D limpo OU foto cinematográfica de alto contraste, vibrante e moderna.",
-    "Cores ricas, foco claro no assunto, profundidade.",
-    "SEM nenhum texto, letra, número, logo ou marca-d'água na imagem.",
-    "Deixe espaço negativo (área mais limpa/escura) para sobrepor um título grande por cima.",
+    `Foto de CAPA editorial, cinematográfica e específica sobre "${subject}".`,
+    "Cena concreta e literal ligada AO ASSUNTO (não abstrata, não genérica): objeto, ambiente ou situação reais que representem o tema.",
+    "Estilo: fotografia 35mm de alto contraste, atmosfera escura azul-petróleo, luz de acento em ciano (#22d3ee) e violeta (#7c5cff), granulação sutil, profundidade real — parece feito por um profissional, NÃO por IA.",
+    "Enquadramento: assunto na METADE DE CIMA; base mais escura e limpa reservada para um título grande sobreposto.",
+    "SEM nenhum texto, letra, número, logo ou marca-d'água.",
+    "EVITE clichês de IA: nada de robô humanoide, cérebro de circuito, mãos com dedos a mais, pele plástica, render 3D liso, céu estrelado genérico ou pilha de código verde.",
   ].join(" ");
 }

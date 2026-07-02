@@ -202,8 +202,10 @@ export const publications = pgTable(
     intent: text('intent'),
     // ── Fase 3: métricas de performance coletadas do Instagram ──
     // Populadas pela task collect-insights a partir de platformMediaId.
+    // AUD-F5: coluna `impressions` REMOVIDA (depreciada pela Meta na Graph API
+    // v22; sempre null, nunca escrita — ver trigger/collect-insights.ts). O
+    // DROP COLUMN vive em web/drizzle/0008 (aplicar no Neon antes do deploy).
     reach: integer('reach'),
-    impressions: integer('impressions'),
     likes: integer('likes'),
     comments: integer('comments'),
     saves: integer('saves'),
@@ -240,6 +242,9 @@ export const publications = pgTable(
     index('publications_short_code_idx').on(t.shortCode),
     // I-12 — cobre as queries quentes do painel (fila/histórico por usuário).
     index('publications_user_status_idx').on(t.userId, t.status),
+    // AUD-F5 — query quente do publish-approved no motor (status='approved' AND
+    // (scheduled_for IS NULL OR scheduled_for <= now)). Migração 0008.
+    index('publications_status_scheduled_idx').on(t.status, t.scheduledFor),
   ],
 );
 
@@ -321,6 +326,14 @@ export const mediaUsage = pgTable(
   (t) => [
     index('media_usage_provider_used_idx').on(t.provider, t.usedAt),
     index('media_usage_asset_idx').on(t.assetId),
+    // AUD-F5 — índice COVERING da checagem anti-repetição (getRecentAssetIds no
+    // motor: WHERE provider=? AND used_at>=? SELECT asset_id → index-only scan).
+    // Nome distinto do 2-col acima para evitar colisão. Migração 0008.
+    index('media_usage_provider_used_asset_idx').on(
+      t.provider,
+      t.usedAt,
+      t.assetId,
+    ),
   ],
 );
 
@@ -420,6 +433,16 @@ export const subscriptions = pgTable(
     // Fase 12 (NOTIF-02) — marca quando o lembrete de fim de trial foi enviado.
     // Idempotência: impede reenvio do email "trial expirando".
     trialReminderSentAt: timestamp('trial_reminder_sent_at'),
+    // AUD-F4 — GUARD DE ORDEM do webhook do Stripe. Carimba o `event.created`
+    // (epoch→Date) do ÚLTIMO evento do Stripe QUE FOI APLICADO nesta linha.
+    // O Stripe NÃO garante ordem de entrega: um `subscription.updated` atrasado
+    // pode chegar DEPOIS de um `subscription.deleted`. Sem este carimbo o evento
+    // velho sobrescreveria 'canceled'→'active' e o paywall vazaria. Nullable:
+    // linhas legadas / criadas no trial ainda não receberam nenhum evento.
+    // AUD-F5: o espelho do motor (src/db/schema.ts) reproduz esta coluna também
+    // (política de espelho 1:1 validada por scripts/check-schema-drift.mjs),
+    // ainda que o motor só LEIA status/trialEndsAt.
+    lastStripeEventAt: timestamp('last_stripe_event_at'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at')
       .defaultNow()
@@ -428,6 +451,28 @@ export const subscriptions = pgTable(
   },
   (t) => [uniqueIndex('subscriptions_user_id_idx').on(t.userId)],
 );
+
+// ============================================================
+// AUD-F4 — DEDUPE DE EVENTOS DO WEBHOOK DO STRIPE (stripe_webhook_events)
+// O Stripe REENVIA o MESMO webhook (mesmo event.id) em qualquer resposta
+// não-2xx OU por retry de rede — reprocessar cobra/cancela em duplicidade.
+// Cada event.id é registrado UMA vez (id = PK). O INSERT com
+// onConflictDoNothing().returning() é a trava atômica: linha voltou = 1º
+// processamento (segue); nada voltou = duplicado (retorna 200 e ignora).
+// Web-only: o motor NÃO lê esta tabela, portanto NÃO há espelho em
+// src/db/schema.ts.
+// ============================================================
+
+export const stripeWebhookEvents = pgTable('stripe_webhook_events', {
+  // event.id do Stripe (ex.: "evt_1Abc..."). PK = trava de idempotência.
+  id: text('id').primaryKey(),
+  // event.type (ex.: "customer.subscription.updated") — para auditoria/debug.
+  type: text('type').notNull(),
+  // event.created do Stripe (epoch→Date). Guardado para diagnóstico de ordem.
+  eventCreatedAt: timestamp('event_created_at').notNull(),
+  // Quando ESTE serviço registrou o evento (não é o created do Stripe).
+  processedAt: timestamp('processed_at').defaultNow().notNull(),
+});
 
 // ============================================================
 // TABELA DE ESTRATÉGIA (brand_strategies) — Fase 1A "Estrategista Digital"
@@ -532,6 +577,8 @@ export type PublicationStatus =
   | 'regenerating';
 export type Subscription = typeof subscriptions.$inferSelect;
 export type NewSubscription = typeof subscriptions.$inferInsert;
+export type StripeWebhookEvent = typeof stripeWebhookEvents.$inferSelect;
+export type NewStripeWebhookEvent = typeof stripeWebhookEvents.$inferInsert;
 export type BrandStrategy = typeof brandStrategies.$inferSelect;
 export type NewBrandStrategy = typeof brandStrategies.$inferInsert;
 export type BrandStrategyStatus = 'draft' | 'active';

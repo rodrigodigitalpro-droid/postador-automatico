@@ -139,11 +139,9 @@ describe("detectCtaViolations — integridade da CTA (programática)", () => {
     expect(detectCtaViolations(carousel)).toContain("link-na-bio");
   });
 
-  it("APROVA CTA que aponta 'os links estão na legenda' (caminho honesto)", () => {
+  it("APROVA CTA 'os links estão na legenda' SEM a IA escrever URL (M-93: links reais o sistema anexa)", () => {
     const v = detectCtaViolations(
-      video(
-        "Os links estão na legenda aqui embaixo. Me segue e salva!\n🔗 Ferramentas: NotebookLM → https://notebooklm.google"
-      )
+      video("Os links estão na legenda aqui embaixo. Me segue e salva!")
     );
     expect(v).toEqual([]);
   });
@@ -171,6 +169,32 @@ describe("detectCtaViolations — integridade da CTA (programática)", () => {
     expect(
       detectCtaViolations(video("Gostou? Baixe o guia gratuito de prompts agora!"))
     ).toContain("oferta-inexistente");
+  });
+
+  // ── M-93 — URL/site INVENTADO no conteúdo (a IA não pode escrever URLs) ──
+
+  it("PEGA domínio inventado na legenda (site que não existe)", () => {
+    expect(
+      detectCtaViolations(video("Material grátis em iadescomplicada.com.br/materiais"))
+    ).toContain("url-inventada");
+  });
+
+  it("PEGA URL http(s) e domínios .io/.ai no conteúdo", () => {
+    expect(detectCtaViolations(video("Acesse https://meusite.io/x"))).toContain("url-inventada");
+    expect(
+      detectCtaViolations({
+        format: "carousel",
+        slides: ["Hook", "Veja em promptspro.ai"],
+        caption: "Legenda.",
+        hashtags: ["#x"],
+      } as GeneratedContent)
+    ).toContain("url-inventada");
+  });
+
+  it("NÃO marca url-inventada em texto sem URL nem menção de ferramenta sem domínio", () => {
+    expect(
+      detectCtaViolations(video("Use o ChatGPT e o Canva. Salva e me segue.", "Use o ChatGPT e o Canva."))
+    ).not.toContain("url-inventada");
   });
 
   it("PEGA 'garanta seu e-book' e 'o checklist completo tá no link'", () => {
@@ -301,14 +325,18 @@ describe("detectCtaViolations — integridade da CTA (programática)", () => {
     ).toEqual([]);
   });
 
-  it("NÃO flaga 'Me segue, posto isso todo dia. Os links estão na legenda.'", () => {
+  it("M-93: 'os links estão na legenda' SEM URL escrita pela IA → limpo", () => {
+    expect(
+      detectCtaViolations(video("Me segue, posto isso todo dia. Os links estão na legenda."))
+    ).toEqual([]);
+  });
+
+  it("M-93: a MESMA CTA com URL escrita pela IA → url-inventada (política nova)", () => {
     expect(
       detectCtaViolations(
-        video(
-          "Me segue, posto isso todo dia. Os links estão na legenda.\n🔗 Ferramenta → https://exemplo.com"
-        )
+        video("Me segue. Os links estão na legenda.\n🔗 Ferramenta → https://exemplo.com")
       )
-    ).toEqual([]);
+    ).toContain("url-inventada");
   });
 
   it("NÃO flaga 'Comenta o que você achou.'", () => {

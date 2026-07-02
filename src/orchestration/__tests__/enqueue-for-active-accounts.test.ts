@@ -7,9 +7,12 @@ const { mockLogger, mockTrigger, dbState } = vi.hoisted(() => ({
   mockTrigger: vi.fn(),
   // Estado controlável pelo teste: contas ativas, formatos recentes e
   // assinaturas (W-26 paywall).
+  // AUD-F7 — recentFormats agora carrega socialAccountId: a query de formatos
+  // recentes virou UMA batch (inArray) que agrupa em memória por conta, então
+  // cada linha precisa dizer de qual conta é. Helper `recentFor` abaixo.
   dbState: {
     activeAccounts: [] as SocialAccount[],
-    recentFormats: [] as { format: string }[],
+    recentFormats: [] as { socialAccountId: string; format: string }[],
     subscriptions: [] as { userId: string; status: string; trialEndsAt: Date | null }[],
   },
 }));
@@ -22,9 +25,11 @@ vi.mock("@trigger.dev/sdk", () => ({
 }));
 
 // Mock do client Drizzle. Três queries:
-//   - contas ativas:      select() sem args   → .from().where() → activeAccounts
-//   - formatos recentes:  select({format})    → .from().where().orderBy().limit() → recentFormats
-//   - assinaturas (W-26): select({userId,...}) → .from().where() (awaitável) → subscriptions
+//   - contas ativas:      select() sem args        → .from().where() → activeAccounts
+//   - assinaturas (W-26): select({userId,...})     → .from().where() (awaitável) → subscriptions
+//   - formatos recentes:  select({socialAccountId,format}) → .from().where().orderBy().limit() → recentFormats
+// AUD-F7 — formatos recentes agora é UMA query batch (inArray) fora do loop,
+// agrupada em memória por conta; por isso cada linha tem socialAccountId.
 // O `.where()` das queries com `cols` retorna um objeto que é AO MESMO TEMPO
 // thenable (resolve subscriptions) e encadeável p/ .orderBy().limit() (recentFormats).
 vi.mock("../../db/client.js", () => {
@@ -53,35 +58,9 @@ vi.mock("../../../trigger/enqueue-content.js", () => ({
 
 // Importar a task DEPOIS dos mocks.
 import { enqueueForActiveAccountsTask } from "../../../trigger/enqueue-for-active-accounts.js";
-
-function makeAccount(overrides: Partial<SocialAccount>): SocialAccount {
-  return {
-    id: "acc-1",
-    userId: "user-1",
-    platform: "instagram",
-    platformAccountId: "ig-1",
-    platformUsername: "conta_1",
-    accessToken: "SECRET-TOKEN",
-    refreshToken: null,
-    tokenExpiresAt: null,
-    nicho: "fitness",
-    tom: "casual",
-    idioma: "pt-BR",
-    frequencia: 3,
-    modoAgendamento: "ia-sem-dados",
-    autoPublishMode: "manual",
-    scheduleDays: null,
-    scheduleTimes: null,
-    postsPerDay: 1,
-    defaultPlatforms: null,
-    isActive: true,
-    regenerationsUsedThisMonth: 0,
-    regenerationsResetAt: null,
-    createdAt: new Date(),
-    updatedAt: new Date(),
-    ...overrides,
-  };
-}
+// AUD-F1 — factory compartilhada (fixtures.ts): a cópia local divergia do
+// schema a cada coluna nova e quebrava o typecheck nos dois testes.
+import { makeAccount } from "./fixtures.js";
 
 // schedules.task retorna o config; chamamos run() diretamente.
 const run = (enqueueForActiveAccountsTask as unknown as {
@@ -148,7 +127,10 @@ describe("enqueue-for-active-accounts", () => {
 
   it("inclui recentFormats e nunca vaza o accessToken no payload", async () => {
     dbState.activeAccounts = [makeAccount({ id: "acc-1" })];
-    dbState.recentFormats = [{ format: "image" }, { format: "carousel" }];
+    dbState.recentFormats = [
+      { socialAccountId: "acc-1", format: "image" },
+      { socialAccountId: "acc-1", format: "carousel" },
+    ];
 
     await run();
 
@@ -162,17 +144,42 @@ describe("enqueue-for-active-accounts", () => {
     // cenário REAL do fundador: carrossel dominando, alguma imagem, ZERO reel
     // → o rodízio força video (o único nunca usado).
     dbState.recentFormats = [
-      { format: "carousel" },
-      { format: "image" },
-      { format: "carousel" },
-      { format: "image" },
-      { format: "carousel" },
+      { socialAccountId: "acc-1", format: "carousel" },
+      { socialAccountId: "acc-1", format: "image" },
+      { socialAccountId: "acc-1", format: "carousel" },
+      { socialAccountId: "acc-1", format: "image" },
+      { socialAccountId: "acc-1", format: "carousel" },
     ];
 
     await run();
 
     const arg = mockTrigger.mock.calls[0][0];
     expect(arg.forceFormat).toBe("video");
+  });
+
+  it("AUD-F7: batch de recentFormats agrupa o histórico por conta (sem vazar entre contas)", async () => {
+    // Prova que a query única (batch) não mistura o histórico das contas: cada
+    // conta recebe SÓ os seus formatos. acc-1 = [image], acc-2 = [carousel].
+    dbState.activeAccounts = [
+      makeAccount({ id: "acc-1", userId: "user-1" }),
+      makeAccount({ id: "acc-2", userId: "user-1", platformAccountId: "ig-2" }),
+    ];
+    // A batch vem nova→antiga com linhas de AMBAS as contas intercaladas.
+    dbState.recentFormats = [
+      { socialAccountId: "acc-2", format: "carousel" },
+      { socialAccountId: "acc-1", format: "image" },
+    ];
+
+    await run();
+
+    const byAccount = new Map<string, string[]>(
+      mockTrigger.mock.calls.map((c) => [
+        c[0].clientConfig.socialAccountId as string,
+        c[0].recentFormats as string[],
+      ])
+    );
+    expect(byAccount.get("acc-1")).toEqual(["image"]);
+    expect(byAccount.get("acc-2")).toEqual(["carousel"]);
   });
 
   it("uma conta com erro ao disparar não aborta as demais", async () => {

@@ -9,7 +9,11 @@
 //
 // O accessToken NUNCA é logado.
 
-import { throwClassifiedError } from "./error-classifier.js";
+import {
+  throwClassifiedError,
+  isMediaNotReadyMetaError,
+  getMetaErrorCode,
+} from "./error-classifier.js";
 
 const THREADS_API_BASE = "https://graph.threads.net/v1.0";
 
@@ -201,7 +205,34 @@ export class ThreadsApiClient {
     throw new Error("Threads: timeout aguardando processamento do vídeo");
   }
 
+  /**
+   * M-85 — publica o container com RETRY na corrida de propagação. O Threads
+   * pode devolver o container id antes de ele ficar consultável pelo
+   * /threads_publish (erro 24 "resource does not exist"). É a MESMA solução do
+   * publishReel do IG (#601/#9007): retenta o MESMO container com backoff em vez
+   * de deixar o Trigger.dev re-criar outro. publishText/publishImage/
+   * publishCarousel passam todos por aqui → cobertos numa só mudança.
+   */
   private async publishContainer(containerId: string): Promise<string> {
+    const MAX_TRIES = 5;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.publishContainerOnce(containerId);
+      } catch (err) {
+        const code = getMetaErrorCode(err) ?? -1;
+        if (isMediaNotReadyMetaError(code) && attempt < MAX_TRIES) {
+          // backoff: 8s, 16s, 24s, 32s (teto 40s) — container indexa em segundos.
+          await new Promise((r) =>
+            setTimeout(r, Math.min(8_000 * attempt, 40_000))
+          );
+          continue;
+        }
+        throw err;
+      }
+    }
+  }
+
+  private async publishContainerOnce(containerId: string): Promise<string> {
     const body = new URLSearchParams({
       creation_id: containerId,
       access_token: this.accessToken,

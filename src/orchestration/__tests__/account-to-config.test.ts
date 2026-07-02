@@ -4,33 +4,19 @@ import {
   SYNTHETIC_INSTAGRAM_TOKEN_ENV_VAR,
 } from "../account-to-config.js";
 import { ClientConfigSchema } from "../../schemas/client-config.js";
-import type { SocialAccount } from "../../db/schema.js";
+import { makeAccount } from "./fixtures.js";
 
-const baseAccount: SocialAccount = {
+// AUD-F1 — fixture via factory compartilhada (fixtures.ts): a cópia local
+// divergia do schema a cada coluna nova e quebrava o typecheck.
+const baseAccount = makeAccount({
   id: "acc-123",
-  userId: "user-1",
-  platform: "instagram",
   platformAccountId: "ig-page-999",
   platformUsername: "minha_conta",
   accessToken: "SECRET-REAL-TOKEN-do-not-leak",
-  refreshToken: null,
-  tokenExpiresAt: null,
-  nicho: "fitness",
-  tom: "casual",
   idioma: "en-US",
   frequencia: 5,
   modoAgendamento: "ia-com-dados",
-  autoPublishMode: "manual",
-  scheduleDays: null,
-  scheduleTimes: null,
-  postsPerDay: 1,
-  defaultPlatforms: null,
-  isActive: true,
-  regenerationsUsedThisMonth: 0,
-  regenerationsResetAt: null,
-  createdAt: new Date(),
-  updatedAt: new Date(),
-};
+});
 
 describe("accountToClientConfig", () => {
   it("mapeia campos corretamente e produz ClientConfig válido", () => {

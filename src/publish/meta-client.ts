@@ -2,6 +2,8 @@ import { AbortTaskRunError, retry } from "@trigger.dev/sdk";
 import {
   throwClassifiedError,
   isFatalContainerStatus,
+  isMediaNotReadyMetaError,
+  getMetaErrorCode,
 } from "./error-classifier.js";
 import { META_GRAPH_BASE } from "./meta-api-version.js";
 
@@ -106,8 +108,26 @@ export class MetaApiClient {
       }
     );
 
-    // Step 3: Publicar
-    return this.publishContainer(containerId);
+    // Step 3: Publicar — M-83: COM retry no "media not ready" (#601/9007/2207001).
+    // Há uma janela de corrida em que o container já diz FINISHED mas o
+    // media_publish ainda devolve "Media ID is not available". Retentamos in-line
+    // por até ~2min (backoff); QUALQUER outro erro propaga na hora. Se esgotar, o
+    // publish-approved devolve o reel à fila em vez de marcar 'failed' definitivo.
+    const MAX_PUBLISH_TRIES = 5;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.publishContainer(containerId);
+      } catch (err) {
+        const code = getMetaErrorCode(err) ?? -1;
+        if (isMediaNotReadyMetaError(code) && attempt < MAX_PUBLISH_TRIES) {
+          await new Promise((r) =>
+            setTimeout(r, Math.min(8000 * attempt, 40000))
+          );
+          continue;
+        }
+        throw err;
+      }
+    }
   }
 
   // --- Métodos privados ---
@@ -124,6 +144,10 @@ export class MetaApiClient {
     const res = await fetch(url, {
       method: "POST",
       body,
+      // AUD-F2 — timeout de 30s na criação de container. Sem ele, um fetch
+      // pendurado na Graph API (sem resposta) segurava o run inteiro até o kill
+      // de maxDuration (480s), consumindo o lote todo por causa de UMA chamada.
+      signal: AbortSignal.timeout(30_000),
     });
 
     const data = (await res.json()) as {
@@ -153,6 +177,9 @@ export class MetaApiClient {
     const res = await fetch(url, {
       method: "POST",
       body,
+      // AUD-F2 — timeout de 30s na publicação do container. Mesma razão do
+      // createMediaContainer: uma chamada pendurada consumia o run de 480s.
+      signal: AbortSignal.timeout(30_000),
     });
 
     const data = (await res.json()) as {
@@ -172,7 +199,10 @@ export class MetaApiClient {
   private async checkContainerStatus(containerId: string): Promise<string> {
     const url = `${META_API_BASE}/${containerId}?fields=status_code&access_token=${this.accessToken}`;
 
-    const res = await fetch(url);
+    // AUD-F2 — timeout de 60s no poll de status (mais folgado que os POSTs
+    // porque a Meta pode demorar a computar o status_code de um vídeo grande).
+    // Sem timeout, um poll pendurado travava o loop de retry até o kill de 480s.
+    const res = await fetch(url, { signal: AbortSignal.timeout(60_000) });
     const data = (await res.json()) as {
       status_code?: string;
       error?: { code: number; message: string };

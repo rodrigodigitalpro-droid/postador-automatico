@@ -30,7 +30,33 @@ vi.mock("fluent-ffmpeg", () => ({
   },
 }));
 
-import { generateNarrationSegments, totalDurationMs } from "../tts-generator.js";
+import {
+  generateNarrationSegments,
+  totalDurationMs,
+  fitSegmentCount,
+} from "../tts-generator.js";
+
+const seg = (durationMs: number) => ({
+  text: "x",
+  audioBuffer: Buffer.alloc(0),
+  durationMs,
+});
+
+describe("fitSegmentCount (M-87 — apara reel longo em vez de abortar)", () => {
+  it("cabe inteiro → mantém todas as cenas", () => {
+    expect(fitSegmentCount([seg(20000), seg(30000), seg(25000)], 90000)).toBe(3);
+  });
+  it("estoura → mantém só as cenas ANTES de passar do teto", () => {
+    // 40+40=80 ok; +40=120 estoura no índice 2 → mantém 2
+    expect(fitSegmentCount([seg(40000), seg(40000), seg(40000)], 90000)).toBe(2);
+  });
+  it("1ª cena já estoura → retorna 1 (caso anômalo, caller decide)", () => {
+    expect(fitSegmentCount([seg(95000), seg(10000)], 90000)).toBe(1);
+  });
+  it("soma exatamente no teto → mantém todas", () => {
+    expect(fitSegmentCount([seg(45000), seg(45000)], 90000)).toBe(2);
+  });
+});
 
 describe("tts-generator", () => {
   it("deve gerar um segmento por texto", async () => {

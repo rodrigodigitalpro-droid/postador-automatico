@@ -3,8 +3,10 @@ import { task, logger, AbortTaskRunError } from "@trigger.dev/sdk";
 import { randomUUID } from "crypto";
 import { and, eq } from "drizzle-orm";
 import { ClientConfigSchema } from "../src/schemas/client-config.js";
+import { GeneratedContentSchema } from "../src/schemas/generated-content.js";
 import { produceMedia } from "../src/orchestration/produce-media.js";
 import { buildPublicationRow } from "../src/orchestration/publication-row.js";
+import { parseAutoPublishMode } from "../src/orchestration/auto-publish-mode.js";
 import { buildTrackedLink } from "../src/intelligence/utm.js";
 import {
   scoreContentQuality,
@@ -15,7 +17,8 @@ import {
   hasHardSlop,
 } from "../src/generation/anti-slop-guard.js";
 import { db } from "../src/db/client.js";
-import { publications, socialAccounts } from "../src/db/schema.js";
+import { publications, socialAccounts, users } from "../src/db/schema.js";
+import { sendEmail } from "../src/notifications/resend.js";
 import {
   generateContentTask,
   type GenerateContentResult,
@@ -74,6 +77,14 @@ export const enqueueContentTask = task({
        * "video"); ausente = o modelo escolhe (regeneração / gerar-agora).
        */
       forceFormat?: string;
+      /**
+       * M-104b — POST SOB MEDIDA: rascunho já pronto (GeneratedContent válido).
+       * Quando presente, PULA a geração por IA e usa este conteúdo direto — serve
+       * o "poste ESTE assunto agora" (notícia quente verificada, aprovada pelo
+       * fundador). Passa pela MESMA produção de mídia (fotos coerentes por slide)
+       * e vai pra fila. Combina com forcePending (sempre 'pending' pra revisão).
+       */
+      providedContent?: unknown;
     },
     { ctx }
   ) => {
@@ -99,25 +110,89 @@ export const enqueueContentTask = task({
       socialAccountId: clientConfig.socialAccountId,
     });
 
-    // === Step 1: Geração de conteúdo ===
-    const generateResult = await generateContentTask.triggerAndWait({
-      clientConfig: payload.clientConfig,
-      recentFormats: payload.recentFormats,
-      forceFormat: payload.forceFormat,
-    });
-
-    if (!generateResult.ok) {
-      logger.error("enqueue-content: generate-content falhou", {
-        clientId: clientConfig.clientId,
-        error: generateResult.error,
-      });
-      throw new Error(
-        `generate-content falhou: ${JSON.stringify(generateResult.error)}`
+    // === Step 1: Geração de conteúdo (ou rascunho pronto — M-104b) ===
+    let generatedContent: GenerateContentResult;
+    if (payload.providedContent !== undefined) {
+      // M-104b — POST SOB MEDIDA: valida o rascunho fornecido e pula a IA. O
+      // conteúdo é responsabilidade do chamador (fundador aprovou); segue o MESMO
+      // caminho de produção + fila. editorial/quality ficam ausentes (ok).
+      const parsedProvided = GeneratedContentSchema.safeParse(
+        payload.providedContent
       );
-    }
+      if (!parsedProvided.success) {
+        // AUD-F8 item 4 — o post SOB MEDIDA (M-104b) foi rejeitado na validação.
+        // Além de abortar, AVISA o dono por e-mail: o fundador pediu "poste ESTE
+        // assunto agora" e sem o e-mail a rejeição sumiria só no log do Trigger.
+        // Best-effort e gated por RESEND_API_KEY (nunca derruba o abort abaixo).
+        const errorSummary = parsedProvided.error.issues
+          .map((i) => `${i.path.join(".") || "(raiz)"}: ${i.message}`)
+          .join("; ");
+        await notifyProvidedContentRejected(
+          clientConfig.userId,
+          clientConfig.clientId,
+          errorSummary
+        ).catch((e) => {
+          logger.warn("enqueue-content: falha ao notificar rejeição por e-mail", {
+            error: e instanceof Error ? e.message : String(e),
+          });
+        });
+        throw new AbortTaskRunError(
+          `providedContent inválido: ${parsedProvided.error.message}`
+        );
+      }
+      // GeneratedContent é atribuível a GenerateContentResult (editorial/quality
+      // são opcionais → ausentes aqui). O caminho forcePending pula o gate que
+      // leria .quality, e buildPublicationRow trata editorial ausente como null.
+      generatedContent = parsedProvided.data;
+      logger.info("enqueue-content: usando providedContent (post sob medida)", {
+        clientId: clientConfig.clientId,
+        format: generatedContent.format,
+      });
+    } else {
+      const generateResult = await generateContentTask.triggerAndWait({
+        clientConfig: payload.clientConfig,
+        recentFormats: payload.recentFormats,
+        forceFormat: payload.forceFormat,
+      });
 
-    const generatedContent = generateResult.output as GenerateContentResult;
+      if (!generateResult.ok) {
+        logger.error("enqueue-content: generate-content falhou", {
+          clientId: clientConfig.clientId,
+          error: generateResult.error,
+        });
+        throw new Error(
+          `generate-content falhou: ${JSON.stringify(generateResult.error)}`
+        );
+      }
+
+      generatedContent = generateResult.output as GenerateContentResult;
+    }
     const editorial = generatedContent.editorial;
+
+    // === M-93: DESCARTE no piloto automático ANTES de gastar mídia ===
+    // Conteúdo com violação DURA (oferta/material inexistente, URL inventada,
+    // clichê de IA) NÃO é enfileirado no modo 'auto' — o fundador não quer a
+    // fila com post falso e não revisa no piloto total. Manual/gate seguem o
+    // fluxo normal (vão pra 'pending' e o humano revisa). Geração sob demanda
+    // (forcePending) e regeneração (replacePublicationId) NÃO descartam.
+    if (!payload.replacePublicationId && !payload.forcePending) {
+      const [acctMode] = await db
+        .select({ mode: socialAccounts.autoPublishMode })
+        .from(socialAccounts)
+        .where(eq(socialAccounts.id, clientConfig.socialAccountId))
+        .limit(1);
+      // AUD-F8 — parser tipado: modo desconhecido na coluna → 'manual' + warn.
+      if (parseAutoPublishMode(acctMode?.mode) === "auto") {
+        const earlySlop = evaluateGeneratedContent(generatedContent);
+        if (hasHardSlop(earlySlop)) {
+          logger.warn(
+            "enqueue-content: conteúdo DESCARTADO (slop duro no piloto automático) — não enfileira post falso",
+            { clientId: clientConfig.clientId, violations: earlySlop.hardViolations }
+          );
+          return { skipped: true as const, reason: "hard-slop" };
+        }
+      }
+    }
 
     // === Step 2: Produção de mídia (helper reutilizável — Parte 4) ===
     const produced = await produceMedia(
@@ -180,7 +255,8 @@ export const enqueueContentTask = task({
         .from(socialAccounts)
         .where(eq(socialAccounts.id, clientConfig.socialAccountId))
         .limit(1);
-      const mode = account?.autoPublishMode ?? "manual";
+      // AUD-F8 — parser tipado: modo desconhecido na coluna → 'manual' + warn.
+      const mode = parseAutoPublishMode(account?.autoPublishMode);
 
       // M-70 — TRAVA ANTI-SLOP determinística: roda em TODO caminho de
       // auto-publicação (auto E gate). Violação DURA (CTA desonesta, clichê de
@@ -278,6 +354,71 @@ export const enqueueContentTask = task({
       replaced: Boolean(payload.replacePublicationId),
     });
 
-    return { publicationId: row.id, format: produced.format };
+    return {
+      publicationId: row.id,
+      format: produced.format,
+      // M-104b — devolve as URLs da mídia produzida para inspeção pós-run (sem
+      // precisar de acesso ao banco a partir do chamador).
+      mediaUrl: "mediaUrl" in produced ? produced.mediaUrl : undefined,
+      mediaUrls: "mediaUrls" in produced ? produced.mediaUrls : undefined,
+    };
   },
 });
+
+/**
+ * AUD-F8 item 4 — avisa o dono por e-mail que o POST SOB MEDIDA foi rejeitado
+ * na validação (GeneratedContentSchema). Reusa o padrão Resend do motor
+ * (send-weekly-report / watchdog): gated por RESEND_API_KEY (ausente → pula
+ * sem erro) e busca o e-mail do dono pelo espelho `users`. Best-effort: o
+ * chamador já protege com .catch — este helper não deve lançar por conta
+ * própria (apenas loga e retorna).
+ */
+async function notifyProvidedContentRejected(
+  userId: string,
+  clientId: string,
+  errorSummary: string
+): Promise<void> {
+  const apiKey = process.env.RESEND_API_KEY;
+  if (!apiKey) {
+    logger.info(
+      "enqueue-content: RESEND_API_KEY ausente — pulando aviso de rejeição do post sob medida"
+    );
+    return;
+  }
+
+  const [owner] = await db
+    .select({ email: users.email, name: users.name })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+  if (!owner?.email) {
+    logger.warn(
+      "enqueue-content: dono sem e-mail — não foi possível avisar da rejeição",
+      { userId }
+    );
+    return;
+  }
+
+  // Escapa o resumo (vem de mensagens de erro do Zod, texto controlado, mas
+  // interpolado em HTML) para não quebrar a marcação.
+  const safeSummary = errorSummary
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+
+  await sendEmail(apiKey, {
+    to: owner.email,
+    subject: "Seu post sob medida foi rejeitado na validação ⚠️",
+    html:
+      `<p>Olá ${owner.name || "tudo bem"},</p>` +
+      `<p>O post sob medida que você pediu para a conta <strong>${clientId}</strong> ` +
+      `não passou na validação e <strong>não entrou na fila</strong>.</p>` +
+      `<p>Motivos:</p><pre style="white-space:pre-wrap;font-size:13px;background:#f5f5f5;padding:12px;border-radius:8px">${safeSummary}</pre>` +
+      `<p>Ajuste o conteúdo e tente novamente.</p>`,
+  });
+
+  logger.info("enqueue-content: dono avisado da rejeição do post sob medida", {
+    userId,
+    clientId,
+  });
+}

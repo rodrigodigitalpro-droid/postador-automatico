@@ -79,7 +79,7 @@ export const collectInsightsTask = schedules.task({
             reach: metrics.reach,
             // M-68 #8 — 'impressions' foi DEPRECIADO pela Meta na Graph API v22
             // para mídia, então metrics.impressions é SEMPRE null. Não gravamos
-            // mais (a coluna permanece no schema, default null, sem migração).
+            // mais — e AUD-F5 REMOVEU a coluna do schema (DROP em drizzle/0008).
             likes: metrics.likes,
             comments: metrics.comments,
             saves: metrics.saves,

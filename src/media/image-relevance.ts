@@ -1,0 +1,82 @@
+// src/media/image-relevance.ts
+//
+// M-105 — RELEVÂNCIA DE IMAGEM DE STOCK (módulo PURO, sem rede).
+//
+// Extrai a lógica de defesa contra foto INCOERENTE (denylist + ranking por
+// relevância + score) para ser COMPARTILHADA pelas fontes de stock do carrossel
+// (Pixabay/Pexels). Espelha o que o broll-fetcher (M-79) já faz com clipes de
+// vídeo, mas exposto de forma genérica para reuso.
+//
+// Por que este módulo existe (M-98): quando o carrossel pega uma foto de stock
+// só por keyword, entra a "mesa pra geladeira" — imagem certa na palavra, errada
+// no assunto. A defesa é a mesma do b-roll: (1) DENYLIST dura (animal/natureza
+// nunca), (2) RANKING por palavras compartilhadas query↔tags e (3) um PISO de
+// score que faz a fonte DESISTIR (retornar null) quando o topo não casa — melhor
+// o gradiente da marca do que uma foto errada.
+
+// NOTE: a lista abaixo ESPELHA (é uma cópia estática de) BROLL_DENY em
+// src/media/broll-fetcher.ts (M-79). Duplicamos de propósito para NÃO importar do
+// broll-fetcher e assim NÃO acoplar/arriscar os testes do M-79; a lista é estática
+// e raramente muda — se um dia mudar, atualize os dois pontos juntos.
+export const STOCK_DENY: string[] = [
+  "animal", "animals", "bird", "birds", "wildlife", "cat", "cats", "dog",
+  "dogs", "puppy", "kitten", "horse", "insect", "butterfly", "bee", "fish",
+  "duck", "deer", "wolf", "lion", "tiger", "elephant", "pet", "pets",
+  "nature", "forest", "jungle", "mountain", "mountains", "hill", "hills",
+  "river", "lake", "ocean", "sea", "beach", "waterfall", "wave", "waves",
+  "sunset", "sunrise", "sky", "clouds", "landscape", "scenery", "camping",
+  "hiking", "flower", "flowers", "plant", "plants", "tree", "trees", "leaf",
+  "leaves", "grass", "wild", "safari", "garden", "meadow", "field",
+];
+
+/** Alguma tag do item bate na denylist? (palavra inteira, minúsculo). */
+export function hasDeniedTag(tags: string | undefined): boolean {
+  const t = (tags ?? "").toLowerCase();
+  return STOCK_DENY.some((bad) => new RegExp(`\\b${bad}\\b`).test(t));
+}
+
+/**
+ * Palavras de conteúdo (≥3 letras) de um texto, em minúsculo. PURA. 3 letras
+ * (não 4) para casar termos de tech curtos e MUITO relevantes: app, web, bot,
+ * gpu, api, iot, dev. O PISO de score + a denylist cuidam do ruído de eventuais
+ * stopwords curtas (queries são 2-4 palavras concretas, sem "the/and").
+ */
+export function contentWords(s: string): string[] {
+  return (s.toLowerCase().match(/[a-z]{3,}/g) ?? []) as string[];
+}
+
+/**
+ * Score de relevância de UM item: nº de palavras de conteúdo (>3 letras)
+ * compartilhadas entre a `query` (o que o slide quer mostrar) e as `tags` do
+ * item. Query vazia → 0. PURA (mesma métrica do rankByRelevance do broll).
+ */
+export function relevanceScore(
+  tags: string | undefined,
+  query: string | undefined
+): number {
+  const qWords = contentWords(query ?? "");
+  if (qWords.length === 0) return 0;
+  const tagWords = new Set(contentWords(tags ?? ""));
+  return qWords.reduce((n, w) => n + (tagWords.has(w) ? 1 : 0), 0);
+}
+
+/**
+ * Rankeia o pool por RELEVÂNCIA à query: mais palavras compartilhadas → mais no
+ * topo. Estável (não embaralha empates — mantém a ordem original por índice).
+ * Query vazia → pool inalterado. Genérico e PURO (espelha broll-fetcher M-79).
+ */
+export function rankByRelevance<T extends { tags?: string }>(
+  pool: T[],
+  query: string | undefined
+): T[] {
+  const qWords = contentWords(query ?? "");
+  if (qWords.length === 0) return pool;
+  return pool
+    .map((h, i) => {
+      const tagWords = new Set(contentWords(h.tags ?? ""));
+      const score = qWords.reduce((n, w) => n + (tagWords.has(w) ? 1 : 0), 0);
+      return { h, score, i };
+    })
+    .sort((a, b) => b.score - a.score || a.i - b.i)
+    .map((s) => s.h);
+}

@@ -115,7 +115,19 @@ Responda APENAS com JSON válido (sem markdown):
 export type CtaViolation =
   | "link-na-bio"
   | "entrega-dm-comentario"
-  | "oferta-inexistente";
+  | "oferta-inexistente"
+  | "url-inventada";
+
+/**
+ * M-93 — URL/domínio inventado no conteúdo gerado pela IA. A IA NUNCA deve
+ * escrever URL/site no conteúdo — os links REAIS são anexados pelo SISTEMA
+ * (buildTrackedLink) na legenda, separadamente. Logo qualquer URL/domínio no
+ * texto da IA é INVENTADO (ex.: "iadescomplicada.com.br/materiais" — site que
+ * não existe; queixa do fundador). Casa http(s)://, www. e domínio.tld(/path)
+ * com TLDs comuns. Avaliado ANTES do append do link real (no generatedContent).
+ */
+const INVENTED_URL_RE =
+  /\b(?:https?:\/\/|www\.)\S+|\b[a-z0-9][a-z0-9-]+\.(?:com|com\.br|net|org|io|ai|co|app|me|dev|xyz|site|online|store|tech|link|page|gg|tv|info|pro)\b(?:\/\S*)?/i;
 
 /** Junta todo o texto avaliável do conteúdo (legenda + corpo + hook). */
 function collectContentText(content: GeneratedContent): string {
@@ -156,12 +168,23 @@ const DM_DELIVERY_RE =
  * NÃO casa "baixe o app/ferramenta X" (apps REAIS não estão na lista de deliverables).
  */
 const DELIVERABLE =
-  "guias?|e-?books?|pdfs?|planilhas?|checklists?|templates?|apostilas?|infogr[áa]ficos?|cronogramas?|kits?|aulas?|mini-?cursos?|cursos?|treinamentos?|workbooks?|gui[ãa]o|materi(?:al|ais)|lista\\s+completa";
+  "guias?|e-?books?|pdfs?|planilhas?|checklists?|templates?|apostilas?|infogr[áa]ficos?|cronogramas?|kits?|aulas?|mini-?cursos?|cursos?|treinamentos?|workbooks?|gui[ãa]o|materi(?:al|ais)|pacote\\s+de\\s+prompts?|lista\\s+completa";
+// inclui formas PROGRESSIVAS ("tô criando", "montando", "preparando") — a IA
+// usava o gerúndio pra escapar do tempo presente ("criei/criar") da denylist.
 const OFFER_MAKER =
-  "baix\\w+|garant\\w+|assegur\\w+|receb\\w+|peg\\w+|adquir\\w+|resgat\\w+|disponibiliz\\w+|prepar\\w+|criei|criamos|criar|mont(?:ei|amos|ar)|fiz|fizemos|desenvolv\\w+|reuni|separ(?:ei|amos|ar)|organiz\\w+|liber(?:ei|amos|ar|o)|fa[çc]a\\s+o\\s+download";
+  "baix\\w+|garant\\w+|assegur\\w+|receb\\w+|peg\\w+|adquir\\w+|resgat\\w+|disponibiliz\\w+|prepar\\w+|cri(?:ei|amos|ar|ando)|mont(?:ei|amos|ar|ando)|fiz|fizemos|fazendo|desenvolv\\w+|reuni|separ(?:ei|amos|ar|ando)|organiz\\w+|liber(?:ei|amos|ar|ando|o)|fa[çc]a\\s+o\\s+download";
 const FREE_READY = "gratuit\\w+|gr[áa]tis|pront[oa]s?|exclusiv\\w+|complet[oa]s?";
 // Onde a "isca" supostamente é entregue — deliverable + isto = entrega fabricada.
 const DELIVERY_LOC = "link|descri[çc][ãa]o|legenda|baix\\w+|download";
+// TEASE FUTURO — promete um deliverable que "vem aí" / "em breve" (queixa real
+// do fundador: "tô criando um guia... em breve você vai ter acesso"). É promessa
+// FALSA igual (a conta não tem o material nem mecanismo de entrega).
+const FUTURE_TEASE =
+  "em\\s+breve|logo\\s+(?:mais|logo)|fica\\s+de\\s+olho|nos?\\s+pr[óo]ximos?\\s+posts?|vem\\s+a[íi]|t[áa]\\s+vindo|tá\\s+chegando|aguard\\w+|em\\s+breve\\s+dispon[íi]vel";
+// só verbos de DOWNLOAD/ACESSO (NÃO "vai ter/terá" genérico — senão "em breve a
+// IA vai ter mais recursos" viraria falso-positivo). "acess\w+" cobre "acesso".
+const ACCESS_VERB =
+  "acess\\w+|baix\\w+|receb\\w+|dispon[íi]ve(?:l|is)|liber\\w+|ter\\s+acesso|download";
 
 const FABRICATED_OFFER_RES: RegExp[] = [
   new RegExp(`\\b(?:${OFFER_MAKER})\\b[^.\\n]{0,40}\\b(?:${DELIVERABLE})\\b`, "i"),
@@ -169,6 +192,10 @@ const FABRICATED_OFFER_RES: RegExp[] = [
   new RegExp(`\\b(?:${FREE_READY})\\b[^.\\n]{0,15}\\b(?:${DELIVERABLE})\\b`, "i"),
   new RegExp(`\\bpr[óo]ximos?\\s+(?:${DELIVERABLE})\\b`, "i"),
   new RegExp(`\\b(?:${DELIVERABLE})\\b[^.\\n]{0,30}\\b(?:${DELIVERY_LOC})\\b`, "i"),
+  // deliverable + tease futura ("guia ... em breve", "material ... fica de olho")
+  new RegExp(`\\b(?:${DELIVERABLE})\\b[^.\\n]{0,80}\\b(?:${FUTURE_TEASE})\\b`, "i"),
+  // tease futura + verbo de acesso ("em breve você vai ter acesso", "fica de olho ... baixar")
+  new RegExp(`\\b(?:${FUTURE_TEASE})\\b[^.\\n]{0,60}\\b(?:${ACCESS_VERB})\\b`, "i"),
 ];
 
 function isFabricatedOffer(text: string): boolean {
@@ -185,6 +212,7 @@ export function detectCtaViolationsInText(text: string): CtaViolation[] {
   if (BIO_PROMISE_RE.test(text)) violations.push("link-na-bio");
   if (DM_DELIVERY_RE.test(text)) violations.push("entrega-dm-comentario");
   if (isFabricatedOffer(text)) violations.push("oferta-inexistente");
+  if (INVENTED_URL_RE.test(text)) violations.push("url-inventada");
   return violations;
 }
 
@@ -204,6 +232,8 @@ const VIOLATION_NOTE: Record<CtaViolation, string> = {
     "CTA proibida: promete enviar material por DM/comentário (a conta não entrega automático). Troque por CTA puro de engajamento (seguir/salvar/comentar) sem prometer envio.",
   "oferta-inexistente":
     'CTA proibida: promete um material que NÃO existe (guia/e-book/PDF/planilha/checklist/aula para baixar). A conta não tem esse deliverable nem entrega automática — é promessa FALSA. Remova a oferta e troque por CTA puro de engajamento (salvar/compartilhar/comentar/seguir).',
+  "url-inventada":
+    "PROIBIDO: o conteúdo contém uma URL/site (ex.: algumacoisa.com.br) — quase sempre INVENTADO (o site não existe). NUNCA escreva URLs, domínios ou endereços no conteúdo; a conta não tem site próprio e os links reais são adicionados pelo sistema. Remova qualquer URL/domínio e use CTA puro de engajamento.",
 };
 
 /** Veredito de reprovação programática por CTA desonesta (nota 0 + crítica). */

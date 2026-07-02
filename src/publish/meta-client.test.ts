@@ -36,10 +36,14 @@ const CONTAINER_ID = "container-id-123";
 const CHILD_CONTAINER_ID_1 = "child-container-1";
 const CHILD_CONTAINER_ID_2 = "child-container-2";
 
-/** Cria um mock de fetch que retorna respostas sequenciais */
+/**
+ * Cria um mock de fetch que retorna respostas sequenciais.
+ * AUD-F1: a assinatura (input, init) espelha o fetch real — sem ela o vi.fn()
+ * tipava mock.calls[i] como tupla vazia [] e o tsc rejeitava calls[0][0]/[1].
+ */
 function makeFetchMock(responses: Array<{ ok: boolean; body: unknown }>) {
   let callIndex = 0;
-  return vi.fn(async () => {
+  return vi.fn(async (_input: string | URL, _init?: RequestInit) => {
     const response = responses[callIndex] ?? responses[responses.length - 1];
     callIndex++;
     return {
@@ -88,6 +92,21 @@ describe("MetaApiClient", () => {
 
       const secondCallBody = fetchMock.mock.calls[1][1]?.body as URLSearchParams;
       expect(secondCallBody.get("creation_id")).toBe(CONTAINER_ID);
+    });
+
+    it("AUD-F2: passa AbortSignal (timeout) nos fetches de criação e publicação", async () => {
+      const fetchMock = makeFetchMock([
+        { ok: true, body: { id: CONTAINER_ID } },
+        { ok: true, body: { id: MEDIA_PUBLISH_ID } },
+      ]);
+      vi.stubGlobal("fetch", fetchMock);
+
+      await client.publishImage("https://example.com/image.jpg", "caption");
+
+      // Ambas as chamadas (createMediaContainer + publishContainer) devem levar
+      // signal — sem ele, um fetch pendurado consumia o run inteiro de 480s.
+      expect(fetchMock.mock.calls[0][1]?.signal).toBeInstanceOf(AbortSignal);
+      expect(fetchMock.mock.calls[1][1]?.signal).toBeInstanceOf(AbortSignal);
     });
 
     it("lança AbortTaskRunError em erro fatal (190)", async () => {

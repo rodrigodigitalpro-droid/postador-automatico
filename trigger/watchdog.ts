@@ -11,6 +11,34 @@ const SCAN_WINDOW = "40m";
 const FAILURE_STATUSES = new Set(["FAILED", "CRASHED", "TIMED_OUT", "EXPIRED"]);
 
 /**
+ * AUD-F9 — agrupa as falhas por taskIdentifier. PURA e testável.
+ *
+ * PORQUÊ: o alerta antigo só dizia "N runs falharam" — pra saber QUAL task quebrou
+ * era preciso abrir o painel do Trigger. Agrupar por task ("generate-content: 4,
+ * publish-approved: 1") já entrega o diagnóstico no próprio e-mail: dá pra ver na
+ * hora se é uma task específica pifando ou uma pane geral. Ordena por contagem
+ * desc (a mais barulhenta primeiro) e, no empate, por nome (saída estável).
+ */
+export function breakdownByTask(
+  failures: Array<{ task: string }>
+): Array<{ task: string; count: number }> {
+  const counts = new Map<string, number>();
+  for (const f of failures) {
+    counts.set(f.task, (counts.get(f.task) ?? 0) + 1);
+  }
+  return [...counts.entries()]
+    .map(([task, count]) => ({ task, count }))
+    .sort((a, b) => b.count - a.count || a.task.localeCompare(b.task));
+}
+
+/** AUD-F9 — breakdown em texto de uma linha ("task-a: 4, task-b: 1"). PURA. */
+export function formatBreakdown(failures: Array<{ task: string }>): string {
+  return breakdownByTask(failures)
+    .map((b) => `${b.task}: ${b.count}`)
+    .join(", ");
+}
+
+/**
  * watchdog — Vigia de produção (I-02 + I-04 em docs/MELHORIAS.md).
  *
  * A cada 30 min:
@@ -98,6 +126,17 @@ export const watchdogTask = schedules.task({
       const lines: string[] = [];
       if (failures.length > 0) {
         lines.push(`<p><strong>${failures.length} run(s) com falha</strong> nos últimos ${SCAN_WINDOW}:</p>`);
+        // AUD-F9 — breakdown POR TASK primeiro: diz QUAL task falha, sem abrir o
+        // painel ("generate-content: 4, publish-approved: 1"). O detalhamento
+        // (status + id) fica logo abaixo pra investigação.
+        const perTask = breakdownByTask(failures);
+        lines.push("<p><strong>Por task:</strong></p>");
+        lines.push("<ul>");
+        for (const b of perTask) {
+          lines.push(`<li><code>${b.task}</code>: ${b.count}</li>`);
+        }
+        lines.push("</ul>");
+        lines.push("<p><strong>Runs:</strong></p>");
         lines.push("<ul>");
         for (const f of failures.slice(0, 10)) {
           lines.push(`<li><code>${f.task}</code> — ${f.status} (${f.id})</li>`);
@@ -120,6 +159,8 @@ export const watchdogTask = schedules.task({
       alerted = true;
       logger.error("watchdog: ALERTA enviado", {
         failedRuns: failures.length,
+        // AUD-F9 — breakdown por task também no log estruturado do run.
+        breakdown: failures.length > 0 ? formatBreakdown(failures) : "",
         healthOk,
         to: "(oculto)",
       });

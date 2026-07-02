@@ -104,3 +104,46 @@ export async function sendTrialEndingEmail({
     `,
   });
 }
+
+interface SendPaymentFailedEmailArgs {
+  to: string;
+}
+
+/**
+ * AUD-F4 (DUNNING) — Email de falha de pagamento (transição p/ 'past_due').
+ * Enviado UMA vez na entrada em past_due pelo webhook do Stripe (o guard
+ * shouldNotifyPastDue garante que não spamamos a cada retry de cobrança).
+ *
+ * GRACIOSO POR DESIGN: diferente dos outros envios (chamados pelo cron, que
+ * captura exceções), este roda DENTRO do webhook, que deve devolver 200 rápido.
+ * Sem RESEND_API_KEY apenas loga (sem chave = sem envio, não é erro); qualquer
+ * falha de envio é engolida com log — NUNCA deixa o webhook cair (não-2xx faria
+ * o Stripe reprocessar o evento inteiro à toa). Nunca loga a chave/segredos.
+ */
+export async function sendPaymentFailedEmail({
+  to,
+}: SendPaymentFailedEmailArgs): Promise<void> {
+  if (!process.env.RESEND_API_KEY) {
+    console.info('[email] RESEND_API_KEY ausente — email de falha de pagamento não enviado (fallback gracioso)');
+    return;
+  }
+  const billingUrl = `${appUrl()}/billing`;
+  try {
+    await getResend().emails.send({
+      from: FROM,
+      to,
+      subject: 'Falha no pagamento — sua assinatura do Postador',
+      html: `
+        <p>Olá,</p>
+        <p>Não conseguimos processar o pagamento da sua assinatura do <strong>Postador Automático</strong>.</p>
+        <p>Enquanto o pagamento estiver pendente, <strong>as publicações automáticas serão pausadas</strong> se o cartão não for atualizado.</p>
+        <p>Atualize seu meio de pagamento para continuar publicando sem interrupções:</p>
+        <p><a href="${billingUrl}">Atualizar meu cartão</a></p>
+        <p>— Postador Automático</p>
+      `,
+    });
+  } catch (err) {
+    // Best-effort: falha de email não pode derrubar o webhook.
+    console.error('[email] falha ao enviar email de pagamento pendente', err);
+  }
+}

@@ -122,6 +122,74 @@ describe("ThreadsApiClient.publishCarousel", () => {
   });
 });
 
+describe("ThreadsApiClient — M-85 retry na corrida do publish (erro 24)", () => {
+  let client: ThreadsApiClient;
+  beforeEach(() => {
+    client = new ThreadsApiClient(USER_ID, TOKEN);
+    vi.restoreAllMocks();
+  });
+
+  it("retenta o MESMO container quando o publish devolve 24 e depois publica", async () => {
+    vi.useFakeTimers();
+    try {
+      // create OK → publish 24 (container ainda não indexou) → publish OK
+      const { fn, calls } = makeRecordingFetch([
+        { ok: true, body: { id: "container-1" } },
+        { ok: false, body: { error: { code: 24, message: "resource does not exist" } } },
+        { ok: true, body: { id: "published-1" } },
+      ]);
+      vi.stubGlobal("fetch", fn);
+
+      const p = client.publishText("meu texto");
+      await vi.runAllTimersAsync(); // avança o backoff de 8s
+      const id = await p;
+
+      expect(id).toBe("published-1");
+      expect(fn).toHaveBeenCalledTimes(3); // 1 create + 2 publish (1 falho, 1 ok)
+      // o retry usa o MESMO creation_id (não re-cria container)
+      const publishCalls = calls.filter((c) => /\/threads_publish$/.test(c.url));
+      expect(publishCalls).toHaveLength(2);
+      expect(publishCalls[0].body?.get("creation_id")).toBe("container-1");
+      expect(publishCalls[1].body?.get("creation_id")).toBe("container-1");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("desiste após 5 tentativas se o 24 persistir (não trava pra sempre)", async () => {
+    vi.useFakeTimers();
+    try {
+      const { fn } = makeRecordingFetch([
+        { ok: true, body: { id: "container-1" } },
+        // todas as publicações seguintes devolvem 24
+        { ok: false, body: { error: { code: 24, message: "resource does not exist" } } },
+      ]);
+      vi.stubGlobal("fetch", fn);
+
+      const p = client.publishText("meu texto");
+      const assertion = expect(p).rejects.toThrow(/\[24\]/);
+      await vi.runAllTimersAsync();
+      await assertion;
+
+      // 1 create + 5 publish (MAX_TRIES) = 6 chamadas
+      expect(fn).toHaveBeenCalledTimes(6);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("NÃO retenta erro fora da família 'not ready' (ex.: 190 token morto)", async () => {
+    const { fn } = makeRecordingFetch([
+      { ok: true, body: { id: "container-1" } },
+      { ok: false, body: { error: { code: 190, message: "token expirado" } } },
+    ]);
+    vi.stubGlobal("fetch", fn);
+
+    await expect(client.publishText("x")).rejects.toThrow(/\[190\]/);
+    expect(fn).toHaveBeenCalledTimes(2); // 1 create + 1 publish (sem retry)
+  });
+});
+
 describe("fitThreadsText", () => {
   it("mantém textos ≤500 chars", () => {
     expect(fitThreadsText("oi")).toBe("oi");

@@ -23,6 +23,14 @@ import {
 // mantendo custo baixo / free tier. Override via env para experimentação.
 const MODEL = process.env.GEMINI_MODEL ?? "gemini-2.5-flash";
 
+// Rede de segurança do FREE TIER: cada modelo tem pool de quota grátis SEPARADO.
+// Quando o flash satura (429 diário/por-minuto), caímos para o flash-lite — pool
+// muito maior — em vez de derrubar o post do cliente. Sem dinheiro pra API paga,
+// é a diferença entre "autopilot vivo" e "autopilot morto". Desligar com "" ou
+// igualando ao MODEL. Ver withModelFallback.
+const FALLBACK_MODEL =
+  process.env.GEMINI_FALLBACK_MODEL ?? "gemini-2.5-flash-lite";
+
 // Temperatura alta favorece hooks criativos e variedade; o schema + auto-crítica
 // mantêm a saída sob controle.
 const TEMPERATURE = Number(process.env.GEMINI_TEMPERATURE ?? "0.95");
@@ -94,10 +102,28 @@ function extractLargestJsonBlock(raw: string): string | null {
  * @returns { words, text } — words ordenadas por start; text = palavras concatenadas
  * @throws Error se a API falhar ou se nenhuma palavra válida for extraída
  */
+/**
+ * AUD-F9 — teto de tamanho da mídia enviada inline. O buffer inteiro vira base64
+ * na memória (`mediaBuffer.toString('base64')` ~+33%), então um vídeo grande pode
+ * estourar a RAM do worker (OOM). Barramos ANTES do base64 com um erro AMIGÁVEL.
+ * (Streaming/Files API fica pra depois — fora do escopo desta fase.)
+ */
+const MAX_TRANSCRIBE_BYTES = 200 * 1024 * 1024; // 200 MB
+
 export async function transcribeAudioWithTimestamps(
   mediaBuffer: Buffer,
   mimeType: string
 ): Promise<TranscriptionResult> {
+  // AUD-F9 — guard de OOM: recusa mídia acima de 200MB com mensagem clara ANTES
+  // de materializar o base64 (que dobraria o pico de memória). Mensagem amigável
+  // em pt-BR pro usuário saber que precisa enviar um arquivo menor.
+  if (mediaBuffer.length > MAX_TRANSCRIBE_BYTES) {
+    const mb = Math.round(mediaBuffer.length / (1024 * 1024));
+    throw new Error(
+      `Vídeo muito grande para transcrição (${mb} MB > 200MB) — envie um arquivo menor.`
+    );
+  }
+
   const genAI = getGeminiClient();
   const model = genAI.getGenerativeModel({
     model: TRANSCRIBE_MODEL,
@@ -257,11 +283,12 @@ For carousel in THREAD / "fio" style (tweet-card visual — see <thread_format>;
 {"format":"carousel","template":"thread","slides":["<tweet 1 = hook>","<tweet 2>","...","<tweet N = payoff + CTA>"],"caption":"<caption with CTA>","hashtags":["<tag1>","<tag2>",...]}
 
 For carousel in DRAMATIC style (bold magazine-cover visual — see <dramatic_format>; positional "::" convention):
-{"format":"carousel","template":"dramatic","slides":["<cover = dramatic headline, no ::>","<Title::One-sentence subtitle>","<Title::One-sentence subtitle>","<2-3 reflective sentences, no ::>","<engagement CTA line, no ::, NEVER promise to send links/guide/material via comment or DM>"],"caption":"<caption with CTA>","hashtags":["<tag1>","<tag2>",...],"imageQuery":"<2-4 EN keywords for a real, on-topic background photo>","slideDomains":["","<official domain of the tool in slide 2, e.g. canva.com>","<official domain of the tool in slide 3>","",""]}
+{"format":"carousel","template":"dramatic","slides":["<cover = dramatic headline, no ::>","<Title::One-sentence subtitle>","<Title::One-sentence subtitle>","<2-3 reflective sentences, no ::>","<engagement CTA line, no ::, NEVER promise to send links/guide/material via comment or DM>"],"caption":"<caption with CTA>","hashtags":["<tag1>","<tag2>",...],"imageQuery":"<2-4 EN keywords for a real, on-topic background photo>","slideDomains":["","<official domain of the tool in slide 2, e.g. canva.com>","<official domain of the tool in slide 3>","",""],"slideQueries":["","<2-4 EN words of the concrete scene for slide 2>","<2-4 EN words of the concrete scene for slide 3>","",""]}
 "slideDomains" (DRAMATIC carousels about NAMED TOOLS/APPS only): one entry PER slide, SAME order/length as "slides". For a slide whose title is a real, recognizable tool/app/brand, put its OFFICIAL root domain (lowercase, no http/www, e.g. "canva.com", "notion.so", "chatgpt.com") so the renderer can stamp the REAL logo. Use "" for the cover, the reflective text slide, the CTA, and for any slide that is NOT about a specific tool (a generic claim/tip). Omit the whole "slideDomains" field if the post is not a tool roundup. Give the canonical domain you are confident about — a wrong domain is worse than none.
+"slideQueries" (DRAMATIC carousels): one entry PER slide, SAME order/length as "slides" — this is the BACKGROUND IMAGE of each slide, so it MUST be COHERENT with that slide's own text (NOT the post's general theme). For each NUMBERED point (content) slide ("Title::subtitle"), give EXACTLY 2-4 ENGLISH words that are CONCRETE and VISUAL — the literal scene a STOCK PHOTO would show for THAT slide's specific point, so it matches a real free stock search (e.g. "data center servers", "cybersecurity code laptop", "person coding laptop night", slide "NotebookLM::resume seus PDFs" -> "notebook document summary screen"; "Agenda com IA::organiza a semana" -> "person planning week calendar app"; "Corta custos::planilha automática" -> "spreadsheet budget laptop"). Use real photographable NOUNS (people, devices, screens, workspaces, objects). NEVER abstract concepts that stock photos can't show ("produtividade", "confiança", "sucesso", "inovação") — those return unrelated junk. Same anti-cliché rules as imageQuery: a real concrete subject, NEVER robot/AI-brain/futuristic, NEVER animals/nature/unrelated stock. Use "" for the cover (it reuses imageQuery for its theme), the reflective text slide, and the CTA — those stay on the clean brand gradient. Omit the whole "slideQueries" field only for non-dramatic carousels.
 
 For video format (@odanilogato doutrina — see <format_playbook> video beats):
-{"format":"video","hookFrase":"<5-9 word ALL-CAPS anchor phrase for the RED HOOK BANNER (promise/shock/question, no final punctuation)>","script":"<60-150s narration as ONE cohesive video (HOOK → BODY → CTA, in that order): open loop → 6-12 stacked value items with proof, each line SEWN into the next (no CTA/follow/interaction anywhere in the body) → a SINGLE final CTA at the very end (follow + 'os links estão na legenda' IF there are real links, else pure engagement; NEVER 'link na bio', NEVER invent a URL), written for the ear>","caption":"<caption with CTA; if the post cites real linkable resources, LIST the real links here>","hashtags":["<tag1>","<tag2>",...],"imageQuery":"<2-4 EN keywords for a real, on-topic background photo>","musicMood":"<one of: energetic|uplifting|chill|cinematic|dark|electronic|acoustic>","brollQueries":["<2-5 EN words of WHAT to show for sentence 1 of the script>","<...for sentence 2>","..."],"brollDomains":["<official root domain if sentence 1 names a tool, e.g. canva.com, else \"\">","..."]}
+{"format":"video","hookFrase":"<5-9 word ALL-CAPS anchor phrase in BRAZILIAN PORTUGUESE for the RED HOOK BANNER (promise/shock/question, no final punctuation, NO English words — translate 'agents'->'agentes' etc.; keep only real product names like ChatGPT/Gemini)>","script":"<30-45s narration, ~80-115 words MAX, as ONE cohesive video (HOOK → BODY → CTA, in that order): open loop → 3-5 stacked value items with proof, each line SEWN into the next (no CTA/follow/interaction anywhere in the body) → a SINGLE final CTA at the very end (follow + 'os links estão na legenda' IF there are real links, else pure engagement; NEVER 'link na bio', NEVER invent a URL), written for the ear — keep it TIGHT, do NOT pad to fill time>","caption":"<caption with CTA; if the post cites real linkable resources, LIST the real links here>","hashtags":["<tag1>","<tag2>",...],"imageQuery":"<2-4 EN keywords for a real, on-topic background photo>","musicMood":"<one of: energetic|uplifting|chill|cinematic|dark|electronic|acoustic>","brollQueries":["<2-5 EN words of WHAT to show for sentence 1 of the script>","<...for sentence 2>","..."],"brollDomains":["<official root domain if sentence 1 names a tool, e.g. canva.com; for a FEATURE/product of a known company use the PARENT product domain (Gemini Spark->gemini.google.com, Claude Cowork->claude.ai), else \"\">","..."]}
 
 The "musicMood" (video only) is the BACKGROUND-MUSIC vibe that MATCHES THIS VIDEO'S TONE — pick EXACTLY one of: energetic, uplifting, chill, cinematic, dark, electronic, acoustic. Match the content's feeling: hype/tips/listicle => energetic or electronic; inspirational/transformation => uplifting; calm tutorial/storytelling => chill or acoustic; serious/cautionary/"dark side" => cinematic or dark. It is NOT the niche default — it is THIS post's mood.
 
@@ -283,6 +310,11 @@ function isQuotaError(err: unknown): boolean {
 }
 
 const QUOTA_BACKOFF_MS = 45_000;
+// AUD-F3 — backoff mais longo quando o FALLBACK também recebe 429 (saturação
+// dupla): 75s dá tempo da janela por-minuto do free tier resetar. Antes, o 2º
+// 429 no fallback matava a geração na hora — era o modo de falha mais provável
+// do produto (pico das 9h UTC com N contas gerando).
+const FALLBACK_BACKOFF_MS = 75_000;
 
 /**
  * Executa a chamada ao Gemini com UMA segunda tentativa após espera longa
@@ -299,6 +331,61 @@ async function withQuotaBackoff<T>(fn: () => Promise<T>): Promise<T> {
     );
     await new Promise((r) => setTimeout(r, QUOTA_BACKOFF_MS));
     return fn();
+  }
+}
+
+/**
+ * Resiliência de quota do FREE TIER para os caminhos de CONTEÚDO (geração visual
+ * e texto do Threads): o `runWithModel` recebe o NOME do modelo e constrói+chama.
+ *   1. tenta o modelo primário;
+ *   2. sob 429: espera longa + 1 retry no primário (cobre limite POR-MINUTO);
+ *   3. ainda 429: cai para FALLBACK_MODEL (flash-lite — pool de quota grátis
+ *      SEPARADO e maior), cobrindo a cota DIÁRIA estourada do flash.
+ * Erros não-quota propagam na hora. Generaliza o withQuotaBackoff trocando o
+ * modelo no último passo — o que o backoff sozinho não faz (cota diária não
+ * reseta em 45s).
+ *
+ * AUD-F3: se o FALLBACK também recebe 429 (saturação dupla — o modo de falha
+ * mais provável no pico), NÃO morre: espera FALLBACK_BACKOFF_MS e dá a última
+ * tentativa. Os logs carregam a tag `gemini-quota` (grep no watchdog/dashboard).
+ * Exportada para teste (429 duplo → retry com backoff, não morte).
+ */
+export async function withModelFallback<T>(
+  runWithModel: (modelName: string) => Promise<T>,
+  primaryModel: string = MODEL,
+  fallbackModel: string = FALLBACK_MODEL
+): Promise<T> {
+  try {
+    return await runWithModel(primaryModel);
+  } catch (err) {
+    if (!isQuotaError(err)) throw err;
+    console.warn(
+      `[gemini-client] gemini-quota: 429 no ${primaryModel} — aguardando ${QUOTA_BACKOFF_MS / 1000}s + 1 retry`
+    );
+    await new Promise((r) => setTimeout(r, QUOTA_BACKOFF_MS));
+    try {
+      return await runWithModel(primaryModel);
+    } catch (err2) {
+      if (!isQuotaError(err2)) throw err2;
+      if (fallbackModel && fallbackModel !== primaryModel) {
+        console.warn(
+          `[gemini-client] gemini-quota: quota persistente — fallback para ${fallbackModel} (pool grátis separado)`
+        );
+        try {
+          return await runWithModel(fallbackModel);
+        } catch (err3) {
+          if (!isQuotaError(err3)) throw err3;
+          // Saturação DUPLA (primário + fallback): última cartada com backoff
+          // mais longo em vez de derrubar o post do cliente.
+          console.warn(
+            `[gemini-client] gemini-quota: 429 TAMBÉM no fallback ${fallbackModel} — última tentativa em ${FALLBACK_BACKOFF_MS / 1000}s`
+          );
+          await new Promise((r) => setTimeout(r, FALLBACK_BACKOFF_MS));
+          return runWithModel(fallbackModel);
+        }
+      }
+      throw err2;
+    }
   }
 }
 
@@ -372,6 +459,11 @@ async function refineContent(
       // pode descartá-los (opcionais no schema) ou desalinhá-los, e o slide sai com
       // o logo errado/ausente (fere a honestidade da marca real).
       refined.slideDomains = draft.slideDomains;
+      // M-103: mesma lógica p/ a query de imagem POR SLIDE — o refino reescreve
+      // a copy, não a intenção visual de cada slide. Sem isto, um round de refino
+      // descarta slideQueries (opcional) e o miolo volta à incoerência (foto do
+      // tema geral, não do texto do slide).
+      refined.slideQueries = draft.slideQueries;
     }
     // M-45: o refino reescreve a COPY, não a intenção da foto de fundo. Preserva
     // o imageQuery do rascunho — senão um round de refino pode descartá-lo
@@ -444,7 +536,9 @@ export async function generateContent(
   marketPulse?: string,
   performancePulse?: string,
   recentContent?: string,
-  forceFormat?: string
+  forceFormat?: string,
+  /** M-77 — notícia do dia é o TEMA do post (não tempero). Ver buildSystemPrompt. */
+  newsMode?: boolean
 ): Promise<{
   content: GeneratedContent;
   quality: { score: number; notes: string } | null;
@@ -456,21 +550,24 @@ export async function generateContent(
     strategyContext?.pick,
     marketPulse,
     performancePulse,
-    recentContent
+    recentContent,
+    newsMode
   );
   const userPrompt = buildUserPrompt(recentFormats, forceFormat);
 
-  const model = genAI.getGenerativeModel({
-    model: MODEL,
-    systemInstruction: systemPrompt + "\n\n" + JSON_INSTRUCTION,
-    generationConfig: {
-      responseMimeType: "application/json",
-      temperature: TEMPERATURE,
-    },
-  });
-
-  const result = await withQuotaBackoff(() =>
-    model.generateContent(userPrompt)
+  // Free tier resiliente: sob 429 persistente no flash, cai para o flash-lite
+  // (pool de quota grátis separado) em vez de derrubar o post — ver withModelFallback.
+  const result = await withModelFallback((modelName) =>
+    genAI
+      .getGenerativeModel({
+        model: modelName,
+        systemInstruction: systemPrompt + "\n\n" + JSON_INSTRUCTION,
+        generationConfig: {
+          responseMimeType: "application/json",
+          temperature: TEMPERATURE,
+        },
+      })
+      .generateContent(userPrompt)
   );
   const draft = parseGeneratedContent(result.response.text());
 
@@ -497,6 +594,17 @@ export async function generateContent(
       )} (melhor: ${optimized.score})`
     );
   }
+
+  // AUD-F3 — contabilidade de quota POR POST (o free tier é o binding
+  // constraint): draft = 1 chamada; cada entrada na trajetória = 1 score
+  // (quality-gate); cada round além da inicial = 1 refine. Dá visibilidade de
+  // quanto cada post custa ANTES do 429 aparecer (grep: gemini-quota).
+  const scoreCalls = optimized.trajectory.length;
+  const refineCalls = Math.max(0, optimized.trajectory.length - 1);
+  console.log(
+    `[gemini-client] gemini-quota: post gerado com ~${1 + scoreCalls + refineCalls} chamadas ` +
+      `(1 draft + ${scoreCalls} score + ${refineCalls} refine)`
+  );
 
   // M-65 #5: devolve a NOTA do otimizador junto do conteúdo. O gate do
   // enqueue-content (modo "gate") reaproveita esta nota em vez de chamar o
@@ -593,7 +701,10 @@ export async function generateThreadsTextPost(
   clientConfig: ClientConfig,
   marketPulse?: string,
   recentContent?: string,
-  promptOpts?: { dateISO?: string; variationSeed?: number; controversyLevel?: string }
+  promptOpts?: { dateISO?: string; variationSeed?: number; controversyLevel?: string },
+  /** M-90 — notícia REAL do dia é o TEMA do post (não tempero). Liga o
+   *  <news_directive> no systemPrompt. Decidido pelo caller (hasHotNewsAngle). */
+  newsMode?: boolean
 ): Promise<GeneratedContent> {
   const genAI = getGeminiClient();
   const systemPrompt = buildSystemPrompt(
@@ -602,19 +713,24 @@ export async function generateThreadsTextPost(
     undefined,
     marketPulse,
     undefined,
-    recentContent
+    recentContent,
+    newsMode
   );
-  const model = genAI.getGenerativeModel({
-    model: process.env.THREADS_TEXT_MODEL ?? MODEL,
-    systemInstruction: systemPrompt + "\n\n" + THREADS_TEXT_JSON_INSTRUCTION,
-    generationConfig: {
-      responseMimeType: "application/json",
-      temperature: TEMPERATURE,
-    },
-  });
-
-  const result = await withQuotaBackoff(() =>
-    model.generateContent(buildThreadsTextUserPrompt(promptOpts))
+  // Free tier resiliente: sob 429 persistente, cai para o flash-lite (ver
+  // withModelFallback). O Threads é a saída diária mais visível do autopilot.
+  const result = await withModelFallback(
+    (modelName) =>
+      genAI
+        .getGenerativeModel({
+          model: modelName,
+          systemInstruction: systemPrompt + "\n\n" + THREADS_TEXT_JSON_INSTRUCTION,
+          generationConfig: {
+            responseMimeType: "application/json",
+            temperature: TEMPERATURE,
+          },
+        })
+        .generateContent(buildThreadsTextUserPrompt(promptOpts)),
+    process.env.THREADS_TEXT_MODEL ?? MODEL
   );
   const content = parseGeneratedContent(result.response.text());
   if (content.format !== "text") {

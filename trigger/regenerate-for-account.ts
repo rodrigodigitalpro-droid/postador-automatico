@@ -75,6 +75,46 @@ export const regenerateForAccountTask = task({
       throw new AbortTaskRunError("conta social não pertence ao usuário");
     }
 
+    // AUD-F8 (b) — o painel SEMPRE manda userId; sua ausência desliga as defesas
+    // de dono (na conta acima e na publication abaixo). Não quebramos compat
+    // tornando-o obrigatório (risco), mas avisamos claramente para a chamada
+    // suspeita aparecer no log.
+    if (!payload.userId) {
+      logger.warn(
+        "regenerate-for-account: chamada sem userId — defesa de dono desabilitada",
+        { socialAccountId: payload.socialAccountId }
+      );
+    }
+
+    // AUD-F8 (a) — regeneração IN-PLACE (publicationId presente): valida que a
+    // publication EXISTE e pertence ao dono ANTES de disparar o enqueue. Sem
+    // isso, um id inexistente/deletado disparava geração ÓRFÃ (o UPDATE do
+    // enqueue-content não casaria nenhuma linha, mas a mídia já teria sido
+    // gerada e gasta). Fail-fast com erro claro.
+    if (payload.publicationId) {
+      const [pub] = await db
+        .select({ id: publications.id, userId: publications.userId })
+        .from(publications)
+        .where(eq(publications.id, payload.publicationId))
+        .limit(1);
+      if (!pub) {
+        logger.error(
+          "regenerate-for-account: publication inexistente — abortando (evita geração órfã)",
+          { publicationId: payload.publicationId, socialAccountId: account.id }
+        );
+        throw new AbortTaskRunError("publicação a regenerar não encontrada");
+      }
+      // Defesa de dono na própria publication (independe da conta): quando o
+      // chamador informou userId, a publication tem que ser dele.
+      if (payload.userId && pub.userId !== payload.userId) {
+        logger.error(
+          "regenerate-for-account: publication não pertence ao usuário — abortando",
+          { publicationId: payload.publicationId, userId: payload.userId }
+        );
+        throw new AbortTaskRunError("publicação não pertence ao usuário");
+      }
+    }
+
     const { config, skipReason } = accountToClientConfig(account);
     if (!config) {
       throw new AbortTaskRunError(

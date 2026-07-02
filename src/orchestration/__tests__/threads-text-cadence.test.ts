@@ -1,5 +1,8 @@
 import { describe, it, expect } from "vitest";
-import { resolveThreadsTextIntervalHours } from "../threads-text-cadence.js";
+import {
+  resolveThreadsTextIntervalHours,
+  isThreadsTextDue,
+} from "../threads-text-cadence.js";
 
 describe("resolveThreadsTextIntervalHours", () => {
   it("coluna do painel (>0) manda sobre o env", () => {
@@ -28,5 +31,49 @@ describe("resolveThreadsTextIntervalHours", () => {
 
   it("coluna negativa ignora a coluna mas ainda usa o env positivo", () => {
     expect(resolveThreadsTextIntervalHours(-2, 12)).toBe(12);
+  });
+});
+
+describe("isThreadsTextDue", () => {
+  const NOW = new Date("2026-07-02T17:00:00Z"); // 14:00 BRT
+
+  it("sem post publicado anterior (null/undefined) → sempre na hora", () => {
+    expect(isThreadsTextDue(null, 6, NOW)).toBe(true);
+    expect(isThreadsTextDue(undefined, 6, NOW)).toBe(true);
+  });
+
+  it("último publicado há menos que o intervalo → ainda NÃO é hora", () => {
+    // publicado 2h atrás, intervalo 6h → falta esperar.
+    const twoHoursAgo = new Date(NOW.getTime() - 2 * 3_600_000);
+    expect(isThreadsTextDue(twoHoursAgo, 6, NOW)).toBe(false);
+  });
+
+  it("último publicado há exatamente o intervalo → já é hora (>=)", () => {
+    const sixHoursAgo = new Date(NOW.getTime() - 6 * 3_600_000);
+    expect(isThreadsTextDue(sixHoursAgo, 6, NOW)).toBe(true);
+  });
+
+  it("último publicado há mais que o intervalo → é hora", () => {
+    const eightHoursAgo = new Date(NOW.getTime() - 8 * 3_600_000);
+    expect(isThreadsTextDue(eightHoursAgo, 6, NOW)).toBe(true);
+  });
+
+  it("AUD-F7 — aprovado com ATRASO NÃO encurta o intervalo (usa publishedAt, não createdAt)", () => {
+    // Cenário do bug: post CRIADO às 08:00 BRT (11:00Z) mas só PUBLICADO às
+    // 14:00 BRT (17:00Z = NOW). Intervalo de 6h.
+    //
+    // Com createdAt (11:00Z), o gap até agora (17:00Z) seria 6h → liberaria um
+    // texto novo AGORA, colado no que acabou de publicar. Errado.
+    //
+    // Com publishedAt (17:00Z = NOW), o gap é 0h → NÃO é hora. Certo: o próximo
+    // texto só sai 6h após a PUBLICAÇÃO real, não após a criação.
+    const publishedNow = new Date(NOW.getTime()); // publicado agora (com atraso)
+    expect(isThreadsTextDue(publishedNow, 6, NOW)).toBe(false);
+
+    // Prova complementar: se a âncora fosse o createdAt (08:00 BRT = 11:00Z),
+    // o intervalo já teria "vencido" (6h), o que é exatamente o encurtamento
+    // indevido que a correção elimina.
+    const createdAt = new Date(NOW.getTime() - 6 * 3_600_000); // 08:00 BRT
+    expect(isThreadsTextDue(createdAt, 6, NOW)).toBe(true); // seria liberado (bug)
   });
 });

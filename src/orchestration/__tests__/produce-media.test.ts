@@ -73,11 +73,11 @@ describe("produceMedia", () => {
     );
   });
 
-  it("carousel template 'thread' (W-28) → repassa o template para carouselTask", async () => {
+  it("M-98 — carrossel FORÇA o template 'dramatic' (padrão visual único), ignorando a escolha da IA", async () => {
     const tasks = makeTasks();
     const content: GeneratedContent = {
       format: "carousel",
-      template: "thread",
+      template: "thread", // a IA pediu thread…
       slides: ["t1", "t2"],
       caption: "cap",
       hashtags: ["h1", "h2", "h3", "h4", "h5"],
@@ -85,8 +85,9 @@ describe("produceMedia", () => {
 
     await produceMedia(content, baseConfig, baseConfig, tasks);
 
+    // …mas o motor força "dramatic" (gradiente da marca + capa editorial).
     expect(tasks.carouselTask).toHaveBeenCalledWith(
-      expect.objectContaining({ template: "thread", slides: ["t1", "t2"] })
+      expect.objectContaining({ template: "dramatic", slides: ["t1", "t2"] })
     );
   });
 
@@ -110,22 +111,45 @@ describe("produceMedia", () => {
     expect(call.slides).toEqual(["Frase um.", "Frase dois.", "Frase tres."]);
   });
 
-  it("video M-75: alinha brollQueries/brollDomains ao nº de cenas pós-split", async () => {
+  it("video M-89: remap PROPORCIONAL de brollQueries/brollDomains ao nº de cenas pós-split", async () => {
     const tasks = makeTasks();
     const content = {
       format: "video",
       script: "Frase um. Frase dois. Frase tres.", // → 3 cenas
       caption: "cap",
       hashtags: ["h1", "h2", "h3", "h4", "h5"],
-      brollQueries: ["chatgpt code screen", "person editing canva"], // 2 → completa p/ 3 com ""
-      brollDomains: ["chatgpt.com", "canva.com", "notion.so", "extra.com"], // 4 → trunca p/ 3
+      brollQueries: ["chatgpt code screen", "person editing canva"], // 2 → 3 por posição
+      brollDomains: ["chatgpt.com", "canva.com", "notion.so", "extra.com"], // 4 → 3 por posição
     } as GeneratedContent;
 
     await produceMedia(content, baseConfig, baseConfig, tasks);
 
     const call = (tasks.videoTask as ReturnType<typeof vi.fn>).mock.calls[0][0];
-    expect(call.brollQueries).toEqual(["chatgpt code screen", "person editing canva", ""]);
-    expect(call.brollDomains).toEqual(["chatgpt.com", "canva.com", "notion.so"]);
+    // remap proporcional (não truncate/pad): cena i ← fração equivalente do array origem
+    expect(call.brollQueries).toEqual([
+      "chatgpt code screen",
+      "person editing canva",
+      "person editing canva",
+    ]);
+    expect(call.brollDomains).toEqual(["chatgpt.com", "notion.so", "extra.com"]);
+  });
+
+  it("video M-89: contagens batem → remap é identidade (cena i ← query i)", async () => {
+    const tasks = makeTasks();
+    const content = {
+      format: "video",
+      script: "Frase um. Frase dois. Frase tres.", // → 3 cenas
+      caption: "cap",
+      hashtags: ["h1", "h2", "h3", "h4", "h5"],
+      brollQueries: ["q chatgpt", "q canva", "q capcut"], // 3 = 3 → inalterado
+      brollDomains: ["chatgpt.com", "canva.com", "capcut.com"],
+    } as GeneratedContent;
+
+    await produceMedia(content, baseConfig, baseConfig, tasks);
+
+    const call = (tasks.videoTask as ReturnType<typeof vi.fn>).mock.calls[0][0];
+    expect(call.brollQueries).toEqual(["q chatgpt", "q canva", "q capcut"]);
+    expect(call.brollDomains).toEqual(["chatgpt.com", "canva.com", "capcut.com"]);
   });
 
   it("video sem brollQueries/brollDomains → undefined (cai no nicho, comportamento atual)", async () => {
@@ -142,6 +166,80 @@ describe("produceMedia", () => {
     const call = (tasks.videoTask as ReturnType<typeof vi.fn>).mock.calls[0][0];
     expect(call.brollQueries).toBeUndefined();
     expect(call.brollDomains).toBeUndefined();
+  });
+
+  it("M-86: video-task falha → cai pra IMAGEM com o mesmo roteiro (não derruba o slot)", async () => {
+    const tasks = makeTasks({
+      videoTask: vi.fn<ProduceMediaTasks["videoTask"]>(async () => ({
+        ok: false,
+        error: "large-1x indisponível",
+      })),
+    });
+    const content: GeneratedContent = {
+      format: "video",
+      script: "Frase um. Frase dois.",
+      caption: "cap",
+      hashtags: ["h1", "h2", "h3", "h4", "h5"],
+    };
+
+    const result = await produceMedia(content, baseConfig, baseConfig, tasks);
+
+    expect(result).toEqual({
+      format: "image",
+      mediaUrl: "https://r2.example.com/img.png",
+    });
+    expect(tasks.videoTask).toHaveBeenCalledTimes(1);
+    expect(tasks.imageTask).toHaveBeenCalledTimes(1);
+    const imgCall = (tasks.imageTask as ReturnType<typeof vi.fn>).mock.calls[0][0];
+    expect(imgCall.script).toBe("Frase um. Frase dois.");
+  });
+
+  it("M-86: video falha E imagem-fallback falha → lança Error (slot realmente perdido)", async () => {
+    const tasks = makeTasks({
+      videoTask: vi.fn<ProduceMediaTasks["videoTask"]>(async () => ({
+        ok: false,
+        error: "boom-video",
+      })),
+      imageTask: vi.fn<ProduceMediaTasks["imageTask"]>(async () => ({
+        ok: false,
+        error: "boom-img",
+      })),
+    });
+    const content: GeneratedContent = {
+      format: "video",
+      script: "Uma frase.",
+      caption: "cap",
+      hashtags: ["h1", "h2", "h3", "h4", "h5"],
+    };
+    await expect(
+      produceMedia(content, baseConfig, baseConfig, tasks)
+    ).rejects.toThrow(/video-task falhou/);
+  });
+
+  it("M-86: kill-switch REEL_IMAGE_FALLBACK=off → video falha lança sem tentar imagem", async () => {
+    const prev = process.env.REEL_IMAGE_FALLBACK;
+    process.env.REEL_IMAGE_FALLBACK = "off";
+    try {
+      const tasks = makeTasks({
+        videoTask: vi.fn<ProduceMediaTasks["videoTask"]>(async () => ({
+          ok: false,
+          error: "boom",
+        })),
+      });
+      const content: GeneratedContent = {
+        format: "video",
+        script: "Uma frase.",
+        caption: "cap",
+        hashtags: ["h1", "h2", "h3", "h4", "h5"],
+      };
+      await expect(
+        produceMedia(content, baseConfig, baseConfig, tasks)
+      ).rejects.toThrow(/video-task falhou/);
+      expect(tasks.imageTask).toHaveBeenCalledTimes(0);
+    } finally {
+      if (prev === undefined) delete process.env.REEL_IMAGE_FALLBACK;
+      else process.env.REEL_IMAGE_FALLBACK = prev;
+    }
   });
 
   it("task falha (ok:false) → lança Error", async () => {

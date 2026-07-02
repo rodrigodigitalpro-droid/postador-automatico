@@ -241,7 +241,9 @@ describe("buildKaraokeCaptionFilters — clamp anti-sobreposição (PASSO 1)", (
       word("nove", 7.5, 9.0),
     ];
     const wins = captionWindows(buildKaraokeCaptionFilters(words));
-    expect(wins.length).toBe(3);
+    // M-80: "quatro" (≥6 letras) vira chunk de KEYWORD próprio → 4 janelas (3 de
+    // palavra + 1 de keyword). O que este teste garante é a EXCLUSÃO MÚTUA abaixo.
+    expect(wins.length).toBe(4);
     // Cada janela é válida (end > start).
     for (const [s, e] of wins) expect(e).toBeGreaterThan(s);
     // Ordenadas por start e SEM interseção: end[i] <= start[i+1].
@@ -485,8 +487,12 @@ describe("buildContinuousTalkingHeadGraph — HOOK VERMELHO (F1.B)", () => {
   it("a legenda karaokê continua presente junto do hook", () => {
     const g = buildContinuousTalkingHeadGraph(segs, words, "anota estas 7 ias");
     const vout = g[g.length - 1];
-    expect(vout).toContain("fontcolor=0xFFE500"); // legenda amarela
-    expect(vout).toContain("fontcolor=white"); // hook branco sobre tarja
+    // M-80 — a legenda do talking-head agora é BRANCA (régua diegoalmeida.ia),
+    // não mais amarela. Provamos que a karaokê (sombra própria, shadowx=3)
+    // coexiste com a tarja vermelha do hook (boxcolor=red).
+    expect(vout).toContain("shadowx=3"); // legenda karaokê presente
+    expect(vout).toContain("fontcolor=white"); // legenda branca
+    expect(vout).toContain("boxcolor=red"); // tarja do hook presente
   });
 });
 

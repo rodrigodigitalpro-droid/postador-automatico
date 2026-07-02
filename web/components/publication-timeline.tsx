@@ -9,7 +9,7 @@ import {
   AlertTriangle,
   ArrowRight,
 } from 'lucide-react';
-import { PublicationCard } from '@/components/publication-card';
+import { PublicationCard, type PublicationTargetSummary } from '@/components/publication-card';
 import { GenerateNowButton } from '@/components/generate-now-button';
 import { UploadVideoButton } from '@/components/upload-video-button';
 import { PLATFORM_LABEL, type Platform } from '@/lib/platforms';
@@ -35,6 +35,11 @@ interface PublicationTimelineProps {
   hasNoSocialAccount: boolean;
   /** v4.2 — plataformas com conexão ativa (alimenta o seletor de aprovação). */
   connectedPlatforms?: string[];
+  /**
+   * P1.10 — destinos por rede indexados por publicationId (publication_targets).
+   * Alimenta o resumo "Publicado em X de Y redes" no card publicado.
+   */
+  targetsByPublication?: Record<string, PublicationTargetSummary[]>;
 }
 
 type Bucket = 'future' | 'now' | 'past';
@@ -125,6 +130,7 @@ export function PublicationTimeline({
   regenerationLimit,
   hasNoSocialAccount,
   connectedPlatforms = ['instagram'],
+  targetsByPublication = {},
 }: PublicationTimelineProps) {
   if (hasNoSocialAccount) {
     return (
@@ -165,6 +171,7 @@ export function PublicationTimeline({
             regenerationsUsed={regenerationsUsed}
             regenerationLimit={regenerationLimit}
             connectedPlatforms={connectedPlatforms}
+            targets={targetsByPublication[p.id]}
           />
         ))}
       </div>

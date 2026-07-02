@@ -23,9 +23,11 @@ interface PixabayVideoVariant {
   size?: number;
 }
 
-interface PixabayVideoHit {
+export interface PixabayVideoHit {
   id?: number;
   duration?: number;
+  /** CSV de tags do Pixabay (ex.: "bird, nature, wildlife") — usado p/ denylist. */
+  tags?: string;
   videos?: {
     large?: PixabayVideoVariant;
     medium?: PixabayVideoVariant;
@@ -36,6 +38,56 @@ interface PixabayVideoHit {
 
 /** Limite de download por clipe (proteção de memória/tempo da task). */
 const MAX_CLIP_BYTES = 40 * 1024 * 1024;
+
+// M-79 — DENYLIST DURA do b-roll (prioridade do fundador: NUNCA animal, natureza
+// ou paisagem num reel de tema técnico). A regra "no animals/nature" já existia
+// no PROMPT da IA (build-prompt.ts), mas não era FORÇADA no fetch — quando a IA
+// dava uma query fraca ou caía no fallback de nicho, o Pixabay devolvia pássaro/
+// rio/montanha. Aqui casamos contra as `tags` do hit; melhor cair pro still do
+// que mostrar um pássaro. Palavra inteira, sem acento.
+const BROLL_DENY = [
+  "animal", "animals", "bird", "birds", "wildlife", "cat", "cats", "dog",
+  "dogs", "puppy", "kitten", "horse", "insect", "butterfly", "bee", "fish",
+  "duck", "deer", "wolf", "lion", "tiger", "elephant", "pet", "pets",
+  "nature", "forest", "jungle", "mountain", "mountains", "hill", "hills",
+  "river", "lake", "ocean", "sea", "beach", "waterfall", "wave", "waves",
+  "sunset", "sunrise", "sky", "clouds", "landscape", "scenery", "camping",
+  "hiking", "flower", "flowers", "plant", "plants", "tree", "trees", "leaf",
+  "leaves", "grass", "wild", "safari", "garden", "meadow", "field",
+];
+
+/** Alguma tag do clipe bate na denylist? (palavra inteira, minúsculo). */
+export function hasDeniedTag(tags: string | undefined): boolean {
+  const t = (tags ?? "").toLowerCase();
+  return BROLL_DENY.some((bad) => new RegExp(`\\b${bad}\\b`).test(t));
+}
+
+/** Palavras de conteúdo (>3 letras) de um texto, em minúsculo. PURA. */
+function contentWords(s: string): string[] {
+  return (s.toLowerCase().match(/[a-z]{4,}/g) ?? []) as string[];
+}
+
+/**
+ * M-79 — rankeia o pool por RELEVÂNCIA à query da cena: nº de palavras de
+ * conteúdo compartilhadas entre a query (o que a IA quer mostrar) e as tags do
+ * clipe. Mais casamentos → mais no topo. Sem query → mantém a ordem (popular).
+ * Estável (não embaralha empates). PURA.
+ */
+export function rankByRelevance(
+  pool: PixabayVideoHit[],
+  query: string | undefined
+): PixabayVideoHit[] {
+  const qWords = contentWords(query ?? "");
+  if (qWords.length === 0) return pool;
+  return pool
+    .map((h, i) => {
+      const tagWords = new Set(contentWords(h.tags ?? ""));
+      const score = qWords.reduce((n, w) => n + (tagWords.has(w) ? 1 : 0), 0);
+      return { h, score, i };
+    })
+    .sort((a, b) => b.score - a.score || a.i - b.i)
+    .map((s) => s.h);
+}
 
 /**
  * Busca um clipe de b-roll para o nicho.
@@ -88,21 +140,31 @@ export async function fetchBrollClip(
       return null;
     }
 
+    // M-79: DENYLIST DURA — rejeita clipe cujas tags indicam animal/natureza/
+    // paisagem. Prioridade absoluta do fundador ("animal nunca"). Se sobrar nada,
+    // retorna null → o reel cai pro still/slideshow (melhor que um pássaro).
+    const safe = usable.filter((h) => !hasDeniedTag(h.tags));
+    if (safe.length === 0) {
+      console.warn(
+        `[broll-fetcher] todos os clipes de "${query}" caíram na denylist (animal/natureza) — sem b-roll`
+      );
+      return null;
+    }
+
     // M-39: exclui clipes usados na janela de 45 dias; pool esgotado → todos.
     const used = await getRecentlyUsed("pixabay-video");
-    const fresh = usable.filter(
-      (h) => h.id == null || !used.has(String(h.id))
-    );
-    const pool = fresh.length > 0 ? fresh : usable;
+    const fresh = safe.filter((h) => h.id == null || !used.has(String(h.id)));
+    const pool = fresh.length > 0 ? fresh : safe;
 
-    // RELEVÂNCIA (M-75, igual ao M-71 do image-fetcher): o Pixabay já devolve por
-    // order=popular, então os PRIMEIROS são os mais relevantes à query. Pegar
-    // qualquer um dos 80 (aleatório no pool inteiro) trazia clipe fora do tema.
-    // Restringe ao TOPO do pool + jitter pequeno: relevante por cena E variado. A
-    // memória anti-repetição (M-39, filtro fresh acima) cuida da variedade entre dias.
-    const TOP = Math.min(pool.length, 24);
+    // M-79: RELEVÂNCIA — rankeia o pool por palavras compartilhadas entre a query
+    // da CENA e as tags do clipe (mata o off-topic genérico: "pessoa no laptop"
+    // não vira acampamento). Depois restringe ao TOPO + jitter pequeno (relevante
+    // por cena E variado). A memória anti-repetição (M-39) cuida da variedade entre
+    // dias. Sem query da IA, mantém a ordem popular do Pixabay (comportamento anterior).
+    const ranked = rankByRelevance(pool, opts.query);
+    const TOP = Math.min(ranked.length, 24);
     const jitter = Math.floor(Math.random() * Math.min(TOP, 6));
-    const hit = pool[((opts.index ?? 0) + jitter) % TOP];
+    const hit = ranked[((opts.index ?? 0) + jitter) % TOP];
 
     // "medium" equilibra qualidade (≈1080p) e tamanho; cai para vizinhos.
     const variant =

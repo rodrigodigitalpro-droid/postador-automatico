@@ -143,6 +143,7 @@ Responda APENAS com um objeto JSON válido (sem markdown, sem comentários) segu
 
 Regras:
 - Gere de 3 a 5 pilares de conteúdo.
+- Os pilares são LENTES editoriais duráveis (ângulos recorrentes), NÃO tópicos fixos — o TEMA de cada post vem da notícia/tendência do dia. Em nichos de ritmo rápido (IA, tecnologia, marketing, cripto, finanças), enquadre-os como um RADAR de novidade: ex. "o que saiu essa semana", "o que dá pra usar hoje", "o que vem por aí", "você tá usando errado". Cada pilar deve funcionar como um filtro pra ler a notícia do dia, não como um assunto isolado e atemporal.
 - funnelMix: os três valores (topo + meio + fundo) devem somar 100, ajustados ao objetivo.
 - "dos" e "donts": ao menos 3 itens cada.
 - "kpis": ao menos 3 indicadores relevantes ao objetivo.

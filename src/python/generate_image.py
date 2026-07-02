@@ -249,6 +249,60 @@ def line_metrics(font: ImageFont.FreeTypeFont, leading: float = 1.28) -> int:
     return int(h * leading)
 
 
+# ── M-84: NEGRITO POR ÊNFASE (régua frankcosta) ───────────────────────────────
+# O corpo do card pode misturar peso: setup em REGULAR + frase-chave/punchline em
+# **negrito**. A IA marca a ênfase com **...**; aqui parseamos, quebramos em linhas
+# medindo cada palavra pelo SEU peso, e desenhamos palavra-a-palavra.
+def parse_richtext_tokens(text: str) -> list:
+    """[(palavra, bold)] respeitando marcadores **negrito** (os ** são consumidos)."""
+    import re as _re
+
+    tokens = []
+    bold = False
+    for part in _re.split(r"(\*\*)", text or ""):
+        if part == "**":
+            bold = not bold
+            continue
+        for w in part.split():
+            w = w.replace("*", "")  # tira asterisco SOLTO (itálico não suportado)
+            if w:
+                tokens.append((w, bold))
+    return tokens
+
+
+def wrap_richtext(tokens: list, font_reg, font_bold, max_width: int) -> list:
+    """Quebra tokens (palavra,bold) em linhas — lista de [(palavra,bold)] — medindo
+    cada palavra pela fonte do seu peso. Espaço da fonte regular entre palavras."""
+    lines, cur, cur_w = [], [], 0
+    space_w = text_width(font_reg, " ")
+    for w, b in tokens:
+        fw = text_width(font_bold if b else font_reg, w)
+        add = fw + (space_w if cur else 0)
+        if cur and cur_w + add > max_width:
+            lines.append(cur)
+            cur, cur_w = [(w, b)], fw
+        else:
+            cur.append((w, b))
+            cur_w += add
+    if cur:
+        lines.append(cur)
+    return lines if lines else [[("", False)]]
+
+
+def draw_richtext(draw, lines: list, x: int, y: int, lh: int, font_reg, font_bold, color) -> int:
+    """Desenha linhas de richtext (peso por palavra). Retorna a altura usada."""
+    space_w = text_width(font_reg, " ")
+    for i, line in enumerate(lines):
+        cx, ly = x, y + i * lh
+        for j, (w, b) in enumerate(line):
+            f = font_bold if b else font_reg
+            if j > 0:
+                cx += space_w
+            draw.text((cx, ly), w, font=f, fill=color, anchor="la")
+            cx += text_width(f, w)
+    return lh * len(lines)
+
+
 def fit_text(text: str, max_width: int, max_height: int, base_size: int, loader=load_font) -> tuple:
     """
     Auto-ajuste: encontra o maior tamanho de fonte (a partir de base_size)
@@ -357,6 +411,20 @@ def rounded_pill(draw, xy, radius, fill):
     draw.rounded_rectangle(xy, radius=radius, fill=fill)
 
 
+def apply_grain(img: Image.Image, sigma: int = 22, alpha: float = 0.05) -> Image.Image:
+    """M-100 — grão fino de filme mesclado com alpha baixo. Quebra o gradiente LISO
+    (a assinatura nº1 de 'imagem gerada por IA') e dá textura de impressão editorial.
+    Pillow puro, custo baixo. Falha graciosa → devolve a imagem intacta."""
+    try:
+        base = img.convert("RGB")
+        w, h = base.size
+        noise = Image.effect_noise((w, h), sigma).convert("L")
+        grain = Image.merge("RGB", (noise, noise, noise))
+        return Image.blend(base, grain, alpha)
+    except Exception:
+        return img.convert("RGB")
+
+
 # ---------------------------------------------------------------------------
 # W-28 — Template "fio" (card estilo print de tweet) para carrossel narrativo.
 # ---------------------------------------------------------------------------
@@ -420,7 +488,9 @@ def render_thread_card(args: dict, width: int, height: int, palette: dict) -> Im
     s = width / 1080.0
     # Limpa markdown (a IA às vezes escreve *ênfase* — o Instagram/o card mostram
     # os símbolos literalmente). Belt: o prompt também proíbe markdown.
-    text = (args.get("text", "") or "").replace("**", "").replace("*", "").replace("`", "")
+    # M-84 — PRESERVA o ** (negrito por ênfase, parseado no corpo via richtext);
+    # tira só backticks. Asterisco SOLTO é limpo no parse_richtext_tokens.
+    text = (args.get("text", "") or "").replace("`", "")
     author_name = (args.get("author_name") or "").strip()
     handle = args.get("instagram_handle")
     avatar_path = args.get("avatar_path")
@@ -470,10 +540,28 @@ def render_thread_card(args: dict, width: int, height: int, palette: dict) -> Im
     ax, ay = inner_x0, card_y0 + pad
     img.paste(avatar, (ax, ay), avatar)
 
-    name_font = load_inter(int(40 * s), 700)   # nome em Bold (como no Twitter)
     handle_font = load_light_font(int(32 * s))  # @handle em Regular (fonte de sistema confiável)
     name_x = ax + av + int(28 * s)
-    draw.text((name_x, ay + int(12 * s)), author_name, font=name_font, fill=ink, anchor="la")
+    # M-81 — o "•••" (menu) fica à direita; o NOME tem que caber ANTES dele.
+    menu_font = load_inter(int(34 * s), 400)
+    menu_w = draw.textlength("•••", font=menu_font)
+    name_avail = (inner_x1 - menu_w - int(24 * s)) - name_x
+    # M-81 — mostra o NOME COMPLETO, IDÊNTICO ao perfil (ex.: "Rodrigo Felix | IA
+    # sem complicação"). Se não couber até o menu, DIMINUI a fonte até caber — NÃO
+    # trunca (o fundador quer o nome inteiro). Só corta em último caso (nome
+    # absurdamente longo mesmo no menor tamanho).
+    name_size = int(40 * s)
+    name_font = load_inter(name_size, 700)
+    if name_avail > 0:
+        while name_size > int(24 * s) and draw.textlength(author_name, font=name_font) > name_avail:
+            name_size -= int(2 * s)
+            name_font = load_inter(name_size, 700)
+    name_draw = author_name
+    if name_avail > 0 and draw.textlength(name_draw, font=name_font) > name_avail:
+        while name_draw and draw.textlength(name_draw, font=name_font) > name_avail:
+            name_draw = name_draw[:-1]
+        name_draw = name_draw.rstrip() + "…"
+    draw.text((name_x, ay + int(12 * s)), name_draw, font=name_font, fill=ink, anchor="la")
     if handle:
         draw.text(
             (name_x, ay + int(12 * s) + line_metrics(name_font)),
@@ -485,7 +573,7 @@ def render_thread_card(args: dict, width: int, height: int, palette: dict) -> Im
     draw.text(
         (inner_x1, ay + int(6 * s)),
         "•••",
-        font=load_inter(int(34 * s), 400),
+        font=menu_font,
         fill=muted,
         anchor="ra",
     )
@@ -495,12 +583,22 @@ def render_thread_card(args: dict, width: int, height: int, palette: dict) -> Im
     footer_h = int(56 * s)
     bottom_limit = card_y1 - pad - footer_h
 
-    base = min(base_font_size_for_text(text, width), int(56 * s))
+    # M-84 — corpo com NEGRITO por ÊNFASE (régua frankcosta): a IA marca a frase-
+    # chave/punchline com **...**. O dimensionamento (fit) usa o texto SEM os
+    # marcadores; o desenho é RICHTEXT (peso por palavra).
+    plain = (text or "").replace("**", "").replace("*", "")
+    base = min(base_font_size_for_text(plain, width), int(56 * s))
     full_area_h = max(0, bottom_limit - text_top)  # nunca negativo (altura atípica)
     gap = int(30 * s)
-    # Corpo do tweet em REGULAR de verdade: o set_variation_by_axes do Inter não
-    # aplica peso 400 no runtime do Trigger (saía em Bold). Fonte de sistema regular.
-    body_loader = load_light_font
+
+    def render_body(max_h):
+        """Ajusta o tamanho pelo texto puro e devolve (linhas_richtext, lh, reg, bold)."""
+        font, _lines, lh = fit_text(plain, inner_w, max_h, base, loader=load_light_font)
+        sz = font.size
+        reg = load_light_font(sz)
+        bold = load_inter(sz, 700)
+        rt = wrap_richtext(parse_richtext_tokens(text), reg, bold, inner_w)
+        return rt, lh, reg, bold
 
     # PREFERE mostrar a foto quando há uma (imagem é o que segura o leitor):
     # reserva uma faixa pra foto e encaixa o texto acima. Só desiste da foto se
@@ -509,19 +607,18 @@ def render_thread_card(args: dict, width: int, height: int, palette: dict) -> Im
     # Área muito curta (altura atípica): não reserva faixa de foto — só texto.
     if show_image and full_area_h < int(180 * s):
         show_image = False
-    lines: list = []
+
+    rt_lines, lh, reg, bold = [], 0, None, None
     if show_image:
         img_h = min(int(full_area_h * 0.42), int(540 * s))
         text_area_h = full_area_h - img_h - gap
-        font, lines, lh = fit_text(text, inner_w, text_area_h, base, loader=body_loader)
-        text_h = lh * len(lines)
-        if text_h > text_area_h:  # nem no menor tamanho coube acima da foto
+        rt_lines, lh, reg, bold = render_body(text_area_h)
+        if lh * len(rt_lines) > text_area_h:  # nem no menor tamanho coube acima da foto
             show_image = False
 
     if show_image:
         ty = text_top
-        for i, ln in enumerate(lines):
-            draw.text((inner_x0, ty + i * lh), ln, font=font, fill=ink, anchor="la")
+        text_h = draw_richtext(draw, rt_lines, inner_x0, ty, lh, reg, bold, ink)
         iy = ty + text_h + gap
         ph_h = min(img_h, bottom_limit - iy)
         if ph_h > int(150 * s):
@@ -531,11 +628,10 @@ def render_thread_card(args: dict, width: int, height: int, palette: dict) -> Im
             except Exception as e:
                 print(f"[WARN] foto embutida falhou ({e})", file=sys.stderr)
     else:
-        font, lines, lh = fit_text(text, inner_w, full_area_h, base, loader=body_loader)
-        text_h = lh * len(lines)
+        rt_lines, lh, reg, bold = render_body(full_area_h)
+        text_h = lh * len(rt_lines)
         ty = text_top + max(0, (full_area_h - text_h) // 2)
-        for i, ln in enumerate(lines):
-            draw.text((inner_x0, ty + i * lh), ln, font=font, fill=ink, anchor="la")
+        draw_richtext(draw, rt_lines, inner_x0, ty, lh, reg, bold, ink)
 
     # Rodapé: "arraste →" (não-último) + bolinhas de paginação sob o card.
     if slide_number and total_slides:
@@ -548,13 +644,16 @@ def render_thread_card(args: dict, width: int, height: int, palette: dict) -> Im
                 fill=accent,
                 anchor="rs",
             )
+        # M-81 — pontinhos CENTRALIZADOS: espaçamento centro-a-centro = dot_gap.
+        # Bug: o loop usava `gap` (30, do texto) em vez de `dot_gap` (26) e somava
+        # dot_r, então a fileira saía descentralizada/espaçada errado.
         dot_r = int(7 * s)
         dot_gap = int(26 * s)
-        total_w = ts * (dot_r * 2) + (ts - 1) * (dot_gap - dot_r * 2)
-        dx = (width - total_w) // 2
+        span = (ts - 1) * dot_gap
+        dx = (width - span) // 2
         dy = card_y1 + int(48 * s)
         for d in range(ts):
-            cx = dx + d * gap + dot_r
+            cx = dx + d * dot_gap
             col = accent + (255,) if d == sn - 1 else (muted + (120,))
             draw.ellipse([cx - dot_r, dy - dot_r, cx + dot_r, dy + dot_r], fill=col)
 
@@ -774,8 +873,18 @@ def _dramatic_numbered(width, height, number, title, subtitle, bg_path, handle, 
         base,
         _dramatic_bottom_gradient(width, height, int(height * 0.474), int(height * 0.770), 240),
     )
+    # M-100 — NUMERAL GIGANTE fantasma na faixa superior (vazia): âncora editorial
+    # de contagem (sinaliza conteúdo finito e escaneável → gatilho de SAVE) e dá
+    # ritmo entre slides. Semi-transparente, atrás do conteúdo.
+    ghost = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    gd = ImageDraw.Draw(ghost)
+    gfnt = load_archivo(int(440 * width / 1080.0))
+    gd.text((int(M * 0.55), int(height * 0.045)), str(number), font=gfnt, fill=(255, 255, 255, 24))
+    base = Image.alpha_composite(base, ghost)
     d = ImageDraw.Draw(base)
-    head = f"{number}  {title.upper()}" if title else str(number)
+    # M-100 — o número inline saiu: o numeral fantasma gigante + a barra de accent
+    # já marcam a sequência (evita o "1 ... 1" redundante). Só o título aqui.
+    head = title.upper() if title else str(number)
     fnt, lines, lh = _dramatic_fit(
         d, head, load_archivo, width - 2 * M, int(height * 0.27),
         int(64 * width / 1080.0), int(40 * width / 1080.0), 1.05
@@ -960,6 +1069,27 @@ def render_dramatic(args: dict, width: int, height: int, palette: dict) -> Image
     )
 
 
+def _image_headline(text: str, max_chars: int = 130) -> str:
+    """M-92 — TRAVA determinística: a imagem ÚNICA mostra só o HOOK (1-2 frases
+    curtas), nunca a legenda inteira. A IA às vezes ignora o "~14 palavras" do
+    prompt e devolve um texto gigante → o render carimba uma PAREDE de texto
+    ilegível (queixa do fundador). Pega as 1ªs frases até ~max_chars; se a 1ª já
+    for gigante, trunca por palavra com reticências. PURA."""
+    import re
+    t = " ".join(str(text or "").split())
+    if len(t) <= max_chars:
+        return t
+    parts = re.split(r"(?<=[.!?])\s+", t)
+    head = ""
+    for p in parts:
+        if head and len(head) + 1 + len(p) > max_chars:
+            break
+        head = (head + " " + p).strip() if head else p
+    if not head:  # 1ª frase já estoura → trunca por palavra
+        head = t[:max_chars].rsplit(" ", 1)[0].rstrip(",;:") + "…"
+    return head
+
+
 def main():
     if len(sys.argv) < 2:
         print("[ERROR] Uso: python generate_image.py '<JSON>'", file=sys.stderr)
@@ -988,6 +1118,11 @@ def main():
     is_cover = is_carousel and int(slide_number) == 1
     is_tall = height >= width * 1.4  # stories/reel cover (1080x1920)
 
+    # M-92 — imagem ÚNICA (sem contexto de slide) só mostra o HOOK, nunca a
+    # legenda inteira. Slides de carrossel/vídeo já são curtos (não capa).
+    if not is_carousel:
+        text = _image_headline(text)
+
     # --- Paleta (match por substring, ignorando acentos e caixa) ---
     palette = select_palette(niche_raw)
 
@@ -1007,6 +1142,7 @@ def main():
     # --- Template "dramatic" (estilo @modocaverna) — desvia do render padrão ---
     if str(args.get("template", "default")).lower() == "dramatic":
         img = render_dramatic(args, width, height, palette)
+        img = apply_grain(img)  # M-100 — textura de filme (tira a cara de "gerado")
         buf = io.BytesIO()
         img.save(buf, format="PNG", optimize=True)
         print(base64.b64encode(buf.getvalue()).decode("utf-8"), flush=True)

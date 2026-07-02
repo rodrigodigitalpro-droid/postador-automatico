@@ -3,7 +3,9 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 // Mocks hoisted: métodos do ThreadsApiClient compartilhados entre instâncias
 // para asseverar QUAL método o dispatcher chamou.
 const threadsMocks = vi.hoisted(() => ({
-  publishCarousel: vi.fn(async () => "th-carousel"),
+  // AUD-F1: assinatura (urls, caption) espelha o client real — sem ela o
+  // vi.fn() tipava mock.calls[0] como [] e o tsc rejeitava o acesso à tupla.
+  publishCarousel: vi.fn(async (_urls: string[], _caption: string) => "th-carousel"),
   publishImage: vi.fn(async () => "th-image"),
   publishVideo: vi.fn(async () => "th-video"),
   publishText: vi.fn(async () => "th-text"),

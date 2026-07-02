@@ -378,9 +378,12 @@ export async function buildBrollVideo(
           .complexFilter([
             // Narração duplicada: uma vai pro mix, outra controla o compressor.
             "[0:a]aformat=sample_rates=44100:channel_layouts=stereo,asplit=2[narr][sc]",
-            "[1:a]aformat=sample_rates=44100:channel_layouts=stereo,volume=0.5[mus]",
-            // Música comprimida PELO sinal da narração → abaixa quando há fala.
-            "[mus][sc]sidechaincompress=threshold=0.03:ratio=12:attack=15:release=350[duck]",
+            // M-79 — música BEM mais baixa (0.18 vs 0.5): a voz tem que mandar.
+            // Antes a trilha subia demais nas pausas e cobria a narração.
+            "[1:a]aformat=sample_rates=44100:channel_layouts=stereo,volume=0.18[mus]",
+            // Música comprimida PELO sinal da narração → abaixa ainda mais quando há
+            // fala (ducking mais agressivo: threshold menor, release mais curto).
+            "[mus][sc]sidechaincompress=threshold=0.015:ratio=16:attack=10:release=250[duck]",
             "[narr][duck]amix=inputs=2:duration=first:dropout_transition=2,volume=1.3[out]",
           ])
           .outputOptions(["-map [out]", "-c:a aac", "-b:a 192k"])
@@ -412,20 +415,29 @@ export async function buildBrollVideo(
     for (let i = 0; i < n; i++) {
       const dSec = narrationSegments[i].durationMs / 1000;
       if (segPaths[i].isClip) {
-        // cover 1080x1920 + clona último frame (clipe curto) + corta na
-        // duração EXATA da narração + fade-in (M-04).
+        // M-89/Bug-B — ENQUADRAMENTO: antes `force_original_aspect_ratio=increase,
+        // crop=1080:1920` num clipe landscape (16:9) ampliava ~1.78x e CORTAVA ~68%
+        // da largura, destruindo a leitura da UI (queixa do fundador: "zoom maior
+        // que o adequado, impossibilita ver"). Agora CONTÉM a UI inteira (decrease)
+        // sobre um FUNDO do próprio clipe BORRADO (preenche o 9:16 sem corte e sem
+        // tarja preta). split=2: bg = cover+blur+escurecido; fg = contido e
+        // centralizado por cima. format=yuv420p blinda o concat (pixfmt uniforme).
+        const D = dSec.toFixed(3);
         filters.push(
-          `[${i}:v]scale=1080:1920:force_original_aspect_ratio=increase,` +
-            `crop=1080:1920,setsar=1,fps=30,` +
-            `tpad=stop_mode=clone:stop_duration=30,` +
-            `trim=duration=${dSec.toFixed(3)},setpts=PTS-STARTPTS,` +
-            `fade=t=in:st=0:d=0.3[v${i}]`
+          `[${i}:v]split=2[fg${i}][bg${i}];` +
+            `[bg${i}]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,` +
+            `setsar=1,fps=30,tpad=stop_mode=clone:stop_duration=30,` +
+            `trim=duration=${D},setpts=PTS-STARTPTS,boxblur=20:2,eq=brightness=-0.12[bb${i}];` +
+            `[fg${i}]scale=1080:1920:force_original_aspect_ratio=decrease,setsar=1,fps=30,` +
+            `tpad=stop_mode=clone:stop_duration=30,trim=duration=${D},setpts=PTS-STARTPTS[fc${i}];` +
+            `[bb${i}][fc${i}]overlay=(W-w)/2:(H-h)/2,format=yuv420p,fade=t=in:st=0:d=0.3[v${i}]`
         );
       } else {
-        // still 1080x1920 (gerador já entrega no formato) — só normaliza.
+        // still 1080x1920 (gerador já entrega no formato) — contém sobre preto +
+        // normaliza o pixfmt (format=yuv420p) p/ casar com o clipe no concat.
         filters.push(
           `[${i}:v]scale=1080:1920:force_original_aspect_ratio=decrease,` +
-            `pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps=30,` +
+            `pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps=30,format=yuv420p,` +
             `trim=duration=${dSec.toFixed(3)},setpts=PTS-STARTPTS,` +
             `fade=t=in:st=0:d=0.3[v${i}]`
         );
@@ -687,16 +699,37 @@ function escapeDrawtext(text: string): string {
 }
 
 /**
- * Divide um texto em chunks curtos (2-4 palavras) para animacao palavra-a-palavra.
+ * M-79 — largura máx de um chunk de legenda em CARACTERES. A fontsize 56 (CAIXA
+ * ALTA) num quadro de 1080px, ~18 chars já preenchem a faixa segura; acima disso
+ * a legenda (centralizada, x=(w-text_w)/2) estoura dos DOIS lados e aparece
+ * cortada. Quebrar por largura, não só por nº de palavras, mata o corte.
  */
-function chunkText(text: string, wordsPerChunk = WORDS_PER_CHUNK): string[] {
+const MAX_CHUNK_CHARS = 18;
+
+/**
+ * Divide um texto em chunks curtos para animação palavra-a-palavra. Limita por
+ * nº de palavras (WORDS_PER_CHUNK) E por largura (MAX_CHUNK_CHARS) — o que vier
+ * primeiro — para a legenda NUNCA cortar nas bordas. PURA e testável.
+ */
+export function chunkText(text: string, wordsPerChunk = WORDS_PER_CHUNK): string[] {
   const words = text.trim().split(/\s+/).filter(Boolean);
   if (words.length === 0) return [];
 
   const chunks: string[] = [];
-  for (let i = 0; i < words.length; i += wordsPerChunk) {
-    chunks.push(words.slice(i, i + wordsPerChunk).join(" "));
+  let cur: string[] = [];
+  let curChars = 0;
+  for (const w of words) {
+    const tentative = cur.length > 0 ? curChars + 1 + w.length : w.length;
+    if (cur.length > 0 && (cur.length >= wordsPerChunk || tentative > MAX_CHUNK_CHARS)) {
+      chunks.push(cur.join(" "));
+      cur = [w];
+      curChars = w.length;
+    } else {
+      cur.push(w);
+      curChars = tentative;
+    }
   }
+  if (cur.length > 0) chunks.push(cur.join(" "));
   return chunks;
 }
 
@@ -723,8 +756,14 @@ export function buildSubtitleFilters(segments: NarrationSegment[]): string {
     const segDurationMs = seg.durationMs;
     currentTimeMs += segDurationMs;
 
-    const chunks = chunkText(seg.text);
-    if (chunks.length === 0) continue;
+    // M-89/Bug-A — BURACO DE LEGENDA: um segmento com texto vazio/whitespace
+    // (slide vazio por edge do scriptToSlides) fazia chunkText retornar [] e o
+    // `continue` pulava a legenda da cena INTEIRA, em silêncio (queixa do
+    // fundador: "uma fala ficou sem legenda"). Garante ≥1 chunk visível por
+    // cena com áudio — nunca mais buraco. (Causa de raiz auditada: ver
+    // scriptToSlides/generateNarrationSegments — texto da cena não deve vir vazio.)
+    const chunks = chunkText(seg.text.trim() || "…");
+    if (chunks.length === 0) continue; // rede de segurança (não deve mais ocorrer)
 
     // Distribuir o tempo do segmento proporcionalmente ao numero de palavras de cada chunk.
     const chunkWordCounts = chunks.map(
@@ -960,37 +999,82 @@ export function kenBurnsVideoClause(
  * que CONTÉM o start do chunk (`captionYExpr(modeAt(segs, start))`). Sem `segs`,
  * todos os chunks caem no centro (comportamento histórico). PURA.
  */
+// M-80 — conectivos que NÃO viram palavra-chave de destaque (mesmo sendo longos).
+// Comparados na forma normalizada (minúsculo, sem acento).
+const CAPTION_STOPWORDS = new Set([
+  "para", "como", "quando", "porque", "aquele", "aquela", "aqueles", "mesmo",
+  "sobre", "entre", "dentro", "depois", "antes", "tambem", "ainda", "entao",
+  "agora", "muito", "muita", "todos", "todas", "qualquer", "alguns", "algumas",
+  "outro", "outra", "isso", "esses", "essas", "porem", "contudo", "enquanto",
+]);
+
+/**
+ * M-80 — a palavra merece DESTAQUE colorido na legenda? Heurística sem LLM:
+ * termo de conteúdo LONGO (≥6 letras) que não seja conectivo. Pega substantivos/
+ * termos fortes ("inteligência", "ferramenta", "Perplexity") e ignora "quando",
+ * "porque" etc. PURA.
+ */
+function isCaptionKeyword(word: string): boolean {
+  const t = word
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .replace(/[^a-z]/g, "");
+  return t.length >= 6 && !CAPTION_STOPWORDS.has(t);
+}
+
 export function buildKaraokeCaptionFilters(
   words: TranscribedWord[],
   segs?: ThSegment[]
 ): string {
   const fontClause = captionFontClause();
-  const chunks: TranscribedWord[][] = [];
+  // M-80 — DESTAQUE de palavra-chave (régua diegoalmeida.ia): a palavra forte vira
+  // seu PRÓPRIO chunk, renderizada em VERDE/AZUL alternado e MAIOR; o resto branco.
+  // É o efeito-assinatura tipo CapCut/Hormozi. Cooldown de 4 palavras pra não
+  // colorir demais. Gated por CAPTION_KEYWORD_HIGHLIGHT (default on).
+  const HIGHLIGHT = !["0", "false", "off"].includes(
+    (process.env.CAPTION_KEYWORD_HIGHLIGHT ?? "on").toLowerCase()
+  );
+  const KEYWORD_COLORS = ["0x14FF39", "0xFFB52E"]; // verde neon / âmbar (BGR p/ ffmpeg)
+  const capColor = process.env.TH_CAPTION_COLOR || "white";
+
+  type CapChunk = { words: TranscribedWord[]; keyword: boolean };
+  const chunks: CapChunk[] = [];
   let cur: TranscribedWord[] = [];
-  for (const w of words) {
-    cur.push(w);
-    const tok = w.word.replace(/["”’]+$/, "");
-    const endsSentence = TH_SENT_END.some((p) => tok.endsWith(p));
-    if (cur.length >= WORDS_PER_CHUNK || endsSentence) {
-      chunks.push(cur);
+  let sinceKw = 99;
+  const flush = () => {
+    if (cur.length) {
+      chunks.push({ words: cur, keyword: false });
       cur = [];
     }
+  };
+  for (const w of words) {
+    if (HIGHLIGHT && sinceKw >= 4 && isCaptionKeyword(w.word)) {
+      flush();
+      chunks.push({ words: [w], keyword: true });
+      sinceKw = 0;
+      continue;
+    }
+    cur.push(w);
+    sinceKw++;
+    const tok = w.word.replace(/["”’]+$/, "");
+    const endsSentence = TH_SENT_END.some((p) => tok.endsWith(p));
+    if (cur.length >= WORDS_PER_CHUNK || endsSentence) flush();
   }
-  if (cur.length) chunks.push(cur);
+  flush();
 
   const filters: string[] = [];
+  let kwSeen = 0;
   for (let ci = 0; ci < chunks.length; ci++) {
-    const ch = chunks[ci];
+    const ch = chunks[ci].words;
     const text = ch.map((w) => w.word).join(" ");
     const start = ch[0].start;
     const rawEnd = ch[ch.length - 1].end;
     // CLAMP anti-sobreposição: a janela `between` deste chunk NUNCA pode invadir
-    // a do PRÓXIMO. Os timestamps do Gemini às vezes se cruzam (end de um chunk >
-    // start do seguinte) → duas legendas ao mesmo tempo. Clampamos o `end` ao
-    // `start` do próximo chunk. Guarda contra janela vazia/invertida
-    // (rawEnd <= start, ou next.start <= start): usa um mínimo de start+0.3 SEM
-    // ultrapassar o início do próximo chunk (preserva exclusão mútua).
-    const nextStart = ci + 1 < chunks.length ? chunks[ci + 1][0].start : Infinity;
+    // a do PRÓXIMO (timestamps às vezes se cruzam → duas legendas ao mesmo tempo).
+    // Clampa o `end` ao `start` do próximo; guarda contra janela vazia/invertida.
+    const nextStart =
+      ci + 1 < chunks.length ? chunks[ci + 1].words[0].start : Infinity;
     let end = Math.min(rawEnd, nextStart);
     if (end <= start) {
       end = Number.isFinite(nextStart)
@@ -1001,9 +1085,15 @@ export function buildKaraokeCaptionFilters(
     const endStr = Number(end.toFixed(3));
     const yExpr = captionYExpr(modeAt(segs, start));
     const escaped = escapeDrawtext(text.toUpperCase());
+    // Palavra-chave → cor (alternada) + maior; resto → branca (TH_CAPTION_COLOR).
+    const isKw = chunks[ci].keyword;
+    const color = isKw
+      ? KEYWORD_COLORS[kwSeen++ % KEYWORD_COLORS.length]
+      : capColor;
+    const fsize = isKw ? 66 : 54;
     filters.push(
-      `drawtext=${fontClause}text='${escaped}':fontsize=54:fontcolor=0xFFE500:` +
-        `borderw=6:bordercolor=black:shadowcolor=black@0.55:shadowx=3:shadowy=3:` +
+      `drawtext=${fontClause}text='${escaped}':fontsize=${fsize}:fontcolor=${color}:` +
+        `borderw=6:bordercolor=black:shadowcolor=black@0.6:shadowx=3:shadowy=3:` +
         `x=(w-text_w)/2:y=${yExpr}:enable='between(t\\,${startStr}\\,${endStr})'`
     );
   }
@@ -1085,36 +1175,22 @@ export function planTalkingHeadEdl(
   // Limites dos blocos.
   const bounds = [0, ...cuts, duration];
   const segs: ThSegment[] = [];
-  let brollUsed = 0;
   const segCount = bounds.length - 1;
-  // Modo por posição (espelha o protótipo): 1º e último = face; um "full" perto
-  // do meio; um "pip" entre os splits quando há b-roll de sobra; demais split.
-  const fullIdx = segCount >= 5 ? Math.floor(segCount / 2) : -1;
-  // pip exige ≥6 blocos (variedade real) E b-roll suficiente p/ não roubar o
-  // full/splits. Colocado logo após o full (1 bloco pip entre os splits).
-  const pipIdx =
-    segCount >= 6 && brollCount >= 4 && fullIdx + 1 < segCount - 1
-      ? fullIdx + 1
-      : -1;
+  // M-80 — SPLIT DOMINANTE (régua diegoalmeida.ia): o rosto fica embaixo e o
+  // visual relevante em cima quase o tempo TODO. Face puro só no 1º bloco (hook)
+  // e no último (CTA). O b-roll CICLA (reusa quando há menos imagens que blocos)
+  // pra o split NUNCA cair em rosto-cheio por falta de imagem — era o que fazia
+  // a 2ª metade do reel virar só rosto. Sem nenhum b-roll → tudo face (fallback).
+  let splitOrdinal = 0;
   for (let i = 0; i < segCount; i++) {
     const t0 = bounds[i];
     const t1 = bounds[i + 1];
-    let mode: ThMode;
-    if (i === 0 || i === segCount - 1) {
-      mode = "face";
-    } else if (i === fullIdx && brollUsed < brollCount) {
-      mode = "full";
-    } else if (i === pipIdx && brollUsed < brollCount) {
-      mode = "pip";
-    } else if (brollUsed < brollCount) {
-      mode = "split";
-    } else {
-      mode = "face";
-    }
+    const isEdge = i === 0 || i === segCount - 1;
+    const mode: ThMode = isEdge || brollCount <= 0 ? "face" : "split";
     const seg: ThSegment = { mode, t0, t1 };
-    if (mode === "split" || mode === "full" || mode === "pip") {
-      seg.brollIndex = brollUsed % Math.max(1, brollCount);
-      brollUsed++;
+    if (mode === "split") {
+      seg.brollIndex = splitOrdinal % brollCount;
+      splitOrdinal++;
     }
     segs.push(seg);
   }

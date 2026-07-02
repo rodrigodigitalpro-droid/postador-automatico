@@ -15,6 +15,11 @@
 
 import { resolveNicheProfile } from "../niches/niche-profile.js";
 import { getRecentlyUsed, recordUsage } from "./media-usage.js";
+import {
+  hasDeniedTag,
+  rankByRelevance,
+  relevanceScore,
+} from "./image-relevance.js";
 
 // Pixabay bloqueia User-Agents de bots (ex.: "node", "Python-urllib") com 403.
 // Enviar um UA de navegador real garante acesso à API e ao CDN de imagens.
@@ -35,6 +40,12 @@ interface PixabayHit {
   largeImageURL?: string;
   webformatURL?: string;
   imageURL?: string;
+  /**
+   * M-105 — CSV de tags do Pixabay (ex.: "office, laptop, work"). A API JÁ
+   * devolve este campo; a busca de imagem ÚNICA só não o extraía. Usado pela
+   * variante RANKEADA (fetchPixabayPhotoRanked) para denylist + relevância.
+   */
+  tags?: string;
 }
 
 /**
@@ -134,6 +145,128 @@ export async function fetchPixabayPhoto(
   } catch (err) {
     console.warn(
       `[image-fetcher] erro ao buscar foto: ${
+        err instanceof Error ? err.message : String(err)
+      }`
+    );
+    return null;
+  }
+}
+
+/**
+ * M-105 — variante RANKEADA da busca Pixabay para os slides de CONTEÚDO do
+ * carrossel. Diferente da fetchPixabayPhoto (imagem única, que ordena só por
+ * popularidade), esta aplica a mesma defesa do b-roll (M-79) para NÃO repetir o
+ * erro do M-98 ("mesa pra geladeira"):
+ *   1. DENYLIST dura (hasDeniedTag) — remove animal/natureza/paisagem;
+ *   2. RANKING por relevância (rankByRelevance) — palavras compartilhadas
+ *      entre a query DO SLIDE e as tags do hit sobem ao topo;
+ *   3. PISO de score (minScore) — se nem o topo do pool casa com a query, a
+ *      fonte DESISTE (retorna null) → o carrossel cai no gradiente da marca, que
+ *      é coerente por ser identidade, em vez de uma foto errada.
+ *
+ * NUNCA lança (try/catch → null). Sem PIXABAY_API_KEY → null. Anti-repetição via
+ * a mesma memória "pixabay-photo" (M-39). A busca de imagem ÚNICA
+ * (fetchPixabayPhoto) fica INTOCADA — este é um caminho separado.
+ *
+ * @param query   query do SLIDE (o que aquele slide de conteúdo mostra).
+ * @param opts.orientation "vertical" | "horizontal" | "all" (default "vertical").
+ * @param opts.index   índice p/ variar a foto entre slides (dentro do topo).
+ * @param opts.minScore piso de relevância (default 1) — topo abaixo disso → null.
+ * @returns Buffer da imagem ou null (fallback gracioso → próxima fonte/gradiente).
+ */
+export async function fetchPixabayPhotoRanked(
+  query: string,
+  opts: {
+    orientation?: "vertical" | "horizontal" | "all";
+    index?: number;
+    minScore?: number;
+  } = {}
+): Promise<Buffer | null> {
+  const apiKey = process.env.PIXABAY_API_KEY;
+  if (!apiKey) {
+    console.warn(
+      "[image-fetcher] PIXABAY_API_KEY ausente — sem stock Pixabay no carrossel"
+    );
+    return null;
+  }
+
+  const q = (query ?? "").trim();
+  if (!q) return null;
+  const orientation = opts.orientation ?? "vertical";
+  const minScore = opts.minScore ?? 1;
+  // Mesma URL da fetchPixabayPhoto: pool fundo (80 populares) + memória M-39.
+  const url =
+    `https://pixabay.com/api/?key=${encodeURIComponent(apiKey)}` +
+    `&q=${encodeURIComponent(q)}` +
+    `&image_type=photo&orientation=${orientation}` +
+    `&safesearch=true&order=popular&min_width=1280&per_page=80`;
+
+  try {
+    const res = await fetch(url, {
+      headers: { "User-Agent": BROWSER_UA },
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!res.ok) {
+      console.warn(`[image-fetcher] Pixabay(ranked) respondeu ${res.status}`);
+      return null;
+    }
+
+    const data = (await res.json()) as { hits?: PixabayHit[] };
+    const hits = data.hits ?? [];
+    if (hits.length === 0) return null;
+
+    // (1) DENYLIST — mata animal/natureza/paisagem antes de qualquer coisa.
+    const safe = hits.filter((h) => !hasDeniedTag(h.tags));
+    if (safe.length === 0) return null;
+
+    // Anti-repetição (M-39): prefere hits frescos; pool esgotado → todos.
+    const used = await getRecentlyUsed("pixabay-photo");
+    const fresh = safe.filter((h) => h.id == null || !used.has(String(h.id)));
+    const pool = fresh.length > 0 ? fresh : safe;
+
+    // (2) RANKING por relevância à query do slide.
+    const ranked = rankByRelevance(pool, q);
+
+    // (3) PISO — se nem o topo do pool casa, desiste (melhor gradiente que foto
+    //     errada). Este é o coração da defesa contra o M-98.
+    const topScore = relevanceScore(ranked[0]?.tags, q);
+    if (topScore < minScore) {
+      console.warn(
+        `[image-fetcher] Pixabay(ranked) top score ${topScore} < ${minScore} para "${q}" — pulando (gradiente)`
+      );
+      return null;
+    }
+
+    // Varia por index só ENTRE os que empatam no topo (mesmo topScore); se o
+    // índice sorteado cair num item de score < minScore, volta pro [0] (o jitter
+    // nunca deve trazer um item fraco só por variedade).
+    const topTie = ranked.filter((h) => relevanceScore(h.tags, q) === topScore);
+    const jitter = Math.floor(Math.random() * Math.min(topTie.length, 6));
+    const picked = topTie[((opts.index ?? 0) + jitter) % topTie.length];
+    const hit =
+      picked && relevanceScore(picked.tags, q) >= minScore ? picked : ranked[0];
+
+    const photoUrl = hit.largeImageURL || hit.webformatURL || hit.imageURL;
+    if (!photoUrl) return null;
+
+    const imgRes = await fetch(photoUrl, {
+      headers: { "User-Agent": BROWSER_UA },
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (!imgRes.ok) {
+      console.warn(
+        `[image-fetcher] Pixabay(ranked) download falhou: ${imgRes.status}`
+      );
+      return null;
+    }
+
+    if (hit.id != null) {
+      await recordUsage("pixabay-photo", String(hit.id));
+    }
+    return Buffer.from(await imgRes.arrayBuffer());
+  } catch (err) {
+    console.warn(
+      `[image-fetcher] Pixabay(ranked) erro: ${
         err instanceof Error ? err.message : String(err)
       }`
     );

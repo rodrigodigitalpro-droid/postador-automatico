@@ -2,9 +2,9 @@ import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { auth } from '@/lib/auth';
 import { db } from '@/lib/db';
-import { publications, socialAccounts } from '@/db/schema';
-import { eq, desc } from 'drizzle-orm';
-import { CheckCircle2, AlertTriangle } from 'lucide-react';
+import { publications, socialAccounts, publicationTargets } from '@/db/schema';
+import { eq, desc, inArray } from 'drizzle-orm';
+import { CheckCircle2, AlertTriangle, Rocket } from 'lucide-react';
 import { PublicationTimeline } from '@/components/publication-timeline';
 import { ConnectInstagramButton } from '@/components/connect-instagram-button';
 import { AutopilotModeCard } from '@/components/autopilot-mode-card';
@@ -48,6 +48,11 @@ export default async function DashboardPage({
     .where(eq(socialAccounts.userId, userId));
 
   const hasNoSocialAccount = userSocialAccounts.length === 0;
+  // P1.11 — churn de 1ª sessão: o autopilot só liga com UMA rede CONECTADA e
+  // ATIVA. "Sem conta ativa" cobre tanto zero contas quanto conta com token
+  // morto (isActive=false). Dispara o empty-state proeminente com CTA de
+  // conexão (o aviso W-04 abaixo cobre o caso específico de token expirado).
+  const hasNoActiveSocialAccount = !userSocialAccounts.some((a) => a.isActive);
 
   // Buscar publicações (mais recentes primeiro)
   const userPublications = hasNoSocialAccount
@@ -57,6 +62,36 @@ export default async function DashboardPage({
         .from(publications)
         .where(eq(publications.userId, userId))
         .orderBy(desc(publications.createdAt));
+
+  // P1.10 — destinos por rede das publicações da fila (publication_targets).
+  // Uma query única por publicationId (sem API nova), indexada por publicação,
+  // pra o card mostrar "Publicado em X de Y redes" quando alguma rede ficou de
+  // fora. Só busca se há publicações (evita inArray com lista vazia).
+  const pubIds = userPublications.map((p) => p.id);
+  const targetRows =
+    pubIds.length === 0
+      ? []
+      : await db
+          .select({
+            publicationId: publicationTargets.publicationId,
+            platform: publicationTargets.platform,
+            status: publicationTargets.status,
+            failureReason: publicationTargets.failureReason,
+          })
+          .from(publicationTargets)
+          .where(inArray(publicationTargets.publicationId, pubIds));
+
+  const targetsByPublication: Record<
+    string,
+    { platform: string; status: string; failureReason: string | null }[]
+  > = {};
+  for (const t of targetRows) {
+    (targetsByPublication[t.publicationId] ??= []).push({
+      platform: t.platform,
+      status: t.status,
+      failureReason: t.failureReason,
+    });
+  }
 
   // Calcular uso de regenerações (usar primeira conta social ativa)
   const primaryAccount = userSocialAccounts.find((a) => a.isActive) ?? userSocialAccounts[0];
@@ -116,6 +151,29 @@ export default async function DashboardPage({
         description="Revise e aprove o conteúdo antes de publicar"
       />
 
+      {/* AUD-F4 (DUNNING) — pagamento falhou: aviso persistente e destrutivo.
+          Fica sempre visível enquanto status === 'past_due' (o webhook do
+          Stripe marca isso na 1ª cobrança falha). Sem plano ativo o paywall
+          abaixo já pausa a automação; este alerta dá o CAMINHO de conserto. */}
+      {subscription.status === 'past_due' && (
+        <Alert variant="destructive">
+          <AlertTriangle className="h-4 w-4" />
+          <AlertDescription className="flex flex-wrap items-center gap-3">
+            <span>
+              <strong>Pagamento falhou — atualize seu cartão.</strong> Enquanto o
+              pagamento estiver pendente, as publicações automáticas ficam
+              pausadas. Atualize seu meio de pagamento para reativar.
+            </span>
+            <Link
+              href="/billing"
+              className="font-semibold underline underline-offset-2"
+            >
+              Atualizar cartão
+            </Link>
+          </AlertDescription>
+        </Alert>
+      )}
+
       {/* W-26 — paywall: trial vencido / sem plano ativo. Painel segue
           navegável; geração e publicação automática estão pausadas. */}
       {!entitled && (
@@ -147,10 +205,28 @@ export default async function DashboardPage({
         </Alert>
       )}
 
-      {/* Botão de conectar quando ainda não há conta vinculada */}
-      {hasNoSocialAccount && (
-        <div className="flex justify-center">
-          <ConnectInstagramButton />
+      {/* P1.11 — EMPTY-STATE PROEMINENTE quando não há NENHUMA rede conectada e
+          ativa: o dashboard poderia nascer eternamente vazio ("Nenhuma
+          publicação ainda") sem caminho de saída → churn de 1ª sessão. Aqui o
+          cliente entende que o autopilot só liga com uma rede conectada e tem o
+          CTA direto pra conectar. (bloquear o skip do onboarding é decisão de
+          produto pendente — pergunta aberta 3 da auditoria.) */}
+      {hasNoActiveSocialAccount && (
+        <div className="rounded-xl border border-brand/40 bg-brand/[0.06] p-6 text-center sm:p-8">
+          <div className="mx-auto flex size-12 items-center justify-center rounded-full bg-brand/15 text-brand">
+            <Rocket className="size-6" />
+          </div>
+          <h3 className="mt-4 font-heading text-lg font-bold">
+            Conecte uma rede para ligar o autopilot
+          </h3>
+          <p className="mx-auto mt-2 max-w-md text-sm text-muted-foreground">
+            O Postador só começa a gerar e publicar conteúdo depois que você
+            conecta pelo menos uma rede. Conecte seu Instagram agora — leva menos
+            de um minuto.
+          </p>
+          <div className="mt-5 flex justify-center">
+            <ConnectInstagramButton />
+          </div>
         </div>
       )}
 
@@ -203,6 +279,7 @@ export default async function DashboardPage({
         regenerationLimit={regenLimit}
         hasNoSocialAccount={hasNoSocialAccount}
         connectedPlatforms={connectedPlatforms}
+        targetsByPublication={targetsByPublication}
       />
     </div>
   );

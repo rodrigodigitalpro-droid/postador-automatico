@@ -101,6 +101,24 @@ export function windowsForNiche(niche: string | null | undefined): number[] {
   return best ? NICHE_WINDOWS[best] : DEFAULT_WINDOWS;
 }
 
+/**
+ * AUD-F7 — o nicho casa com alguma chave do registro do MOTOR
+ * (src/niches/niche-profile.ts, espelhado em NICHE_WINDOWS)?
+ *
+ * PORQUÊ (decisão de produto): o nicho é campo LIVRE por design. O Settings usa
+ * <input> de texto (min 3 / max 200), o onboarding aceita valores como 'pets' /
+ * 'viagens' / 'fotografia' / 'outro' que NÃO casam com o registro do motor, e o
+ * resolveNicheProfile cai graciosamente no DEFAULT_PROFILE. Validação DURA aqui
+ * REJEITARIA nichos legítimos e quebraria o produto. Por isso esta função só
+ * INFORMA (usada num WARN não-bloqueante na action), nunca bloqueia o save:
+ * quando false, o motor roda no perfil default (janelas/queries genéricas), o
+ * que o operador deve poder ver nos logs.
+ */
+export function isKnownNiche(niche: string | null | undefined): boolean {
+  const n = (niche ?? '').toLowerCase();
+  return Object.keys(NICHE_WINDOWS).some((key) => n.includes(key));
+}
+
 /** Converte hora BRT decimal (19.5) para "HH:MM" ("19:30"). */
 export function brtHourToLabel(brtHour: number): string {
   const totalMinutes = Math.round(brtHour * 60);

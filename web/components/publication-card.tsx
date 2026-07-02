@@ -94,6 +94,14 @@ const FORMAT_LABEL: Record<string, string> = {
   text: 'Texto',
 };
 
+// P1.10 — rótulo curto por estado de rede no resumo de destinos.
+const TARGET_STATE_LABEL: Record<string, string> = {
+  published: 'publicado',
+  failed: 'falhou',
+  skipped: 'pulado',
+  pending: 'pendente',
+};
+
 // M-63 — "dd/mm às HH:MM" em horário de Brasília, para exibir o agendamento
 // (dia + hora, não só a data) na seção "Próximos" da timeline.
 function formatScheduled(date: Date | string | null | undefined): string {
@@ -114,12 +122,26 @@ function formatScheduled(date: Date | string | null | undefined): string {
 // PROPS
 // ============================================================
 
+// P1.10 — resultado POR REDE de uma publicação (subconjunto de UI da tabela
+// publication_targets do motor). Só os campos que o card renderiza.
+export interface PublicationTargetSummary {
+  platform: string;
+  status: string; // 'pending' | 'published' | 'failed' | 'skipped'
+  failureReason: string | null;
+}
+
 interface PublicationCardProps {
   publication: Publication;
   regenerationsUsed: number;
   regenerationLimit: number;
   /** v4.2 — plataformas com conexão ATIVA do usuário (ex.: ['instagram','threads']). */
   connectedPlatforms?: string[];
+  /**
+   * P1.10 — destinos por rede desta publicação (publication_targets). Quando a
+   * publicação saiu em menos redes do que aprovou, o card mostra o resumo
+   * "Publicado em X de Y redes" + o estado por rede (nunca degradar em silêncio).
+   */
+  targets?: PublicationTargetSummary[];
 }
 
 type CardMode = 'view' | 'edit' | 'regenerating';
@@ -138,6 +160,7 @@ export function PublicationCard({
   regenerationsUsed,
   regenerationLimit,
   connectedPlatforms = ['instagram'],
+  targets = [],
 }: PublicationCardProps) {
   const router = useRouter();
   const [mode, setMode] = useState<CardMode>('view');
@@ -172,6 +195,18 @@ export function PublicationCard({
     () => (publication.format === 'carousel' ? parseUrls(publication.mediaUrls) : []),
     [publication.format, publication.mediaUrls],
   );
+
+  // P1.10 — resumo dos destinos por rede: quantas saíram (published) do total
+  // aprovado (Y). Só vira "ruído visível" quando published < total (alguma rede
+  // ficou de fora); se todas saíram, o card mantém o visual atual (X===Y).
+  const targetSummary = useMemo(() => {
+    if (targets.length === 0) return null;
+    const published = targets.filter((t) => t.status === 'published').length;
+    const total = targets.length;
+    // Só destaca quando NEM todas as redes saíram (senão não há surpresa a expor).
+    if (published >= total) return null;
+    return { published, total, list: targets };
+  }, [targets]);
 
   const isAtLimit = regenerationLimit !== Infinity && regenerationsUsed >= regenerationLimit;
   const remaining = regenerationLimit === Infinity ? Infinity : regenerationLimit - regenerationsUsed;
@@ -364,9 +399,13 @@ export function PublicationCard({
           </div>
         ) : publication.format === 'reel' ? (
           // Reel: miniatura 9:16 clicável → lightbox estilo celular (VideoPreview)
-          // quando a renderização terminou (coverUrl setado), ou skeleton
-          // "Renderizando…" enquanto o motor ainda não terminou.
-          publication.coverUrl ? (
+          // assim que o VÍDEO está pronto (mediaUrl). O coverUrl é só o poster
+          // OPCIONAL — sem ele o VideoPreview mostra o play sobre fundo neutro e
+          // o vídeo real abre no lightbox. Antes a condição exigia coverUrl (que
+          // o video-task nunca gera), então TODO reel renderizado ficava preso
+          // em "Renderizando…" pra sempre. Só mostra o skeleton quando NÃO há
+          // vídeo ainda (mediaUrl ausente = motor ainda renderizando de fato).
+          publication.mediaUrl ? (
             <div className="flex-shrink-0 flex justify-center md:justify-start">
               <VideoPreview
                 url={publication.mediaUrl}
@@ -407,6 +446,19 @@ export function PublicationCard({
               {FORMAT_LABEL[publication.format] ?? publication.format}
             </Badge>
           </div>
+
+          {/* P2 (W-36) — regeneração TRAVADA (timeout > 25min): antes o card
+              voltava a 'pending' sem explicação e o cliente não entendia por que
+              o conteúdo não mudou. Agora avisa que a geração travou e reabilita
+              a ação (o botão Regenerar reaparece no bloco de ações de pending). */}
+          {regenStale && mode === 'view' && (
+            <Alert variant="destructive" role="alert">
+              <AlertCircle className="size-4" />
+              <AlertDescription>
+                A regeneração travou (timeout). Tente novamente.
+              </AlertDescription>
+            </Alert>
+          )}
 
           {/* ---- MODO EDIT ---- */}
           {mode === 'edit' ? (
@@ -464,6 +516,27 @@ export function PublicationCard({
             </Alert>
           )}
 
+          {/* P1.9 (maior ROI da auditoria) — MOTIVO DA FALHA visível NO CARD.
+              Antes o cliente só via o badge vermelho "Falhou" e descobria o
+              porquê por email; agora o motivo completo (gravado pelo motor em
+              failureReason, ex.: bloqueio por CTA desonesta, token inválido)
+              aparece aqui, com o próximo passo. whitespace-pre-wrap preserva
+              quebras de linha; não trunca — o card é o lugar de ver o texto
+              inteiro. Só no modo view (não polui edição/regeneração). */}
+          {displayStatus === 'failed' &&
+            publication.failureReason &&
+            mode === 'view' && (
+              <Alert variant="destructive" role="alert">
+                <AlertCircle className="size-4" />
+                <AlertDescription className="whitespace-pre-wrap break-words">
+                  {publication.failureReason}
+                  <span className="mt-1 block text-xs opacity-80">
+                    Corrija e reaprove, ou regenere.
+                  </span>
+                </AlertDescription>
+              </Alert>
+            )}
+
           {/* ---- ACTION ROW ---- */}
           {mode === 'edit' ? (
             <div className="flex items-center gap-2 mt-auto pt-2">
@@ -516,7 +589,51 @@ export function PublicationCard({
               <Loader2 className="size-4 animate-spin" />
               Publicando no Instagram...
             </div>
-          ) : optimistic.status === 'published' || optimistic.status === 'failed' ? null : (
+          ) : optimistic.status === 'published' ? (
+            // P1.10 — post publicado: se saiu em MENOS redes do que aprovou,
+            // mostra um bloco discreto "Publicado em X de Y redes" com o estado
+            // por rede (nunca degradar em silêncio). Se saiu em todas (X===Y),
+            // targetSummary é null e nada extra aparece — sem ruído.
+            targetSummary ? (
+              <details className="mt-auto pt-2 text-sm">
+                <summary className="flex cursor-pointer list-none items-center gap-1.5 text-muted-foreground [&::-webkit-details-marker]:hidden">
+                  <AlertCircle className="size-3.5 text-amber-500" />
+                  Publicado em {targetSummary.published} de {targetSummary.total} redes
+                  <span className="text-xs underline underline-offset-2">
+                    ver detalhes
+                  </span>
+                </summary>
+                <ul className="mt-2 space-y-1 border-l border-border/60 pl-3">
+                  {targetSummary.list.map((t) => {
+                    const ok = t.status === 'published';
+                    return (
+                      <li key={t.platform} className="text-xs">
+                        <span className="font-medium">
+                          {PLATFORM_LABEL[t.platform as Platform] ?? t.platform}
+                        </span>
+                        <span
+                          className={
+                            ok ? 'text-emerald-500' : 'text-muted-foreground'
+                          }
+                        >
+                          {' · '}
+                          {ok ? '✓ ' : ''}
+                          {TARGET_STATE_LABEL[t.status] ?? t.status}
+                        </span>
+                        {/* Motivo da rede que não saiu (ex.: "formato 'video'
+                            não suportado no threads") — o cliente vê o porquê. */}
+                        {!ok && t.failureReason && (
+                          <span className="text-muted-foreground">
+                            {' '}({t.failureReason})
+                          </span>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </details>
+            ) : null
+          ) : optimistic.status === 'failed' ? null : (
             // Estado view — draft ou pending
             <>
               {/* Plan counter */}

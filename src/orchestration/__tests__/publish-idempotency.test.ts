@@ -1,5 +1,9 @@
 import { describe, it, expect } from "vitest";
-import { buildAlreadyPublishedMap } from "../publish-idempotency.js";
+import {
+  buildAlreadyPublishedMap,
+  buildUncertainProcessingSet,
+  UNCERTAIN_STATE_REASON,
+} from "../publish-idempotency.js";
 
 describe("buildAlreadyPublishedMap", () => {
   it("inclui só alvos 'published', mapeando platform → platformMediaId", () => {
@@ -43,5 +47,51 @@ describe("buildAlreadyPublishedMap", () => {
     ]);
     expect(map.has("threads")).toBe(true); // pula → sem post duplicado
     expect(map.has("instagram")).toBe(false); // republica o IG
+  });
+
+  it("AUD-F2: 'processing' NÃO entra no mapa de já-publicados (não é sucesso)", () => {
+    const map = buildAlreadyPublishedMap([
+      { platform: "instagram", status: "processing", platformMediaId: null },
+    ]);
+    expect(map.size).toBe(0);
+  });
+});
+
+describe("buildUncertainProcessingSet (AUD-F2 — estado INCERTO)", () => {
+  it("inclui só alvos 'processing' (envio arrancou mas não terminou)", () => {
+    const set = buildUncertainProcessingSet([
+      { platform: "instagram", status: "processing", platformMediaId: null },
+      { platform: "threads", status: "published", platformMediaId: "th_1" },
+      { platform: "youtube", status: "pending", platformMediaId: null },
+      { platform: "facebook", status: "failed", platformMediaId: null },
+    ]);
+    expect(set.size).toBe(1);
+    expect(set.has("instagram")).toBe(true);
+    expect(set.has("threads")).toBe(false);
+    expect(set.has("youtube")).toBe(false);
+    expect(set.has("facebook")).toBe(false);
+  });
+
+  it("cenário do bug: run morreu no meio do envio → IG 'processing' vira INCERTO (não republica)", () => {
+    // O run marcou 'processing' e morreu antes de gravar published/failed. No
+    // retry, este alvo é INCERTO: o fan-out NÃO republica (risco de duplicata).
+    const set = buildUncertainProcessingSet([
+      { platform: "instagram", status: "processing", platformMediaId: null },
+    ]);
+    expect(set.has("instagram")).toBe(true);
+  });
+
+  it("lista vazia / sem processing → set vazio", () => {
+    expect(buildUncertainProcessingSet([]).size).toBe(0);
+    expect(
+      buildUncertainProcessingSet([
+        { platform: "threads", status: "published", platformMediaId: "x" },
+      ]).size
+    ).toBe(0);
+  });
+
+  it("UNCERTAIN_STATE_REASON avisa sobre risco de duplicata", () => {
+    expect(UNCERTAIN_STATE_REASON).toContain("INCERTO");
+    expect(UNCERTAIN_STATE_REASON).toContain("duplicata");
   });
 });

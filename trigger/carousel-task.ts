@@ -3,6 +3,7 @@ import { task, AbortTaskRunError } from "@trigger.dev/sdk";
 import { unlink } from "node:fs/promises";
 import { eq } from "drizzle-orm";
 import { ClientConfigSchema } from "../src/schemas/client-config.js";
+import { envFlag, envInt } from "../src/config/env.js";
 import { generateImage } from "../src/media/image-generator.js";
 import { assertImageWithinMetaLimits } from "../src/media/meta-limits.js";
 import { uploadToR2 } from "../src/r2-client.js";
@@ -58,6 +59,12 @@ export const carouselTask = task({
      * LOGO_DEV_TOKEN; ausente → slides sem logo (comportamento atual).
      */
     slideDomains?: string[];
+    /**
+     * M-103 — query de IMAGEM DE FUNDO por slide (tema do PRÓPRIO slide), ALINHADA
+     * por índice com `slides`. Cada slide recebe a foto casada com seu texto ("" na
+     * capa/texto/CTA). Ausente → cai no `imageQuery` global (comportamento pré-M-103).
+     */
+    slideQueries?: string[];
   }) => {
     // Validar slides — mínimo 2, máximo 10 (threat model: memory exhaustion)
     if (!Array.isArray(payload.slides) || payload.slides.length < 2) {
@@ -134,9 +141,58 @@ export const carouselTask = task({
     const urls: string[] = [];
     const buffers: Buffer[] = [];
 
+    // M-103 — ORÇAMENTO de imagem COMPARTILHADO pelo carrossel inteiro (protege a
+    // cota Gemini free, apertada e compartilhada com texto/TTS/reels). Espelha o
+    // padrão MAX_SHOTS/MAX_GEMINI do reel v2 (video-task). Fontes grátis primeiro
+    // (screenshot real), Gemini só até o teto; a CAPA é a 1ª do loop → ganha
+    // prioridade natural de orçamento. Kill-switches por env, sem redeploy.
+    //   CAROUSEL_SLIDE_IMAGES=off → miolo volta ao gradiente (estado M-102b)
+    //   CAROUSEL_GEMINI_MAX (default 3; =0 → só-capa como antes) — teto de cota
+    //   CAROUSEL_SHOTS_MAX (default 3) — teto de screenshots grátis por carrossel
+    // OFF = rollback ao M-102b (SÓ a capa ganha imagem): tetos vão a 0 shots / 1
+    // Gemini, e como a capa é o 1º slide do loop ela consome o único crédito → o
+    // miolo cai no gradiente. O budget é SEMPRE passado (nunca undefined) senão a
+    // cascata rodaria sem teto (ramo !budget). CAROUSEL_COVER_IMAGE=off derruba a
+    // cascata inteira no image-generator (estado M-98, tudo gradiente).
+    // AUD-F8 — leituras de env via helpers centrais (src/config/env): envFlag
+    // avisa em typo (antes qualquer valor != "off" ligava silenciosamente) e
+    // envInt cai no default em NaN/negativo com warn (antes capEnv silenciava).
+    // Comportamento preservado: caps ainda clampam a inteiro >= 0; off zera tudo.
+    const slideImagesOn = envFlag("CAROUSEL_SLIDE_IMAGES", true);
+    const carouselBudget = {
+      maxShots: slideImagesOn ? envInt("CAROUSEL_SHOTS_MAX", 3) : 0,
+      shotsUsed: { n: 0 },
+      maxGemini: slideImagesOn ? envInt("CAROUSEL_GEMINI_MAX", 3) : 1,
+      geminiUsed: { n: 0 },
+      // M-105 — teto de fotos de STOCK grátis (Pexels/Pixabay COM relevância+piso)
+      // por carrossel. Generoso (12) porque é grátis e independe de cota Gemini —
+      // é o que garante imagem coerente no miolo mesmo em 429-storm. slideImages
+      // off → 0 (miolo volta ao gradiente, junto com os outros degraus).
+      maxStock: slideImagesOn ? envInt("CAROUSEL_STOCK_MAX", 12) : 0,
+      stockUsed: { n: 0 },
+    };
+    // M-103 — a IA emite `slideQueries` alinhado a slides ("" = capa/texto/CTA).
+    // Regra por slide: capa (i=0) usa o TEMA global; slide de conteúdo usa a query
+    // DELE; "" explícito = a IA marcou "sem imagem" (texto/CTA) → gradiente (o
+    // renderer já os desenha sem foto → não gasta crédito). Campo AUSENTE (a IA
+    // desobedeceu) → cai no tema global (mantém imagem, coerente por vir do Gemini).
+    const hasPerSlideQueries =
+      Array.isArray(payload.slideQueries) && payload.slideQueries.length > 0;
+
     try {
       // Gerar cada slide sequencialmente (evitar sobrecarga de memória, per threat model)
       for (let i = 0; i < payload.slides.length; i++) {
+        // M-103 — resolve a query de imagem DESTE slide (ver regra acima).
+        let slideImageQuery: string | undefined;
+        if (i === 0) {
+          slideImageQuery = payload.imageQuery; // capa = tema do post
+        } else if (hasPerSlideQueries) {
+          const q = payload.slideQueries?.[i]?.trim();
+          slideImageQuery = q ? q : undefined; // "" = sem imagem (texto/CTA)
+        } else {
+          slideImageQuery = payload.imageQuery; // sem sinal por-slide → tema global
+        }
+
         const slideBuffer = await generateImage({
           text: payload.slides[i],
           width: 1080,
@@ -148,9 +204,13 @@ export const carouselTask = task({
           template: payload.template,
           authorName,
           avatarPath,
-          imageQuery: payload.imageQuery,
+          // M-103 — query casada com o PRÓPRIO slide (capa=tema; miolo=sua query).
+          imageQuery: slideImageQuery,
           // Logo real da ferramenta deste slide (domínio alinhado por índice).
           logoDomain: payload.slideDomains?.[i],
+          // M-103 — orçamento compartilhado do carrossel (SEMPRE definido → a
+          // cascata respeita o teto; os caps já embutem o kill-switch slideImagesOn).
+          carouselBudget,
         });
 
         // M-12: falha LOCAL e clara se a imagem estourar o limite da Meta —
@@ -170,6 +230,15 @@ export const carouselTask = task({
           `[carousel-task] slide ${i + 1}/${payload.slides.length} uploaded: ${url}`
         );
       }
+      // M-103 — resumo da coerência visual (diagnóstico). shotsUsed = screenshots
+      // REAIS aplicados (conta no sucesso); geminiUsed = TENTATIVAS Gemini (conta
+      // no attempt, p/ o teto de cota) — pode incluir um 429 que caiu no gradiente.
+      console.log(
+        `[carousel-task] visuais: ${carouselBudget.shotsUsed.n} screenshot(s) + ` +
+          `${carouselBudget.geminiUsed.n} tentativa(s) Gemini + ` +
+          `${carouselBudget.stockUsed.n} stock em ${payload.slides.length} ` +
+          `slides (demais → gradiente da marca)`
+      );
     } finally {
       // Limpa o avatar temporário (se baixado), aconteça o que acontecer.
       if (avatarPath) {
@@ -182,6 +251,27 @@ export const carouselTask = task({
 
     // Buffers convertidos para base64 — JSON não suporta Buffer diretamente
     // video-task reconverte: Buffer.from(base64, "base64") (per D-09)
+    //
+    // AUD-F9 — TODO (slides via R2, NÃO implementado nesta fase): hoje os slides
+    // intermediários viajam como base64 no payload de retorno (7-13MB), o que é
+    // pesado. A ideia seria subir os buffers ao R2 (uploadToR2 já existe aqui) e
+    // devolver KEYS/URLs em vez de base64; o video-task baixaria das URLs.
+    //
+    // DECISÃO (AUD-F9): NÃO fazer agora. Motivos:
+    //   1) CAMINHO DORMENTE — nenhum orquestrador de produção passa
+    //      `returnBuffers: true`. Veja src/orchestration/produce-media.ts: o case
+    //      "carousel" chama carouselTask SEM returnBuffers (slides 1080x1080), e o
+    //      case "video" chama videoTask SEM preRenderedSlides (o reel gera os
+    //      próprios slides 1080x1920). Ou seja, este ramo base64 NÃO roda em prod
+    //      hoje — trocar o formato do payload traria RISCO sem benefício vivo.
+    //   2) ACOPLAMENTO DE CONTRATO — migrar exigiria mudar (a) o RETORNO daqui
+    //      (slideBuffers:string[] base64 → keys/URLs), (b) o consumo em
+    //      video-task (preRenderedSlides), E (c) o contrato do ORQUESTRADOR em
+    //      produce-media.ts (fora do escopo desta fase). Fazer só 2 dos 3 lados
+    //      deixaria um contrato incoerente.
+    // COMO RETOMAR com segurança: mudar os 3 lados juntos, num único PR, com o
+    // fluxo carousel→video REALMENTE ativado (returnBuffers=true) e testado
+    // ponta-a-ponta; e limpar as keys R2 intermediárias após o consumo.
     if (payload.returnBuffers && buffers.length > 0) {
       result.slideBuffers = buffers.map((b) => b.toString("base64"));
     }

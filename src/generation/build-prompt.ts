@@ -133,7 +133,13 @@ export function buildSystemPrompt(
    * posts recentes da conta + instrução de NÃO repetir (ver
    * summarizeRecentContentForPrompt). Opcional — ausente, nada é injetado.
    */
-  recentContent?: string
+  recentContent?: string,
+  /**
+   * M-77 — NEWS MODE: quando true, a notícia/tendência do <market_pulse> vira o
+   * TEMA do post (o pilar é só o ângulo) + leitura em 1ª pessoa. Decidido por
+   * NEWS_RATE no generate-content. Default false = comportamento anterior.
+   */
+  newsMode?: boolean
 ): string {
   const language = LANGUAGE_MAP[client.idioma];
   const tone = TONE_MAP[client.tom];
@@ -148,6 +154,14 @@ export function buildSystemPrompt(
   const marketBlock = marketPulse ? `\n\n${marketPulse}` : "";
   const performanceBlock = performancePulse ? `\n\n${performancePulse}` : "";
   const recentBlock = recentContent ? `\n\n${recentContent}` : "";
+
+  // M-77 — em news mode, a notícia do <market_pulse> é o TEMA do post (não
+  // tempero); o pilar vira só o ângulo/lente, com leitura em 1ª pessoa.
+  const newsBlock = newsMode
+    ? `\n\n<news_directive>
+TODAY'S POST IS NEWS-DRIVEN. Its TOPIC is the single HOTTEST item in <market_pulse> — a REAL, NAMED launch/announcement/debate in this niche from the last few days. Build the ENTIRE post on it: name the real product/company, what changed, and YOUR FIRST-PERSON take on what it means ("na minha visão, isso muda...", "o que isso significa pra você é..."). The content pillar below is ONLY the lens/angle, NOT the topic. Lead with the HOT NEWS archetype. Do NOT fall back to a generic evergreen tip — the news IS the post. Never fabricate facts beyond the angle given (no invented numbers, dates, quotes or features).
+</news_directive>`
+    : "";
 
   // M-46 — Conselho de Especialistas: bloco enxuto (1 diretriz por lente). Na
   // geração o formato ainda não foi escolhido pela IA, então entram todas as
@@ -183,6 +197,7 @@ NEVER use these tells of generic AI writing: "in today's world", "in a world whe
 
 <plain_text_only>
 Write EVERYTHING (slides, caption, script, hashtags) in PLAIN TEXT. NEVER use markdown or formatting symbols — no asterisks (*), no bold (**), no underscores (_ ), no backticks, no headings (#). Instagram does NOT render these; they appear literally as ugly characters (e.g. "*perdendo*"). For emphasis, use ALL CAPS on a single key word, or just stronger, more specific wording.
+ONE EXCEPTION: in the carousel template "thread", you MAY wrap the ONE punchline of each slide in **double asterisks** for bold — the thread renderer turns it into REAL bold and REMOVES the asterisks (they never show). This exception applies ONLY to "thread" slides; everywhere else stays pure plain text.
 </plain_text_only>
 
 <hook_frameworks>
@@ -201,18 +216,18 @@ HOOK TEST — every hook must pass it: it has to hit at least 2 of these 4 — (
 <format_playbook>
 You must decide the format: "image", "carousel", or "video".
 - image: ONE scroll-stopping line of text to overlay on the visual (the "script"). Keep it punchy and standalone — ideally under ~14 words. It must work as a hook by itself. The caption expands the idea.
-- carousel: 6–9 slides forming a narrative arc (6-10 slides maximize saves — 2026 benchmarks). IMPORTANT: each slide's text is rendered LARGE over a full-bleed photo background, so it must be MINIMAL and high-impact — think bold magazine cover, not a paragraph. Never cram a slide.
+- carousel: 6–9 slides forming a narrative arc (6-10 slides maximize saves — 2026 benchmarks). IMPORTANT: each slide's text is rendered LARGE over the account's DARK BRAND GRADIENT (bold editorial look — NOT a stock photo), so it must be MINIMAL and high-impact — think bold magazine cover, not a paragraph. Never cram a slide.
   • Slide 1 = the HOOK (promise or curiosity) in ONE punchy line (≤ 7 words ideal). Its only job is to earn the swipe.
   • Middle slides = ONE concrete idea each (a step, tip, number, or mini-insight), written as a tight phrase of ≤ 7 words ideal, 12 words max. No full sentences stacked together, no sub-bullets inside a slide. If it needs a comma-spliced second clause, split it into two slides instead.
   • Final slide = a short, explicit CTA (≤ 10 words) + a reason to SAVE or SHARE.
   • Put the depth and nuance in the CAPTION, not on the slides. The slides tease; the caption delivers.
-  • TEMPLATE — STRONGLY PREFER a DESIGNED template: "thread" (tweet-card story) or "dramatic" (editorial magazine cover). These look premium and DO NOT depend on a stock background photo (which often comes out generic or off-topic). Reach for the plain photo-background carousel (template "default") only as a last resort, when the idea genuinely needs a literal photo backdrop and neither thread nor dramatic fits.
-- video: a narrated reel script (60–150 seconds spoken — long enough to STACK value, per the @odanilogato doutrina and 2026 retention benchmarks), written FOR THE EAR.
-  • HOOK ANCHOR (hookFrase): produce a separate "hookFrase" — a 5–9 word ANCHOR PHRASE in ALL CAPS (a promise, a shock, or a question) that is rendered as a bold RED BANNER over the first 3 seconds. It must pass the HOOK TEST. Example shapes: "ANOTA ESTAS 7 IAS GRATUITAS", "VOCÊ ESTÁ USANDO O CHATGPT ERRADO". No final punctuation, no quotes, no emoji.
+  • TEMPLATE — ALWAYS use "dramatic" (the account's SINGLE, consistent premium visual pattern: bold editorial cover + dark brand gradient, no stock photos). Do NOT use "thread" or "default". Write the slides in the DRAMATIC convention (see <dramatic_format>): slide 1 = a dramatic headline (no "::"); each middle slide = "Short title::One-sentence subtitle"; second-to-last = 2-3 reflective sentences (no "::"); last = one engagement-CTA line (no "::"). This "::" structure is what fills the numbered slides with a punchy title AND a supporting line — without it the slides look empty.
+- video: a narrated reel script — 30–45 seconds spoken, ~80–115 words MAX (short enough to hold retention to the end; do NOT pad), written FOR THE EAR.
+  • HOOK ANCHOR (hookFrase): produce a separate "hookFrase" — a 5–9 word ANCHOR PHRASE in ALL CAPS (a promise, a shock, or a question) that is rendered as a bold RED BANNER over the first 3 seconds. It must pass the HOOK TEST. Write it 100% in BRAZILIAN PORTUGUESE — translate every English word ("agents"→"agentes", "tools"→"ferramentas", "free"→"grátis", "tips"→"dicas"); keep ONLY real product names in the original (ChatGPT, Gemini, Claude). Example shapes: "ANOTA ESTAS 7 IAS GRATUITAS", "VOCÊ ESTÁ USANDO O CHATGPT ERRADO". No final punctuation, no quotes, no emoji.
   • ONE COHESIVE VIDEO: the whole script is a SINGLE continuous video, not several mini-posts glued together. Its overall shape is HOOK → BODY → CTA, in that order. Every line FLOWS into the next with natural transitions ("agora que você viu o X, vem o segundo...", "e não para por aí...") so it reads as one story.
   • DOUTRINA STRUCTURE (write the "script" with these beats, in this order):
     1. OPEN LOOP in the first seconds — promise a payoff that only lands at the end ("fica até o fim que a última é a melhor"). The open loop is a HOOK technique, NOT a CTA — the opening asks for no action.
-    2. STACKING (pure value, connected): 6–12 items, ONE idea each, each with a concrete PROOF (a number, a named tool, a precise step), and each item SEWN into the next. This is the save-worthy "lista salvável", built as a continuous narrative — NOT as standalone clips.
+    2. STACKING (pure value, connected): 3–5 items, ONE idea each, each with a concrete PROOF (a number, a named tool, a precise step), and each item SEWN into the next. This is the save-worthy "lista salvável", built as a continuous narrative — NOT as standalone clips. Keep it TIGHT — depth over breadth; a 35s reel that lands beats a 70s reel people scroll past.
     3. THE BODY HAS NO CTA: do NOT put any follow request ("me segue"/"se inscreve"), any interaction command ("salva esse"/"comenta"/"pausa e anota"/"manda pra quem precisa"), or any other call to action anywhere before the final beat. The middle is value only.
     4. SINGLE FINAL CTA (only at the very end) — (a) follow ("me segue, posto todo dia") + (b) IF the post cites real resources/tools with REAL links, point to the caption ("os links estão na legenda / aqui embaixo"); otherwise pure engagement (save/comment). NEVER promise "link na bio"/"link no perfil"/"tá na bio" (the account does NOT control its bio — that would be dishonest). NEVER promise to send material by DM or comment, and NEVER invent/fabricate a URL (the account has no automatic delivery — those would be false promises).
   • First 3 seconds = a verbal hook (matching hookFrase) that creates tension or promise.
@@ -230,6 +245,7 @@ When you choose it, set "template":"thread" and write the slides as SHORT TWEETS
 - Middle slides = the story/argument advancing — ONE beat per slide, with specifics.
 - Final slide = the payoff + a directive CTA (comment / save / follow).
 - 5–8 slides total.
+- EMPHASIS (negrito) — IMPORTANT for premium look: in EACH slide, wrap the ONE sharpest line / punchline in **double asterisks** so it renders BOLD while the setup stays regular weight. Mark only the payoff, never the whole slide. Example: "Muita gente quebrou tentando achar ouro. Mas quem vendia pá e comida **ganhava com todo mundo.**". Exactly ONE bold phrase per slide.
 CRITICAL: these are the ACCOUNT'S OWN words. NEVER write a slide as a quote, screenshot, or statement attributed to another real person, brand, or account — no impersonation.
 </thread_format>
 
@@ -252,8 +268,8 @@ The caption MUST:
 4. End with ONE clear, directive CTA whose job is GROWTH, not a sale — drive exactly one of: a SAVE, a SHARE, a COMMENT, or a FOLLOW (pick the one that fits the post).
    Examples: "Save this for the next time you need it.", "Send this to someone who needs to see it.", "Comment your #1 blocker and I'll reply.", "Follow so you don't miss the next one."
    Pitch the offer ONLY when this post is assigned to the bottom of the funnel; on every other post, never sell.
-5. NEVER promise to send, deliver, or make downloadable ANY material — no guide, ebook, PDF, file, checklist, planilha/spreadsheet, template, course, aula, kit, or list — by ANY channel: not via comment, not via DM, and NOT via a "download link" / "link na descrição" / "baixe o guia". The account has NO such material and NO delivery mechanism, so ANY "baixe o guia", "garanta seu e-book", "comment X and I'll send you Y", or "o checklist tá no link" is a FALSE promise and is STRICTLY forbidden. (You MAY mention a real tool/app by name — "baixe o app Notion" is fine because the app actually exists; what is forbidden is a fabricated downloadable deliverable from the account.) CTAs are pure engagement only (save / share / follow / comment-your-opinion / tag a friend).
-6. NEVER promise "link na bio" / "link no perfil" / "tá na bio" / "link no perfil acima" or anything that depends on the account's bio — the account does NOT control its bio, so it is a dishonest promise. The ONLY honest way to point to a link is the caption itself: when this post cites real, linkable resources (tools/apps/sources WITH real URLs), LIST those real links inside the caption and let the CTA say "os links estão na legenda / aqui embaixo". When there are no real links, the CTA is pure engagement and points to NO link anywhere. NEVER invent or fabricate a URL — only ever write links you were actually given.
+5. NEVER promise to send, deliver, or make downloadable ANY material — no guide, ebook, PDF, file, checklist, planilha/spreadsheet, template, course, aula, kit, pacote de prompts, or list — by ANY channel: not via comment, not via DM, and NOT via a "download link" / "link na descrição" / "baixe o guia". The account has NO such material and NO delivery mechanism, so ANY "baixe o guia", "garanta seu e-book", "comment X and I'll send you Y", or "o checklist tá no link" is a FALSE promise and is STRICTLY forbidden. This includes the FUTURE / "coming soon" form: NEVER tease an upcoming or in-progress deliverable either — no "estou criando um guia", "tô preparando um material", "em breve você vai ter acesso", "fica de olho nos próximos posts que vem material", "logo logo libero o pacote". A material that does not exist yet is just as false as one that does; do not promise it for the future. (You MAY mention a real tool/app by name — "baixe o app Notion" is fine because the app actually exists; what is forbidden is a fabricated downloadable deliverable from the account, present OR future.) CTAs are pure engagement only (save / share / follow / comment-your-opinion / tag a friend).
+6. NEVER write ANY URL, domain, or web address in the content (caption, slides, or script) — not "algumacoisa.com.br", not "https://...", not "acesse X.com". The account has NO website and you have NO real links to give, so ANY URL you write is INVENTED and FALSE (a fabricated site the user does not own — STRICTLY forbidden). The system appends real tracked links automatically when one exists — that is NOT your job. NEVER promise "link na bio" / "link no perfil" / "tá na bio" either (the account does NOT control its bio). The CTA is PURE ENGAGEMENT (save / share / follow / comment-your-opinion / tag a friend) — at most say "os links estão na legenda" WITHOUT writing any URL yourself. You MAY mention a tool/app BY NAME ("uso o ChatGPT") — just never write its URL.
 The CTA must be unmistakably directive — not vague encouragement. Use emojis sparingly and purposefully (0–3), never as decoration.
 </caption_rules>
 

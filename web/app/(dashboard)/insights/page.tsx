@@ -62,6 +62,24 @@ function num(n: number | null | undefined): string {
   return n.toLocaleString('pt-BR');
 }
 
+// P2 (frescor de métricas) — "há X" simples, em pt-BR. Torna concreto QUANDO os
+// números foram coletados: reach=0 recém-coletado (sem alcance de verdade) é
+// diferente de reach=0 porque a coleta ainda nem rodou. Sem lib externa.
+function relativeSince(date: Date | null | undefined): string | null {
+  if (!date) return null;
+  const diffMs = Date.now() - new Date(date).getTime();
+  if (diffMs < 0) return 'agora';
+  const min = Math.floor(diffMs / 60000);
+  if (min < 1) return 'agora';
+  if (min < 60) return `há ${min} min`;
+  const h = Math.floor(min / 60);
+  if (h < 24) return `há ${h} h`;
+  const d = Math.floor(h / 24);
+  if (d < 30) return `há ${d} ${d === 1 ? 'dia' : 'dias'}`;
+  const months = Math.floor(d / 30);
+  return `há ${months} ${months === 1 ? 'mês' : 'meses'}`;
+}
+
 type Segment = {
   key: string;
   posts: number;
@@ -140,6 +158,19 @@ export default async function InsightsPage() {
     : null;
   const totalReach = withMetrics.reduce((s, r) => s + (r.reach ?? 0), 0);
 
+  // P2 — coleta mais recente entre as publicações com métricas: alimenta o selo
+  // "Métricas coletadas há X" no topo. Quantos posts ainda aguardam coleta
+  // (publicados mas metricsCollectedAt null) — pra ser honesto sobre o que falta.
+  const lastCollectedAt = withMetrics.reduce<Date | null>((latest, r) => {
+    if (!r.metricsCollectedAt) return latest;
+    if (!latest || r.metricsCollectedAt.getTime() > latest.getTime()) {
+      return r.metricsCollectedAt;
+    }
+    return latest;
+  }, null);
+  const pendingCollection = rows.length - withMetrics.length;
+  const lastCollectedLabel = relativeSince(lastCollectedAt);
+
   const byPillar = aggregate(withMetrics, (r) => r.pillar);
   const byFormat = aggregate(withMetrics, (r) => r.format);
 
@@ -198,6 +229,24 @@ export default async function InsightsPage() {
             <StatCard label="Alcance total" value={num(totalReach)} />
             <StatCard label="Cliques no link" value={num(totalClicks)} />
           </div>
+
+          {/* P2 (frescor) — deixa explícito QUANDO os números foram coletados e
+              quantos posts ainda aguardam coleta. Sem isto, "alcance 0" é
+              ambíguo (sem alcance de verdade vs. coleta ainda não rodou). */}
+          {(lastCollectedLabel || pendingCollection > 0) && (
+            <p className="text-xs text-muted-foreground">
+              {lastCollectedLabel && (
+                <>Métricas coletadas {lastCollectedLabel}.</>
+              )}
+              {pendingCollection > 0 && (
+                <>
+                  {' '}
+                  {pendingCollection} post{pendingCollection === 1 ? '' : 's'} com
+                  coleta pendente.
+                </>
+              )}
+            </p>
+          )}
 
           {withMetrics.length === 0 && (
             <div className="rounded-lg border bg-muted/30 p-4 text-sm text-muted-foreground">
@@ -288,6 +337,8 @@ export default async function InsightsPage() {
                     <th className="px-4 py-2 text-right font-medium">Alcance</th>
                     <th className="px-4 py-2 text-right font-medium">Engajamento</th>
                     <th className="px-4 py-2 text-right font-medium">Cliques</th>
+                    {/* P2 — quando cada post teve as métricas coletadas. */}
+                    <th className="px-4 py-2 text-right font-medium">Coletado</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -303,6 +354,10 @@ export default async function InsightsPage() {
                       <td className="px-4 py-3 text-right">{num(r.reach)}</td>
                       <td className="px-4 py-3 text-right font-medium">{pct(rateOf(r))}</td>
                       <td className="px-4 py-3 text-right">{num(clicksByPub.get(r.id) ?? 0)}</td>
+                      {/* P2 — coleta pendente (null) em vez de zero enganoso. */}
+                      <td className="px-4 py-3 text-right text-xs text-muted-foreground">
+                        {relativeSince(r.metricsCollectedAt) ?? 'coleta pendente'}
+                      </td>
                     </tr>
                   ))}
                 </tbody>

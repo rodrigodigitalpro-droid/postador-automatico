@@ -15,6 +15,7 @@ import {
 import {
   getOrCreateDailyBrief,
   formatMarketBriefForPrompt,
+  isStrongNewsBrief,
   todayUTC,
 } from "../src/intelligence/market-intel.js";
 import {
@@ -26,7 +27,10 @@ import {
   hasHardSlop,
 } from "../src/generation/anti-slop-guard.js";
 import { buildPublicationRow } from "../src/orchestration/publication-row.js";
-import { resolveThreadsTextIntervalHours } from "../src/orchestration/threads-text-cadence.js";
+import {
+  resolveThreadsTextIntervalHours,
+  isThreadsTextDue,
+} from "../src/orchestration/threads-text-cadence.js";
 import { isScheduledDay } from "../src/scheduling/schedule-plan.js";
 
 /**
@@ -139,20 +143,26 @@ export const enqueueThreadsTextTask = schedules.task({
           continue;
         }
 
-        const intervalMs = intervalHours * 3_600_000;
-        // Intervalo: já houve post de texto há menos de N horas? → ainda não é hora.
+        // AUD-F7 — âncora da cadência = último post PUBLICADO (publishedAt), não
+        // createdAt. PORQUÊ: um post aprovado com ATRASO (criado 8h, publicado
+        // 14h) contava como "8h" e o próximo texto saía colado no das 14h. Ancorar
+        // no publishedAt real espaça de fato os posts. Posts nunca publicados
+        // (status != 'published', logo publishedAt NULL) NÃO contam pra cadência —
+        // por isso filtramos status='published' e ordenamos por desc(publishedAt).
         const [last] = await db
-          .select({ createdAt: publications.createdAt })
+          .select({ publishedAt: publications.publishedAt })
           .from(publications)
           .where(
             and(
               eq(publications.socialAccountId, account.id),
-              eq(publications.format, "text")
+              eq(publications.format, "text"),
+              eq(publications.status, "published")
             )
           )
-          .orderBy(desc(publications.createdAt))
+          .orderBy(desc(publications.publishedAt))
           .limit(1);
-        if (last && now.getTime() - last.createdAt.getTime() < intervalMs) {
+        // Decisão pura (testável) — ver isThreadsTextDue em threads-text-cadence.
+        if (!isThreadsTextDue(last?.publishedAt, intervalHours, now)) {
           skipped++;
           continue;
         }
@@ -182,32 +192,36 @@ export const enqueueThreadsTextTask = schedules.task({
         // acontecendo HOJE na IA (mata o "2024"/genérico). Mesma infra do visual,
         // CACHEADA por nicho/dia (quase sempre cache hit = custo zero). best-effort.
         let marketPulse: string | undefined;
+        let newsMode = false;
         try {
           const brief = await getOrCreateDailyBrief(parsed.data.nicho);
-          if (brief) marketPulse = formatMarketBriefForPrompt(brief);
+          if (brief) {
+            // M-90 — quando há NOTÍCIA REAL quente (lançamento/evento/treta), ela
+            // é o TEMA do post (newsMode), não tempero — mata o "Verão da IA". O
+            // getOrCreateDailyBrief já reusa um brief recente com fato real quando
+            // o do dia caiu no fallback sazonal, então newsMode volta a ligar.
+            newsMode = isStrongNewsBrief(brief);
+            marketPulse = formatMarketBriefForPrompt(brief, newsMode);
+          }
         } catch {
           // pulso nunca derruba o cron — sem ele, o prompt cai no modo "sem data/sem número inventado"
         }
 
         // Geração do post de texto (1 chamada, sem refino — cadência alta). M-72:
         // dateISO mata o ano de memória; variationSeed varia ângulo+molde entre posts/dia.
+        // M-90: newsMode liga o <news_directive> (notícia = tema).
         const content = await generateThreadsTextPost(
           parsed.data,
           marketPulse,
           recentContent || undefined,
-          { dateISO: todayUTC(now), variationSeed: now.getTime() }
+          { dateISO: todayUTC(now), variationSeed: now.getTime() },
+          newsMode
         );
 
         // M-70 — TRAVA ANTI-SLOP: o texto puro é 1 chamada SEM otimizador e é a
         // cadência MAIS ALTA → o piso determinístico é ainda mais importante aqui.
         // Violação dura (CTA desonesta / clichê) nunca auto-publica.
         const slop = evaluateGeneratedContent(content);
-        if (hasHardSlop(slop)) {
-          logger.warn("enqueue-threads-text: anti-slop bloqueou auto-publicação", {
-            socialAccountId: account.id,
-            violations: slop.hardViolations,
-          });
-        }
 
         // Status: respeita o autoPublishMode da conta (igual ao enqueue-content).
         let status: "pending" | "approved" = "pending";
@@ -215,7 +229,18 @@ export const enqueueThreadsTextTask = schedules.task({
         let qualityNotes: string | null = null;
         const mode = account.autoPublishMode ?? "manual";
         if (mode === "auto") {
-          status = hasHardSlop(slop) ? "pending" : "approved";
+          // M-93 — piloto automático NÃO enfileira post com violação DURA
+          // (oferta/material/URL inventados): DESCARTA (o fundador não revisa
+          // no piloto total e não quer post falso na fila). Manual/gate → pending.
+          if (hasHardSlop(slop)) {
+            logger.warn(
+              "enqueue-threads-text: post DESCARTADO (slop duro no piloto automático)",
+              { socialAccountId: account.id, violations: slop.hardViolations }
+            );
+            skipped++;
+            continue;
+          }
+          status = "approved";
         } else if (mode === "gate") {
           const verdict = await scoreContentQuality(content, parsed.data.nicho);
           if (verdict) {

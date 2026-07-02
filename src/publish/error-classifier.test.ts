@@ -4,10 +4,31 @@ import {
   isFatalContainerStatus,
   isRateLimitMetaError,
   isDailyLimitMetaError,
+  isMediaNotReadyMetaError,
   getMetaErrorCode,
   throwClassifiedError,
 } from "./error-classifier.js";
 import { AbortTaskRunError } from "@trigger.dev/sdk";
+
+describe("isMediaNotReadyMetaError (M-83 — #601 não é falha definitiva)", () => {
+  it("reconhece a família 'media not available/processing'", () => {
+    expect(isMediaNotReadyMetaError(601)).toBe(true);
+    expect(isMediaNotReadyMetaError(9007)).toBe(true);
+    expect(isMediaNotReadyMetaError(2207001)).toBe(true);
+  });
+  it("M-85 — reconhece o 24 do Threads (corrida do create→publish)", () => {
+    expect(isMediaNotReadyMetaError(24)).toBe(true);
+    expect(isFatalMetaError(24)).toBe(false); // não descarta o post
+  });
+  it("NÃO marca outros códigos como media-not-ready", () => {
+    expect(isMediaNotReadyMetaError(190)).toBe(false); // token morto
+    expect(isMediaNotReadyMetaError(4)).toBe(false); // rate-limit
+    expect(isMediaNotReadyMetaError(2207004)).toBe(false); // imagem grande (fatal)
+  });
+  it("#601 não é classificado como fatal (não descarta o reel)", () => {
+    expect(isFatalMetaError(601)).toBe(false);
+  });
+});
 
 describe("isFatalMetaError", () => {
   it("retorna true para código 190 (token inválido/expirado)", () => {

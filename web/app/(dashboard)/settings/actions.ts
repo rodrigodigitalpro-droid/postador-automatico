@@ -10,6 +10,7 @@ import { db } from '@/lib/db';
 import { socialAccounts, subscriptions, users, linkClicks } from '@/db/schema';
 import { getStripe } from '@/lib/stripe';
 import { isPlatform, PLATFORM_LABEL, PLATFORM_AUTOMATION } from '@/lib/platforms';
+import { isKnownNiche } from '@/lib/niche-windows';
 
 // ============================================================
 // W-32 — Desconectar uma rede social (controle do usuário).
@@ -76,6 +77,19 @@ export async function updateAccountSettings(
     return { success: false, error: 'Dados inválidos — revise os campos.' };
   }
   const { socialAccountId, nicho, tom, idioma } = parsed.data;
+
+  // AUD-F7 — validação de nicho NÃO-BLOQUEANTE (WARN). Decisão de produto: o
+  // nicho é campo LIVRE por design (input de texto; o motor cai no perfil
+  // default via resolveNicheProfile quando não reconhece). Bloquear aqui
+  // rejeitaria nichos legítimos (ex.: 'pets', 'viagens', descrições longas) e
+  // quebraria o produto. Então só REGISTRAMOS quando o nicho não casa com o
+  // registro do motor — assim o operador vê que a conta rodará no default
+  // (janelas/queries genéricas) em vez de perfil dedicado.
+  if (!isKnownNiche(nicho)) {
+    console.warn(
+      `[settings] nicho não reconhecido pelo registro do motor — rodará no perfil default (janelas/queries genéricas): "${nicho}" (conta ${socialAccountId})`,
+    );
+  }
 
   try {
     // Ownership embutido no WHERE (anti-IDOR, mesmo padrão das demais actions).

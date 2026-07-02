@@ -78,6 +78,13 @@ export async function GET(request: NextRequest) {
     }
 
     // 2) curto → LONGA duração (~60 dias)
+    // AUD-F8 (bônus) — mantido em GET DE PROPÓSITO: este é o endpoint
+    // /access_token (grant_type=th_exchange_token), que a Threads Graph API
+    // define como GET-only — diferente do /oauth/access_token (troca do code,
+    // passo 1 acima), que aceita POST form-encoded e já usamos assim. Não há
+    // variante POST deste endpoint pra espelhar; trocar o método quebraria a
+    // conexão. O token trafega sobre TLS (query cifrada em trânsito); o risco
+    // residual é log server-side da Meta, fora do nosso controle.
     const longRes = await fetch(
       `${THREADS_GRAPH}/access_token?grant_type=th_exchange_token&client_secret=${encodeURIComponent(appSecret)}&access_token=${encodeURIComponent(shortData.access_token)}`,
       { signal: AbortSignal.timeout(20_000) },

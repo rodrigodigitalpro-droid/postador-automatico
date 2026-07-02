@@ -66,17 +66,44 @@ export async function GET(req: NextRequest) {
 
   for (const row of failedRows) {
     try {
-      await sendPublicationFailureEmail({
-        to: row.userEmail,
-        publication: row.publication,
-        accountUsername: row.accountUsername,
-      });
-      // Marca após enviar — impede reenvio em execuções futuras.
-      await db
+      // AUD-F8 item 5 — CARIMBA ANTES de enviar, de forma atômica: o UPDATE só
+      // casa a linha se notification_sent_at AINDA for NULL e devolve a linha
+      // via RETURNING. Duas execuções concorrentes do cron: só a PRIMEIRA
+      // carimba (RETURNING traz linha) e envia; a segunda não casa nada
+      // (RETURNING vazio) e PULA. Antes, o "marca depois de enviar" abria uma
+      // janela em que ambas enviavam o mesmo e-mail. Espelha o padrão atômico
+      // UPDATE ... WHERE ... IS NULL ... RETURNING já usado em web/actions.ts.
+      const claimed = await db
         .update(publications)
         .set({ notificationSentAt: new Date() })
-        .where(eq(publications.id, row.publication.id));
-      failuresSent += 1;
+        .where(
+          and(
+            eq(publications.id, row.publication.id),
+            isNull(publications.notificationSentAt),
+          ),
+        )
+        .returning({ id: publications.id });
+      if (claimed.length === 0) {
+        // Outra execução já carimbou/enviou — não duplica.
+        continue;
+      }
+      try {
+        await sendPublicationFailureEmail({
+          to: row.userEmail,
+          publication: row.publication,
+          accountUsername: row.accountUsername,
+        });
+        failuresSent += 1;
+      } catch (sendErr) {
+        // Carimbamos ANTES de enviar (dedup). Se o envio falhou, LIBERA o carimbo
+        // (volta a NULL) para uma execução futura poder retentar — senão a falha
+        // ficaria presa "enviada" sem nunca ter saído.
+        await db
+          .update(publications)
+          .set({ notificationSentAt: null })
+          .where(eq(publications.id, row.publication.id));
+        throw sendErr;
+      }
     } catch (err) {
       // Best-effort: erro de um item não aborta o lote.
       console.error('[cron/notifications] falha ao enviar email de falha para publicação', row.publication.id, err);
@@ -108,12 +135,33 @@ export async function GET(req: NextRequest) {
     const trialEndsAt = row.subscription.trialEndsAt;
     if (!trialEndsAt) continue;
     try {
-      await sendTrialEndingEmail({ to: row.userEmail, trialEndsAt });
-      await db
+      // AUD-F8 item 5 — mesmo claim atômico do NOTIF-01: carimba antes de enviar
+      // com WHERE trial_reminder_sent_at IS NULL ... RETURNING; só envia quem
+      // ganhou o claim (evita e-mail duplicado entre execuções concorrentes).
+      const claimed = await db
         .update(subscriptions)
         .set({ trialReminderSentAt: new Date() })
-        .where(eq(subscriptions.id, row.subscription.id));
-      trialRemindersSent += 1;
+        .where(
+          and(
+            eq(subscriptions.id, row.subscription.id),
+            isNull(subscriptions.trialReminderSentAt),
+          ),
+        )
+        .returning({ id: subscriptions.id });
+      if (claimed.length === 0) {
+        continue;
+      }
+      try {
+        await sendTrialEndingEmail({ to: row.userEmail, trialEndsAt });
+        trialRemindersSent += 1;
+      } catch (sendErr) {
+        // Libera o carimbo em falha de envio (permite retry futuro).
+        await db
+          .update(subscriptions)
+          .set({ trialReminderSentAt: null })
+          .where(eq(subscriptions.id, row.subscription.id));
+        throw sendErr;
+      }
     } catch (err) {
       console.error('[cron/notifications] falha ao enviar lembrete de trial para subscription', row.subscription.id, err);
     }

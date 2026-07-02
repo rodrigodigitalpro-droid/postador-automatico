@@ -40,8 +40,31 @@ const FATAL_ERROR_CODES = new Set([
   2207050, // Conta restrita
 ]);
 
+/**
+ * M-83 — códigos "mídia ainda processando / não disponível": JANELA DE CORRIDA
+ * do publish (o container diz FINISHED, mas o media object ainda não indexou pra
+ * publicação). NÃO é falha definitiva — resolve com nova tentativa em segundos/
+ * minutos. Marcar como 'failed' descartava reels bons (queixa do fundador).
+ */
+const MEDIA_NOT_READY_CODES = new Set([
+  601, // Media ID is not available
+  9007, // (mesma família) Media ID is not available
+  2207001, // Media não pronta / ainda processando
+  // M-85 — CORRIDA do create→publish do THREADS: a API devolve o container id
+  // antes de o container ficar consultável pelo /threads_publish, que então
+  // responde 24 "The requested resource does not exist". É a MESMA família de
+  // corrida do 601/9007 do IG, só que o Threads emite 24. Resolve com retry em
+  // segundos (ver threads-client.publishContainer). Marcar 'failed' descartava
+  // posts bons (queixa do fundador: texto sumia do Threads em alguns horários).
+  24, // Threads: container ainda não indexado para publicação
+]);
+
 /** Container status que indicam falha definitiva */
 const FATAL_CONTAINER_STATUSES = new Set(["ERROR", "EXPIRED"]);
+
+export function isMediaNotReadyMetaError(errorCode: number): boolean {
+  return MEDIA_NOT_READY_CODES.has(errorCode);
+}
 
 export function isFatalMetaError(errorCode: number): boolean {
   return FATAL_ERROR_CODES.has(errorCode);

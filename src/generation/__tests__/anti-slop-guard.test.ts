@@ -2,9 +2,81 @@ import { describe, it, expect } from "vitest";
 import {
   detectHardSlopInText,
   evaluateAntiSlop,
+  evaluateGeneratedContent,
+  fixHookAnglicisms,
   hasHardSlop,
   stripGenericHashtags,
 } from "../anti-slop-guard.js";
+
+describe("M-82 — clichê de abertura só na ABERTURA (não no meio do roteiro)", () => {
+  const baseVideo = {
+    format: "video" as const,
+    script: "",
+    caption: "Veja os agentes de IA na prática.",
+    hashtags: ["#ia", "#agentes"],
+  };
+
+  it("reel com 'prepare-se para' NO MEIO do roteiro NÃO é violação dura (era o falso-positivo que travava o auto)", () => {
+    const content = {
+      ...baseVideo,
+      script:
+        "Agentes de IA já saíram do laboratório. Se você acha que IA é só pra escrever e-mail, prepare-se para mudar de ideia. O Gemini Spark faz tudo sozinho.",
+    };
+    const report = evaluateGeneratedContent(content);
+    expect(report.hardViolations).not.toContain("hook:cliche-de-abertura");
+    expect(hasHardSlop(report)).toBe(false);
+  });
+
+  it("reel com 'Prepare-se para' NA ABERTURA continua sendo violação dura", () => {
+    const content = {
+      ...baseVideo,
+      script:
+        "Prepare-se para o que vem aí. Agentes de IA vão mudar tudo no trabalho.",
+    };
+    const report = evaluateGeneratedContent(content);
+    expect(report.hardViolations).toContain("hook:cliche-de-abertura");
+  });
+
+  it("quando há hookFrase, o clichê no meio do script segue ignorado", () => {
+    const content = {
+      ...baseVideo,
+      hookFrase: "AGENTES DE IA VÃO MUDAR SEU TRABALHO",
+      script: "Detalhe: prepare-se para a próxima onda de ferramentas.",
+    };
+    const report = evaluateGeneratedContent(content);
+    expect(report.hardViolations).not.toContain("hook:cliche-de-abertura");
+  });
+});
+
+describe("fixHookAnglicisms (M-79 — hook 100% PT-BR)", () => {
+  it("corrige o caso real do reel ('AGENTS' → 'AGENTES')", () => {
+    expect(fixHookAnglicisms("AGENTS DE IA VÃO MUDAR SEU TRABALHO")).toBe(
+      "AGENTES DE IA VÃO MUDAR SEU TRABALHO"
+    );
+  });
+
+  it("traduz anglicismos comuns preservando a CAIXA ALTA", () => {
+    expect(fixHookAnglicisms("ESTAS TOOLS SÃO FREE")).toBe(
+      "ESTAS FERRAMENTAS SÃO GRÁTIS"
+    );
+    expect(fixHookAnglicisms("7 TIPS DE IA")).toBe("7 DICAS DE IA");
+  });
+
+  it("NÃO toca em nomes próprios nem em loanwords de tech", () => {
+    expect(fixHookAnglicisms("VOCÊ USA O CHATGPT ERRADO")).toBe(
+      "VOCÊ USA O CHATGPT ERRADO"
+    );
+    expect(fixHookAnglicisms("CRIE PROMPTS MELHORES NO GEMINI")).toBe(
+      "CRIE PROMPTS MELHORES NO GEMINI"
+    );
+  });
+
+  it("não casa anglicismo dentro de palavra não-relacionada", () => {
+    // 'agent' está dentro de 'urgente'? não — \\b por token; aqui garantimos
+    // que uma palavra PT que CONTÉM um termo do mapa não é alterada.
+    expect(fixHookAnglicisms("URGENTE: NOVA IA")).toBe("URGENTE: NOVA IA");
+  });
+});
 
 describe("detectHardSlopInText (M-70 — texto livre: CTA + clichê)", () => {
   it("pega CTA desonesta 'link na bio'", () => {

@@ -44,6 +44,49 @@ const GENERIC_HASHTAGS = new Set([
   "mindset", "inspiracao", "vida", "feliz", "felicidade", "lifestyle",
 ]);
 
+// M-79 — corretor de anglicismos no HOOK (tarja vermelha). O hookFrase é gerado
+// pela IA e, em temas tech, deixa vazar inglês ("AGENTS DE IA" em vez de
+// "AGENTES"). Mapa pequeno e SEGURO: só termos com tradução PT inequívoca — NÃO
+// toca em loanwords de tech consagrados (prompt, app, design, software, online,
+// chip) nem em nomes próprios (ChatGPT, Gemini). Preserva a CAIXA. PURA.
+const HOOK_ANGLICISMS: Record<string, string> = {
+  agents: "agentes",
+  agent: "agente",
+  tools: "ferramentas",
+  tool: "ferramenta",
+  free: "grátis",
+  tips: "dicas",
+  tip: "dica",
+  news: "novidades",
+  best: "melhores",
+  jobs: "empregos",
+  job: "emprego",
+  money: "dinheiro",
+  work: "trabalho",
+  future: "futuro",
+  skills: "habilidades",
+  growth: "crescimento",
+};
+
+/** Aplica a caixa do token original (todo maiúsculo → resultado maiúsculo). */
+function matchCase(original: string, replacement: string): string {
+  return original === original.toUpperCase()
+    ? replacement.toUpperCase()
+    : replacement;
+}
+
+/**
+ * Corrige anglicismos comuns no hook para PT-BR ("AGENTS" → "AGENTES"). Rede de
+ * segurança determinística para quando a IA desobedece o lock de idioma do
+ * prompt. Substitui só palavras inteiras do mapa; o resto fica intacto. PURA.
+ */
+export function fixHookAnglicisms(text: string): string {
+  return text.replace(/[A-Za-zÀ-ÿ]+/g, (word) => {
+    const repl = HOOK_ANGLICISMS[word.toLowerCase()];
+    return repl ? matchCase(word, repl) : word;
+  });
+}
+
 // Aberturas-clichê (PT): como GANCHO, nunca são fortes. Regex de alta precisão.
 const CLICHE_OPENERS: RegExp[] = [
   /\bhoje\s+(?:eu\s+)?(?:vou|vamos)\s+(?:te\s+)?(?:falar|mostrar|ensinar|contar|explicar)\b/i,
@@ -136,9 +179,15 @@ export function evaluateAntiSlop(input: {
   hardViolations.push(...detectHardSlopInText(full));
   const ctaViolations = detectCtaViolationsInText(full);
 
-  // 2. Abertura-clichê NO GANCHO (1ª linha do corpo se não houver hook explícito).
-  const hookForCliche = hook || body.split(/\n/)[0] || "";
-  if (CLICHE_OPENERS.some((re) => re.test(hookForCliche))) {
+  // 2. Abertura-clichê — olha SÓ a ABERTURA REAL (1ª frase do gancho), nunca o
+  // roteiro inteiro. M-82: sem isso, um clichê de abertura ("prepare-se para")
+  // no MEIO do script de um reel (quando o "gancho" avaliado era o script todo)
+  // virava FALSO-POSITIVO e forçava o reel pra revisão mesmo em piloto auto total.
+  const opener = (hook || body || "")
+    .split(/\n/)[0]
+    .split(/(?<=[.!?])\s/)[0]
+    .trim();
+  if (CLICHE_OPENERS.some((re) => re.test(opener))) {
     hardViolations.push("hook:cliche-de-abertura");
   }
 
@@ -180,7 +229,14 @@ export function evaluateGeneratedContent(content: GeneratedContent): AntiSlopRep
     hook = content.slides?.[0] ?? content.caption ?? "";
     bodyParts.push(...(content.slides ?? []));
   } else if (content.format === "video") {
-    hook = content.hookFrase ?? content.script ?? "";
+    // M-82 — o GANCHO do reel é a frase-âncora (hookFrase) OU a 1ª frase do
+    // roteiro — NUNCA o roteiro inteiro (senão um clichê no MEIO do script vira
+    // falso-positivo de "abertura"). O corpo segue o script completo, então as
+    // travas de CTA/oferta/clichê-de-IA continuam varrendo tudo (full = hook+body).
+    hook =
+      content.hookFrase?.trim() ||
+      (content.script ?? "").split(/(?<=[.!?])\s/)[0] ||
+      "";
     bodyParts.push(content.script ?? "");
   } else if (content.format === "image") {
     hook = content.script ?? content.caption ?? "";

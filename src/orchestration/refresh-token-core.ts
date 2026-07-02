@@ -47,6 +47,35 @@ export interface RefreshTokenResult {
   expiresAt: Date;
 }
 
+// AUD-F2 — decisão PURA do tratamento do erro 190 (token morto) no publish.
+// Antes de DESATIVAR a conta (que trava toda a geração de conteúdo dela),
+// tentamos UMA renovação do token. Esta função só decide a AÇÃO a partir do
+// resultado da tentativa — sem tocar DB/rede — para ser testável em isolamento.
+export interface On190Outcome {
+  /** true se as credenciais do app (META_APP_ID/SECRET) estavam presentes. */
+  hasAppCredentials: boolean;
+  /** true se o refreshLongLivedToken teve SUCESSO. */
+  refreshSucceeded: boolean;
+}
+
+export type On190Action =
+  // Token renovado: devolve a publicação à fila ('approved' + defer curto),
+  // grava o novo token cifrado, NÃO desativa a conta.
+  | "defer"
+  // Sem credenciais OU refresh falhou: comportamento antigo (desativa + failed).
+  | "deactivate";
+
+/**
+ * Decide o que fazer após um erro 190, dado o resultado da tentativa de refresh.
+ * SUCESSO só quando havia credenciais E o refresh funcionou → 'defer'.
+ * Qualquer outro caso (sem credenciais, ou refresh falhou) → 'deactivate'.
+ */
+export function decideOn190(outcome: On190Outcome): On190Action {
+  return outcome.hasAppCredentials && outcome.refreshSucceeded
+    ? "defer"
+    : "deactivate";
+}
+
 /**
  * Troca o token de longa duração atual por um novo via fb_exchange_token.
  * Lança erro em resposta não-ok ou payload inválido. NUNCA loga o token.

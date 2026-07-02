@@ -2,6 +2,8 @@ import { describe, it, expect, vi } from "vitest";
 import {
   buildFullCaption,
   publishApprovedPublication,
+  isStaleClaim,
+  STALE_CLAIM_MS,
   type MetaPublisher,
   type PublishablePublication,
 } from "../publish-approved-core.js";
@@ -22,6 +24,35 @@ describe("buildFullCaption", () => {
   it("sem hashtags → só caption", () => {
     expect(buildFullCaption("Olá", null)).toBe("Olá");
     expect(buildFullCaption("Olá", "  ")).toBe("Olá");
+  });
+});
+
+describe("isStaleClaim (AUD-F2 — recuperação por idade)", () => {
+  const now = new Date("2026-07-02T12:00:00Z");
+
+  it("claim recente (dentro da janela) → false (EM VOO, não recuperar)", () => {
+    const recente = new Date(now.getTime() - (STALE_CLAIM_MS - 60_000)); // 1min antes do limite
+    expect(isStaleClaim(recente, now)).toBe(false);
+  });
+
+  it("claim velho (fora da janela) → true (ÓRFÃO, recuperar)", () => {
+    const velho = new Date(now.getTime() - (STALE_CLAIM_MS + 60_000)); // 1min além do limite
+    expect(isStaleClaim(velho, now)).toBe(true);
+  });
+
+  it("claim exatamente no limite → true (>= é órfão)", () => {
+    const noLimite = new Date(now.getTime() - STALE_CLAIM_MS);
+    expect(isStaleClaim(noLimite, now)).toBe(true);
+  });
+
+  it("null (linha antiga sem carimbo) → true (recupera por segurança)", () => {
+    expect(isStaleClaim(null, now)).toBe(true);
+  });
+
+  it("respeita staleMs custom", () => {
+    const claim = new Date(now.getTime() - 5_000); // 5s atrás
+    expect(isStaleClaim(claim, now, 10_000)).toBe(false); // janela 10s → em voo
+    expect(isStaleClaim(claim, now, 1_000)).toBe(true); // janela 1s → órfão
   });
 });
 

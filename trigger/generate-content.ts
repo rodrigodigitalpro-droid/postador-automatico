@@ -10,6 +10,7 @@ import { formatPerformanceForPrompt } from "../src/intelligence/performance-anal
 import {
   getOrCreateDailyBrief,
   formatMarketBriefForPrompt,
+  hasHotNewsAngle,
 } from "../src/intelligence/market-intel.js";
 import {
   loadRecentContent,
@@ -53,6 +54,11 @@ export type GenerateContentResult = GeneratedContent & {
  */
 export const generateContentTask = task({
   id: "generate-content",
+  // AUD-F3 — a geração encadeia Gemini multi-stage (draft + score + refine) e,
+  // sob 429, os backoffs de quota somam até ~165s (45s no primário + 75s no
+  // fallback saturado) ANTES da resposta. O default global de 300s estourava no
+  // pico (todas as contas gerando às 9h UTC) e o run morria com o post órfão.
+  maxDuration: 600,
   retry: {
     maxAttempts: 3,
     factor: 2,
@@ -128,7 +134,12 @@ export const generateContentTask = task({
     }
 
     // ── Fase 2: pulso de mercado do dia para o nicho (cacheado por nicho/dia). ──
+    // M-77 — NEWS MODE: em ~NEWS_RATE dos posts (default 70%), quando o brief tem
+    // um ângulo QUENTE (lançamento/evento/debate real), a notícia vira o TEMA do
+    // post (não tempero). Mata o conteúdo "engessado" — espelha o que o texto do
+    // Threads já faz. Gated por NEWS_DRIVEN (default on).
     let marketPulse: string | undefined;
+    let newsMode = false;
     try {
       const brief = await getOrCreateDailyBrief(
         client.nicho,
@@ -136,9 +147,29 @@ export const generateContentTask = task({
         strategyContext?.strategy.positioning
       );
       if (brief) {
-        marketPulse = formatMarketBriefForPrompt(brief);
+        const gateOn = !["0", "false", "off"].includes(
+          (process.env.NEWS_DRIVEN ?? "on").toLowerCase()
+        );
+        // NEWS_RATE saneada: env inválida (ex.: "0,7" com vírgula, "70%") viraria
+        // NaN e desligaria o news mode SILENCIOSAMENTE → fallback explícito p/ 0.7,
+        // clampado a [0,1]. Sem isso, um typo na env mata a feature sem aviso.
+        // Trendjacking POR PADRÃO (pedido do fundador): aproveitar o hype na
+        // maioria dos posts. Default 0.9 (era 0.7); NEWS_RATE=1 = sempre.
+        let rate = Number(process.env.NEWS_RATE ?? "0.9");
+        if (!Number.isFinite(rate)) {
+          console.warn(
+            `[generate-content] NEWS_RATE inválida ("${process.env.NEWS_RATE}") — usando 0.9`
+          );
+          rate = 0.9;
+        }
+        rate = Math.min(1, Math.max(0, rate));
+        const hot = hasHotNewsAngle(brief);
+        newsMode = gateOn && hot && Math.random() < rate;
+        marketPulse = formatMarketBriefForPrompt(brief, newsMode);
         console.log(
-          `[generate-content] market_pulse=on angles=${brief.angles.length}`
+          `[generate-content] market_pulse=on angles=${brief.angles.length} news_mode=${newsMode}${
+            hot ? "" : " (sem ângulo quente)"
+          }`
         );
       }
     } catch {
@@ -172,7 +203,8 @@ export const generateContentTask = task({
       marketPulse,
       performancePulse,
       recentContent,
-      payload.forceFormat
+      payload.forceFormat,
+      newsMode
     );
 
     console.log(

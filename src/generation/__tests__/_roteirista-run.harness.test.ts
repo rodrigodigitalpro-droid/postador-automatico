@@ -10,13 +10,13 @@
  *   npx vitest run --config vitest.harness.config.ts src/generation/__tests__/_roteirista-run.harness.test.ts
  */
 
-// Carrega variáveis do .env antes de qualquer import que leia process.env
+// Carrega variáveis do .env antes de qualquer import que leia process.env.
+// AUD-F1: resolve a partir do cwd (raiz do repo, onde o vitest roda) em vez de
+// import.meta.url — o tsc compila para CommonJS e TS1470 proibia o import.meta.
 import fs from "fs";
 import path from "path";
-import { fileURLToPath } from "url";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const envPath = path.resolve(__dirname, "../../../.env");
+const envPath = path.resolve(process.cwd(), ".env");
 
 if (fs.existsSync(envPath)) {
   const raw = fs.readFileSync(envPath, "utf-8");

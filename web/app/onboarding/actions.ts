@@ -42,6 +42,12 @@ export async function completeOnboarding(rawData: unknown) {
   const data = parsed.data;
   const userId = session.user.id;
 
+  // P1.11 — variante NÃO-bloqueante: gravamos o onboarding normalmente mesmo
+  // SEM nenhuma rede conectada. Bloquear o skip (exigir conexão pra concluir) é
+  // decisão de produto pendente (pergunta aberta 3 da auditoria). Enquanto isso,
+  // o dashboard vazio mostra um empty-state proeminente com CTA de conexão, em
+  // vez de nascer eternamente vazio sem caminho de saída (churn de 1ª sessão).
+
   // Atualizar social_accounts com as preferências do usuário (se existir conta conectada)
   const existingSocialAccounts = await db
     .select()

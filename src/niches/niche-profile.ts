@@ -27,7 +27,7 @@ export interface NicheProfile {
 
 // ── Famílias (valores compartilhados) ────────────────────────────────────
 const SAUDE = {
-  videoQuery: "healthy lifestyle wellness nature",
+  videoQuery: "healthy lifestyle wellness routine",
   musicMood: "chill" as const,
   windows: [12.5, 20.0],
 };
@@ -62,7 +62,7 @@ const GASTRO = {
   windows: [11.0, 18.0],
 };
 const ESPIRITUAL = {
-  videoQuery: "meditation calm nature zen",
+  videoQuery: "meditation calm mindfulness zen",
   musicMood: "chill" as const,
   windows: [7.0, 21.5],
 };
@@ -140,7 +140,7 @@ const NICHES: Record<string, NicheProfile> = {
 /** Perfil default (nicho desconhecido) — preserva os defaults originais. */
 export const DEFAULT_PROFILE: NicheProfile = {
   photoQuery: "abstract premium minimal background",
-  videoQuery: "abstract slow motion background",
+  videoQuery: "abstract digital motion technology",
   musicMood: "uplifting",
   windows: [12.0, 19.5],
 };
