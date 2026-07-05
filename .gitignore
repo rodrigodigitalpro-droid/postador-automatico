@@ -38,5 +38,5 @@ referencias/dossies/
 referencias/internas/*.mp4
 referencias/internas/*.png
 
-# Provas visuais locais (renders offline recriáveis via run_proofs.py)
-_proofs_m107/
+# Provas visuais locais (renders offline recriáveis via run_proofs.py de cada lote)
+_proofs_*/
