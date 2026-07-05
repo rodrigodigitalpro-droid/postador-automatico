@@ -10,6 +10,7 @@ import {
   ArrowRight,
 } from 'lucide-react';
 import { PublicationCard, type PublicationTargetSummary } from '@/components/publication-card';
+import { TargetSummary } from '@/components/target-summary';
 import { GenerateNowButton } from '@/components/generate-now-button';
 import { UploadVideoButton } from '@/components/upload-video-button';
 import { PLATFORM_LABEL, type Platform } from '@/lib/platforms';
@@ -51,7 +52,13 @@ function bucketOf(p: Publication, nowMs: number): Bucket {
   if (status === 'publishing') return 'now';
   const sched = p.scheduledFor ? p.scheduledFor.getTime() : null;
   if (sched && sched > nowMs) return 'future'; // agendado pra depois
-  return 'now'; // aprovado/pendente sem horário futuro → sai no próximo ciclo
+  // B4 — só 'approved' (e regenerating, que vira approved) realmente sai no
+  // próximo ciclo. Posts 'pending'/'draft' ESPERAM o OK do usuário (modo gate
+  // ou aprovação manual), então caem em 'Próximos' — cuja hint já diz
+  // "aguardando seu OK". A hint de 'Agora' ("saindo agora ou no próximo ciclo,
+  // até ~10 min") mentia pra posts que estão parados esperando aprovação.
+  if (status === 'approved' || status === 'regenerating') return 'now';
+  return 'future'; // pending/draft sem horário → aguardando aprovação
 }
 
 /** Timestamp mais relevante de um post (para ordenar o passado). */
@@ -191,7 +198,8 @@ export function PublicationTimeline({
         <div className="flex flex-wrap items-center gap-2">
           <UploadVideoButton />
           <GenerateNowButton />
-          {/* M-75/M-76 — gerar um reel sob demanda (voz LMNT + música + b-roll por cena). */}
+          {/* B8 — gerar um reel sob demanda: hoje é o reel ANIMADO v4 (narração +
+              música + karaokê). Não há mais LMNT nem b-roll por cena no auto-reel. */}
           <GenerateNowButton
             forceFormat="video"
             label="Gerar reel agora"
@@ -240,37 +248,78 @@ export function PublicationTimeline({
             Ainda nada publicado. O primeiro post aparece aqui assim que sair.
           </p>
         ) : (
-          <ul className="space-y-2.5">
+          // B3a — misturamos card (failed) e linhas compactas (published) na
+          // mesma coluna, então usamos <div> em vez de <ul>/<li> (HTML válido).
+          <div className="space-y-2.5">
             {pastShown.map((p) => {
               const failed = p.status === 'failed';
+
+              // B3a — post 'failed' ganha o CARD completo, que oferece as ações
+              // reais de recuperação (Regenerar / Excluir) — a linha compacta só
+              // mostrava o motivo, sem saída. Reusa targets do índice.
+              if (failed) {
+                return (
+                  <PublicationCard
+                    key={p.id}
+                    publication={p}
+                    regenerationsUsed={regenerationsUsed}
+                    regenerationLimit={regenerationLimit}
+                    connectedPlatforms={connectedPlatforms}
+                    targets={targetsByPublication[p.id]}
+                  />
+                );
+              }
+
               const platform = parsePrimaryPlatform(p.targetPlatforms);
               const platformLabel = PLATFORM_LABEL[platform as Platform] ?? platform;
               const when = formatWhen(p.publishedAt ?? p.scheduledFor ?? p.createdAt);
               const title = shortTitle(p.caption);
-              const Icon = failed ? AlertTriangle : CheckCircle2;
+
+              // B1c — publicação parcial: o status geral é 'published' mesmo
+              // quando UMA rede falhou (post multi-rede). Se há linhas de target
+              // e nem todas saíram, troca o check verde + "Publicou no {rede}"
+              // por um aviso âmbar "Publicado em X de Y redes" + o detalhamento
+              // por rede (TargetSummary). Sem linhas (posts antigos) OU com tudo
+              // publicado → mantém o visual verde atual (nada muda).
+              const rows = targetsByPublication[p.id];
+              const total = rows?.length ?? 0;
+              const publishedCount = rows?.filter((t) => t.status === 'published').length ?? 0;
+              const partial = total > 0 && publishedCount < total;
+
               return (
-                <li
+                <div
                   key={p.id}
                   className="flex items-start gap-3 rounded-lg border border-border/40 bg-background/40 px-3 py-2.5"
                 >
-                  <Icon
-                    className={`mt-0.5 size-4 shrink-0 ${failed ? 'text-destructive' : 'text-emerald-400'}`}
-                  />
+                  {partial ? (
+                    <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-500" />
+                  ) : (
+                    <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-400" />
+                  )}
                   <div className="min-w-0 flex-1 text-sm">
                     <p className="truncate">
                       <span className="font-semibold">
-                        {failed ? 'Falha ao publicar' : `Publicou no ${platformLabel}`}
+                        {partial
+                          ? `Publicado em ${publishedCount} de ${total} redes`
+                          : `Publicou no ${platformLabel}`}
                       </span>
                       {when && <span className="text-muted-foreground"> · {when}</span>}
                     </p>
-                    <p className="truncate text-xs text-muted-foreground">
-                      {failed && p.failureReason ? p.failureReason : `“${title}”`}
-                    </p>
+                    <p className="truncate text-xs text-muted-foreground">{`“${title}”`}</p>
+                    {partial && rows && (
+                      <div className="mt-1.5">
+                        <TargetSummary
+                          published={publishedCount}
+                          total={total}
+                          list={rows}
+                        />
+                      </div>
+                    )}
                   </div>
-                </li>
+                </div>
               );
             })}
-          </ul>
+          </div>
         )}
         <Link
           href="/history"

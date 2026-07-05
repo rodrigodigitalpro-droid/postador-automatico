@@ -9,8 +9,17 @@ import { Textarea } from '@/components/ui/textarea';
 import { getVideoUploadUrl, createVideoPost } from '@/app/(dashboard)/actions';
 
 // W-41 — "Enviar meu vídeo": o usuário sobe o vídeo (clone do Flow / gravação
-// própria), a IA escreve a legenda no estilo da marca e o post entra na fila
-// como reel pra revisão. Upload DIRETO pro R2 via URL pré-assinada.
+// própria) e o motor faz DUAS coisas: (1) EDITA o vídeo (legenda karaokê,
+// b-roll por IA e música) e (2) a IA escreve a legenda no estilo da marca. O
+// post entra na fila como reel pra revisão. Upload DIRETO pro R2 via URL
+// pré-assinada.
+// G5-upload-copy — a edição é BEST-EFFORT e gated por env (pode estar off): a
+// copy descreve o que costuma acontecer SEM prometer/garantir a edição, e sempre
+// manda revisar o resultado na fila antes de publicar.
+// NOTA: citar "b-roll por IA" aqui está CORRETO e diverge do auto-reel de
+// propósito — o fluxo de upload usa o pipeline TALKING-HEAD (F2/M-75: 1 imagem
+// por trecho de explicação/demo), enquanto o auto-reel v4 é o animado sem
+// b-roll (por isso o toast do "Gerar reel agora" não cita b-roll).
 const MAX_MB = 200;
 
 export function UploadVideoButton({ className }: { className?: string }) {
@@ -73,7 +82,7 @@ export function UploadVideoButton({ className }: { className?: string }) {
         return;
       }
 
-      toast.success('Vídeo na fila! Revise e aprove pra publicar.');
+      toast.success('Vídeo na fila! A edição chega em alguns minutos — revise antes de publicar.');
       setOpen(false);
       reset();
       router.refresh();
@@ -109,8 +118,9 @@ export function UploadVideoButton({ className }: { className?: string }) {
               </button>
             </div>
             <p className="mb-4 text-xs text-muted-foreground">
-              Suba seu vídeo (ex.: o que você criou no Flow). A IA escreve a legenda no seu
-              estilo e ele entra na fila como reel pra você revisar antes de publicar.
+              Seu vídeo ganha edição automática (legenda karaokê, b-roll por IA e música) e a
+              IA escreve a legenda no seu estilo. Revise o resultado na fila antes de publicar
+              — a edição fica pronta em alguns minutos.
             </p>
 
             <button

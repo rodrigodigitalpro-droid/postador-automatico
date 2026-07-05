@@ -18,7 +18,9 @@ import { Progress } from '@/components/ui/progress';
 import { updateCreditBudget } from '@/app/(dashboard)/actions';
 
 // M-53 — indicador de créditos restantes no mês + ajuste do teto mensal
-// (monthlyCreditBudget) da conta. Os créditos são do Omni Flash (9:16).
+// (monthlyCreditBudget) da conta. D6 (M-108): os créditos são da conta Google
+// Flow do PRÓPRIO usuário (não jargão interno "Omni Flash") — usados para
+// dimensionar os roteiros de avatar 9:16.
 interface CreditBudgetCardProps {
   socialAccountId: string;
   monthlyBudget: number;
@@ -71,11 +73,12 @@ export function CreditBudgetCard({
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <Coins className="size-4 text-iris" />
-          Créditos do mês (Omni Flash)
+          Créditos do seu Google Flow
         </CardTitle>
         <CardDescription>
-          O Roteirista dimensiona a duração e o número de cenas pelos créditos restantes —
-          contando só roteiros marcados como usados.
+          São os créditos da sua própria conta do Google Flow, usados para gerar os roteiros
+          de avatar. O Roteirista dimensiona a duração e o número de cenas pelos créditos
+          restantes — contando só roteiros marcados como usados.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">

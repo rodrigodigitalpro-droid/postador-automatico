@@ -26,12 +26,20 @@ function mapStatus(stripeStatus: Stripe.Subscription.Status): string {
       return 'active';
     case 'past_due':
     case 'unpaid':
+    // D3 (M-108) — 'incomplete' (1ª cobrança ainda não confirmada) e 'paused'
+    // (pausa de cobrança) NÃO dão acesso: mapeiam para 'past_due' (bloqueado
+    // pelo paywall) até o Stripe confirmar o pagamento e emitir 'active'.
+    case 'incomplete':
+    case 'paused':
       return 'past_due';
     case 'canceled':
     case 'incomplete_expired':
       return 'canceled';
     default:
-      return 'active';
+      // D3 (M-108) — status desconhecido NÃO pode conceder acesso. Cai para
+      // 'past_due' (bloqueado) e avisa para investigarmos o status novo do Stripe.
+      console.warn('[stripe/webhook] status de subscription desconhecido — tratado como past_due:', stripeStatus);
+      return 'past_due';
   }
 }
 

@@ -10,11 +10,14 @@ import { PageHeader } from '@/components/page-header';
 import { ConnectInstagramButton } from '@/components/connect-instagram-button';
 import { CreditBudgetCard } from '@/components/credit-budget-card';
 import { GenerateScriptButton } from '@/components/generate-script-button';
+import { AutoRefresh } from '@/components/auto-refresh';
 import { ScriptList, type ScriptItem } from '@/components/script-list';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { getOrCreateSubscription } from '@/lib/stripe';
 import { hasActiveAccess } from '@/lib/access';
-import { getCreditAccounting } from '@/app/(dashboard)/actions';
+// M-108 #A4 — getCreditAccounting saiu do actions.ts ('use server' virava
+// endpoint aberto por userId) para @/lib/credit-accounting (módulo normal).
+import { getCreditAccounting } from '@/lib/credit-accounting';
 
 // M-53 — página "Roteiros": Roteirista credit-aware. Lista os roteiros gerados,
 // mostra os créditos restantes do mês e permite gerar um roteiro novo / ajustar
@@ -74,10 +77,14 @@ export default async function RoteirosPage() {
 
   return (
     <div className="space-y-6">
+      {/* G6-roteiros-refresh — repõe a lista sozinha quando a task da nuvem
+          termina o roteiro novo (mesmo padrão do dashboard), sem F5. */}
+      <AutoRefresh />
+
       <PageHeader
         eyebrow="Creator Studio"
         title="Roteiros"
-        description="Roteiros de vídeo (avatar) dimensionados pelos seus créditos do mês"
+        description="Roteiros de vídeo (avatar) dimensionados pelos seus créditos do Google Flow do mês"
       >
         {account && entitled && <GenerateScriptButton />}
       </PageHeader>

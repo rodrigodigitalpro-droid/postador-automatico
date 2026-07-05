@@ -126,15 +126,29 @@ const scheduleSchema = z.object({
   /** Dias 0-6 (0=domingo). Vazio ou 7 dias = todos os dias. */
   scheduleDays: z.array(z.number().int().min(0).max(6)).max(7),
   mode: z.enum(['peak', 'fixed']),
-  /** Horários fixos HH:MM (BRT), máx. 3 — usados só no modo 'fixed'. */
+  /**
+   * F4 (M-108) — horários fixos HH:MM (BRT), máx. 3 — usados só no modo 'fixed'.
+   * Todo horário >= '07:00': o cron planeja o dia às ~06:00 (Brasília), então
+   * qualquer horário anterior nunca chega a publicar (a janela já passou quando
+   * o planejamento roda). Comparação lexicográfica funciona por serem 'HH:MM'
+   * zero-padded de largura fixa.
+   */
   scheduleTimes: z
     .array(z.string().regex(/^([01]?\d|2[0-3]):[0-5]\d$/))
-    .max(3),
+    .max(3)
+    .refine((times) => times.every((t) => t >= '07:00'), {
+      message:
+        'o robô planeja o dia às ~06:00 (Brasília) — use horários a partir das 07:00',
+    }),
   /** Posts por dia no modo 'peak' (picos automáticos do nicho). */
   postsPerDay: z.coerce.number().int().min(1).max(3),
   defaultPlatforms: z.array(z.string()).min(1).max(6),
-  /** M-60 — cadência do texto puro do Threads, em horas. 0 = desligado (fallback env). */
-  threadsTextIntervalHours: z.coerce.number().int().min(0).max(24),
+  /**
+   * M-60 — cadência do texto puro do Threads, em horas.
+   * F2 (M-108) — sentinela: -1 = DESLIGADO explícito (o motor não cai no env);
+   * 0 = 'padrão do sistema' (usa fallback do env); >0 = intervalo escolhido.
+   */
+  threadsTextIntervalHours: z.coerce.number().int().min(-1).max(24),
 });
 
 export type UpdateScheduleResult =

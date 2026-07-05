@@ -95,6 +95,14 @@ export default async function BillingPage({
           </AlertDescription>
         </Alert>
       )}
+      {/* D4 (M-108) — atingiu o limite de contas do plano ao tentar conectar mais uma. */}
+      {params.upgrade === 'accounts' && (
+        <Alert className="border-brand/40 bg-brand/[0.06]">
+          <AlertDescription>
+            Você atingiu o limite de contas conectadas do seu plano. Faça upgrade para conectar mais contas.
+          </AlertDescription>
+        </Alert>
+      )}
 
       {/* W-07 — lembrete de fim de trial com urgência */}
       {trialEndingSoon && (

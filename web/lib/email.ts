@@ -35,6 +35,10 @@ const FORMAT_LABEL: Record<string, string> = {
   image: 'Imagem',
   carousel: 'Carrossel',
   reel: 'Reel',
+  // M-108 #C4 — 'text' é o post de texto puro nativo do Threads (produce-media
+  // emite format:"text"). Sem esta entrada, o email de falha caía no fallback
+  // e mostrava o slug cru "text" em vez de um rótulo legível.
+  text: 'Texto',
 };
 
 interface SendPublicationFailureEmailArgs {

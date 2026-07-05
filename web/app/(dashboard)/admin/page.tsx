@@ -1,8 +1,14 @@
-import { desc, eq, ilike, or, count } from 'drizzle-orm';
+import { desc, eq, ilike, or, and, count, isNotNull, lt, gt } from 'drizzle-orm';
 import { Users, CheckCircle2, Timer, XCircle } from 'lucide-react';
 import { requireAdmin } from '@/lib/admin';
 import { db } from '@/lib/db';
-import { users, subscriptions } from '@/db/schema';
+import {
+  users,
+  subscriptions,
+  socialAccounts,
+  publications,
+  publicationTargets,
+} from '@/db/schema';
 import { PageHeader } from '@/components/page-header';
 import {
   Card,
@@ -11,6 +17,12 @@ import {
   CardTitle,
 } from '@/components/ui/card';
 import { UsersTable, type AdminUserRow } from '@/components/admin/users-table';
+import {
+  TokenIssuesTable,
+  RecentFailuresTable,
+  type TokenIssueRow,
+  type RecentFailureRow,
+} from '@/components/admin/ops-tables';
 
 export const metadata = {
   title: 'Admin — Postador Automático',
@@ -88,6 +100,131 @@ export default async function AdminPage({
     if (r.status) statusCounts[r.status] = r.value;
   }
 
+  // ============================================================
+  // G7-admin-ops — 2 seções operacionais SOMENTE LEITURA (100% via Neon).
+  // Janelas temporais calculadas em JS (Date), não com now() do SQL, para o
+  // corte de "7 dias" ficar explícito e testável.
+  // ============================================================
+  const now = new Date();
+  const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+  const in7Days = new Date(now.getTime() + SEVEN_DAYS_MS);
+  const sevenDaysAgo = new Date(now.getTime() - SEVEN_DAYS_MS);
+
+  // (a) Tokens com problema: socialAccounts JOIN users.
+  //   tokenExpiresAt IS NOT NULL AND (tokenExpiresAt < now+7d OR isActive=false).
+  //   • O IS NOT NULL já EXCLUI o YouTube (grava tokenExpiresAt null de propósito).
+  //   • Inclui JÁ-VENCIDOS e contas DESATIVADAS — "já parou" é mais urgente que
+  //     "vai parar", então essas contas precisam aparecer no topo da lista.
+  const tokenIssuesRaw = await db
+    .select({
+      userName: users.name,
+      userEmail: users.email,
+      platform: socialAccounts.platform,
+      tokenExpiresAt: socialAccounts.tokenExpiresAt,
+      isActive: socialAccounts.isActive,
+    })
+    .from(socialAccounts)
+    .innerJoin(users, eq(users.id, socialAccounts.userId))
+    .where(
+      and(
+        isNotNull(socialAccounts.tokenExpiresAt),
+        or(
+          lt(socialAccounts.tokenExpiresAt, in7Days),
+          eq(socialAccounts.isActive, false),
+        ),
+      ),
+    )
+    .orderBy(socialAccounts.tokenExpiresAt);
+
+  const tokenIssues: TokenIssueRow[] = tokenIssuesRaw.map((r) => {
+    const exp = r.tokenExpiresAt instanceof Date ? r.tokenExpiresAt : null;
+    return {
+      userName: r.userName,
+      userEmail: r.userEmail,
+      platform: r.platform,
+      tokenExpiresAt: exp ? exp.toISOString() : null,
+      isActive: r.isActive,
+      expired: exp ? exp.getTime() < now.getTime() : false,
+    };
+  });
+
+  // (b) Falhas recentes (7d): UNIÃO de duas fontes (a falha por rede vive em
+  //   publication_targets, e publications.failureReason pode ser null).
+  //   1) publications status='failed' AND updatedAt > now-7d (falha geral)
+  //   2) publication_targets status='failed', escopada pela publicação recente
+  //      (JOIN publications p/ formato/usuário; motivo específico da rede)
+  const [pubFailuresRaw, targetFailuresRaw] = await Promise.all([
+    db
+      .select({
+        userName: users.name,
+        userEmail: users.email,
+        format: publications.format,
+        reason: publications.failureReason,
+        failedAt: publications.updatedAt,
+      })
+      .from(publications)
+      .innerJoin(users, eq(users.id, publications.userId))
+      .where(
+        and(
+          eq(publications.status, 'failed'),
+          gt(publications.updatedAt, sevenDaysAgo),
+        ),
+      )
+      .orderBy(desc(publications.updatedAt))
+      .limit(100),
+    db
+      .select({
+        userName: users.name,
+        userEmail: users.email,
+        format: publications.format,
+        platform: publicationTargets.platform,
+        reason: publicationTargets.failureReason,
+        failedAt: publicationTargets.publishedAt,
+        createdAt: publicationTargets.createdAt,
+        pubUpdatedAt: publications.updatedAt,
+      })
+      .from(publicationTargets)
+      .innerJoin(publications, eq(publications.id, publicationTargets.publicationId))
+      .innerJoin(users, eq(users.id, publications.userId))
+      .where(
+        and(
+          eq(publicationTargets.status, 'failed'),
+          gt(publications.updatedAt, sevenDaysAgo),
+        ),
+      )
+      .orderBy(desc(publications.updatedAt))
+      .limit(100),
+  ]);
+
+  const toIso = (d: unknown): string | null =>
+    d instanceof Date ? d.toISOString() : typeof d === 'string' ? d : null;
+
+  const recentFailures: RecentFailureRow[] = [
+    ...pubFailuresRaw.map((r) => ({
+      userName: r.userName,
+      userEmail: r.userEmail,
+      format: r.format,
+      platform: null,
+      reason: r.reason,
+      failedAt: toIso(r.failedAt),
+    })),
+    ...targetFailuresRaw.map((r) => ({
+      userName: r.userName,
+      userEmail: r.userEmail,
+      format: r.format,
+      platform: r.platform,
+      reason: r.reason,
+      // publication_targets não carimba updatedAt na falha: usa publishedAt se
+      // houver, senão createdAt do target, como aproximação da data da falha.
+      failedAt: toIso(r.failedAt) ?? toIso(r.createdAt),
+    })),
+  ].sort((a, b) => {
+    // Mais recente primeiro (falhas sem data caem pro fim).
+    const ta = a.failedAt ? new Date(a.failedAt).getTime() : 0;
+    const tb = b.failedAt ? new Date(b.failedAt).getTime() : 0;
+    return tb - ta;
+  });
+
   const rows: AdminUserRow[] = rowsRaw.map((r) => ({
     id: r.id,
     name: r.name,
@@ -145,6 +282,10 @@ export default async function AdminPage({
         hasNext={rows.length === PAGE_SIZE}
         initialSearch={rawQuery}
       />
+
+      {/* G7-admin-ops — seções operacionais somente-leitura (via Neon). */}
+      <TokenIssuesTable rows={tokenIssues} />
+      <RecentFailuresTable rows={recentFailures} />
     </div>
   );
 }

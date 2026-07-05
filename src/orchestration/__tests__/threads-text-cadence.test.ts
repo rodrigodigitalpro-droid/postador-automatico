@@ -29,8 +29,12 @@ describe("resolveThreadsTextIntervalHours", () => {
     expect(resolveThreadsTextIntervalHours(3, Number.NaN)).toBe(3);
   });
 
-  it("coluna negativa ignora a coluna mas ainda usa o env positivo", () => {
-    expect(resolveThreadsTextIntervalHours(-2, 12)).toBe(12);
+  it("F2 (M-108) — coluna negativa (sentinela 'Desligado') → 0 MESMO com env positivo", () => {
+    // Antes, '0' = "usar env", então 'Desligado' não desligava se o env estivesse
+    // setado. Agora o painel grava -1 e a cadência fica desligada de fato, sem o
+    // env conseguir reativá-la à revelia do usuário.
+    expect(resolveThreadsTextIntervalHours(-1, 6)).toBe(0);
+    expect(resolveThreadsTextIntervalHours(-2, 12)).toBe(0);
   });
 });
 

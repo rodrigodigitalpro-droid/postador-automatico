@@ -1,12 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { headers, cookies } from 'next/headers';
 import { randomUUID } from 'node:crypto';
-import { and, eq } from 'drizzle-orm';
+import { and, count, eq } from 'drizzle-orm';
 import { auth } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { socialAccounts } from '@/db/schema';
 import { encryptToken } from '@/lib/token-crypto';
 import { exchangeCodeForAccount } from '@/lib/instagram-oauth';
+import { getOrCreateSubscription } from '@/lib/stripe';
+import { canAddAccount, toPlan } from '@/lib/plans';
 
 // Callback do fluxo OAuth do Instagram. Valida sessão + state, troca o code
 // pelo token de longa duração, descobre a conta IG business e faz upsert em
@@ -104,6 +106,19 @@ export async function GET(request: NextRequest) {
       })
       .where(eq(socialAccounts.id, existing.id));
   } else {
+    // D4 (M-108) — LIMITE DE CONTAS POR PLANO. Só no INSERT (conta nova); a
+    // reconexão acima é sempre permitida. Conta as contas ATIVAS e bloqueia
+    // antes de inserir se o plano já estourou o teto (canAddAccount era código
+    // morto até aqui). Redireciona ao billing sem gravar a conexão.
+    const subscription = await getOrCreateSubscription(userId);
+    const [{ value: activeCount }] = await db
+      .select({ value: count() })
+      .from(socialAccounts)
+      .where(and(eq(socialAccounts.userId, userId), eq(socialAccounts.isActive, true)));
+    if (!canAddAccount(toPlan(subscription.plan), activeCount)) {
+      return NextResponse.redirect(new URL('/billing?upgrade=accounts', request.url));
+    }
+
     await db.insert(socialAccounts).values({
       id: randomUUID(),
       userId,

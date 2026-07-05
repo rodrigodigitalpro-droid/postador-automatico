@@ -7,15 +7,37 @@ import Link from 'next/link';
 import { CalendarClock } from 'lucide-react';
 import { CalendarView } from '@/components/calendar-view';
 
-export default async function CalendarPage() {
+// G1-mes-server — o mês visível é DERIVADO DA URL (?y=YYYY&m=MM), não de state
+// local do CalendarView. Assim navegar de mês re-executa o Server Component e
+// re-busca as publicações do mês vizinho (antes a grade avançava mas os posts
+// ficavam presos ao 1º SELECT, dando meses vizinhos sempre "vazios").
+// searchParams em Next 15 é uma Promise — precisa de await antes de ler.
+export default async function CalendarPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ y?: string; m?: string }>;
+}) {
   // Layout já valida sessão; relê para obter userId de forma autoritativa.
   const session = (await auth.api.getSession({ headers: await headers() }))!;
   const userId = session.user.id;
 
-  // Mês visível inicial = mês atual (UTC).
+  // Mês visível: lido da URL com validação/clamp. Fallback = mês atual (UTC).
+  // Constraint: y ∈ [2020, 2100], m ∈ [1, 12]. Fora disso (ou ausente/NaN) cai
+  // no mês corrente — nunca renderiza um mês inválido nem quebra a grade.
+  const params = await searchParams;
   const now = new Date();
-  const year = now.getUTCFullYear();
-  const month = now.getUTCMonth();
+  const rawYear = Number.parseInt(params.y ?? '', 10);
+  const rawMonth = Number.parseInt(params.m ?? '', 10);
+  const year =
+    Number.isFinite(rawYear) && rawYear >= 2020 && rawYear <= 2100
+      ? rawYear
+      : now.getUTCFullYear();
+  // m na URL é 1-12 (humano); internamente o mês é 0-11.
+  const month =
+    Number.isFinite(rawMonth) && rawMonth >= 1 && rawMonth <= 12
+      ? rawMonth - 1
+      : now.getUTCMonth();
+
   const monthStart = new Date(Date.UTC(year, month, 1));
   const monthEnd = new Date(Date.UTC(year, month + 1, 1));
 
@@ -63,8 +85,8 @@ export default async function CalendarPage() {
 
       <CalendarView
         publications={monthPublications}
-        initialYear={year}
-        initialMonth={month}
+        year={year}
+        month={month}
       />
     </div>
   );

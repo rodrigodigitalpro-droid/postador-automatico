@@ -2,32 +2,36 @@
 
 import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
+import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 import { auth } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { publications, socialAccounts, videoScripts } from '@/db/schema';
-import { eq, and, sql, isNull, lt, or, gte } from 'drizzle-orm';
+import { eq, and, sql, isNull, lt, or, notInArray } from 'drizzle-orm';
 import { getOrCreateSubscription } from '@/lib/stripe';
 import { hasActiveAccess, getUserAccess, PAYWALL_MESSAGE } from '@/lib/access';
 import { regenerationLimit, toPlan } from '@/lib/plans';
-import { isPlatform, PLATFORM_LABEL, type Platform } from '@/lib/platforms';
+import {
+  isPlatform,
+  platformSupportsFormat,
+  PLATFORM_LABEL,
+  type Platform,
+} from '@/lib/platforms';
 import { triggerTask } from '@/lib/trigger';
 import { presignVideoUpload } from '@/lib/r2-presign';
-import { DEFAULT_MONTHLY_CREDIT_BUDGET, DEFAULT_VIDEOS_PER_MONTH } from '@/lib/credits';
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import { randomUUID } from 'crypto';
+// M-108 #A4 — getCreditAccounting/CreditAccounting/startOfCurrentMonth moram em
+// @/lib/credit-accounting (módulo normal). Aqui só REEXPORTAMOS/importamos: um
+// arquivo 'use server' não pode expor getCreditAccounting como endpoint aberto.
+import { getCreditAccounting, startOfCurrentMonth } from '@/lib/credit-accounting';
 
 // ============================================================
 // HELPERS
 // ============================================================
 
-/**
- * Retorna o início do mês atual (meia-noite do dia 1) em UTC.
- */
-function startOfCurrentMonth(): Date {
-  const now = new Date();
-  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
-}
+// M-108 #A4 — startOfCurrentMonth agora vem de @/lib/credit-accounting (importado
+// acima) para não duplicar a mesma lógica de data em dois arquivos.
 
 /**
  * Busca a publicação, valida que pertence ao usuário e a retorna.
@@ -79,6 +83,17 @@ export async function updateCaption(rawData: unknown): Promise<UpdateCaptionResu
   try {
     const pub = await getOwnedPublication(publicationId, userId);
 
+    // M-108 #A2 — 'regenerating' é in-editável mas por um motivo próprio: o motor
+    // está reescrevendo a MESMA linha, então uma edição de legenda agora seria
+    // sobrescrita pelo resultado da regeneração (perda silenciosa). Mensagem
+    // específica antes da guarda genérica abaixo.
+    if (pub.status === 'regenerating') {
+      return {
+        success: false,
+        error: 'Este post está sendo regenerado — aguarde terminar para editar.',
+      };
+    }
+
     // M-68 #6 — guarda de status: a UI esconde "Editar" para published/publishing/
     // failed, mas a server action é a fronteira REAL de confiança. Sem isto, um
     // POST direto edita a legenda de um post já publicado (no-op enganoso — a
@@ -92,10 +107,30 @@ export async function updateCaption(rawData: unknown): Promise<UpdateCaptionResu
       };
     }
 
+    // M-108 #A2 — limite POR FORMATO (só dá pra checar DEPOIS do fetch, que traz
+    // pub.format). O Zod já barra > 2200 (teto absoluto do Instagram), mas o post
+    // de TEXTO do Threads tem teto próprio de 500 — publicar acima disso falharia
+    // na rede. Validação depois do fetch, complementar ao max(2200) do schema.
+    const maxLen = pub.format === 'text' ? 500 : 2200;
+    if (caption.length > maxLen) {
+      return {
+        success: false,
+        error:
+          pub.format === 'text'
+            ? 'Texto excede o limite de 500 caracteres do Threads.'
+            : 'Legenda excede o limite de 2200 caracteres do Instagram.',
+      };
+    }
+
     await db
       .update(publications)
       .set({ caption, updatedAt: new Date() })
       .where(and(eq(publications.id, publicationId), eq(publications.userId, userId)));
+
+    // M-108 #A6 — revalida a fila/calendário após a edição (invalida o cache do
+    // Server Component; o router.refresh() do client cobre o lado dele).
+    revalidatePath('/dashboard');
+    revalidatePath('/calendar');
 
     return { success: true };
   } catch (err) {
@@ -115,9 +150,10 @@ export type ApprovePublicationResult =
 export async function approvePublication(
   publicationId: string,
   /**
-   * v4.2 — plataformas-alvo escolhidas na aprovação. Omitido/vazio →
-   * ['instagram'] (comportamento original). Valida que cada rede extra
-   * está CONECTADA pelo usuário (anti-surpresa: nada de alvo morto).
+   * v4.2 — plataformas-alvo escolhidas na aprovação. Omitido/vazio → usa as
+   * redes que o post JÁ tinha (pub.targetPlatforms); sem NENHUMA rede válida
+   * retorna erro (M-108 #A1c — sem fallback cego para ['instagram']). Cada rede
+   * extra precisa estar CONECTADA pelo usuário (anti-surpresa: nada de alvo morto).
    */
   platforms?: string[],
 ): Promise<ApprovePublicationResult> {
@@ -129,6 +165,29 @@ export async function approvePublication(
   const userId = session.user.id;
 
   try {
+    // M-108 #A1(a) — captura o retorno (antes descartado): traz status, format e
+    // targetPlatforms, usados nas guardas abaixo. A ownership é validada aqui.
+    const pub = await getOwnedPublication(publicationId, userId);
+
+    // M-108 #A1(b) — GUARDA DE STATUS (antes do paywall/incremento): aprovar só
+    // faz sentido para rascunho/pendente. Aprovar um post já publicado, em
+    // publicação ou em geração é um no-op enganoso (a UI esconde o botão, mas a
+    // server action é a fronteira REAL). Erro específico por estado.
+    const APROVAVEIS = ['draft', 'pending'];
+    if (!APROVAVEIS.includes(pub.status)) {
+      const MOTIVO: Record<string, string> = {
+        approved: 'Este post já foi aprovado — ele já está na fila de publicação.',
+        publishing: 'Este post está sendo publicado agora — aguarde concluir.',
+        published: 'Este post já foi publicado — não dá para aprovar de novo.',
+        failed: 'Este post falhou ao publicar — regenere-o antes de aprovar.',
+        regenerating: 'Este post está sendo gerado — aguarde terminar para aprovar.',
+      };
+      return {
+        success: false,
+        error: MOTIVO[pub.status] ?? 'Este post não pode ser aprovado no estado atual.',
+      };
+    }
+
     // PAYWALL (W-26): aprovar leva à publicação — exige plano ativo. Sem o
     // gate aqui, o item aprovado entraria no ciclo do publish-approved só para
     // ser pausado e revertido a cada rodada (churn). Feedback imediato é melhor.
@@ -137,11 +196,48 @@ export async function approvePublication(
       return { success: false, error: PAYWALL_MESSAGE };
     }
 
-    await getOwnedPublication(publicationId, userId);
-
+    // M-108 #A1(c) — resolução dos alvos SEM fallback cego para ['instagram']:
+    // 1) usa as redes escolhidas na chamada, se vieram; 2) se vier vazio, faz
+    // parse defensivo do que o post já tinha (pub.targetPlatforms, JSON) — um
+    // post de TEXTO do Threads pode ter sido criado só com ['threads']; forçar
+    // 'instagram' aqui publicaria na rede errada; 3) ainda vazio → erro claro.
     const requested = (platforms ?? []).filter(isPlatform);
-    const targets: Platform[] =
-      requested.length > 0 ? Array.from(new Set(requested)) : ['instagram'];
+    let targets: Platform[] = Array.from(new Set(requested));
+    if (targets.length === 0) {
+      let stored: unknown = [];
+      try {
+        stored = pub.targetPlatforms ? JSON.parse(pub.targetPlatforms) : [];
+      } catch {
+        stored = [];
+      }
+      const storedTargets = Array.isArray(stored)
+        ? stored.filter((p): p is string => typeof p === 'string').filter(isPlatform)
+        : [];
+      targets = Array.from(new Set(storedTargets));
+    }
+    if (targets.length === 0) {
+      return {
+        success: false,
+        error: 'Escolha ao menos uma rede para publicar.',
+      };
+    }
+
+    // M-108 #A1(d) — filtra os alvos pelo FORMATO do post: cada rede só aceita
+    // certos formatos (ex.: 'text' só existe no Threads; YouTube só 'reel').
+    // Publicar em rede incompatível falharia lá na frente; barra aqui com um
+    // erro que aponta a rede certa. Caminho SEMPRE executado (nunca pulado).
+    const compatible = targets.filter((p) => platformSupportsFormat(p, pub.format));
+    if (compatible.length === 0) {
+      const labels = targets.map((p) => PLATFORM_LABEL[p]).join(', ');
+      return {
+        success: false,
+        error:
+          pub.format === 'text'
+            ? 'Este post é texto do Threads — selecione o Threads para publicá-lo.'
+            : `Nenhuma das redes escolhidas (${labels}) aceita o formato "${pub.format}" deste post.`,
+      };
+    }
+    targets = compatible;
 
     // Redes além do Instagram exigem conexão ativa do usuário.
     const extras = targets.filter((p) => p !== 'instagram');
@@ -173,6 +269,12 @@ export async function approvePublication(
       })
       .where(and(eq(publications.id, publicationId), eq(publications.userId, userId)));
 
+    // M-108 #A6 — revalida as telas que listam a fila/calendário após mudar o
+    // status (o router.refresh() do client cobre o lado dele; isto invalida o
+    // cache do Server Component).
+    revalidatePath('/dashboard');
+    revalidatePath('/calendar');
+
     return { success: true };
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Erro desconhecido';
@@ -203,6 +305,17 @@ export async function requestRegeneration(publicationId: string): Promise<Reques
     // consome outra geração (protege contra clique duplo / requests concorrentes).
     if (pub.status === 'regenerating') {
       return { success: false, error: 'Este post já está sendo regenerado — aguarde concluir.' };
+    }
+
+    // M-108 #A3 — guarda ANTES de consumir crédito: um post já no ar (ou em
+    // publicação) não pode ser regenerado in-place (reescreveria/sumiria o
+    // conteúdo já publicado). 'failed' NÃO é bloqueado — regenerar um post que
+    // falhou é o fluxo legítimo de recuperação.
+    if (pub.status === 'published' || pub.status === 'publishing') {
+      return {
+        success: false,
+        error: 'Post já publicado/em publicação — não dá para regenerar.',
+      };
     }
 
     const subscription = await getOrCreateSubscription(userId);
@@ -257,11 +370,41 @@ export async function requestRegeneration(publicationId: string): Promise<Reques
     // Passo 3 — Marca o post como 'regenerating' (W-36): placeholder durável no
     // card (sobrevive a F5) e trava o botão até o novo conteúdo entrar. Feito
     // ANTES do disparo pra a UI já refletir mesmo se o usuário recarregar.
+    // M-108 #A3 — o UPDATE é CONDICIONAL (notInArray): entre a leitura de pub e
+    // este ponto o post pode ter mudado de estado (publicação concorrente); se
+    // não for mais regenerável, 0 linhas afetadas → devolvemos o crédito já
+    // consumido no Passo 2 e abortamos (evita cobrar por regeneração que não sai).
     const priorStatus = pub.status;
-    await db
+    const marked = await db
       .update(publications)
       .set({ status: 'regenerating', updatedAt: new Date() })
-      .where(and(eq(publications.id, publicationId), eq(publications.userId, userId)));
+      .where(
+        and(
+          eq(publications.id, publicationId),
+          eq(publications.userId, userId),
+          notInArray(publications.status, ['published', 'publishing', 'regenerating']),
+        ),
+      )
+      .returning({ id: publications.id });
+
+    if (marked.length === 0) {
+      // Estado mudou por baixo (corrida): devolve a geração consumida no Passo 2.
+      await db
+        .update(socialAccounts)
+        .set({
+          regenerationsUsedThisMonth: sql`GREATEST(${socialAccounts.regenerationsUsedThisMonth} - 1, 0)`,
+        })
+        .where(
+          and(
+            eq(socialAccounts.id, pub.socialAccountId),
+            eq(socialAccounts.userId, userId),
+          ),
+        );
+      return {
+        success: false,
+        error: 'Post já publicado/em publicação — não dá para regenerar.',
+      };
+    }
 
     // Passo 4 — Dispara a regeneração IN-PLACE no motor (W-34/W-36). O painel não
     // monta o ClientConfig (lógica do motor); só informa conta, dono e o post a
@@ -295,6 +438,11 @@ export async function requestRegeneration(publicationId: string): Promise<Reques
         error: `Não foi possível iniciar a geração: ${trigger.error}`,
       };
     }
+
+    // M-108 #A6 — o card virou 'regenerating'; revalida a fila/calendário para o
+    // placeholder durável aparecer mesmo sem o refresh do client.
+    revalidatePath('/dashboard');
+    revalidatePath('/calendar');
 
     return { success: true, used: updated[0]!.regenerationsUsedThisMonth, limit };
   } catch (err) {
@@ -632,13 +780,13 @@ export async function createVideoPost(
         status: 'pending',
       });
 
-      // W-41 — modo TALKING-HEAD: dispara a edição do reel (transcrição +
-      // b-roll por IA + EDL + legenda karaokê) na nuvem. A task atualiza a
-      // mediaUrl desta publication com o reel EDITADO ao terminar, mantendo
-      // status 'pending' pra revisão. Gate por env VIDEO_TALKINGHEAD (default
-      // ON); com "off" o post fica com o vídeo cru (comportamento atual).
-      // Fire-and-forget: falha no disparo NÃO derruba a criação do post —
-      // o usuário ainda tem o vídeo cru na fila.
+      // W-41 — modo TALKING-HEAD: dispara a edição do reel ANIMADO v4 na nuvem
+      // (transcrição do áudio → narração + música de fundo + legendas
+      // sincronizadas à fala). A task atualiza a mediaUrl desta publication com o
+      // reel EDITADO ao terminar, mantendo status 'pending' pra revisão. Gate por
+      // env VIDEO_TALKINGHEAD (default ON); com "off" o post fica com o vídeo cru
+      // (comportamento atual). Fire-and-forget: falha no disparo NÃO derruba a
+      // criação do post — o usuário ainda tem o vídeo cru na fila.
       if (process.env.VIDEO_TALKINGHEAD !== 'off') {
         const dispatch = await triggerTask('video-talkinghead-task', {
           publicationId,
@@ -697,6 +845,12 @@ export async function deletePublication(
     await db
       .delete(publications)
       .where(and(eq(publications.id, publicationId), eq(publications.userId, userId)));
+
+    // M-108 #A6 — revalida a fila/calendário após remover (o Server Component
+    // não deve seguir mostrando o card excluído em cache).
+    revalidatePath('/dashboard');
+    revalidatePath('/calendar');
+
     return { success: true };
   } catch (err) {
     return {
@@ -774,71 +928,11 @@ export async function setAutoPublishMode(
 // M-53 — ROTEIRISTA credit-aware
 // ============================================================
 
-// Defaults movidos para @/lib/credits (arquivo "use server" não pode exportar
-// constantes — só funções async; isso quebrava o next build).
-
-export type CreditAccounting = {
-  monthlyBudget: number;
-  videosPerMonth: number;
-  /**
-   * Σ creditsEstimated dos roteiros do mês civil que foram MARCADOS COMO USADOS
-   * (used = true). Roteiros gerados-e-não-usados NÃO descontam o orçamento.
-   */
-  spent: number;
-  /** monthlyBudget − spent (nunca negativo). */
-  remaining: number;
-  /** Total de roteiros GERADOS no mês civil (usados ou não) — exibição. */
-  generatedThisMonth: number;
-  /** Quantos roteiros foram MARCADOS COMO USADOS no mês civil. */
-  usedThisMonth: number;
-  /**
-   * Mantido por compat. retroativa com chamadas existentes: igual a
-   * generatedThisMonth (total gerado no mês).
-   * @deprecated use generatedThisMonth / usedThisMonth.
-   */
-  scriptsThisMonth: number;
-};
-
-/**
- * Contabilidade de créditos do mês civil atual para uma conta (contador
- * "esperto", Roteirista v2): o orçamento é descontado SOMENTE pelos roteiros
- * marcados como USADOS (used = true).
- *   spent     = Σ(creditsEstimated) dos roteiros do mês com used = true
- *   remaining = monthlyCreditBudget − spent
- * generatedThisMonth (total) e usedThisMonth ficam separados para exibição.
- */
-export async function getCreditAccounting(
-  userId: string,
-  account: { monthlyCreditBudget: number | null; videosPerMonth: number | null },
-): Promise<CreditAccounting> {
-  const monthlyBudget = account.monthlyCreditBudget ?? DEFAULT_MONTHLY_CREDIT_BUDGET;
-  const videosPerMonth = account.videosPerMonth ?? DEFAULT_VIDEOS_PER_MONTH;
-  const monthStart = startOfCurrentMonth();
-
-  const [agg] = await db
-    .select({
-      // spent só conta os USADOS; generatedCount é o total gerado no mês.
-      spent: sql<number>`COALESCE(SUM(CASE WHEN ${videoScripts.used} THEN ${videoScripts.creditsEstimated} ELSE 0 END), 0)`,
-      usedCount: sql<number>`COALESCE(SUM(CASE WHEN ${videoScripts.used} THEN 1 ELSE 0 END), 0)`,
-      generatedCount: sql<number>`COUNT(*)`,
-    })
-    .from(videoScripts)
-    .where(and(eq(videoScripts.userId, userId), gte(videoScripts.createdAt, monthStart)));
-
-  const spent = Number(agg?.spent ?? 0);
-  const usedThisMonth = Number(agg?.usedCount ?? 0);
-  const generatedThisMonth = Number(agg?.generatedCount ?? 0);
-
-  return {
-    monthlyBudget,
-    videosPerMonth,
-    spent,
-    remaining: Math.max(0, monthlyBudget - spent),
-    generatedThisMonth,
-    usedThisMonth,
-    scriptsThisMonth: generatedThisMonth,
-  };
-}
+// M-108 #A4 — getCreditAccounting + CreditAccounting + startOfCurrentMonth foram
+// movidos para @/lib/credit-accounting (módulo normal, sem 'use server').
+// Constraint dura: em arquivo 'use server' toda export async vira um endpoint
+// público — getCreditAccounting recebia userId arbitrário e vazava a
+// contabilidade de outra conta (sem checagem de sessão). Aqui só importamos.
 
 export type GenerateScriptResult =
   | { success: true }

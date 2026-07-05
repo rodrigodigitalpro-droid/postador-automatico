@@ -26,17 +26,25 @@ import {
   SUPPORTED_PLATFORMS,
   type Platform,
 } from '@/lib/platforms';
+// F6 (M-108) — módulo PURO (sem I/O), seguro num Client Component: só faz
+// aritmética de horários pra mostrar os picos reais do nicho.
+import { peakWindowLabels } from '@/lib/niche-windows';
 
 // ============================================================
 // v4.3 — AGENDA DO PILOTO AUTOMÁTICO
-// "Configure uma vez e esqueça": dias da semana + (picos automáticos com
-// N posts/dia OU horários fixos) + redes-padrão. O motor publica sozinho.
+// Dias da semana + (picos automáticos com N posts/dia OU horários fixos) +
+// redes-padrão. O motor GERA nestes horários e PUBLICA conforme o Modo de
+// publicação (card acima): em aprovação manual, os posts esperam o OK do
+// usuário; em piloto automático, publica sozinho. F5 (M-108): a copy não pode
+// prometer publicação automática ignorando o modo (default = manual).
 // ============================================================
 
 const DAY_LABELS = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 
 interface AutopilotScheduleCardProps {
   socialAccountId: string;
+  /** F6 (M-108) — nicho da conta, pra resolver os picos reais no modo picos. */
+  niche?: string | null;
   initial: {
     scheduleDays: number[]; // [] = todos os dias
     scheduleTimes: string[]; // [] = modo picos
@@ -51,6 +59,7 @@ interface AutopilotScheduleCardProps {
 
 export function AutopilotScheduleCard({
   socialAccountId,
+  niche,
   initial,
   connectedPlatforms,
 }: AutopilotScheduleCardProps) {
@@ -104,7 +113,9 @@ export function AutopilotScheduleCard({
         threadsTextIntervalHours: threadsTextHours,
       });
       if (result.success) {
-        toast.success('Agenda salva — o piloto automático segue este plano todos os dias.');
+        // F5 (M-108) — toast honesto: a agenda define quando a IA GERA; a
+        // publicação segue o Modo de publicação (em aprovação manual, espera OK).
+        toast.success('Agenda salva — a IA gera neste plano e publica conforme o Modo de publicação.');
       } else {
         toast.error(result.error);
       }
@@ -115,6 +126,11 @@ export function AutopilotScheduleCard({
     (p) => PLATFORM_AUTOMATION[p] === 'ready',
   );
 
+  // F4 (M-108) — algum horário JÁ SALVO cai antes das 07:00? (legado gravado
+  // antes do piso). Avisa que ele nunca publica — o cron planeja o dia às ~06:00.
+  // Reage ao estado local `times` para sumir assim que o usuário corrige.
+  const hasEarlyTime = times.filter(Boolean).some((t) => t < '07:00');
+
   return (
     <Card>
       <CardHeader>
@@ -123,8 +139,8 @@ export function AutopilotScheduleCard({
           Agenda do piloto automático
         </CardTitle>
         <CardDescription>
-          Configure uma vez e esqueça: a IA gera e publica sozinha nos dias,
-          horários e redes abaixo.
+          A IA gera conteúdo nos dias, horários e redes abaixo e publica conforme
+          o Modo de publicação. Em aprovação manual, os posts esperam o seu OK.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-5">
@@ -216,6 +232,16 @@ export function AutopilotScheduleCard({
                   ))}
                 </span>
               )}
+              {/* F6 (M-108) — picos REAIS do nicho (informativo, não promessa: a
+                  1ª janela do dia pode ser pulada por lead time do planejamento). */}
+              {mode === 'peak' && (
+                <span className="mt-1 text-xs text-muted-foreground">
+                  Picos do seu nicho:{' '}
+                  <span className="font-medium text-foreground">
+                    {peakWindowLabels(niche, postsPerDay).join(' · ')}
+                  </span>
+                </span>
+              )}
             </button>
 
             <button
@@ -234,6 +260,11 @@ export function AutopilotScheduleCard({
               </span>
               <span className="text-xs text-muted-foreground">
                 Ex.: 09:00, 15:00 e 20:00 — até 3 por dia (Brasília).
+              </span>
+              {/* F4 (M-108) — o cron planeja o dia às ~06:00 BRT; horários antes
+                  das 07:00 nunca chegam a publicar. */}
+              <span className="text-xs text-muted-foreground">
+                A partir das 07:00 — o robô planeja o dia às ~06:00 (Brasília).
               </span>
               {mode === 'fixed' && (
                 <span
@@ -275,7 +306,20 @@ export function AutopilotScheduleCard({
               )}
             </button>
           </div>
+          {/* F4 (M-108) — aviso de horário legado antes das 07:00 (nunca publica). */}
+          {mode === 'fixed' && hasEarlyTime && (
+            <p className="mt-2 rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs font-medium text-amber-600 dark:text-amber-400">
+              Horário antes das 07:00 não publica — o robô planeja o dia às ~06:00
+              (Brasília). Ajuste para 07:00 ou mais tarde.
+            </p>
+          )}
         </div>
+
+        {/* F6 (M-108) — variedade de formato (informativo). */}
+        <p className="text-xs text-muted-foreground">
+          O piloto automático alterna carrossel, imagem e reel (aprox. 1 reel a
+          cada 3 posts) para variar o feed.
+        </p>
 
         {/* Redes-padrão */}
         <div>
@@ -331,7 +375,10 @@ export function AutopilotScheduleCard({
                 onChange={(e) => setThreadsTextHours(Number(e.target.value))}
                 className="h-8 rounded-md border bg-background px-2 text-sm"
               >
-                <option value={0}>Desligado</option>
+                {/* F2 (M-108) — sentinela -1 = 'Desligado' de verdade (não cai no
+                    fallback do env). 0 permanece = 'padrão do sistema'. */}
+                <option value={-1}>Desligado</option>
+                <option value={0}>Automático (padrão do sistema)</option>
                 <option value={1}>1 hora</option>
                 <option value={2}>2 horas</option>
                 <option value={3}>3 horas</option>
@@ -345,7 +392,9 @@ export function AutopilotScheduleCard({
             <p className="mt-1 text-xs font-medium text-cyan-400/80">
               {threadsTextHours > 0
                 ? `≈ ${Math.round(24 / threadsTextHours)} post(s) de texto/dia no Threads.`
-                : 'Desligado — nenhum post de texto puro.'}
+                : threadsTextHours === 0
+                  ? 'Automático — segue o padrão do sistema (pode ficar desligado).'
+                  : 'Desligado — nenhum post de texto puro.'}
             </p>
           </div>
         )}

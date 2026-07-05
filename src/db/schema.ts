@@ -95,8 +95,11 @@ export const socialAccounts = pgTable(
     postsPerDay: integer("posts_per_day").default(1).notNull(),
     defaultPlatforms: text("default_platforms"),
     // M-60 — cadência do texto puro do Threads, em horas (selecionável no painel).
-    // 0 = usa o fallback do env THREADS_TEXT_INTERVAL_HOURS (default: desligado).
-    // >0 = gera 1 post de texto a cada N horas pra esta conta (enqueue-threads-text).
+    // F2 (M-108) — sentinela:
+    //  -1 = DESLIGADO explícito pelo usuário (resolveThreadsTextIntervalHours NÃO
+    //       cai no env — 'Desligado' desliga de fato).
+    //   0 = 'padrão do sistema': usa o fallback do env THREADS_TEXT_INTERVAL_HOURS.
+    //  >0 = gera 1 post de texto a cada N horas pra esta conta (enqueue-threads-text).
     threadsTextIntervalHours: integer("threads_text_interval_hours")
       .default(0)
       .notNull(),

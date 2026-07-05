@@ -36,7 +36,9 @@ export function GenerateNowButton({
       } else {
         toast.success(
           isReel
-            ? 'Gerando um reel (com voz, música e b-roll) — chega na fila em alguns minutos.'
+            // B8 — hoje o auto-reel é o ANIMADO v4 (narração + música + karaokê);
+            // não há mais LMNT nem b-roll por cena. Não prometer o que não entrega.
+            ? 'Gerando um reel animado (narração + música) — chega na fila em alguns minutos.'
             : 'Gerando um post novo — chega na fila em alguns minutos.',
         );
         router.refresh();

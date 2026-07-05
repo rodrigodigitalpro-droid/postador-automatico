@@ -1,7 +1,6 @@
 'use client';
 
 import { useState, useTransition } from 'react';
-import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import { Clapperboard, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -15,7 +14,6 @@ import { generateScriptNow } from '@/app/(dashboard)/actions';
 // replay automático, incentivando reassistir. O valor flui daqui →
 // generateScriptNow(loop) → task → engine.
 export function GenerateScriptButton({ className }: { className?: string }) {
-  const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [loop, setLoop] = useState(false);
 
@@ -25,9 +23,10 @@ export function GenerateScriptButton({ className }: { className?: string }) {
       if (!result.success) {
         toast.error(result.error);
       } else {
+        // G6-roteiros-refresh — a task roda na nuvem ~1-2 min; um setTimeout(4000)
+        // de router.refresh() nunca alcançava isso (roteiro ainda não estava
+        // pronto). Quem repõe a lista sozinho é o <AutoRefresh /> da página.
         toast.success('Gerando um roteiro novo — chega na lista em alguns minutos.');
-        // Dá tempo da task rodar antes de reler.
-        setTimeout(() => router.refresh(), 4000);
       }
     });
   }

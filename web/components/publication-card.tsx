@@ -27,7 +27,7 @@ import {
   AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
 import { updateCaption, approvePublication, requestRegeneration, deletePublication } from '@/app/(dashboard)/actions';
-import { CarouselPreview } from '@/components/carousel-preview';
+import { TargetSummary } from '@/components/target-summary';
 import { CarouselImagePreview } from '@/components/carousel-image-preview';
 import { ImagePreview } from '@/components/image-preview';
 import { VideoPreview } from '@/components/video-preview';
@@ -94,13 +94,8 @@ const FORMAT_LABEL: Record<string, string> = {
   text: 'Texto',
 };
 
-// P1.10 — rótulo curto por estado de rede no resumo de destinos.
-const TARGET_STATE_LABEL: Record<string, string> = {
-  published: 'publicado',
-  failed: 'falhou',
-  skipped: 'pulado',
-  pending: 'pendente',
-};
+// B1 — o rótulo por estado de rede (TARGET_STATE_LABEL) mora agora em
+// target-summary.tsx, junto do markup do resumo "Publicado em X de Y redes".
 
 // M-63 — "dd/mm às HH:MM" em horário de Brasília, para exibir o agendamento
 // (dia + hora, não só a data) na seção "Próximos" da timeline.
@@ -126,7 +121,9 @@ function formatScheduled(date: Date | string | null | undefined): string {
 // publication_targets do motor). Só os campos que o card renderiza.
 export interface PublicationTargetSummary {
   platform: string;
-  status: string; // 'pending' | 'published' | 'failed' | 'skipped'
+  // B1 — 'processing' = estado gravado pelo motor como INCERTO (pode ter saído,
+  // falhado ou o run pode ter morrido no meio); a UI rotula "em processamento".
+  status: string; // 'pending' | 'processing' | 'published' | 'failed' | 'skipped'
   failureReason: string | null;
 }
 
@@ -172,9 +169,15 @@ export function PublicationCard({
   const [approveDialogOpen, setApproveDialogOpen] = useState(false);
   // W-38 — confirmação inline (2 cliques) do botão Excluir.
   const [deleteConfirming, setDeleteConfirming] = useState(false);
-  const [selectedPlatforms, setSelectedPlatforms] = useState<Set<Platform>>(
-    () => new Set<Platform>(['instagram']),
-  );
+  // B2 — semeia o seletor conforme o FORMATO: post de texto puro só existe no
+  // Threads, então pré-marca 'threads' (quando conectado) em vez de 'instagram',
+  // que sequer aceita 'text'. Demais formatos seguem com 'instagram' como padrão.
+  const [selectedPlatforms, setSelectedPlatforms] = useState<Set<Platform>>(() => {
+    if (publication.format === 'text' && connectedPlatforms.includes('threads')) {
+      return new Set<Platform>(['threads']);
+    }
+    return new Set<Platform>(['instagram']);
+  });
   const [isPending, startTransition] = useTransition();
 
   const [optimistic, updateOptimistic] = useOptimistic<OptimisticState, OptimisticState>(
@@ -389,13 +392,31 @@ export function PublicationCard({
             <CarouselImagePreview urls={carouselImages} />
           </div>
         ) : showCarouselPreview ? (
-          // Fallback: WYSIWYG por texto (carrosséis ainda sem PNG renderizado).
-          <div className="w-full md:w-auto flex-shrink-0 flex justify-center">
-            <CarouselPreview
-              slides={carouselSlides}
-              kicker={FORMAT_LABEL[publication.format] ?? undefined}
-              className="md:max-w-[160px]"
-            />
+          // B5 — carrossel ainda SEM os PNGs renderizados (motor rasterizando).
+          // O antigo preview HTML afirmava ser "o MESMO gerador do motor", mas
+          // estava congelado pré-M-96 e SEM o slide de conversão que o motor
+          // appenda condicionalmente — ou seja, mentia sobre o visual final.
+          // Agora seguimos o padrão do reel: skeleton "renderizando" + os textos
+          // dos slides como RASCUNHO, deixando claro que o visual final (e o
+          // slide extra de conversão) é responsabilidade do motor.
+          <div className="w-full h-auto md:w-[120px] flex-shrink-0 flex flex-col gap-1.5">
+            <div className="w-full h-[120px] rounded-md overflow-hidden bg-muted relative">
+              <Skeleton className="w-full h-full" />
+              <span className="absolute inset-0 flex items-center justify-center">
+                <span className="text-[10px] text-muted-foreground text-center px-2 leading-tight">
+                  Renderizando os slides…<br />(1-2 min)
+                </span>
+              </span>
+            </div>
+            <ol className="text-[10px] text-muted-foreground/90 leading-tight list-decimal pl-4 space-y-0.5">
+              {carouselSlides.map((s, i) => (
+                <li key={i} className="line-clamp-2">{s}</li>
+              ))}
+            </ol>
+            <p className="text-[9px] text-muted-foreground/70 leading-tight">
+              rascunho de texto — o visual final é renderizado pelo motor e inclui
+              um slide extra de conversão quando aplicável
+            </p>
           </div>
         ) : publication.format === 'reel' ? (
           // Reel: miniatura 9:16 clicável → lightbox estilo celular (VideoPreview)
@@ -530,8 +551,11 @@ export function PublicationCard({
                 <AlertCircle className="size-4" />
                 <AlertDescription className="whitespace-pre-wrap break-words">
                   {publication.failureReason}
+                  {/* B3 — não expor "Reaprovar": um post 'failed' não tem fluxo
+                      de reaprovação direta na UI. As ações reais são regenerar
+                      (botão abaixo) ou excluir (rodapé). */}
                   <span className="mt-1 block text-xs opacity-80">
-                    Corrija e reaprove, ou regenere.
+                    Regenere para tentar de novo, ou exclua o post.
                   </span>
                 </AlertDescription>
               </Alert>
@@ -584,56 +608,80 @@ export function PublicationCard({
             </div>
           ) : optimistic.status === 'publishing' ? (
             // Status transitório do motor (claim anti-duplicação): a publicação
-            // foi reservada pelo publish-approved e está indo pro Instagram.
-            <div className="flex items-center gap-2 text-sm text-muted-foreground mt-auto pt-2">
-              <Loader2 className="size-4 animate-spin" />
-              Publicando no Instagram...
-            </div>
+            // foi reservada pelo publish-approved e está indo pras redes-alvo.
+            // B7 — deriva as redes AINDA pendentes dos targets (o post pode ser
+            // multi-rede); antes citava só o Instagram, mesmo quando o alvo era
+            // Threads/YouTube. Fallback honesto quando não há targets.
+            (() => {
+              const pendingLabels = targets
+                .filter((t) => t.status === 'pending' || t.status === 'processing')
+                .map((t) => PLATFORM_LABEL[t.platform as Platform] ?? t.platform);
+              const label =
+                pendingLabels.length > 0
+                  ? `Publicando no ${pendingLabels.join(', ')}...`
+                  : 'Publicando nas suas redes...';
+              return (
+                <div className="flex items-center gap-2 text-sm text-muted-foreground mt-auto pt-2">
+                  <Loader2 className="size-4 animate-spin" />
+                  {label}
+                </div>
+              );
+            })()
           ) : optimistic.status === 'published' ? (
             // P1.10 — post publicado: se saiu em MENOS redes do que aprovou,
             // mostra um bloco discreto "Publicado em X de Y redes" com o estado
             // por rede (nunca degradar em silêncio). Se saiu em todas (X===Y),
             // targetSummary é null e nada extra aparece — sem ruído.
             targetSummary ? (
-              <details className="mt-auto pt-2 text-sm">
-                <summary className="flex cursor-pointer list-none items-center gap-1.5 text-muted-foreground [&::-webkit-details-marker]:hidden">
-                  <AlertCircle className="size-3.5 text-amber-500" />
-                  Publicado em {targetSummary.published} de {targetSummary.total} redes
-                  <span className="text-xs underline underline-offset-2">
-                    ver detalhes
-                  </span>
-                </summary>
-                <ul className="mt-2 space-y-1 border-l border-border/60 pl-3">
-                  {targetSummary.list.map((t) => {
-                    const ok = t.status === 'published';
-                    return (
-                      <li key={t.platform} className="text-xs">
-                        <span className="font-medium">
-                          {PLATFORM_LABEL[t.platform as Platform] ?? t.platform}
-                        </span>
-                        <span
-                          className={
-                            ok ? 'text-emerald-500' : 'text-muted-foreground'
-                          }
-                        >
-                          {' · '}
-                          {ok ? '✓ ' : ''}
-                          {TARGET_STATE_LABEL[t.status] ?? t.status}
-                        </span>
-                        {/* Motivo da rede que não saiu (ex.: "formato 'video'
-                            não suportado no threads") — o cliente vê o porquê. */}
-                        {!ok && t.failureReason && (
-                          <span className="text-muted-foreground">
-                            {' '}({t.failureReason})
-                          </span>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ul>
-              </details>
+              // B1 — markup extraído pra <TargetSummary> (reutilizado na timeline).
+              <div className="mt-auto pt-2">
+                <TargetSummary
+                  published={targetSummary.published}
+                  total={targetSummary.total}
+                  list={targetSummary.list}
+                />
+              </div>
             ) : null
-          ) : optimistic.status === 'failed' ? null : (
+          ) : optimistic.status === 'failed' ? (
+            // B3 — post 'failed': ação de recuperação real. O copy do alert
+            // acima promete "regenere para tentar de novo, ou exclua" — então
+            // aqui damos o botão Regenerar (reusa o mesmo dialog de confirmação,
+            // que já avisa que consome 1 geração). O Excluir aparece no rodapé.
+            <div className="mt-auto flex items-center gap-2 pt-2 flex-wrap">
+              {isAtLimit ? (
+                <Tooltip>
+                  <TooltipTrigger>
+                    <Button variant="outline" size="sm" disabled className="cursor-not-allowed">
+                      <RefreshCw className="size-3 mr-1" />Regenerar
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>
+                    Você atingiu o limite de gerações do seu plano. Faça upgrade para continuar.
+                  </TooltipContent>
+                </Tooltip>
+              ) : (
+                <AlertDialog open={regenDialogOpen} onOpenChange={setRegenDialogOpen}>
+                  <AlertDialogTrigger onClick={() => setRegenDialogOpen(true)}>
+                    <Button variant="outline" size="sm" disabled={isPending}>
+                      <RefreshCw className="size-3 mr-1" />Regenerar
+                    </Button>
+                  </AlertDialogTrigger>
+                  <AlertDialogContent>
+                    <AlertDialogHeader>
+                      <AlertDialogTitle>Regenerar conteúdo?</AlertDialogTitle>
+                      <AlertDialogDescription>
+                        O conteúdo atual será descartado e um novo será gerado. Isso consome 1 geração do seu plano ({remaining === Infinity ? '∞' : remaining} restantes).
+                      </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                      <AlertDialogCancel>Cancelar</AlertDialogCancel>
+                      <AlertDialogAction onClick={handleRegenerateConfirm}>Regenerar</AlertDialogAction>
+                    </AlertDialogFooter>
+                  </AlertDialogContent>
+                </AlertDialog>
+              )}
+            </div>
+          ) : (
             // Estado view — draft ou pending
             <>
               {/* Plan counter */}
@@ -739,16 +787,23 @@ export function PublicationCard({
                     </div>
                     <AlertDialogFooter>
                       <AlertDialogCancel>Cancelar</AlertDialogCancel>
-                      <AlertDialogAction
-                        onClick={() => {
-                          const chosen = SUPPORTED_PLATFORMS.filter(
-                            (p) => selectedPlatforms.has(p) && platformOptionState(p).enabled,
-                          );
-                          handleApprove(chosen.length > 0 ? chosen : ['instagram']);
-                        }}
-                      >
-                        Aprovar e publicar
-                      </AlertDialogAction>
+                      {/* B2 — sem fallback silencioso pra ['instagram']: se o
+                          usuário não escolheu nenhuma rede VÁLIDA (ou desmarcou
+                          tudo), o botão fica desabilitado em vez de publicar num
+                          lugar que ele não pediu. O servidor já valida o mesmo. */}
+                      {(() => {
+                        const chosen = SUPPORTED_PLATFORMS.filter(
+                          (p) => selectedPlatforms.has(p) && platformOptionState(p).enabled,
+                        );
+                        return (
+                          <AlertDialogAction
+                            disabled={chosen.length === 0}
+                            onClick={() => handleApprove(chosen)}
+                          >
+                            Aprovar e publicar
+                          </AlertDialogAction>
+                        );
+                      })()}
                     </AlertDialogFooter>
                   </AlertDialogContent>
                 </AlertDialog>

@@ -4,9 +4,17 @@
 // o client do banco (que lança sem DATABASE_URL) — aqui é lógica pura, sem efeitos.
 
 /**
- * Intervalo EFETIVO (horas) do texto puro do Threads pra uma conta:
- * a coluna do painel (`threadsTextIntervalHours`) MANDA quando > 0; caso
- * contrário cai pro fallback global do env. <=0 / inválido nos dois = 0 (desligado).
+ * Intervalo EFETIVO (horas) do texto puro do Threads pra uma conta.
+ *
+ * Semântica de sentinela (F2, M-108):
+ *   acc < 0  → DESLIGADO explícito pelo usuário → retorna 0 SEM cair no env.
+ *              PORQUÊ: antes '0' significava "usar fallback do env", então a
+ *              opção 'Desligado' (0) não desligava nada quando o env estava
+ *              setado. Agora o painel grava -1 para 'Desligado' e o env fica
+ *              incapaz de "reativar" a cadência à revelia do usuário.
+ *   acc > 0  → a coluna do painel MANDA (intervalo escolhido).
+ *   acc == 0 → 'padrão do sistema': cai pro fallback global do env.
+ *   env <= 0 / inválido → 0 (desligado).
  *
  * @param accountHours valor da coluna `social_accounts.threads_text_interval_hours`
  * @param envHours     fallback global (env `THREADS_TEXT_INTERVAL_HOURS`)
@@ -16,6 +24,8 @@ export function resolveThreadsTextIntervalHours(
   envHours: number | null | undefined
 ): number {
   const acc = Number(accountHours ?? 0);
+  // F2 (M-108) — sentinela de desligamento: valor negativo desliga ANTES do env.
+  if (Number.isFinite(acc) && acc < 0) return 0;
   if (Number.isFinite(acc) && acc > 0) return acc;
   const env = Number(envHours ?? 0);
   return Number.isFinite(env) && env > 0 ? env : 0;

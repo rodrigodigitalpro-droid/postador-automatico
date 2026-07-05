@@ -22,8 +22,11 @@ const fontSans = Inter({
 
 export const metadata: Metadata = {
   title: 'Postador Automático — seu estrategista digital automatizado',
+  // D1 (M-108) — HONESTIDADE: publicação automática só nas redes com API oficial
+  // liberada (Instagram, Threads, YouTube Shorts). TikTok e LinkedIn não entram na
+  // promessa aqui (aguardando aprovação das APIs oficiais).
   description:
-    'Um estrategista com IA que estuda sua marca, pesquisa o que está em alta agora e transforma isso em conteúdo pronto para Instagram, Threads, YouTube Shorts, TikTok e LinkedIn. Da estratégia ao post publicado — você decide o quanto quer participar.',
+    'Um estrategista com IA que estuda sua marca, pesquisa o que está em alta agora e transforma isso em conteúdo pronto e publicado no Instagram, Threads e YouTube Shorts. Da estratégia ao post publicado — você decide o quanto quer participar.',
 };
 
 export default function RootLayout({

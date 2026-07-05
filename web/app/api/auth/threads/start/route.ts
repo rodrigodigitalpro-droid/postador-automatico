@@ -1,8 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { headers, cookies } from 'next/headers';
 import { randomBytes } from 'node:crypto';
+import { and, count, eq } from 'drizzle-orm';
 import { auth } from '@/lib/auth';
 import { getUserAccess } from '@/lib/access';
+import { db } from '@/lib/db';
+import { socialAccounts } from '@/db/schema';
+import { canAddAccount, toPlan } from '@/lib/plans';
 
 // Inicia o OAuth do THREADS (v4.2 — M-26). Exige o caso de uso "Threads API"
 // adicionado no app Meta (gera THREADS_APP_ID/THREADS_APP_SECRET próprios —
@@ -24,9 +28,33 @@ export async function GET(request: NextRequest) {
   }
 
   // PAYWALL (W-26): conectar conta exige plano ativo/trial válido.
-  const { entitled } = await getUserAccess(session.user.id);
+  const { entitled, subscription } = await getUserAccess(session.user.id);
   if (!entitled) {
     return NextResponse.redirect(new URL('/billing?upgrade=connect', request.url));
+  }
+
+  // D4 (M-108) — PRÉ-GATE DE UX do limite de contas (evita o round-trip OAuth).
+  // O gate REAL fica no callback. Threads é 1 conta por plataforma: se já há
+  // conta Threads ativa, é reconexão (sempre permitida). Sem conta prévia + no
+  // teto = conta nova → bloqueia aqui.
+  const userId = session.user.id;
+  const [{ value: activeCount }] = await db
+    .select({ value: count() })
+    .from(socialAccounts)
+    .where(and(eq(socialAccounts.userId, userId), eq(socialAccounts.isActive, true)));
+  const [existingThreads] = await db
+    .select({ id: socialAccounts.id })
+    .from(socialAccounts)
+    .where(
+      and(
+        eq(socialAccounts.userId, userId),
+        eq(socialAccounts.platform, 'threads'),
+        eq(socialAccounts.isActive, true),
+      ),
+    )
+    .limit(1);
+  if (!existingThreads && !canAddAccount(toPlan(subscription.plan), activeCount)) {
+    return NextResponse.redirect(new URL('/billing?upgrade=accounts', request.url));
   }
 
   const appId = process.env.THREADS_APP_ID;

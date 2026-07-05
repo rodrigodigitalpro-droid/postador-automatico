@@ -1,8 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { headers, cookies } from 'next/headers';
 import { randomBytes } from 'node:crypto';
+import { and, count, eq } from 'drizzle-orm';
 import { auth } from '@/lib/auth';
 import { getUserAccess } from '@/lib/access';
+import { db } from '@/lib/db';
+import { socialAccounts } from '@/db/schema';
+import { canAddAccount, toPlan } from '@/lib/plans';
 
 // Inicia o fluxo OAuth do Instagram (Facebook Login — contas Business/Creator).
 // Exige sessão; gera um `state` CSRF em cookie httpOnly e redireciona ao
@@ -39,9 +43,33 @@ export async function GET(request: NextRequest) {
   }
 
   // PAYWALL (W-26): conectar conta exige plano ativo/trial válido.
-  const { entitled } = await getUserAccess(session.user.id);
+  const { entitled, subscription } = await getUserAccess(session.user.id);
   if (!entitled) {
     return NextResponse.redirect(new URL('/billing?upgrade=connect', request.url));
+  }
+
+  // D4 (M-108) — PRÉ-GATE DE UX do limite de contas (evita o round-trip OAuth).
+  // O gate REAL fica no callback (distingue reconexão de conta nova). Aqui só
+  // bloqueamos quando o teto já estourou E não há conta IG ativa para reconectar
+  // (reconexão é sempre permitida). Sem conta IG prévia + no teto = nova conta.
+  const userId = session.user.id;
+  const [{ value: activeCount }] = await db
+    .select({ value: count() })
+    .from(socialAccounts)
+    .where(and(eq(socialAccounts.userId, userId), eq(socialAccounts.isActive, true)));
+  const [existingIg] = await db
+    .select({ id: socialAccounts.id })
+    .from(socialAccounts)
+    .where(
+      and(
+        eq(socialAccounts.userId, userId),
+        eq(socialAccounts.platform, 'instagram'),
+        eq(socialAccounts.isActive, true),
+      ),
+    )
+    .limit(1);
+  if (!existingIg && !canAddAccount(toPlan(subscription.plan), activeCount)) {
+    return NextResponse.redirect(new URL('/billing?upgrade=accounts', request.url));
   }
 
   const appId = process.env.META_APP_ID;

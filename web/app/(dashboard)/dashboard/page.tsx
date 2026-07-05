@@ -3,7 +3,7 @@ import { redirect } from 'next/navigation';
 import { auth } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { publications, socialAccounts, publicationTargets } from '@/db/schema';
-import { eq, desc, inArray } from 'drizzle-orm';
+import { eq, and, desc, inArray } from 'drizzle-orm';
 import { CheckCircle2, AlertTriangle, Rocket } from 'lucide-react';
 import { PublicationTimeline } from '@/components/publication-timeline';
 import { ConnectInstagramButton } from '@/components/connect-instagram-button';
@@ -54,14 +54,53 @@ export default async function DashboardPage({
   // conexão (o aviso W-04 abaixo cobre o caso específico de token expirado).
   const hasNoActiveSocialAccount = !userSocialAccounts.some((a) => a.isActive);
 
-  // Buscar publicações (mais recentes primeiro)
-  const userPublications = hasNoSocialAccount
-    ? []
-    : await db
-        .select()
-        .from(publications)
-        .where(eq(publications.userId, userId))
-        .orderBy(desc(publications.createdAt));
+  // B9 — a query da timeline carregava TODAS as publicações do usuário, sem
+  // limite. Com histórico grande isso cresce sem teto. Split em 2:
+  //   (a) NÃO-terminais (fila viva: pending/approved/publishing/regenerating/
+  //       draft) — SEM limite, pois a fila inteira precisa aparecer (um pending
+  //       antigo aguardando OK não pode sumir por causa de um limite).
+  //   (b) terminais (published/failed) — só os 12 mais recentes (o histórico
+  //       completo tem sua própria página em /history).
+  // A união alimenta a timeline; lastPublished tem query dedicada (ver abaixo).
+  const NON_TERMINAL_STATUSES = [
+    'pending',
+    'approved',
+    'publishing',
+    'regenerating',
+    'draft',
+  ] as const;
+  const TERMINAL_STATUSES = ['published', 'failed'] as const;
+  const TERMINAL_LIMIT = 12;
+
+  const [livePublications, terminalPublications] = hasNoSocialAccount
+    ? [[], []]
+    : await Promise.all([
+        db
+          .select()
+          .from(publications)
+          .where(
+            and(
+              eq(publications.userId, userId),
+              inArray(publications.status, [...NON_TERMINAL_STATUSES]),
+            ),
+          )
+          .orderBy(desc(publications.createdAt)),
+        db
+          .select()
+          .from(publications)
+          .where(
+            and(
+              eq(publications.userId, userId),
+              inArray(publications.status, [...TERMINAL_STATUSES]),
+            ),
+          )
+          .orderBy(desc(publications.createdAt))
+          .limit(TERMINAL_LIMIT),
+      ]);
+
+  // União (a timeline reorganiza por bucket internamente; a ordem aqui é só a
+  // base pro índice de targets). Mantém a fila viva antes do histórico.
+  const userPublications = [...livePublications, ...terminalPublications];
 
   // P1.10 — destinos por rede das publicações da fila (publication_targets).
   // Uma query única por publicationId (sem API nova), indexada por publicação,
@@ -126,12 +165,26 @@ export default async function DashboardPage({
   const connectedPlatforms = userSocialAccounts
     .filter((a) => a.isActive)
     .map((a) => a.platform);
-  // Última publicação realmente publicada (publishedAt mais recente).
-  const lastPublished = userPublications
-    .filter((p) => p.status === 'published' && p.publishedAt)
-    .sort(
-      (a, b) => (b.publishedAt!.getTime() ?? 0) - (a.publishedAt!.getTime() ?? 0),
-    )[0];
+  // Última publicação realmente publicada. Query DEDICADA (não derivada do
+  // conjunto terminal de 12): um burst de 12+ falhas seguidas (ex.: token
+  // morto) empurraria o último 'published' pra fora do limite e o painel
+  // mentiria "Nenhuma publicação anterior" (pego em review do M-108).
+  const [lastPublished] = hasNoSocialAccount
+    ? [undefined]
+    : await db
+        .select({
+          publishedAt: publications.publishedAt,
+          targetPlatforms: publications.targetPlatforms,
+        })
+        .from(publications)
+        .where(
+          and(
+            eq(publications.userId, userId),
+            eq(publications.status, 'published'),
+          ),
+        )
+        .orderBy(desc(publications.publishedAt))
+        .limit(1);
   const lastPublishedPlatform = lastPublished
     ? (() => {
         const arr = parseJsonArray<string>(lastPublished.targetPlatforms);

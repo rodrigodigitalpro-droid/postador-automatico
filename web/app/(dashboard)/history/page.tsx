@@ -3,9 +3,10 @@ import { headers } from 'next/headers';
 import { History as HistoryIcon } from 'lucide-react';
 import { auth } from '@/lib/auth';
 import { db } from '@/lib/db';
-import { publications, socialAccounts } from '@/db/schema';
-import { and, eq, desc, gte, lt, sql } from 'drizzle-orm';
+import { publications, socialAccounts, publicationTargets } from '@/db/schema';
+import { and, eq, desc, gte, lt, sql, inArray } from 'drizzle-orm';
 import { Badge } from '@/components/ui/badge';
+import { PLATFORM_LABEL, type Platform } from '@/lib/platforms';
 import {
   Tooltip,
   TooltipTrigger,
@@ -70,6 +71,9 @@ const FORMAT_LABEL: Record<string, string> = {
   image: 'Imagem',
   carousel: 'Carrossel',
   reel: 'Reel',
+  // M-108 #C4 — 'text' = post de texto puro nativo do Threads (produce-media
+  // emite format:"text"). Sem esta entrada, o histórico exibia o slug cru "text".
+  text: 'Texto',
 };
 
 function formatDate(date: Date | string | null | undefined): string {
@@ -81,6 +85,62 @@ function formatDate(date: Date | string | null | undefined): string {
 /** Data relevante para exibição e ordenação: published > scheduled > created. */
 function effectiveDate(pub: { publishedAt: Date | null; scheduledFor: Date | null; createdAt: Date }): Date {
   return pub.publishedAt ?? pub.scheduledFor ?? pub.createdAt;
+}
+
+// M-108 #C1 — parse defensivo do JSON-text de redes-alvo. Coluna nullable:
+// null/inválido cai no default histórico ['instagram'] (compat. retroativa, o
+// mesmo default do motor). Nunca lança — JSON corrompido não pode quebrar a página.
+function parseTargetPlatforms(raw: string | null | undefined): string[] {
+  if (!raw) return ['instagram'];
+  try {
+    const v = JSON.parse(raw);
+    if (Array.isArray(v) && v.length > 0) {
+      return v.filter((x): x is string => typeof x === 'string');
+    }
+    return ['instagram'];
+  } catch {
+    return ['instagram'];
+  }
+}
+
+// M-108 #C3 — 1ª mídia do carrossel (mediaUrls é JSON array de strings). Parse
+// defensivo: null/inválido/vazio → null (cai pro mediaUrl único na thumbnail).
+function firstMediaUrl(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  try {
+    const v = JSON.parse(raw);
+    if (Array.isArray(v) && typeof v[0] === 'string') return v[0];
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+// M-108 #C3 — URL da thumbnail: capa do reel > 1ª mídia (carrossel; o
+// follow-slide já vem DENTRO de mediaUrls, sem tratamento especial) > mídia
+// única. Retorna null quando não há nenhuma (ex.: texto puro do Threads).
+function thumbnailUrl(pub: {
+  coverUrl: string | null;
+  mediaUrls: string | null;
+  mediaUrl: string | null;
+}): string | null {
+  return pub.coverUrl ?? firstMediaUrl(pub.mediaUrls) ?? pub.mediaUrl ?? null;
+}
+
+// M-108 #C3 — link externo do post publicado. HONESTIDADE/robustez: NÃO montamos
+// URL do Instagram a partir do platformMediaId (é um id numérico, não o
+// shortcode → geraria um link 404). EXCEÇÃO permitida: no YouTube o
+// platformMediaId É o videoId, então dá pra linkar direto o Short. Só quando
+// alguma rede-alvo é 'youtube'. Qualquer outro caso → null (sem link).
+function externalPostUrl(pub: {
+  platformMediaId: string | null;
+  targetPlatforms: string[];
+}): string | null {
+  if (!pub.platformMediaId) return null;
+  if (pub.targetPlatforms.includes('youtube')) {
+    return `https://www.youtube.com/shorts/${pub.platformMediaId}`;
+  }
+  return null;
 }
 
 export default async function HistoryPage({
@@ -110,6 +170,14 @@ export default async function HistoryPage({
       scheduledFor: publications.scheduledFor,
       createdAt: publications.createdAt,
       failureReason: publications.failureReason,
+      // M-108 #C1 — a INTENÇÃO de redes do post (JSON array; null = ['instagram']).
+      targetPlatforms: publications.targetPlatforms,
+      // M-108 #C3 — thumbnail: capa do reel > 1ª mídia (carrossel) > mídia única.
+      coverUrl: publications.coverUrl,
+      mediaUrls: publications.mediaUrls,
+      mediaUrl: publications.mediaUrl,
+      // M-108 #C3 — para YouTube publicado, este id é o videoId (linka p/ Shorts).
+      platformMediaId: publications.platformMediaId,
       platform: socialAccounts.platform,
       platformUsername: socialAccounts.platformUsername,
     })
@@ -128,6 +196,38 @@ export default async function HistoryPage({
   const sorted = rows
     .map((r) => ({ ...r, date: effectiveDate(r) }))
     .sort((a, b) => b.date.getTime() - a.date.getTime());
+
+  // ---- M-108 #C2: resultado POR REDE das publicações desta página ----
+  // O status geral (publications.status) não conta a história completa de um
+  // post multi-rede: pode ser 'published' e ter uma rede que FALHOU. O resultado
+  // real por rede vive em publication_targets. Agregamos só os ids da página
+  // (inArray) — mesmo padrão do dashboard/page.tsx — pra marcar 'Parcial' e
+  // listar o motivo por plataforma. Sem publicações → sem query (inArray vazio).
+  const pageIds = rows.map((r) => r.id);
+  const targetRows =
+    pageIds.length === 0
+      ? []
+      : await db
+          .select({
+            publicationId: publicationTargets.publicationId,
+            platform: publicationTargets.platform,
+            status: publicationTargets.status,
+            failureReason: publicationTargets.failureReason,
+          })
+          .from(publicationTargets)
+          .where(inArray(publicationTargets.publicationId, pageIds));
+
+  const targetsByPublication: Record<
+    string,
+    { platform: string; status: string; failureReason: string | null }[]
+  > = {};
+  for (const t of targetRows) {
+    (targetsByPublication[t.publicationId] ??= []).push({
+      platform: t.platform,
+      status: t.status,
+      failureReason: t.failureReason,
+    });
+  }
 
   // ---- HIST-02: métricas do mês corrente ----
   // AUD-F9 — agora agregadas no BANCO (COUNT) sobre o mês inteiro, não sobre a
@@ -226,9 +326,12 @@ export default async function HistoryPage({
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
+                {/* M-108 #C3 — miniatura da mídia do post (capa/1ª imagem). */}
+                <th className="px-4 py-2 font-medium">Post</th>
                 <th className="px-4 py-2 font-medium">Data</th>
                 <th className="px-4 py-2 font-medium">Formato</th>
-                <th className="px-4 py-2 font-medium">Rede social</th>
+                {/* M-108 #C1 — as REDES do post (chips), não mais só a conta-base. */}
+                <th className="px-4 py-2 font-medium">Redes</th>
                 <th className="px-4 py-2 font-medium">Status</th>
                 {/* P1.9 — coluna Motivo: por que uma publicação falhou. */}
                 <th className="px-4 py-2 font-medium">Motivo</th>
@@ -237,25 +340,139 @@ export default async function HistoryPage({
             <tbody>
               {sorted.map((pub) => {
                 const status = pub.status as PublicationStatus;
-                // P1.9 — motivo só interessa quando falhou; nos demais status
-                // a célula fica vazia ("—") pra não poluir.
+
+                // M-108 #C1 — redes-alvo do post (chips). Parse defensivo com
+                // fallback ['instagram'] pra linhas legadas (targetPlatforms null).
+                const targetPlatforms = parseTargetPlatforms(pub.targetPlatforms);
+
+                // M-108 #C2 — resultado POR REDE (publication_targets). Só posts
+                // multi-rede geram linhas aqui; 'skipped' é decisão deliberada
+                // (rede não recebeu o post de propósito), não falha — tratado à
+                // parte pra não virar "Parcial".
+                const targets = targetsByPublication[pub.id] ?? [];
+                const failedTargets = targets.filter((t) => t.status === 'failed');
+                const skippedTargets = targets.filter((t) => t.status === 'skipped');
+                // 'Parcial' só quando o post publicou no geral MAS uma rede falhou.
+                const isPartial = status === 'published' && failedTargets.length > 0;
+
+                // M-108 #C3 — miniatura + link externo (só YouTube; ver helper).
+                const thumb = thumbnailUrl(pub);
+                const postUrl =
+                  status === 'published'
+                    ? externalPostUrl({
+                        platformMediaId: pub.platformMediaId,
+                        targetPlatforms,
+                      })
+                    : null;
+
+                // P1.9 — motivo da FALHA TOTAL (status='failed'): failureReason.
                 const reason =
                   status === 'failed' ? pub.failureReason?.trim() || null : null;
                 const isLong = reason ? reason.length > REASON_TRUNCATE_AT : false;
+
+                // M-108 #C2 — motivos por rede da FALHA PARCIAL, prefixados pela
+                // plataforma ('Threads: <motivo>') pra o cliente saber qual saiu.
+                const partialReasons = isPartial
+                  ? failedTargets.map((t) => {
+                      const label = PLATFORM_LABEL[t.platform as Platform] ?? t.platform;
+                      const why = t.failureReason?.trim() || 'motivo não informado';
+                      return `${label}: ${why}`;
+                    })
+                  : [];
+
                 return (
                   <tr key={pub.id} className="border-b last:border-0">
+                    {/* M-108 #C3 — miniatura ~40px. NUNCA montamos link do
+                        Instagram a partir do platformMediaId (id ≠ shortcode →
+                        404); só o YouTube linka (videoId → /shorts). Sem mídia
+                        (ex.: texto do Threads) → placeholder discreto. */}
+                    <td className="px-4 py-3">
+                      {thumb ? (
+                        postUrl ? (
+                          <a
+                            href={postUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="block"
+                          >
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={thumb}
+                              alt=""
+                              className="size-10 rounded object-cover"
+                            />
+                          </a>
+                        ) : (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={thumb}
+                            alt=""
+                            className="size-10 rounded object-cover"
+                          />
+                        )
+                      ) : (
+                        <div className="size-10 rounded bg-muted" aria-hidden />
+                      )}
+                    </td>
                     <td className="px-4 py-3 whitespace-nowrap">{formatDate(pub.date)}</td>
                     <td className="px-4 py-3">{FORMAT_LABEL[pub.format] ?? pub.format}</td>
+                    {/* M-108 #C1 — chips por rede (a INTENÇÃO do post). A conta-base
+                        (username) vira texto secundário + tooltip, não some. */}
                     <td className="px-4 py-3">
-                      {pub.platformUsername ?? pub.platform ?? '—'}
+                      <div className="flex flex-wrap items-center gap-1">
+                        {targetPlatforms.map((p) => (
+                          <Badge key={p} variant="secondary" className="text-[10px]">
+                            {PLATFORM_LABEL[p as Platform] ?? p}
+                          </Badge>
+                        ))}
+                      </div>
+                      {(pub.platformUsername ?? pub.platform) && (
+                        <Tooltip>
+                          <TooltipTrigger>
+                            <span className="mt-1 block max-w-[140px] cursor-help truncate text-[11px] text-muted-foreground">
+                              {pub.platformUsername ?? pub.platform}
+                            </span>
+                          </TooltipTrigger>
+                          <TooltipContent className="text-left">
+                            Conta conectada: {pub.platformUsername ?? pub.platform}
+                          </TooltipContent>
+                        </Tooltip>
+                      )}
                     </td>
                     <td className="px-4 py-3">
-                      <Badge variant={STATUS_VARIANT[status] ?? 'secondary'} className={STATUS_CLASS[status]}>
-                        {STATUS_LABEL[status] ?? status}
-                      </Badge>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Badge variant={STATUS_VARIANT[status] ?? 'secondary'} className={STATUS_CLASS[status]}>
+                          {STATUS_LABEL[status] ?? status}
+                        </Badge>
+                        {/* M-108 #C2 — 'Parcial': publicou no geral, mas alguma
+                            rede falhou. Cor de alerta (âmbar), não vermelho —
+                            não é falha total. */}
+                        {isPartial && (
+                          <Badge
+                            variant="outline"
+                            className="bg-amber-500/15 text-[10px] text-amber-700 dark:text-amber-400"
+                          >
+                            Parcial
+                          </Badge>
+                        )}
+                      </div>
+                      {/* M-108 #C2 — 'skipped' é deliberado (rede não recebeu de
+                          propósito): mostra discreto como "não enviado", nunca
+                          como falha. */}
+                      {skippedTargets.length > 0 && (
+                        <p className="mt-1 text-[11px] text-muted-foreground">
+                          Não enviado:{' '}
+                          {skippedTargets
+                            .map(
+                              (t) => PLATFORM_LABEL[t.platform as Platform] ?? t.platform,
+                            )
+                            .join(', ')}
+                        </p>
+                      )}
                     </td>
-                    {/* P1.9 — célula Motivo: mostra o failureReason quando falhou.
-                        Longo → trunca e revela completo no tooltip (hover/foco). */}
+                    {/* P1.9/M-108 #C2 — célula Motivo: falha TOTAL mostra o
+                        failureReason (trunca + tooltip se longo); falha PARCIAL
+                        lista o motivo por rede, prefixado pela plataforma. */}
                     <td className="max-w-[280px] px-4 py-3 align-top text-xs text-destructive">
                       {reason ? (
                         isLong ? (
@@ -272,6 +489,14 @@ export default async function HistoryPage({
                         ) : (
                           <span className="block whitespace-pre-wrap">{reason}</span>
                         )
+                      ) : partialReasons.length > 0 ? (
+                        <ul className="space-y-0.5">
+                          {partialReasons.map((r, i) => (
+                            <li key={i} className="block whitespace-pre-wrap">
+                              {r}
+                            </li>
+                          ))}
+                        </ul>
                       ) : (
                         <span className="text-muted-foreground">—</span>
                       )}

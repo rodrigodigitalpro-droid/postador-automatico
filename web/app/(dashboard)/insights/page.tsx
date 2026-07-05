@@ -18,6 +18,10 @@ const FORMAT_LABEL: Record<string, string> = {
   image: 'Imagem',
   carousel: 'Carrossel',
   reel: 'Reel',
+  // M-108 #C4 — 'text' = post de texto puro nativo do Threads. Rotulado com a
+  // rede porque aqui, na tabela "Por formato", o cliente compara formatos e
+  // precisa saber que este é exclusivo do Threads.
+  text: 'Texto (Threads)',
 };
 
 const STAGE_LABEL: Record<string, string> = {
@@ -39,6 +43,11 @@ type Row = {
   shares: number | null;
   engagementRate: number | null;
   metricsCollectedAt: Date | null;
+  // M-108 #C5 — id da mídia na rede de origem. Só posts com platformMediaId
+  // entram na coleta de métricas (collect-insights lê o Instagram por esse id);
+  // posts SEM ele (ex.: texto puro do Threads) nunca terão métricas — logo não
+  // podem ser contados como "coleta pendente" (seria uma promessa falsa).
+  platformMediaId: string | null;
 };
 
 function interactions(r: Row): number {
@@ -130,6 +139,9 @@ export default async function InsightsPage() {
       shares: publications.shares,
       engagementRate: publications.engagementRate,
       metricsCollectedAt: publications.metricsCollectedAt,
+      // M-108 #C5 — necessário para separar "coleta ainda vai rodar" (tem
+      // platformMediaId) de "nunca terá métricas" (sem id, ex.: texto do Threads).
+      platformMediaId: publications.platformMediaId,
     })
     .from(publications)
     .where(and(eq(publications.userId, userId), eq(publications.status, 'published')));
@@ -168,7 +180,18 @@ export default async function InsightsPage() {
     }
     return latest;
   }, null);
-  const pendingCollection = rows.length - withMetrics.length;
+  // M-108 #C5 — "coleta pendente" só pode contar posts que REALMENTE vão receber
+  // métricas: publicados, com platformMediaId (o collect-insights lê o Instagram
+  // por esse id) e ainda sem coleta. Antes contávamos rows.length - withMetrics,
+  // o que inflava o número com posts que nunca terão métricas (ex.: texto puro do
+  // Threads, sem platformMediaId) — uma promessa que o produto não cumpre.
+  const pendingCollection = rows.filter(
+    (r) => r.platformMediaId != null && r.metricsCollectedAt == null,
+  ).length;
+  // Posts sem platformMediaId: hoje são os do Threads (texto/mídia nativa), cuja
+  // coleta de métricas AINDA NÃO é suportada por nós. Não é limitação da API do
+  // Threads (ela expõe insights) — é escopo que ainda não implementamos.
+  const noMediaIdCount = rows.filter((r) => r.platformMediaId == null).length;
   const lastCollectedLabel = relativeSince(lastCollectedAt);
 
   const byPillar = aggregate(withMetrics, (r) => r.pillar);
@@ -224,7 +247,14 @@ export default async function InsightsPage() {
             <StatCard
               label="Engajamento médio"
               value={pct(avgRate)}
-              hint={withMetrics.length === 0 ? 'Métricas ainda não coletadas' : `${withMetrics.length} com métricas`}
+              // M-108 #C5 — deixa explícito que o engajamento vem do Instagram
+              // (é de lá que o collect-insights lê as métricas); posts sem
+              // métricas ainda ficam de fora dessa média.
+              hint={
+                withMetrics.length === 0
+                  ? 'Métricas do Instagram ainda não coletadas'
+                  : `${withMetrics.length} com métricas · engajamento do Instagram`
+              }
             />
             <StatCard label="Alcance total" value={num(totalReach)} />
             <StatCard label="Cliques no link" value={num(totalClicks)} />
@@ -245,6 +275,18 @@ export default async function InsightsPage() {
                   coleta pendente.
                 </>
               )}
+            </p>
+          )}
+
+          {/* M-108 #C5 — nota separada para posts sem platformMediaId (hoje, os do
+              Threads). Não é "coleta pendente" (nunca vai rodar): a coleta de
+              métricas do Threads ainda não é suportada por nós. Frase escrita com
+              cuidado — NÃO dizemos que a API do Threads não expõe insights (ela
+              expõe); a limitação é do nosso lado. */}
+          {noMediaIdCount > 0 && (
+            <p className="text-xs text-muted-foreground">
+              {noMediaIdCount} post{noMediaIdCount === 1 ? '' : 's'} do Threads sem
+              métricas — a coleta de métricas do Threads ainda não é suportada.
             </p>
           )}
 

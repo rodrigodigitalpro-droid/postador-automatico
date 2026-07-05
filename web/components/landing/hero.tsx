@@ -2,7 +2,18 @@ import Link from 'next/link';
 import { ArrowRight, Check, Lock, ShieldCheck, Sparkles } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { TRIAL_DURATION_DAYS } from '@/lib/plans';
+import {
+  SUPPORTED_PLATFORMS,
+  PLATFORM_LABEL,
+  PLATFORM_AUTOMATION,
+} from '@/lib/platforms';
 import { ProductConsole } from '@/components/landing/product-console';
+
+// D1 (M-108) — HONESTIDADE: só as redes 'ready' publicam de fato. Derivamos a
+// lista de platforms.ts (fonte de verdade) em vez de hardcodar as 5 antigas.
+const REDES_PUBLICA = SUPPORTED_PLATFORMS.filter(
+  (p) => PLATFORM_AUTOMATION[p] === 'ready',
+).map((p) => PLATFORM_LABEL[p]);
 
 // ============================================================
 // Hero — "Nebula" premium dark (W-23). Duas colunas no desktop:
@@ -43,8 +54,8 @@ export function Hero() {
             style={{ '--in-delay': '140ms' } as React.CSSProperties}
           >
             Um estrategista com IA que estuda sua marca, pesquisa o que está em alta
-            agora e transforma isso em conteúdo pronto para Instagram, Threads, YouTube
-            Shorts, TikTok e LinkedIn. <strong className="font-medium text-foreground">Você decide o quanto quer participar.</strong>
+            agora e transforma isso em conteúdo pronto e publicado no{' '}
+            {REDES_PUBLICA.join(', ')}. <strong className="font-medium text-foreground">Você decide o quanto quer participar.</strong>
           </p>
 
           {/* provas de mecanismo */}

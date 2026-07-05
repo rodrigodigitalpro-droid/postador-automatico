@@ -4,9 +4,6 @@ import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { z } from 'zod';
 import { auth } from '@/lib/auth';
-import { db } from '@/lib/db';
-import { subscriptions } from '@/db/schema';
-import { eq } from 'drizzle-orm';
 import { getStripe, getOrCreateSubscription } from '@/lib/stripe';
 import { PLANS, type PurchasablePlan } from '@/lib/plans';
 
@@ -75,12 +72,9 @@ export async function createCheckoutSession(rawData: unknown): Promise<CreateChe
       return { success: false, error: 'Não foi possível iniciar o checkout' };
     }
 
-    // Persiste o plano pretendido (status muda só via webhook após pagamento).
-    await db
-      .update(subscriptions)
-      .set({ plan, updatedAt: new Date() })
-      .where(eq(subscriptions.userId, userId));
-
+    // D2 (M-108) — NÃO gravamos o plano aqui: o webhook deriva/aplica o plano em
+    // checkout.session.completed (após pagamento). Gravar na criação do checkout
+    // concederia entitlements sem pagar caso o usuário abandonasse o Checkout.
     checkoutUrl = checkout.url;
   } catch (err) {
     console.error('[billing] checkout error', err);

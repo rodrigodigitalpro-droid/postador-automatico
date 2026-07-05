@@ -44,6 +44,11 @@ import {
   type ContentFormat,
   type PurchasablePlan,
 } from '@/lib/plans';
+import {
+  SUPPORTED_PLATFORMS,
+  PLATFORM_LABEL,
+  PLATFORM_AUTOMATION,
+} from '@/lib/platforms';
 
 // ============================================================
 // LANDING PAGE PÚBLICA — redesign premium "Nebula" (W-23).
@@ -53,7 +58,16 @@ import {
 // Rota '/' pública e estática. CTAs (/register,/login) e âncoras preservados.
 // ============================================================
 
-const REDES = ['Instagram', 'Threads', 'YouTube Shorts', 'TikTok', 'LinkedIn'];
+// D1 (M-108) — HONESTIDADE: o motor só publica de fato nas redes 'ready'
+// (Instagram, Threads, YouTube Shorts). TikTok/LinkedIn estão 'credential' —
+// aguardando aprovação das APIs oficiais, sem prazo implícito. Derivamos as
+// listas de platforms.ts (fonte de verdade) em vez de arrays hardcoded.
+const REDES_PUBLICA = SUPPORTED_PLATFORMS.filter(
+  (p) => PLATFORM_AUTOMATION[p] === 'ready',
+).map((p) => PLATFORM_LABEL[p]);
+const REDES_AGUARDANDO = SUPPORTED_PLATFORMS.filter(
+  (p) => PLATFORM_AUTOMATION[p] === 'credential',
+).map((p) => PLATFORM_LABEL[p]);
 
 // ---- Problema (dores) ----
 const PAIN = [
@@ -70,7 +84,10 @@ const GAIN = [
   'Os números viram ajuste real na próxima estratégia.',
 ] as const;
 
-// ---- Funcionalidades (12) ----
+// ---- Funcionalidades ----
+// D7 (M-108) — enriquece o item de reel e adiciona o post de texto nativo do
+// Threads como funcionalidade separada (texto puro não entra na matriz de
+// formatos por plano — é opcional e keyed por conta, não por ContentFormat).
 const FEATURES = [
   { icon: ClipboardList, title: 'Briefing guiado da marca' },
   { icon: UserSearch, title: 'Análise de perfil e autoridade' },
@@ -78,9 +95,11 @@ const FEATURES = [
   { icon: Target, title: 'Estratégia de conteúdo por nicho' },
   { icon: CalendarClock, title: 'Calendário editorial automático' },
   { icon: Wand2, title: 'Geração de posts multiformato' },
+  { icon: Sparkles, title: 'Reels animados com narração e legendas sincronizadas' },
+  { icon: Feather, title: 'Posts de texto nativos no Threads — em todos os planos (opcional, cadência configurável)' },
   { icon: SlidersHorizontal, title: 'Três modos de publicação' },
   { icon: ShieldCheck, title: 'Curadoria por nota de qualidade' },
-  { icon: Send, title: 'Publicação em 5 redes sociais' },
+  { icon: Send, title: `Publicação automática em ${REDES_PUBLICA.length} redes sociais` },
   { icon: BarChart3, title: 'Painel de métricas em tempo real' },
   { icon: FileText, title: 'Relatório semanal de desempenho' },
   { icon: MessageCircle, title: 'Respostas automáticas a comentários' },
@@ -107,7 +126,8 @@ const COUNCIL = [
 // ---- Benefícios ----
 const BENEFICIOS = [
   'Recupera as horas que iam para pesquisa, criação e agendamento.',
-  'Mantém as cinco redes ativas com a mesma frequência, toda semana.',
+  // D1 (M-108) — sem número fixo: mantém ativas as redes com publicação oficial.
+  'Mantém suas redes conectadas ativas com a mesma frequência, toda semana.',
   'Publica com base em dados e tendências, não na pressa de última hora.',
   'Enxerga o que funciona — formatos, horários e temas — em um relatório claro.',
   'Mantém uma voz de marca consistente em todos os canais.',
@@ -128,7 +148,9 @@ const PUBLICO = [
 const PROOF = [
   { icon: Radar, title: 'Pauta do momento', description: 'Pesquisa o que está em alta no seu nicho nos últimos 7 dias — não conteúdo genérico.' },
   { icon: ShieldCheck, title: 'Qualidade auditada', description: 'Cada post recebe nota de 0 a 100 antes de ir ao ar, no modo que você escolher.' },
-  { icon: Send, title: 'Publicação real', description: 'Conexão oficial com Instagram, Threads, YouTube Shorts, TikTok e LinkedIn.' },
+  // D1 (M-108) — descrição derivada: publicação oficial nas redes 'ready';
+  // TikTok/LinkedIn aguardando aprovação das APIs oficiais (não incluídas aqui).
+  { icon: Send, title: 'Publicação real', description: `Conexão e publicação oficial em ${REDES_PUBLICA.join(', ')}.` },
   { icon: TrendingUp, title: 'Decisão por dados', description: 'Métricas e relatório semanal realimentam a estratégia do próximo ciclo.' },
 ] as const;
 
@@ -142,7 +164,10 @@ const TRUST = [
 const FAQ = [
   { q: 'A IA publica sozinha sem eu ver?', a: 'Só se você escolher o modo automático. Há também o semiautomático com curadoria por nota e o manual, com aprovação total sua.' },
   { q: 'Como funciona a curadoria por nota de qualidade?', a: 'Cada post recebe uma nota; no modo semiautomático, você define o limite a partir do qual a publicação é liberada automaticamente.' },
-  { q: 'Quais redes são atendidas?', a: 'Instagram, Threads, YouTube Shorts, TikTok e LinkedIn, com o conteúdo adaptado ao formato de cada uma.' },
+  // D1 (M-108) — resposta HONESTA (corrige também o JSON-LD gerado do FAQ):
+  // publicação automática só nas redes 'ready'; TikTok/LinkedIn aguardam
+  // aprovação das APIs oficiais (sem prazo prometido).
+  { q: 'Quais redes são atendidas?', a: `Publicação automática em ${REDES_PUBLICA.join(', ')}, com o conteúdo adaptado ao formato de cada uma. ${REDES_AGUARDANDO.join(' e ')} estão em preparação, aguardando aprovação das APIs oficiais.` },
   { q: 'De onde vêm as tendências usadas na pauta?', a: 'De uma pesquisa do que está em alta no seu nicho dentro dos últimos 7 dias, para a pauta refletir o momento atual.' },
   { q: 'Vocês prometem viralização ou número de seguidores?', a: 'Não. Entregamos estratégia, produção e dados; o resultado depende do seu nicho, mercado e consistência.' },
   { q: 'Preciso saber de marketing para usar?', a: 'Não. O briefing guiado conduz a configuração e a IA cuida da parte estratégica e operacional.' },
@@ -181,7 +206,8 @@ function planBullets(plan: PurchasablePlan): string[] {
     const formats = `Formatos: ${cfg.allowedFormats.map((f) => FORMAT_LABEL[f]).join(', ')}`;
     return [
       'Estrategista completo: briefing, tendências e métricas',
-      'Publicação nas 5 redes sociais',
+      // D1 (M-108) — número derivado das redes com publicação oficial ('ready').
+      `Publicação automática em ${REDES_PUBLICA.length} redes sociais`,
       accounts,
       formats,
       regen,
@@ -812,7 +838,8 @@ export default function LandingPage() {
           </nav>
           <p className="text-center text-xs sm:text-right">
             &copy; {year} Postador Automático.
-            <br className="sm:hidden" /> Publica em {REDES.join(', ')}.
+            {/* D1 (M-108) — só lista as redes com publicação oficial ('ready'). */}
+            <br className="sm:hidden" /> Publica em {REDES_PUBLICA.join(', ')}.
           </p>
         </div>
       </footer>

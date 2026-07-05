@@ -334,6 +334,16 @@ export const enqueueContentTask = task({
       // updatedAt fresco (o `now` do row foi fixado antes da geração, que pode
       // ter levado minutos) — reflete o momento real da reescrita.
       updateFields.updatedAt = new Date();
+      // M-108 #A5 — LIMPEZA de campos herdados do post antigo. buildPublicationRow
+      // NÃO escreve estas colunas, então o { ...row } as omite e o UPDATE in-place
+      // deixaria os valores ANTIGOS na linha (mídia/ids/estado de outro conteúdo
+      // que não existe mais). Zeramos explicitamente: capa do reel anterior,
+      // id de mídia na plataforma (o post nunca foi publicado nessa versão nova),
+      // data de publicação e motivo de falha (regenerar limpa o erro anterior).
+      updateFields.coverUrl = null;
+      updateFields.platformMediaId = null;
+      updateFields.publishedAt = null;
+      updateFields.failureReason = null;
       await db
         .update(publications)
         .set(updateFields)

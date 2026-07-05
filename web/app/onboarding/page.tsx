@@ -3,6 +3,7 @@
 import { useEffect, useState, useTransition } from 'react';
 import { CheckCircle2, ChevronLeft, ChevronRight, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { ConnectInstagramButton } from '@/components/connect-instagram-button';
 import {
@@ -181,11 +182,18 @@ function StepInstagram({
 
 function StepNicho({
   value,
+  custom,
   onChange,
+  onCustomChange,
 }: {
   value: string;
+  custom: string;
   onChange: (v: string | null) => void;
+  onCustomChange: (v: string) => void;
 }) {
+  // F3 (M-108) — 'outro' revela um input de texto livre (mesmo contrato do
+  // Settings: min 3 / max 200). O restante grava o LABEL humano no submit.
+  const isOutro = value === 'outro';
   return (
     <div className="space-y-4">
       <div className="space-y-2 text-center">
@@ -209,6 +217,21 @@ function StepNicho({
           ))}
         </SelectContent>
       </Select>
+      {isOutro && (
+        <div className="space-y-1.5">
+          <Input
+            value={custom}
+            onChange={(e) => onCustomChange(e.target.value)}
+            placeholder="Descreva seu nicho (ex.: jardinagem urbana)"
+            minLength={3}
+            maxLength={200}
+            autoFocus
+          />
+          <p className="text-xs text-muted-foreground">
+            Quanto mais específico, melhor o conteúdo. Mínimo de 3 caracteres.
+          </p>
+        </div>
+      )}
     </div>
   );
 }
@@ -327,12 +350,25 @@ export default function OnboardingPage() {
 
   // Form state
   const [nicho, setNicho] = useState('');
+  // F3 (M-108) — texto livre quando o usuário escolhe 'Outro'.
+  const [nichoCustom, setNichoCustom] = useState('');
   const [tom, setTom] = useState('');
   const [idioma, setIdioma] = useState('pt-BR');
   const [frequencia, setFrequencia] = useState('3');
 
+  // F3 (M-108) — o valor GRAVADO no banco: texto livre de 'Outro' (trim) ou o
+  // LABEL humano do nicho selecionado ('Saúde e Bem-Estar'). O registro de nicho
+  // do motor resolve por substring case-insensitive — labels casam melhor que
+  // slugs. Nunca grava o slug cru ('saude_bem_estar').
+  const resolvedNicho =
+    nicho === 'outro'
+      ? nichoCustom.trim()
+      : NICHO_OPTIONS.find((o) => o.value === nicho)?.label ?? nicho;
+
   const isNextDisabled = () => {
-    if (step === 2 && !nicho) return true;
+    // F3 (M-108) — 'Outro' exige texto com >= 3 caracteres (contrato do Settings).
+    if (step === 2 && (!nicho || (nicho === 'outro' && nichoCustom.trim().length < 3)))
+      return true;
     if (step === 3 && (!tom || !idioma)) return true;
     if (step === 4 && !frequencia) return true;
     return false;
@@ -345,7 +381,7 @@ export default function OnboardingPage() {
       // Step 4: submit
       startTransition(async () => {
         await completeOnboarding({
-          nicho,
+          nicho: resolvedNicho,
           tom,
           idioma,
           frequencia: parseInt(frequencia, 10),
@@ -373,7 +409,12 @@ export default function OnboardingPage() {
             <StepInstagram onSkip={handleInstagramSkip} igStatus={igStatus} />
           )}
           {step === 2 && (
-            <StepNicho value={nicho} onChange={(v) => { if (v) setNicho(v); }} />
+            <StepNicho
+              value={nicho}
+              custom={nichoCustom}
+              onChange={(v) => { if (v) setNicho(v); }}
+              onCustomChange={setNichoCustom}
+            />
           )}
           {step === 3 && (
             <StepTom

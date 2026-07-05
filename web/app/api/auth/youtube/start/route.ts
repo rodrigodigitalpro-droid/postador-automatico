@@ -1,8 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { headers, cookies } from 'next/headers';
 import { randomBytes } from 'node:crypto';
+import { and, count, eq } from 'drizzle-orm';
 import { auth } from '@/lib/auth';
 import { getUserAccess } from '@/lib/access';
+import { db } from '@/lib/db';
+import { socialAccounts } from '@/db/schema';
+import { canAddAccount, toPlan } from '@/lib/plans';
 
 // Inicia o OAuth do YOUTUBE (v4.2 — M-27) para upload de Shorts. Usa as
 // MESMAS credenciais Google do login do painel; exige (F-13 do fundador):
@@ -30,9 +34,33 @@ export async function GET(request: NextRequest) {
   }
 
   // PAYWALL (W-26): conectar conta exige plano ativo/trial válido.
-  const { entitled } = await getUserAccess(session.user.id);
+  const { entitled, subscription } = await getUserAccess(session.user.id);
   if (!entitled) {
     return NextResponse.redirect(new URL('/billing?upgrade=connect', request.url));
+  }
+
+  // D4 (M-108) — PRÉ-GATE DE UX do limite de contas (evita o round-trip OAuth).
+  // O gate REAL fica no callback. YouTube é 1 conta por plataforma: se já há
+  // canal YouTube ativo, é reconexão (sempre permitida). Sem conta prévia + no
+  // teto = conta nova → bloqueia aqui.
+  const userId = session.user.id;
+  const [{ value: activeCount }] = await db
+    .select({ value: count() })
+    .from(socialAccounts)
+    .where(and(eq(socialAccounts.userId, userId), eq(socialAccounts.isActive, true)));
+  const [existingYt] = await db
+    .select({ id: socialAccounts.id })
+    .from(socialAccounts)
+    .where(
+      and(
+        eq(socialAccounts.userId, userId),
+        eq(socialAccounts.platform, 'youtube'),
+        eq(socialAccounts.isActive, true),
+      ),
+    )
+    .limit(1);
+  if (!existingYt && !canAddAccount(toPlan(subscription.plan), activeCount)) {
+    return NextResponse.redirect(new URL('/billing?upgrade=accounts', request.url));
   }
 
   const clientId = process.env.GOOGLE_CLIENT_ID;

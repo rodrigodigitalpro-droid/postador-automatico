@@ -7,13 +7,18 @@ import { z } from 'zod';
 import { auth } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { publications } from '@/db/schema';
-import { eq, and, ne, gte, lt, isNotNull, sql } from 'drizzle-orm';
+import { eq, and, ne, gte, lt, isNotNull, inArray, sql } from 'drizzle-orm';
 
 // ============================================================
 // CONSTANTES DE LIMITE DE AGENDAMENTO
 // ============================================================
 const MAX_PER_DAY = 3;
 const MAX_PER_MONTH = 21;
+
+// G2-guarda-drag — só estes estados podem ser reagendados (ainda estão na fila
+// viva). Também são os ÚNICOS que consomem os slots 3/dia e 21/mês: um post já
+// publicado é histórico e não pode "gastar" um horário do mês.
+const RESCHEDULABLE_STATUSES = ['pending', 'approved'] as const;
 
 // ============================================================
 // HELPERS
@@ -59,6 +64,11 @@ async function getOwnedPublication(publicationId: string, userId: string) {
 /**
  * Conta publicações agendadas do usuário num intervalo [from, to),
  * excluindo a própria publicação que está sendo reagendada.
+ *
+ * G2-guarda-drag — conta APENAS pending/approved contra os limites 3/dia e
+ * 21/mês. Posts published/failed/publishing são histórico/terminais e não
+ * ocupam slots: antes um dia cheio de posts já publicados barrava reagendar
+ * um pending pra lá, o que era falso-positivo de limite.
  */
 async function countScheduled(
   userId: string,
@@ -73,6 +83,7 @@ async function countScheduled(
       and(
         eq(publications.userId, userId),
         ne(publications.id, excludePublicationId),
+        inArray(publications.status, [...RESCHEDULABLE_STATUSES]),
         isNotNull(publications.scheduledFor),
         gte(publications.scheduledFor, from),
         lt(publications.scheduledFor, to),
@@ -118,6 +129,23 @@ export async function reschedulePublication(
 
   try {
     const pub = await getOwnedPublication(publicationId, userId);
+
+    // G2-guarda-drag — recusa reagendar posts fora da fila viva. Mensagens
+    // distintas por estado (o usuário precisa saber POR QUÊ, não só "não pode"):
+    //   publishing → em trânsito pro Instagram, mexer agora corromperia o envio;
+    //   failed     → o caminho é regenerar (o motor cria uma linha nova), não reagendar;
+    //   published  → é histórico imutável.
+    if (!(RESCHEDULABLE_STATUSES as readonly string[]).includes(pub.status)) {
+      const reason =
+        pub.status === 'publishing'
+          ? 'post em publicação — aguarde'
+          : pub.status === 'failed'
+            ? 'post com falha: regenere para reagendar'
+            : pub.status === 'published'
+              ? 'post já publicado não pode ser reagendado'
+              : 'este post não pode ser reagendado no estado atual';
+      return { success: false, error: reason };
+    }
 
     // Preservar o horário original (hora/minuto/segundo) ao mudar só o dia.
     // Usa o horário de scheduledFor existente; se não houver, usa meia-noite UTC.

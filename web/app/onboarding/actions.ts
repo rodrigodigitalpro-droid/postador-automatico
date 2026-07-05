@@ -8,11 +8,9 @@ import { db } from '@/lib/db';
 import { users, socialAccounts } from '@/db/schema';
 import { eq } from 'drizzle-orm';
 
-const VALID_NICHOS = [
-  'saude_bem_estar', 'fitness', 'alimentacao', 'estetica', 'moda',
-  'empreendedorismo', 'marketing_digital', 'financas', 'educacao',
-  'inteligência artificial', 'tecnologia', 'fotografia', 'culinaria', 'pets', 'viagens', 'outro',
-] as const;
+// F3 (M-108) — nicho deixou de ser enum de slugs: é campo LIVRE (contrato do
+// Settings). O onboarding grava o LABEL humano ou o texto de 'Outro'; a lista de
+// slugs antiga foi removida por não ter mais consumidor.
 
 // M-68 — vocabulário ÚNICO, espelha src/schemas/client-config.ts (motor) e o
 // Settings. Antes era disjunto → o motor descartava a escolha (normalizeTom/Idioma).
@@ -21,11 +19,36 @@ const VALID_TOMS = ['formal', 'casual', 'inspirador', 'humoristico'] as const;
 const VALID_IDIOMAS = ['pt-BR', 'en-US', 'es-ES'] as const;
 
 const onboardingSchema = z.object({
-  nicho: z.enum(VALID_NICHOS),
+  // F3 (M-108) — nicho é campo LIVRE, mesmo contrato do Settings (input de texto):
+  // 'Outro' vira texto do usuário e os demais gravam o LABEL humano ('Saúde e
+  // Bem-Estar'), que casa melhor por substring no registro do motor que o slug.
+  nicho: z.string().trim().min(3).max(200),
   tom: z.enum(VALID_TOMS),
   idioma: z.enum(VALID_IDIOMAS),
-  frequencia: z.number().int().min(1).max(7),
+  // F1 (M-108) — 'frequencia' aceito-e-ignorado (como no Settings): a fonte de
+  // verdade da agenda é scheduleDays, derivado abaixo. Manter o campo aceito
+  // evita quebrar submits antigos/campos residuais.
+  frequencia: z.coerce.number().int().min(1).max(7).optional(),
 });
+
+// F1 (M-108) — mapeia a escolha de frequência do onboarding para os dias 0-6
+// (0=domingo..6=sábado, mesma semântica de scheduleDays no motor/Settings).
+// 7 = todos os dias → null (o motor trata "sem dias marcados" = todos os dias).
+function scheduleDaysFromFrequencia(frequencia: number): number[] | null {
+  switch (frequencia) {
+    case 1:
+      return [2]; // terça
+    case 2:
+      return [2, 4]; // terça e quinta
+    case 3:
+      return [1, 3, 5]; // seg, qua, sex
+    case 5:
+      return [1, 2, 3, 4, 5]; // seg a sex
+    case 7:
+    default:
+      return null; // todos os dias
+  }
+}
 
 export async function completeOnboarding(rawData: unknown) {
   const session = await auth.api.getSession({ headers: await headers() });
@@ -55,13 +78,19 @@ export async function completeOnboarding(rawData: unknown) {
     .where(eq(socialAccounts.userId, userId));
 
   if (existingSocialAccounts.length > 0) {
+    // F1 (M-108) — deriva os dias da agenda da escolha de frequência e grava
+    // scheduleDays (fonte de verdade consumida pelo cron), em vez de gravar
+    // 'frequencia' (coluna morta que nenhum motor lia). LIMITAÇÃO CONHECIDA:
+    // este update só roda quando já existe conta conectada — persistência por
+    // usuário (sem conta) é projeto à parte (migration).
+    const scheduleDays = scheduleDaysFromFrequencia(data.frequencia ?? 3);
     await db
       .update(socialAccounts)
       .set({
         nicho: data.nicho,
         tom: data.tom,
         idioma: data.idioma,
-        frequencia: data.frequencia,
+        scheduleDays: scheduleDays === null ? null : JSON.stringify(scheduleDays),
       })
       .where(eq(socialAccounts.userId, userId));
   }

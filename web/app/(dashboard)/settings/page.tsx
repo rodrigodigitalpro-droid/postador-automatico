@@ -6,6 +6,7 @@ import { db } from '@/lib/db';
 import { socialAccounts } from '@/db/schema';
 import { SettingsForm } from '@/components/settings-form';
 import { ConnectionsCard } from '@/components/connections-card';
+import { AutopilotModeCard } from '@/components/autopilot-mode-card';
 import { AutopilotScheduleCard } from '@/components/autopilot-schedule-card';
 import { PageHeader } from '@/components/page-header';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -63,10 +64,22 @@ export default async function SettingsPage() {
       {/* v4.2 — conexões multiplataforma */}
       <ConnectionsCard connections={connections} />
 
+      {/* F5 (M-108) — modo de publicação ACIMA da agenda: a agenda promete
+          "gera e publica sozinha", mas isso só vale conforme o modo (default =
+          aprovação manual). Mostrar o modo aqui alinha a promessa à realidade. */}
+      {primary && (
+        <AutopilotModeCard
+          socialAccountId={primary.id}
+          initialMode={primary.autoPublishMode}
+        />
+      )}
+
       {/* v4.3 — agenda do piloto automático */}
       {primary && (
         <AutopilotScheduleCard
           socialAccountId={primary.id}
+          // F6 (M-108) — passa o nicho pra mostrar os picos REAIS do nicho no modo picos.
+          niche={primary.nicho}
           initial={{
             scheduleDays: parseJsonArray<number>(primary.scheduleDays, []),
             scheduleTimes: parseJsonArray<string>(primary.scheduleTimes, []),

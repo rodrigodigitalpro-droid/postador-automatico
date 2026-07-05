@@ -15,6 +15,12 @@ import {
   Send,
   Sparkles,
 } from 'lucide-react';
+import {
+  SUPPORTED_PLATFORMS,
+  PLATFORM_LABEL,
+  PLATFORM_AUTOMATION,
+  type Platform,
+} from '@/lib/platforms';
 
 // ============================================================
 // ProductConsole — DEMO AUTOMÁTICA EM LOOP (W-24).
@@ -28,13 +34,20 @@ import {
 //   É uma PRÉVIA ilustrativa do painel (rotulada como tal).
 // ============================================================
 
-const PLATFORMS: { name: string; Icon: IconType }[] = [
-  { name: 'Instagram', Icon: SiInstagram },
-  { name: 'Threads', Icon: SiThreads },
-  { name: 'YouTube Shorts', Icon: SiYoutubeshorts },
-  { name: 'TikTok', Icon: SiTiktok },
-  { name: 'LinkedIn', Icon: FaLinkedinIn },
-];
+// D1 (M-108) — a demo só mostra as redes com publicação oficial LIBERADA
+// ('ready' em platforms.ts). TikTok/LinkedIn ('credential') não entram, para o
+// mock não sugerir publicação que o motor ainda não faz.
+const PLATFORM_ICON: Partial<Record<Platform, IconType>> = {
+  instagram: SiInstagram,
+  threads: SiThreads,
+  youtube: SiYoutubeshorts,
+  tiktok: SiTiktok,
+  linkedin: FaLinkedinIn,
+};
+
+const PLATFORMS: { name: string; Icon: IconType }[] = SUPPORTED_PLATFORMS.filter(
+  (p) => PLATFORM_AUTOMATION[p] === 'ready' && PLATFORM_ICON[p],
+).map((p) => ({ name: PLATFORM_LABEL[p], Icon: PLATFORM_ICON[p]! }));
 
 type Stage = {
   indicator: string;
@@ -48,7 +61,7 @@ const STAGES: Stage[] = [
   { indicator: 'Analisando tendências', icon: Radar, tone: 'violet' },
   { indicator: 'Conteúdo gerado', icon: Sparkles, tone: 'cyan' },
   { indicator: 'Post agendado', icon: CalendarCheck, tone: 'cyan' },
-  { indicator: 'Publicado nas 5 redes', icon: Send, tone: 'ok' },
+  { indicator: 'Publicado nas redes conectadas', icon: Send, tone: 'ok' },
   { indicator: 'Métricas atualizadas', icon: BarChart3, tone: 'ok' },
 ];
 
@@ -168,7 +181,7 @@ function StagePanel({ index }: { index: number }) {
     return (
       <div className="flex flex-col items-center justify-center gap-3 py-3">
         <CheckCircle2 className="size-9 text-brand" />
-        <p className="text-sm font-medium text-foreground">Publicado nas 5 redes</p>
+        <p className="text-sm font-medium text-foreground">Publicado nas redes conectadas</p>
         <div className="flex items-center gap-3 text-muted-foreground">
           {PLATFORMS.map(({ name, Icon }) => (
             <Icon key={name} className="size-4" title={name} aria-hidden />

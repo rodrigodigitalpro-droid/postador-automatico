@@ -8,6 +8,7 @@ import {
   Send,
   History,
   Share2,
+  Shuffle,
 } from 'lucide-react';
 import { PLATFORM_LABEL, type Platform } from '@/lib/platforms';
 import { peakWindowLabels, nextWindowLabel } from '@/lib/niche-windows';
@@ -25,11 +26,14 @@ import { peakWindowLabels, nextWindowLabel } from '@/lib/niche-windows';
 //   - PRÓXIMA PUBLICAÇÃO viável + ÚLTIMA PUBLICAÇÃO real + REDES conectadas.
 // ============================================================
 
+// B6a — o produto publica em VÁRIAS redes (o alvo é definido na aprovação /
+// nas redes conectadas), não só no Instagram. O copy fixo "no Instagram" mentia
+// pra quem publica no Threads/YouTube — troca por "nas suas redes".
 const MODE_INFO: Record<string, { label: string; desc: string; step3: string }> = {
   manual: {
     label: 'Aprovação manual',
     desc: 'cada post espera o seu OK antes de publicar',
-    step3: 'Você revisa e aprova — e ele publica no Instagram.',
+    step3: 'Você revisa e aprova — e ele publica nas suas redes.',
   },
   gate: {
     label: 'Piloto com curadoria',
@@ -39,7 +43,7 @@ const MODE_INFO: Record<string, { label: string; desc: string; step3: string }> 
   auto: {
     label: 'Piloto automático total',
     desc: 'publica tudo automaticamente, sem revisão',
-    step3: 'Ele publica tudo automaticamente no Instagram.',
+    step3: 'Ele publica tudo automaticamente nas suas redes.',
   },
 };
 
@@ -92,12 +96,25 @@ export function ReadyStatusPanel({
   const missing: string[] = [];
   if (!hasNetwork) missing.push('Conecte uma rede pra começar a publicar');
   if (!hasSchedule) missing.push('Defina a agenda do piloto automático');
-  const isOn = hasNetwork && hasSchedule;
+  // B6d — sem nicho a IA não tem tema/janelas de pico; a geração fica sem norte.
+  // Entra como pendência do selo (a automação não deve fingir estar "LIGADA").
+  if (!niche) missing.push('Defina seu nicho em Configurações');
+  const isOn = hasNetwork && hasSchedule && Boolean(niche);
 
   // ── HORÁRIOS REAIS ────────────────────────────────────────────────────────
   // Modo picos → primeiras `postsPerDay` janelas do nicho; fixos → os do usuário.
   const peakLabels = usePeak ? peakWindowLabels(niche, postsPerDay) : scheduleTimes;
   const timesLabel = peakLabels.join(' · ');
+
+  // B6e — o cron de planejamento roda ~06:00 BRT, então um horário fixo ANTES
+  // das 07:00 nunca dispara naquele dia (o post do dia ainda nem foi planejado).
+  // Filtramos esses horários do cálculo de "próximo post" e avisamos o usuário
+  // (em vez de prometer uma publicação que nunca acontece — honestidade).
+  const MIN_FIXED_TIME = '07:00';
+  const earlyFixedTimes = usePeak
+    ? []
+    : [...scheduleTimes].filter((t) => t < MIN_FIXED_TIME).sort();
+  const hasEarlyFixedTimes = earlyFixedTimes.length > 0;
 
   // ── PRÓXIMA PUBLICAÇÃO ─────────────────────────────────────────────────────
   let nextLabel: string | null = null;
@@ -106,16 +123,21 @@ export function ReadyStatusPanel({
       const next = nextWindowLabel(niche, postsPerDay);
       nextLabel = next.isTomorrow ? `${next.label} (amanhã)` : `${next.label} (hoje)`;
     } else {
-      // Horários fixos: o próximo "HH:MM" >= agora (BRT); senão o 1º de amanhã.
-      const sorted = [...scheduleTimes].sort();
-      const nowBrt = new Intl.DateTimeFormat('pt-BR', {
-        timeZone: 'America/Sao_Paulo',
-        hour: '2-digit',
-        minute: '2-digit',
-        hour12: false,
-      }).format(new Date());
-      const upcoming = sorted.find((t) => t >= nowBrt);
-      nextLabel = upcoming ? `${upcoming} (hoje)` : `${sorted[0]} (amanhã)`;
+      // Horários fixos VIÁVEIS (>= 07:00): o próximo "HH:MM" >= agora (BRT);
+      // senão o 1º de amanhã. Se TODOS forem < 07:00, não há próximo viável.
+      const sorted = [...scheduleTimes].filter((t) => t >= MIN_FIXED_TIME).sort();
+      if (sorted.length === 0) {
+        nextLabel = null;
+      } else {
+        const nowBrt = new Intl.DateTimeFormat('pt-BR', {
+          timeZone: 'America/Sao_Paulo',
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: false,
+        }).format(new Date());
+        const upcoming = sorted.find((t) => t >= nowBrt);
+        nextLabel = upcoming ? `${upcoming} (hoje)` : `${sorted[0]} (amanhã)`;
+      }
     }
   }
 
@@ -192,6 +214,16 @@ export function ReadyStatusPanel({
             <p className="text-xs text-muted-foreground/80">
               {postsPerDay} post{postsPerDay !== 1 ? 's' : ''}/dia · {diasLabel} (~{weeklyPosts}/semana)
             </p>
+            {/* B6e — aviso: horário fixo antes das 07:00 não dispara (o cron
+                planeja o dia por volta das 06:00 BRT). */}
+            {hasEarlyFixedTimes && (
+              <p className="mt-1 flex items-start gap-1 text-xs text-amber-400">
+                <AlertTriangle className="mt-0.5 size-3 shrink-0" />
+                {earlyFixedTimes.join(' · ')} não dispara(m): horários antes das
+                07:00 (BRT) ficam antes do planejamento do dia. Use um horário a
+                partir das 07:00.
+              </p>
+            )}
           </div>
         </div>
 
@@ -200,7 +232,11 @@ export function ReadyStatusPanel({
           <div className="text-sm">
             <p className="font-semibold">Próxima publicação</p>
             <p className="text-muted-foreground">
-              {nextLabel ? `${nextLabel} · BRT` : 'Pausada até resolver o que falta acima'}
+              {nextLabel
+                ? `${nextLabel} · BRT`
+                : isOn
+                  ? 'Sem horário viável — ajuste a agenda para depois das 07:00'
+                  : 'Pausada até resolver o que falta acima'}
             </p>
           </div>
         </div>
@@ -231,6 +267,20 @@ export function ReadyStatusPanel({
           </div>
         </div>
 
+        {/* B6c — deixa explícito que a IA reveza FORMATOS de mídia (carrossel /
+            reel / imagem) automaticamente. Texto é lane separada (Threads), então
+            NÃO entra no rodízio citado aqui. */}
+        <div className="flex gap-2">
+          <Shuffle className="mt-0.5 size-4 shrink-0 text-brand" />
+          <div className="text-sm">
+            <p className="font-semibold">Formatos</p>
+            <p className="text-muted-foreground">
+              reveza carrossel, reel e imagem automaticamente, pegando carona em
+              assuntos em alta do momento
+            </p>
+          </div>
+        </div>
+
         <div className="flex gap-2">
           <Eye className="mt-0.5 size-4 shrink-0 text-brand" />
           <div className="text-sm">
@@ -256,7 +306,8 @@ export function ReadyStatusPanel({
           Como funciona
         </p>
         <ol className="space-y-1 text-sm text-muted-foreground">
-          <li><strong className="text-foreground">1.</strong> A IA cria o conteúdo (texto + imagem) no seu nicho e na sua voz.</li>
+          {/* B6b — o produto reveza vários formatos, não só "texto + imagem". */}
+          <li><strong className="text-foreground">1.</strong> A IA cria o conteúdo (carrossel, reel animado, imagem ou texto) no seu nicho e na sua voz.</li>
           <li><strong className="text-foreground">2.</strong> Ele entra na fila e é agendado para o horário de pico.</li>
           <li><strong className="text-foreground">3.</strong> {info.step3}</li>
         </ol>
