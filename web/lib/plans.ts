@@ -28,9 +28,15 @@ export interface PlanConfig {
 
 export const PLANS: Record<Plan, PlanConfig> = {
   trial: {
+    // M-109 #escada-de-formatos — o teste grátis de 7 dias PROVA o produto
+    // inteiro: imagem + carrossel + reel liberados. PORQUÊ: a escada por plano
+    // (Starter→imagem, Pro→+carrossel, Agency→+reel) vale para quem JÁ ASSINOU;
+    // durante o trial o cliente experimenta tudo pra decidir com conhecimento de
+    // causa. Justiça (M-109): quem paga Agency recebe a exclusiva; quem testa vê
+    // tudo. A promessa da LP passa a bater com o que o motor gera.
     label: 'Trial',
     maxAccounts: 2,
-    allowedFormats: ['image'],
+    allowedFormats: ['image', 'carousel', 'reel'],
     regenerationsPerMonth: 3,
     priceMonthly: 0,
     stripePriceId: undefined,

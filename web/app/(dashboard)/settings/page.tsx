@@ -101,6 +101,11 @@ export default async function SettingsPage() {
             nicho: primary.nicho ?? '',
             tom: primary.tom ?? 'casual',
             idioma: primary.idioma ?? 'pt-BR',
+            // M-109 #controle-de-marca — defaults = comportamento atual (ligados;
+            // voz no padrão do sistema). reelVoice null → '' (padrão do sistema).
+            trendjackingEnabled: primary.trendjackingEnabled ?? true,
+            followSlideEnabled: primary.followSlideEnabled ?? true,
+            reelVoice: primary.reelVoice ?? '',
           }}
         />
       ) : (

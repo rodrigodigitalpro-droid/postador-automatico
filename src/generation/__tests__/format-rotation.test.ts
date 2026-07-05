@@ -50,4 +50,47 @@ describe("pickNextFormat (M-69 — rodízio de formato)", () => {
     // carousel e image com count 1, video com count 1 → todos 1 → LRU: o mais antigo
     expect(pickNextFormat(["video", "carousel", "image"])).toBe("video"); // video é o mais antigo
   });
+
+  // ── M-109 #escada-de-formatos — o rodízio respeita a escada do plano (allowed).
+  describe("gating por plano (parâmetro allowed)", () => {
+    it("default (sem allowed) = retrocompat: rodízio cheio, escolhe video no backlog de carrossel", () => {
+      // sem passar allowed, comportamento idêntico ao M-69 original.
+      expect(
+        pickNextFormat(["carousel", "carousel", "carousel", "image", "carousel"]),
+      ).toBe("video");
+    });
+
+    it("starter (só image) → SEMPRE image, mesmo com backlog que pediria reel", () => {
+      // interseção ROTATION ∩ {image} = [image]. Nunca gera reel pra Starter.
+      expect(pickNextFormat([], ["image"])).toBe("image");
+      expect(
+        pickNextFormat(["image", "image", "image"], ["image"]),
+      ).toBe("image");
+    });
+
+    it("pro (image+carousel) → nunca escolhe video, alterna entre os 2 liberados", () => {
+      const allowed = ["image", "carousel"] as const;
+      const seq: string[] = [];
+      const produced = (f: string) => (f === "video" ? "reel" : f);
+      for (let i = 0; i < 4; i++) seq.push(produced(pickNextFormat(seq, [...allowed])));
+      expect(seq).not.toContain("reel");
+      expect(new Set(seq)).toEqual(new Set(["image", "carousel"]));
+    });
+
+    it("trial/agency (tudo liberado) → converge para os 3 formatos, reel incluso", () => {
+      const allowed = ["image", "carousel", "reel"] as const;
+      const seq: string[] = [];
+      const produced = (f: string) => (f === "video" ? "reel" : f);
+      for (let i = 0; i < 3; i++) seq.push(produced(pickNextFormat(seq, [...allowed])));
+      expect(new Set(seq)).toEqual(new Set(["carousel", "image", "reel"]));
+    });
+
+    it("allowed vazio → fail-safe 'image' (piso do produto, nunca zera a geração)", () => {
+      expect(pickNextFormat(["carousel", "reel"], [])).toBe("image");
+    });
+
+    it("allowed só com 'reel' → gera video (ponte de vocabulário reel↔video)", () => {
+      expect(pickNextFormat([], ["reel"])).toBe("video");
+    });
+  });
 });

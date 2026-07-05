@@ -4,6 +4,7 @@ import { and, eq, ne, desc, inArray } from "drizzle-orm";
 import { db } from "../src/db/client.js";
 import { publications, socialAccounts, subscriptions } from "../src/db/schema.js";
 import { hasActiveAccess } from "../src/billing/access.js";
+import { allowedFormatsForPlan } from "../src/billing/plan-formats.js";
 import { ClientConfigSchema } from "../src/schemas/client-config.js";
 import { accountToClientConfig } from "../src/orchestration/account-to-config.js";
 import {
@@ -98,12 +99,26 @@ export const enqueueForActiveAccountsTask = schedules.task({
             userId: subscriptions.userId,
             status: subscriptions.status,
             trialEndsAt: subscriptions.trialEndsAt,
+            // M-109 #escada-de-formatos — o plano decide QUE formatos o autopilot
+            // pode gerar (starter só imagem, agency reel, trial tudo).
+            plan: subscriptions.plan,
           })
           .from(subscriptions)
           .where(inArray(subscriptions.userId, ownerIds))
       : [];
     const entitled = new Set(
       subs.filter((s) => hasActiveAccess(s, now)).map((s) => s.userId)
+    );
+    // M-109 #escada-de-formatos — formatos liberados POR DONO (vocabulário
+    // produzido: image/carousel/reel). Alimenta o rodízio pra ele nunca gerar
+    // um formato acima do plano. Dono sem linha aqui já foi barrado no `entitled`.
+    // SÓ assinaturas ATIVAS entram no mapa: um dono com 2 linhas (trial
+    // expirado + pago ativo) não pode ter o trial — que libera tudo — vencendo
+    // o Map por ordem não-determinística (review adversarial do M-109).
+    const allowedByOwner = new Map(
+      subs
+        .filter((s) => hasActiveAccess(s, now))
+        .map((s) => [s.userId, allowedFormatsForPlan(s.plan)])
     );
 
     // AUD-F7 — formatos recentes em UMA query batch (antes: 1 query POR conta =
@@ -203,6 +218,12 @@ export const enqueueForActiveAccountsTask = schedules.task({
         // horários do dia também se alternarem, não só dia-a-dia.
         const rotationHistory = [...recentFormats].reverse();
 
+        // M-109 #escada-de-formatos — formatos que o PLANO do dono libera. O
+        // rodízio abaixo só escolhe dentro dessa lista (ex.: starter nunca gera
+        // reel). Fallback ['image'] cobre o caso improvável de dono elegível sem
+        // linha no mapa (mantém o piso do produto, nunca zera a geração).
+        const allowedFormats = allowedByOwner.get(account.userId) ?? ["image"];
+
         // v4.3 AGENDA: horários do dia — fixos do usuário OU picos do nicho
         // (postsPerDay janelas). 1 post gerado POR HORÁRIO.
         const niche = account.nicho ?? "";
@@ -241,7 +262,8 @@ export const enqueueForActiveAccountsTask = schedules.task({
           // avança o histórico local pra o próximo horário do dia se alternar.
           let forceFormat: string | undefined;
           if (FORMAT_ROTATION_ON) {
-            forceFormat = pickNextFormat(rotationHistory);
+            // M-109 — o rodízio respeita a escada do plano (allowedFormats).
+            forceFormat = pickNextFormat(rotationHistory, allowedFormats);
             rotationHistory.push(forceFormat === "video" ? "reel" : forceFormat);
           }
 

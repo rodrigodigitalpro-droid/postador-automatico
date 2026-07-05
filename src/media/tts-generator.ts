@@ -32,6 +32,33 @@ const DEFAULT_VOICE_MAP: Record<string, string> = {
   "es-ES": "es-ES-AlvaroNeural",
 };
 
+// M-109 #controle-de-marca — vozes Edge FEMININAS equivalentes por idioma, para
+// o preset 'feminina' escolhido pela conta no painel. Cada uma é a contraparte
+// neural feminina do mapa masculino acima (Francisca ↔ Antônio em pt-BR; Ava
+// Multilingual ↔ Andrew Multilingual em en-US; Elvira ↔ Alvaro em es-ES).
+const FEMALE_VOICE_MAP: Record<string, string> = {
+  "pt-BR": "pt-BR-FranciscaNeural",
+  "en-US": "en-US-AvaMultilingualNeural",
+  "es-ES": "es-ES-ElviraNeural",
+};
+
+// M-109 — preset de voz do reel: gênero consistente NAS DUAS pontas do pipeline
+// (Gemini TTS natural + Edge no fallback). Sem preset → comportamento atual
+// (envs GEMINI_TTS_VOICE / TTS_VOICE_* mandam).
+export type VoicePreset = "masculina" | "feminina";
+
+/** Voz do Gemini TTS por preset (masculina = Charon; feminina = Kore). */
+const GEMINI_VOICE_BY_PRESET: Record<VoicePreset, string> = {
+  masculina: "Charon",
+  feminina: "Kore",
+};
+
+/** Mapa de vozes Edge por preset (masculina = mapa default; feminina = feminino). */
+const EDGE_VOICE_MAP_BY_PRESET: Record<VoicePreset, Record<string, string>> = {
+  masculina: DEFAULT_VOICE_MAP,
+  feminina: FEMALE_VOICE_MAP,
+};
+
 const VOICE_ENV_MAP: Record<string, string> = {
   "pt-BR": "TTS_VOICE_PT_BR",
   "en-US": "TTS_VOICE_EN_US",
@@ -45,7 +72,19 @@ const PROSODY_PITCH = 2; // +2% — tom levemente mais expressivo
 /** Estimativa de fala (palavras por minuto) usada como fallback de durationMs. */
 const WORDS_PER_MINUTE = 150;
 
-function resolveVoice(language: string): string {
+/**
+ * Voz Edge para o idioma. M-109 #controle-de-marca — precedência:
+ *   1) `preset` explícito da conta ('masculina'/'feminina') VENCE — o cliente
+ *      escolheu, então ignoramos a env do operador (senão a env global
+ *      sobrescreveria a escolha do cliente e o preset seria inócuo);
+ *   2) sem preset → env TTS_VOICE_* do operador (comportamento atual);
+ *   3) senão → mapa masculino default (M-88).
+ */
+function resolveVoice(language: string, preset?: VoicePreset): string {
+  if (preset) {
+    const map = EDGE_VOICE_MAP_BY_PRESET[preset];
+    return map[language] || map["pt-BR"];
+  }
   const envVar = VOICE_ENV_MAP[language];
   const override = envVar ? process.env[envVar] : undefined;
   if (override && override.trim().length > 0) {
@@ -70,7 +109,11 @@ export interface NarrationSegment {
  */
 export async function generateNarrationSegments(
   texts: string[],
-  language: string
+  language: string,
+  // M-109 #controle-de-marca — preset de voz escolhido pela conta ('masculina'/
+  // 'feminina'). Ausente → comportamento atual (envs GEMINI_TTS_VOICE / TTS_VOICE_*
+  // mandam). Quando presente, casa o gênero NAS DUAS pontas (Gemini + Edge).
+  voicePreset?: VoicePreset
 ): Promise<NarrationSegment[]> {
   // M-101 — VOZ NATURAL do Google (Gemini TTS, voz Charon) quando há uma chave
   // DEDICADA (GEMINI_TTS_API_KEY, separada da geração de conteúdo pra não roubar
@@ -81,7 +124,11 @@ export async function generateNarrationSegments(
   const geminiKey = process.env.GEMINI_TTS_API_KEY;
   if (geminiKey && (process.env.TTS_PROVIDER ?? "").toLowerCase() !== "edge") {
     try {
-      const voice = process.env.GEMINI_TTS_VOICE || "Charon";
+      // M-109 — preset da conta VENCE a env GEMINI_TTS_VOICE (o cliente escolheu);
+      // sem preset, a env manda (comportamento atual); senão o default Charon.
+      const voice = voicePreset
+        ? GEMINI_VOICE_BY_PRESET[voicePreset]
+        : process.env.GEMINI_TTS_VOICE || "Charon";
       const segs: NarrationSegment[] = [];
       for (const text of texts) {
         segs.push(await synthesizeGemini(text, geminiKey, voice));
@@ -126,7 +173,7 @@ export async function generateNarrationSegments(
       }
     }
 
-    segments.push(await synthesizeEdge(text, language));
+    segments.push(await synthesizeEdge(text, language, voicePreset));
   }
 
   return segments;
@@ -137,9 +184,10 @@ export async function generateNarrationSegments(
  */
 async function synthesizeEdge(
   text: string,
-  language: string
+  language: string,
+  preset?: VoicePreset
 ): Promise<NarrationSegment> {
-  const voice = resolveVoice(language);
+  const voice = resolveVoice(language, preset);
   const tts = new EdgeTTS();
   await tts.synthesize(text, voice, {
     outputFormat: Constants.OUTPUT_FORMAT.AUDIO_24KHZ_96KBITRATE_MONO_MP3,

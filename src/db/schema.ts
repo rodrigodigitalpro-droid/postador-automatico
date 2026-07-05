@@ -103,6 +103,17 @@ export const socialAccounts = pgTable(
     threadsTextIntervalHours: integer("threads_text_interval_hours")
       .default(0)
       .notNull(),
+    // M-109 #controle-de-marca — 3 controles do CLIENTE sobre o conteúdo da
+    // própria marca (espelha web/db/schema.ts). Default = comportamento ATUAL:
+    // conta existente não muda sem ação do cliente.
+    //   trendjackingEnabled: pegar carona em assuntos em alta (news mode). false =
+    //     só conteúdo atemporal. Brand-safety é SEMPRE ativa (sem toggle).
+    //   followSlideEnabled: fechar o carrossel com o slide de convite pra seguir.
+    //   reelVoice: preset de voz do reel ('masculina'|'feminina'). Null = padrão
+    //     do sistema (envs GEMINI_TTS_VOICE / TTS_VOICE_* mandam).
+    trendjackingEnabled: boolean("trendjacking_enabled").default(true).notNull(),
+    followSlideEnabled: boolean("follow_slide_enabled").default(true).notNull(),
+    reelVoice: text("reel_voice"),
     isActive: boolean("is_active").default(true).notNull(),
     regenerationsUsedThisMonth: integer("regenerations_used_this_month")
       .default(0)

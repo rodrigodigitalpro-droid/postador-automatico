@@ -127,8 +127,15 @@ export const videoTask = task({
     // caminho TODO (inclusive quando o próprio Edge estoura). Só 1 retentativa —
     // vídeo é caro e o retry da task (maxAttempts:2) ainda é a rede de segurança final.
     let narrationSegments: Awaited<ReturnType<typeof generateNarrationSegments>>;
+    // M-109 #controle-de-marca — preset de voz do reel escolhido pela conta
+    // (config.reelVoice). Ausente → padrão do sistema (envs mandam no tts-generator).
+    const voicePreset = config.reelVoice;
     try {
-      narrationSegments = await generateNarrationSegments(slides, config.idioma);
+      narrationSegments = await generateNarrationSegments(
+        slides,
+        config.idioma,
+        voicePreset
+      );
     } catch (err) {
       const waitMs = 10_000 + Math.floor(Math.random() * 20_000); // backoff 10-30s
       console.warn(
@@ -137,7 +144,11 @@ export const videoTask = task({
         }) — 1 retry em ${Math.round(waitMs / 1000)}s`
       );
       await new Promise((r) => setTimeout(r, waitMs));
-      narrationSegments = await generateNarrationSegments(slides, config.idioma);
+      narrationSegments = await generateNarrationSegments(
+        slides,
+        config.idioma,
+        voicePreset
+      );
     }
 
     let totalMs = totalDurationMs(narrationSegments);

@@ -30,6 +30,28 @@ vi.mock("fluent-ffmpeg", () => ({
   },
 }));
 
+// M-109 — o caminho Gemini TTS converte PCM→MP3 via ffmpeg (execFile) e escreve/
+// lê arquivos temporários. Stubamos child_process e fs/promises pra o teste do
+// preset de voz rodar offline e determinístico (sem ffmpeg real, sem disco).
+vi.mock("child_process", () => ({
+  execFile: vi.fn(
+    (
+      _bin: string,
+      _args: string[],
+      _opts: unknown,
+      cb: (err: unknown, res: { stdout: string; stderr: string }) => void
+    ) => cb(null, { stdout: "", stderr: "" })
+  ),
+}));
+
+vi.mock("fs/promises", () => ({
+  default: {
+    writeFile: vi.fn().mockResolvedValue(undefined),
+    readFile: vi.fn().mockResolvedValue(Buffer.from("gemini-mp3")),
+    unlink: vi.fn().mockResolvedValue(undefined),
+  },
+}));
+
 import {
   generateNarrationSegments,
   totalDurationMs,
@@ -144,6 +166,82 @@ describe("tts-generator", () => {
       const segments = await generateNarrationSegments(["t"], "pt-BR");
       expect(segments).toHaveLength(1);
       expect(segments[0].audioBuffer).toBeInstanceOf(Buffer); // Edge mock cobriu
+    });
+  });
+
+  // ── M-109 — preset de voz do reel (masculina/feminina) ──
+  describe("voicePreset (M-109 #controle-de-marca)", () => {
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      delete process.env.GEMINI_TTS_API_KEY;
+      delete process.env.GEMINI_TTS_VOICE;
+      delete process.env.TTS_PROVIDER;
+    });
+
+    // Resposta Gemini TTS válida (inlineData base64 = PCM cru fake).
+    const geminiOk = () => ({
+      ok: true,
+      status: 200,
+      headers: { get: () => null },
+      json: async () => ({
+        candidates: [
+          { content: { parts: [{ inlineData: { data: Buffer.from("pcm").toString("base64") } }] } },
+        ],
+      }),
+    });
+
+    it("preset 'feminina' usa a voz Kore no Gemini TTS", async () => {
+      process.env.GEMINI_TTS_API_KEY = "gk";
+      const fetchMock = vi.fn().mockResolvedValue(geminiOk());
+      vi.stubGlobal("fetch", fetchMock);
+
+      await generateNarrationSegments(["Olá"], "pt-BR", "feminina");
+
+      const body = JSON.parse((fetchMock.mock.calls[0][1] as RequestInit).body as string);
+      expect(body.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName).toBe(
+        "Kore"
+      );
+    });
+
+    it("preset 'masculina' usa a voz Charon no Gemini TTS", async () => {
+      process.env.GEMINI_TTS_API_KEY = "gk";
+      const fetchMock = vi.fn().mockResolvedValue(geminiOk());
+      vi.stubGlobal("fetch", fetchMock);
+
+      await generateNarrationSegments(["Olá"], "pt-BR", "masculina");
+
+      const body = JSON.parse((fetchMock.mock.calls[0][1] as RequestInit).body as string);
+      expect(body.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName).toBe(
+        "Charon"
+      );
+    });
+
+    it("preset VENCE a env GEMINI_TTS_VOICE (a escolha do cliente manda)", async () => {
+      process.env.GEMINI_TTS_API_KEY = "gk";
+      process.env.GEMINI_TTS_VOICE = "Puck"; // env do operador
+      const fetchMock = vi.fn().mockResolvedValue(geminiOk());
+      vi.stubGlobal("fetch", fetchMock);
+
+      await generateNarrationSegments(["Olá"], "pt-BR", "feminina");
+
+      const body = JSON.parse((fetchMock.mock.calls[0][1] as RequestInit).body as string);
+      expect(body.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName).toBe(
+        "Kore"
+      );
+    });
+
+    it("sem preset, a env GEMINI_TTS_VOICE continua mandando (comportamento atual)", async () => {
+      process.env.GEMINI_TTS_API_KEY = "gk";
+      process.env.GEMINI_TTS_VOICE = "Puck";
+      const fetchMock = vi.fn().mockResolvedValue(geminiOk());
+      vi.stubGlobal("fetch", fetchMock);
+
+      await generateNarrationSegments(["Olá"], "pt-BR");
+
+      const body = JSON.parse((fetchMock.mock.calls[0][1] as RequestInit).body as string);
+      expect(body.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName).toBe(
+        "Puck"
+      );
     });
   });
 });

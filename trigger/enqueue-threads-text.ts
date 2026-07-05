@@ -200,8 +200,16 @@ export const enqueueThreadsTextTask = schedules.task({
             // é o TEMA do post (newsMode), não tempero — mata o "Verão da IA". O
             // getOrCreateDailyBrief já reusa um brief recente com fato real quando
             // o do dia caiu no fallback sazonal, então newsMode volta a ligar.
-            newsMode = isStrongNewsBrief(brief);
-            marketPulse = formatMarketBriefForPrompt(brief, newsMode);
+            // M-109 #controle-de-marca — o CLIENTE controla o trendjacking. Este
+            // caminho ligava o newsMode SEM gate nenhum (ao contrário do visual em
+            // generate-content); agora respeita trendjackingEnabled da conta:
+            // desligado → sem news mode E sem os ângulos de trend amplo (filtro no
+            // format, pois o brief é cacheado por nicho). Brand-safety segue sempre.
+            const trendjackingOn = parsed.data.trendjackingEnabled !== false;
+            newsMode = trendjackingOn && isStrongNewsBrief(brief);
+            marketPulse = formatMarketBriefForPrompt(brief, newsMode, {
+              allowBroadTrends: trendjackingOn,
+            });
           }
         } catch {
           // pulso nunca derruba o cron — sem ele, o prompt cai no modo "sem data/sem número inventado"

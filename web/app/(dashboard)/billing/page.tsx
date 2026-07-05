@@ -127,20 +127,31 @@ export default async function BillingPage({
             )}
           </CardDescription>
         </CardHeader>
-        <CardContent className="flex flex-wrap gap-2 text-sm">
-          {ALL_FORMATS.map((format) => {
-            const allowed = canUseFormat(currentPlan, format);
-            return (
-              <Badge key={format} variant={allowed ? 'default' : 'outline'}>
-                {allowed ? (
-                  <Check className="size-3" />
-                ) : (
-                  <X className="size-3 opacity-50" />
-                )}
-                {FORMAT_LABELS[format]}
-              </Badge>
-            );
-          })}
+        <CardContent className="space-y-2 text-sm">
+          <div className="flex flex-wrap gap-2">
+            {ALL_FORMATS.map((format) => {
+              const allowed = canUseFormat(currentPlan, format);
+              return (
+                <Badge key={format} variant={allowed ? 'default' : 'outline'}>
+                  {allowed ? (
+                    <Check className="size-3" />
+                  ) : (
+                    <X className="size-3 opacity-50" />
+                  )}
+                  {FORMAT_LABELS[format]}
+                </Badge>
+              );
+            })}
+          </div>
+          {/* M-109 #escada-de-formatos — no trial todos os formatos ficam
+              liberados (badges todas marcadas); explica que a escada por plano
+              passa a valer depois de assinar, pra a expectativa bater. */}
+          {currentPlan === 'trial' && (
+            <p className="text-xs text-muted-foreground">
+              Durante o teste você experimenta todos os formatos. Ao assinar, cada plano libera os
+              formatos da sua faixa — Reels são exclusivos do Agency.
+            </p>
+          )}
         </CardContent>
         {/* BILL-04 — autogerenciar/cancelar (só quem já assinou tem customer). */}
         {subscription.stripeCustomerId && (

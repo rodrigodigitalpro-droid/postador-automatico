@@ -6,6 +6,7 @@ import {
   hasHotNewsAngle,
   looksSeasonalVague,
   isStrongNewsBrief,
+  looksBroadTrend,
   todayUTC,
   type MarketBrief,
 } from "../market-intel.js";
@@ -270,5 +271,47 @@ describe("trendjacking amplo + brand safety (pedido do fundador)", () => {
     expect(out).toContain("payoff");
     // preserva o contrato M-77
     expect(out).toContain("topic of the post");
+  });
+});
+
+describe("M-109 — filtro de trend amplo (cliente desliga trendjacking)", () => {
+  const broad: MarketBrief = {
+    niche: "ia",
+    date: "2026-06-29",
+    angles: [
+      { hook: "Brasil venceu a Copa", angle: "lição de persistência com IA", type: "esporte" },
+      { hook: "Novo GPT lançado", angle: "o que muda pra quem usa IA", type: "lançamento" },
+    ],
+  };
+
+  it("looksBroadTrend detecta o ângulo de esporte e ignora a novidade direta do nicho", () => {
+    expect(looksBroadTrend(broad.angles[0])).toBe(true);
+    expect(looksBroadTrend(broad.angles[1])).toBe(false);
+  });
+
+  it("allowBroadTrends=false remove o trend amplo e mantém a novidade do nicho", () => {
+    const out = formatMarketBriefForPrompt(broad, false, { allowBroadTrends: false });
+    expect(out).not.toContain("Brasil venceu a Copa");
+    expect(out).toContain("Novo GPT lançado");
+  });
+
+  it("default (allowBroadTrends ligado) mantém TODOS os ângulos", () => {
+    const out = formatMarketBriefForPrompt(broad, false);
+    expect(out).toContain("Brasil venceu a Copa");
+    expect(out).toContain("Novo GPT lançado");
+  });
+
+  it("nunca esvazia o bloco: se TODOS forem amplos, mantém os originais", () => {
+    const allBroad: MarketBrief = {
+      niche: "ia",
+      date: "2026-06-29",
+      angles: [
+        { hook: "Final da Champions", angle: "ponte pro nicho", type: "esporte" },
+        { hook: "Filme viral", angle: "ponte pro nicho", type: "tendência" },
+      ],
+    };
+    const out = formatMarketBriefForPrompt(allBroad, false, { allowBroadTrends: false });
+    expect(out).toContain("Final da Champions");
+    expect(out).toContain("Filme viral");
   });
 });

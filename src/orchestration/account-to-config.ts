@@ -31,6 +31,12 @@ type Modo = (typeof VALID_MODOS)[number];
 const VALID_IDIOMAS = ["pt-BR", "en-US", "es-ES"] as const;
 type Idioma = (typeof VALID_IDIOMAS)[number];
 
+// M-109 #controle-de-marca — presets válidos de voz do reel. `reel_voice` é
+// text no banco (nullable): normalizamos aqui pra só repassar um preset válido;
+// qualquer outra coisa (null / valor legado) → undefined = padrão do sistema.
+const VALID_REEL_VOICES = ["masculina", "feminina"] as const;
+type ReelVoice = (typeof VALID_REEL_VOICES)[number];
+
 const DEFAULT_TOM: Tom = "inspirador";
 const DEFAULT_MODO: Modo = "ia-sem-dados";
 const DEFAULT_IDIOMA: Idioma = "pt-BR";
@@ -57,6 +63,11 @@ export interface AccountClientConfig {
   idioma: Idioma;
   frequencia: number;
   modoAgendamento: Modo;
+  // M-109 #controle-de-marca — controles do cliente (opcionais no ClientConfig).
+  // Só incluímos a chave quando há valor a repassar; ausência = padrão/env.
+  trendjackingEnabled?: boolean;
+  followSlideEnabled?: boolean;
+  reelVoice?: ReelVoice;
   instagram: {
     pageId: string;
     accessTokenEnvVar: string;
@@ -88,6 +99,19 @@ function normalizeFrequencia(value: number | null | undefined): number {
 }
 
 /**
+ * M-109 #controle-de-marca — valida o preset de voz do reel (coluna text
+ * nullable). Só um preset válido passa; null / valor legado → undefined
+ * (padrão do sistema, envs mandam).
+ */
+function normalizeReelVoice(
+  value: string | null | undefined
+): ReelVoice | undefined {
+  return VALID_REEL_VOICES.includes(value as ReelVoice)
+    ? (value as ReelVoice)
+    : undefined;
+}
+
+/**
  * Mapeia uma conta social ativa para um ClientConfig.
  *
  * Pula (config=null) quando não há `nicho` — sem nicho não dá pra gerar bem.
@@ -114,12 +138,23 @@ export function accountToClientConfig(
     idioma: normalizeIdioma(account.idioma),
     frequencia: normalizeFrequencia(account.frequencia),
     modoAgendamento: normalizeModo(account.modoAgendamento),
+    // M-109 #controle-de-marca — repassa os controles do cliente. As colunas
+    // boolean são NOT NULL DEFAULT true → sempre true/false (repasse direto).
+    // false desliga a feature SÓ nesta conta; o gate/env global segue mandando.
+    trendjackingEnabled: account.trendjackingEnabled,
+    followSlideEnabled: account.followSlideEnabled,
     // Bloco instagram SINTÉTICO — sem segredo. Publicação lê token do banco.
     instagram: {
       pageId: account.platformAccountId,
       accessTokenEnvVar: SYNTHETIC_INSTAGRAM_TOKEN_ENV_VAR,
     },
   };
+
+  // Voz do reel: só inclui a chave quando há preset válido (null/legado → padrão).
+  const reelVoice = normalizeReelVoice(account.reelVoice);
+  if (reelVoice) {
+    config.reelVoice = reelVoice;
+  }
 
   if (account.platformUsername) {
     config.instagramHandle = account.platformUsername;

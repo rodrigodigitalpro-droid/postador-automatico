@@ -242,8 +242,19 @@ export const carouselTask = task({
       // Guarda do teto: a Meta aceita no máx. 10 imagens por carrossel — com 10
       // slides de conteúdo o follow é pulado (nunca degrada o post inteiro).
       // Best-effort: falha no follow NÃO derruba o carrossel (os slides já subiram).
-      // Kill-switch: CAROUSEL_FOLLOW_SLIDE=off.
-      if (isDramatic && envFlag("CAROUSEL_FOLLOW_SLIDE", true)) {
+      // M-109 #controle-de-marca — PRECEDÊNCIA do gate do slide de conversão:
+      //   1) followSlideEnabled === false na conta → DESLIGA só esta conta
+      //      (controle do cliente; ausente/true = mantém o comportamento atual).
+      //   2) env CAROUSEL_FOLLOW_SLIDE=off → kill-switch GLOBAL do operador
+      //      (desliga pra todo mundo, ganha de tudo).
+      // Ou seja: sai o slide de conversão quando o template é dramatic E o cliente
+      // não desligou E o operador não matou globalmente.
+      const followSlideOnForAccount = config.followSlideEnabled !== false;
+      if (
+        isDramatic &&
+        followSlideOnForAccount &&
+        envFlag("CAROUSEL_FOLLOW_SLIDE", true)
+      ) {
         if (urls.length >= 10) {
           console.log(
             "[carousel-task] follow-slide pulado: carrossel já tem 10 imagens (teto Meta)"

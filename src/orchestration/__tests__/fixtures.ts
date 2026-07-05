@@ -36,6 +36,10 @@ export function makeAccount(
     defaultPlatforms: null,
     // M-60 — cadência do texto do Threads (0 = fallback do env, desligado).
     threadsTextIntervalHours: 0,
+    // M-109 — controles do conteúdo da marca (default = comportamento atual).
+    trendjackingEnabled: true,
+    followSlideEnabled: true,
+    reelVoice: null,
     isActive: true,
     regenerationsUsedThisMonth: 0,
     regenerationsResetAt: null,

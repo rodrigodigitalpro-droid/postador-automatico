@@ -13,7 +13,7 @@ const { mockLogger, mockTrigger, dbState } = vi.hoisted(() => ({
   dbState: {
     activeAccounts: [] as SocialAccount[],
     recentFormats: [] as { socialAccountId: string; format: string }[],
-    subscriptions: [] as { userId: string; status: string; trialEndsAt: Date | null }[],
+    subscriptions: [] as { userId: string; status: string; trialEndsAt: Date | null; plan?: string }[],
   },
 }));
 
@@ -82,8 +82,11 @@ describe("enqueue-for-active-accounts", () => {
     dbState.activeAccounts = [];
     dbState.recentFormats = [];
     // W-26: por padrão o dono ("user-1") tem plano ativo (não bloqueia).
+    // M-109 — plan "agency" no default: libera todos os formatos, então os
+    // testes pré-gating (M-69 etc.) seguem exercitando o rodízio completo.
+    // Sem o campo, allowedFormatsForPlan cai no fail-closed ['image'].
     dbState.subscriptions = [
-      { userId: "user-1", status: "active", trialEndsAt: null },
+      { userId: "user-1", status: "active", trialEndsAt: null, plan: "agency" },
     ];
     mockTrigger.mockResolvedValue({ id: "run-x" });
   });

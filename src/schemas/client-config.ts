@@ -42,6 +42,20 @@ export const ClientConfigSchema = z.object({
     )
     .optional(),
 
+  // M-109 #controle-de-marca — controles do CLIENTE sobre o conteúdo da própria
+  // marca (repassados de social_accounts por account-to-config). OPCIONAIS: um
+  // payload antigo (sem estes campos) continua válido — undefined = comportamento
+  // atual (gate/env do operador manda). A regra de precedência mora em quem CONSOME:
+  //   - trendjackingEnabled: false desliga o news mode SÓ nesta conta (o gate/env
+  //     global continua sendo o kill-switch do operador). Brand-safety é SEMPRE
+  //     ativa e não tem toggle (inegociável).
+  //   - followSlideEnabled: false desliga o slide de conversão do carrossel SÓ
+  //     nesta conta (o env CAROUSEL_FOLLOW_SLIDE segue como kill-switch global).
+  //   - reelVoice: preset de voz do reel. Ausente = padrão do sistema (envs mandam).
+  trendjackingEnabled: z.boolean().optional(),
+  followSlideEnabled: z.boolean().optional(),
+  reelVoice: z.enum(["masculina", "feminina"]).optional(),
+
   // Credenciais Instagram
   // IMPORTANTE: armazena o NOME da env var, nunca o token diretamente
   // Exemplo: accessTokenEnvVar = "INSTAGRAM_TOKEN_RODRIGO"

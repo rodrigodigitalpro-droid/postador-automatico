@@ -18,7 +18,19 @@
 /** Formatos que a GERAÇÃO emite. 'video' vira 'reel' depois (produce-media). */
 export type GenFormat = "image" | "carousel" | "video";
 
+/**
+ * Vocabulário PRODUZIDO/prometido (igual a web/lib/plans.ts e src/billing/
+ * plan-formats.ts): reel, não video. O gating por plano fala nessa língua; o
+ * rodízio fala GenFormat (video). A ponte é feita abaixo (allowedToGen).
+ */
+export type ProducedFormat = "image" | "carousel" | "reel";
+
 const ROTATION: readonly GenFormat[] = ["carousel", "image", "video"];
+
+/** Ponte de vocabulário: 'reel' (plano) → 'video' (geração); resto passa igual. */
+function allowedToGen(allowed: readonly ProducedFormat[]): GenFormat[] {
+  return allowed.map((f) => (f === "reel" ? "video" : f));
+}
 
 /** No histórico, a geração 'video' aparece como 'reel' (formato PRODUZIDO). */
 function matches(historyItem: string, f: GenFormat): boolean {
@@ -42,10 +54,22 @@ function lastIndexIn(window: string[], f: GenFormat): number {
  * Escolhe o PRÓXIMO formato a gerar, equilibrando a janela recente.
  * @param history formatos PRODUZIDOS recentes (mais antigo → mais novo), ex.:
  *   ["carousel","reel","image","carousel"]. 'text' é ignorado.
+ * @param allowed M-109 #escada-de-formatos — formatos que o PLANO libera
+ *   (vocabulário produzido: image/carousel/reel). Default = todos os 3
+ *   (retrocompat: chamadas antigas sem gating seguem rodando com a ROTATION
+ *   cheia). O rodízio só escolhe entre a interseção ROTATION ∩ allowed; se a
+ *   interseção ficar vazia (plano sem nenhum formato do rodízio) → 'image',
+ *   o piso do produto (nunca zera a geração).
  */
-export function pickNextFormat(history: string[]): GenFormat {
+export function pickNextFormat(
+  history: string[],
+  allowed: readonly ProducedFormat[] = ["image", "carousel", "reel"],
+): GenFormat {
   const window = (history ?? []).filter((h) => h !== "text").slice(-6);
-  return [...ROTATION].sort((a, b) => {
+  const allowedGen = new Set(allowedToGen(allowed));
+  const pool = ROTATION.filter((f) => allowedGen.has(f));
+  if (pool.length === 0) return "image"; // fail-safe: piso do produto
+  return [...pool].sort((a, b) => {
     const diff = countIn(window, a) - countIn(window, b);
     if (diff !== 0) return diff; // menos-usado primeiro
     return lastIndexIn(window, a) - lastIndexIn(window, b); // empate: usado há mais tempo

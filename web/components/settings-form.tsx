@@ -47,6 +47,14 @@ const IDIOMAS = [
   { value: 'es-ES', label: 'Espanhol' },
 ] as const;
 
+// M-109 #controle-de-marca — voz do reel: 'padrão do sistema' (vazio) | masculina
+// | feminina. Vazio grava null (o motor usa a voz padrão configurada pelo sistema).
+const REEL_VOICES = [
+  { value: '', label: 'Padrão do sistema' },
+  { value: 'masculina', label: 'Masculina' },
+  { value: 'feminina', label: 'Feminina' },
+] as const;
+
 interface SettingsFormProps {
   socialAccountId: string;
   username: string | null;
@@ -54,6 +62,10 @@ interface SettingsFormProps {
     nicho: string;
     tom: string;
     idioma: string;
+    // M-109 #controle-de-marca — controles do conteúdo da própria marca.
+    trendjackingEnabled: boolean;
+    followSlideEnabled: boolean;
+    reelVoice: string; // '' = padrão do sistema
   };
 }
 
@@ -65,6 +77,10 @@ export function SettingsForm({
   const [nicho, setNicho] = useState(initial.nicho);
   const [tom, setTom] = useState(initial.tom);
   const [idioma, setIdioma] = useState(initial.idioma);
+  // M-109 — controles do conteúdo da marca.
+  const [trendjacking, setTrendjacking] = useState(initial.trendjackingEnabled);
+  const [followSlide, setFollowSlide] = useState(initial.followSlideEnabled);
+  const [reelVoice, setReelVoice] = useState(initial.reelVoice);
   const [isPending, startTransition] = useTransition();
   const [isDeleting, startDeleting] = useTransition();
 
@@ -76,6 +92,10 @@ export function SettingsForm({
         nicho,
         tom,
         idioma,
+        // M-109 — controles do conteúdo da própria marca.
+        trendjackingEnabled: trendjacking,
+        followSlideEnabled: followSlide,
+        reelVoice,
       });
       if (result.success) {
         toast.success('Configurações salvas — valem a partir da próxima geração.');
@@ -159,6 +179,44 @@ export function SettingsForm({
               </div>
             </div>
 
+            {/* M-109 #controle-de-marca — o cliente controla o conteúdo da própria
+                marca: trendjacking on/off, slide de conversão on/off e voz do reel. */}
+            <div className="space-y-4 rounded-lg border p-4">
+              <ToggleRow
+                id="trendjacking"
+                label="Pegar carona em assuntos em alta"
+                description="Seus posts pegam gancho em notícias do momento; desligue se sua marca pede conteúdo atemporal."
+                checked={trendjacking}
+                onChange={setTrendjacking}
+              />
+              <ToggleRow
+                id="followSlide"
+                label="Fechar carrosséis com convite pra seguir"
+                description="Adiciona um último slide convidando a seguir o perfil no fim de cada carrossel."
+                checked={followSlide}
+                onChange={setFollowSlide}
+              />
+              <div className="space-y-2">
+                <Label htmlFor="reelVoice">Voz dos reels</Label>
+                <select
+                  id="reelVoice"
+                  className={selectClass}
+                  value={reelVoice}
+                  onChange={(e) => setReelVoice(e.target.value)}
+                >
+                  {REEL_VOICES.map((v) => (
+                    <option key={v.value} value={v.value}>
+                      {v.label}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-xs text-muted-foreground">
+                  Voz da narração dos reels em vídeo. “Padrão do sistema” usa a voz
+                  configurada por nós.
+                </p>
+              </div>
+            </div>
+
             <Button type="submit" disabled={isPending}>
               {isPending ? (
                 <>
@@ -227,6 +285,47 @@ export function SettingsForm({
           </AlertDialog>
         </CardContent>
       </Card>
+    </div>
+  );
+}
+
+// ============================================================
+// M-109 #controle-de-marca — linha de toggle (switch acessível) reutilizada
+// pelos controles on/off. Segue o padrão visual da casa (accent-primary, pills).
+// ============================================================
+interface ToggleRowProps {
+  id: string;
+  label: string;
+  description: string;
+  checked: boolean;
+  onChange: (next: boolean) => void;
+}
+
+function ToggleRow({ id, label, description, checked, onChange }: ToggleRowProps) {
+  return (
+    <div className="flex items-start justify-between gap-4">
+      <div className="space-y-0.5">
+        <Label htmlFor={id} className="cursor-pointer">
+          {label}
+        </Label>
+        <p className="text-xs text-muted-foreground">{description}</p>
+      </div>
+      <button
+        id={id}
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        onClick={() => onChange(!checked)}
+        className={`relative inline-flex h-6 w-11 flex-shrink-0 items-center rounded-full transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+          checked ? 'bg-primary' : 'bg-input'
+        }`}
+      >
+        <span
+          className={`inline-block size-5 transform rounded-full bg-background shadow transition-transform ${
+            checked ? 'translate-x-5' : 'translate-x-0.5'
+          }`}
+        />
+      </button>
     </div>
   );
 }

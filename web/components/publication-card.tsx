@@ -389,7 +389,7 @@ export function PublicationCard({
           // Carrossel: slides PNG REAIS (R2) — WYSIWYG fiel + lightbox para
           // revisar todos os slides em tamanho grande antes de aprovar.
           <div className="w-full md:w-auto flex-shrink-0 flex justify-center">
-            <CarouselImagePreview urls={carouselImages} />
+            <CarouselImagePreview urls={carouselImages} slideCount={carouselSlides.length} />
           </div>
         ) : showCarouselPreview ? (
           // B5 — carrossel ainda SEM os PNGs renderizados (motor rasterizando).

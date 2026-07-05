@@ -94,4 +94,36 @@ describe("accountToClientConfig", () => {
     expect(accountToClientConfig({ ...baseAccount, frequencia: 99 }).config!
       .frequencia).toBe(7);
   });
+
+  // ── M-109 #controle-de-marca — repasse dos controles do conteúdo da marca ──
+  describe("controles de marca (M-109)", () => {
+    it("repassa trendjacking/followSlide e mapeia a voz do reel", () => {
+      const { config } = accountToClientConfig({
+        ...baseAccount,
+        trendjackingEnabled: false,
+        followSlideEnabled: false,
+        reelVoice: "feminina",
+      });
+      expect(config).toMatchObject({
+        trendjackingEnabled: false,
+        followSlideEnabled: false,
+        reelVoice: "feminina",
+      });
+      // O resultado passa pelo schema real (enum de reelVoice).
+      expect(ClientConfigSchema.safeParse(config).success).toBe(true);
+    });
+
+    it("reelVoice null/legado → chave ausente (padrão do sistema)", () => {
+      const nullVoice = accountToClientConfig({ ...baseAccount, reelVoice: null }).config!;
+      expect(nullVoice.reelVoice).toBeUndefined();
+      const legacy = accountToClientConfig({ ...baseAccount, reelVoice: "robotica" }).config!;
+      expect(legacy.reelVoice).toBeUndefined();
+    });
+
+    it("defaults ligados (true) chegam ao config", () => {
+      const { config } = accountToClientConfig(baseAccount);
+      expect(config!.trendjackingEnabled).toBe(true);
+      expect(config!.followSlideEnabled).toBe(true);
+    });
+  });
 });

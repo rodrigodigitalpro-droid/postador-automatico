@@ -164,10 +164,20 @@ export const generateContentTask = task({
         }
         rate = Math.min(1, Math.max(0, rate));
         const hot = hasHotNewsAngle(brief);
-        newsMode = gateOn && hot && Math.random() < rate;
-        marketPulse = formatMarketBriefForPrompt(brief, newsMode);
+        // M-109 #controle-de-marca — o CLIENTE controla o trendjacking. Quando
+        // desligado na conta (trendjackingEnabled === false), o news mode NÃO
+        // liga (posts atemporais) E o brief é filtrado pra remover os ângulos de
+        // TREND AMPLO (esporte/pop-cultura em ponte pro nicho) — o brief é
+        // cacheado por nicho, então o filtro é aqui no FORMAT, não na criação.
+        // Precedência: o gate global do operador (NEWS_DRIVEN) continua mandando;
+        // este é um "AND" por conta. Brand-safety é SEMPRE ativa (sem toggle).
+        const trendjackingOn = client.trendjackingEnabled !== false;
+        newsMode = gateOn && trendjackingOn && hot && Math.random() < rate;
+        marketPulse = formatMarketBriefForPrompt(brief, newsMode, {
+          allowBroadTrends: trendjackingOn,
+        });
         console.log(
-          `[generate-content] market_pulse=on angles=${brief.angles.length} news_mode=${newsMode}${
+          `[generate-content] market_pulse=on angles=${brief.angles.length} news_mode=${newsMode} trendjacking=${trendjackingOn}${
             hot ? "" : " (sem ângulo quente)"
           }`
         );

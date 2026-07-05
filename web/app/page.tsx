@@ -661,6 +661,13 @@ export default function LandingPage() {
                 Todos os planos incluem o estrategista completo. Os tiers diferem em contas,
                 formatos e volume. {TRIAL_DURATION_DAYS} dias grátis, sem cartão.
               </p>
+              {/* M-109 #escada-de-formatos — o trial libera TODOS os formatos (o
+                  motor confirma isso: PLANS.trial.allowedFormats = imagem+carrossel+reel).
+                  Deixa explícito pra ninguém achar que a escada vale já no teste. */}
+              <p className="mt-2 text-sm text-brand">
+                No teste grátis de {TRIAL_DURATION_DAYS} dias você experimenta todos os formatos —
+                imagem, carrossel e Reels.
+              </p>
             </Reveal>
 
             <div className="mt-14 grid items-stretch gap-6 lg:grid-cols-3">

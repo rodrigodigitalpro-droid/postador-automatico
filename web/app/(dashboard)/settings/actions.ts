@@ -58,6 +58,14 @@ const updateSettingsSchema = z.object({
   idioma: z.enum(['pt-BR', 'en-US', 'es-ES']),
   // frequencia é legado — ignorado; a agenda (scheduleDays + postsPerDay) é a fonte de verdade.
   frequencia: z.coerce.number().int().min(1).max(7).optional(),
+  // M-109 #controle-de-marca — controles do conteúdo da própria marca. Opcionais
+  // (payload antigo sem esses campos continua válido → o .set() abaixo só grava
+  // quando presentes, preservando o valor atual da conta):
+  //   trendjackingEnabled / followSlideEnabled: boolean on/off.
+  //   reelVoice: '' (padrão do sistema → grava null) | masculina | feminina.
+  trendjackingEnabled: z.boolean().optional(),
+  followSlideEnabled: z.boolean().optional(),
+  reelVoice: z.enum(['', 'masculina', 'feminina']).optional(),
 });
 
 export type UpdateSettingsResult =
@@ -76,7 +84,15 @@ export async function updateAccountSettings(
   if (!parsed.success) {
     return { success: false, error: 'Dados inválidos — revise os campos.' };
   }
-  const { socialAccountId, nicho, tom, idioma } = parsed.data;
+  const {
+    socialAccountId,
+    nicho,
+    tom,
+    idioma,
+    trendjackingEnabled,
+    followSlideEnabled,
+    reelVoice,
+  } = parsed.data;
 
   // AUD-F7 — validação de nicho NÃO-BLOQUEANTE (WARN). Decisão de produto: o
   // nicho é campo LIVRE por design (input de texto; o motor cai no perfil
@@ -91,12 +107,28 @@ export async function updateAccountSettings(
     );
   }
 
+  // M-109 #controle-de-marca — só grava os controles de marca quando vieram no
+  // payload (opcionais): preserva o valor atual da conta se o form antigo/parcial
+  // não os enviar. reelVoice '' = padrão do sistema → grava null (o motor usa a
+  // voz padrão configurada pelo sistema quando reel_voice é NULL).
+  const brandControls: {
+    trendjackingEnabled?: boolean;
+    followSlideEnabled?: boolean;
+    reelVoice?: string | null;
+  } = {};
+  if (trendjackingEnabled !== undefined)
+    brandControls.trendjackingEnabled = trendjackingEnabled;
+  if (followSlideEnabled !== undefined)
+    brandControls.followSlideEnabled = followSlideEnabled;
+  if (reelVoice !== undefined)
+    brandControls.reelVoice = reelVoice === '' ? null : reelVoice;
+
   try {
     // Ownership embutido no WHERE (anti-IDOR, mesmo padrão das demais actions).
     // frequencia NÃO é gravada aqui — a agenda (scheduleDays + postsPerDay) é a fonte de verdade.
     const updated = await db
       .update(socialAccounts)
-      .set({ nicho, tom, idioma, updatedAt: new Date() })
+      .set({ nicho, tom, idioma, ...brandControls, updatedAt: new Date() })
       .where(
         and(
           eq(socialAccounts.id, socialAccountId),

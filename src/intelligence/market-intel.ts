@@ -175,17 +175,50 @@ export function parseMarketBrief(
 }
 
 /**
+ * M-109 #controle-de-marca — sinais de TREND AMPLO (esporte/pop-cultura/viral/
+ * marco), que o prompt do brief manda "pontear" pro nicho. Quando o cliente
+ * DESLIGA o trendjacking, filtramos esses ângulos: sobra só a novidade DIRETA do
+ * nicho (mais atemporal/evergreen p/ marcas que pedem). PT+EN, palavra inteira.
+ * Heurística deliberadamente conservadora (só pega marcador claro de trend amplo).
+ */
+const BROAD_TREND_RE =
+  /\b(sports?|match(es)?|game|goal|championship|cup|final|olympics?|world cup|viral|meme|trending|celebrit(y|ies)|movie|film|series|show|album|concert|award|record[- ]?breaking|milestone|esporte|jogo|partida|gol|campeonato|copa|olimp[ií]adas?|viraliz\w*|celebridade|filme|s[ée]rie|novela|[aá]lbum|show|pr[eê]mio|recorde)\b/i;
+
+/**
+ * M-109 — o ângulo é um TREND AMPLO (fora do nicho, pontável) e não novidade
+ * direta do nicho? Olha hook+angle+type. PURA e testável.
+ */
+export function looksBroadTrend(angle: MarketAngle): boolean {
+  return BROAD_TREND_RE.test(`${angle.hook} ${angle.angle} ${angle.type}`);
+}
+
+/**
  * Formata o brief como um bloco <market_pulse> para o prompt de geração. PURA.
  * M-77 — `newsMode`: quando LIGADO (nicho rápido tipo IA, decidido por NEWS_RATE),
  * a notícia/lançamento do dia é o ESQUELETO do post (não tempero) — espelha o
  * que o texto do Threads já faz. Desligado (default) = comportamento anterior
  * (tempero opcional, "use no máximo um, nunca force").
+ *
+ * M-109 #controle-de-marca — `opts.allowBroadTrends` (default true): quando o
+ * cliente DESLIGA o trendjacking, filtramos os ângulos de trend amplo (esporte/
+ * pop-cultura) e deixamos só a novidade DIRETA do nicho. O brief é cacheado por
+ * nicho, então o filtro é AQUI (no format), não na síntese. Se o filtro zeraria
+ * o brief (todos os ângulos eram amplos), mantemos os originais — melhor um bloco
+ * on-niche do que nenhum contexto (o driver "no máximo um, nunca force" já segura).
  */
 export function formatMarketBriefForPrompt(
   brief: MarketBrief,
-  newsMode = false
+  newsMode = false,
+  opts: { allowBroadTrends?: boolean } = {}
 ): string {
-  const lines = brief.angles
+  const allowBroadTrends = opts.allowBroadTrends !== false;
+  let angles = brief.angles;
+  if (!allowBroadTrends) {
+    const nicheOnly = angles.filter((a) => !looksBroadTrend(a));
+    if (nicheOnly.length > 0) angles = nicheOnly; // nunca esvazia o bloco
+  }
+
+  const lines = angles
     .map((a) => `- [${a.type}] ${a.hook} — ${a.angle}`)
     .join("\n");
   const note = brief.note ? `\n${brief.note}` : "";

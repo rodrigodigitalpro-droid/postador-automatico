@@ -13,6 +13,7 @@ import { PublicationCard, type PublicationTargetSummary } from '@/components/pub
 import { TargetSummary } from '@/components/target-summary';
 import { GenerateNowButton } from '@/components/generate-now-button';
 import { UploadVideoButton } from '@/components/upload-video-button';
+import { CustomPostDialog } from '@/components/custom-post-dialog';
 import { PLATFORM_LABEL, type Platform } from '@/lib/platforms';
 import type { Publication, PublicationStatus } from '@/db/schema';
 
@@ -197,6 +198,10 @@ export function PublicationTimeline({
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <UploadVideoButton />
+          {/* M-109 #post-sob-medida — "Post sob medida": o cliente dita o assunto
+              e a IA monta o post (carrossel/texto) só com os fatos dele; entra na
+              fila como pendente pra revisão. Ao lado de "Gerar conteúdo agora". */}
+          <CustomPostDialog />
           <GenerateNowButton />
           {/* B8 — gerar um reel sob demanda: hoje é o reel ANIMADO v4 (narração +
               música + karaokê). Não há mais LMNT nem b-roll por cena no auto-reel. */}
