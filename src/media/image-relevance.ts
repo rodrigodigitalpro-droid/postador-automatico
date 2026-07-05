@@ -27,7 +27,43 @@ export const STOCK_DENY: string[] = [
   "sunset", "sunrise", "sky", "clouds", "landscape", "scenery", "camping",
   "hiking", "flower", "flowers", "plant", "plants", "tree", "trees", "leaf",
   "leaves", "grass", "wild", "safari", "garden", "meadow", "field",
+  // M-106 #1 — clichês visuais de IA que o PRÓPRIO prompt do Gemini proíbe
+  // (buildBackgroundPrompt), mas que entravam pelo stock: chuva de binário
+  // estilo Matrix (visto no slide "por que sumiu" do Fable 5), robô humanoide,
+  // cérebro. "android" fica FORA de propósito (casaria foto legítima de celular).
+  "robot", "robots", "cyborg", "humanoid", "brain", "matrix", "binary",
+  "hologram",
 ];
+
+/**
+ * M-106 #1 — palavras GENÉRICAS demais para sustentar o piso sozinhas: foi por
+ * "technology" que um screenshot de JOGO DE PUZZLE passou pra um slide sobre
+ * rollout de modelo de IA, e um ônibus espacial da NASA passou pra capa de IA.
+ * Elas ainda CONTAM no score total (ajudam a rankear), mas o piso exige ao
+ * menos 1 palavra FORTE casada (strongScore >= 1).
+ */
+export const WEAK_TERMS = new Set([
+  "technology", "tech", "digital", "computer", "computers", "modern",
+  "business", "abstract", "background", "design", "concept", "online",
+  "internet", "electronic", "electronics", "device", "devices", "screen",
+  "closeup", "close", "dark", "light", "blue", "black", "white", "colorful",
+]);
+
+/**
+ * M-106 #1 — score FORTE: overlap query↔tags EXCLUINDO os termos genéricos.
+ * O piso do stock passa a exigir relevanceScore >= minScore E strongScore >= 1
+ * — mata o match de 1 palavra-curinga sem cair na armadilha de ancorar no
+ * título em português (tags de stock são EN; título PT nunca casaria). PURA.
+ */
+export function strongScore(
+  tags: string | undefined,
+  query: string | undefined
+): number {
+  const qWords = contentWords(query ?? "").filter((w) => !WEAK_TERMS.has(w));
+  if (qWords.length === 0) return 0;
+  const tagWords = new Set(contentWords(tags ?? ""));
+  return qWords.reduce((n, w) => n + (tagWords.has(w) ? 1 : 0), 0);
+}
 
 /** Alguma tag do item bate na denylist? (palavra inteira, minúsculo). */
 export function hasDeniedTag(tags: string | undefined): boolean {

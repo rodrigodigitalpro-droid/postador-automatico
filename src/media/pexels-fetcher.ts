@@ -17,6 +17,7 @@ import {
   hasDeniedTag,
   rankByRelevance,
   relevanceScore,
+  strongScore,
 } from "./image-relevance.js";
 
 const BROWSER_UA =
@@ -157,24 +158,26 @@ export async function fetchPexelsPhoto(
     const ranked = rankByRelevance(pool, q);
 
     // (3) PISO — topo não casa → desiste (melhor gradiente que foto errada).
-    const topScore = relevanceScore(ranked[0]?.tags, q);
-    if (topScore < minScore) {
+    // M-106 #1 — piso DUPLO: score total >= minScore E ao menos 1 palavra FORTE
+    // (não-genérica) casada. "technology" sozinha deixou passar jogo de puzzle e
+    // ônibus da NASA; com o strongScore, palavra-curinga não sustenta mais o piso.
+    const meetsFloor = (tags: string | undefined) =>
+      relevanceScore(tags, q) >= minScore && strongScore(tags, q) >= 1;
+    if (!meetsFloor(ranked[0]?.tags)) {
       console.warn(
-        `[pexels-fetcher] top score ${topScore} < ${minScore} para "${q}" — pulando (Pixabay/gradiente)`
+        `[pexels-fetcher] topo reprovado no piso (score/strong) para "${q}" — pulando (Pixabay/gradiente)`
       );
       return null;
     }
+    const topScore = relevanceScore(ranked[0]?.tags, q);
 
     // Varia entre os que empatam no topo; item fraco → volta pro [0].
     const topTie = ranked.filter(
-      (it) => relevanceScore(it.tags, q) === topScore
+      (it) => relevanceScore(it.tags, q) === topScore && meetsFloor(it.tags)
     );
     const jitter = Math.floor(Math.random() * Math.min(topTie.length, 6));
     const picked = topTie[((opts.index ?? 0) + jitter) % topTie.length];
-    const chosen =
-      picked && relevanceScore(picked.tags, q) >= minScore
-        ? picked
-        : ranked[0];
+    const chosen = picked && meetsFloor(picked.tags) ? picked : ranked[0];
     const photo = chosen.photo;
 
     const photoUrl = photo.src?.large2x || photo.src?.large || photo.src?.medium;

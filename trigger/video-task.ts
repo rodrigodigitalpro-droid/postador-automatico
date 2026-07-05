@@ -18,7 +18,10 @@ import {
   buildBrollVideo,
   toRedHook,
 } from "../src/media/video-builder.js";
-import { planAnimScenes } from "../src/generation/anim-scene-planner.js";
+import {
+  planAnimScenes,
+  toolWordmarkFromDomain,
+} from "../src/generation/anim-scene-planner.js";
 import {
   buildAnimatedReel,
   resolveChromePath,
@@ -285,6 +288,8 @@ export const videoTask = task({
           let geminiUsed = 0;
           const MAX_SHOTS = 3;
           const MAX_GEMINI = Number(process.env.REEL_ANIM_GEMINI_MAX ?? 3);
+          // M-106 #4 — ícones já usados neste reel (sem repetir entre cenas).
+          const usedIcons = new Set<string>();
           for (let i = 0; i < scenes.length; i++) {
             try {
               const domain = payload.brollDomains?.[i];
@@ -316,16 +321,40 @@ export const videoTask = task({
             // domínio/query), a cena ganha um ÍCONE Lucide on-brand derivado da fala.
             // Nunca gasta cota, sempre ilustra o conceito.
             if (!scenes[i].image) {
-              scenes[i].icon = iconForText(
-                slides[i] || payload.brollQueries?.[i] || ""
-              );
+              // M-107 #4 — WORDMARK como prova visual (versão sem-cota): se a fala
+              // desta cena CITA uma ferramenta (brollDomains[i] preenchido) mas não
+              // houve screenshot nem imagem Gemini, o NOME da ferramenta vira o
+              // visual central (âncora de reconhecimento > ícone genérico). O
+              // wordmark é PURO (deriva do domínio, não busca nada na rede).
+              const wmDomain = payload.brollDomains?.[i];
+              const wordmark = wmDomain ? toolWordmarkFromDomain(wmDomain) : "";
+              if (wordmark) {
+                scenes[i].wordmark = wordmark;
+              } else {
+                // M-106 #4 — passa o Set de usados: o demo repetiu `sparkles` em
+                // 2 de 4 cenas; agora cada cena ganha um ícone inédito no reel.
+                scenes[i].icon = iconForText(
+                  slides[i] || payload.brollQueries?.[i] || "",
+                  usedIcons
+                );
+                if (scenes[i].icon) usedIcons.add(scenes[i].icon as string);
+              }
             }
           }
           const iconsUsed = scenes.filter((s) => s.icon && !s.image).length;
+          const wmUsed = scenes.filter((s) => s.wordmark && !s.image).length;
           console.log(
-            `[video-task] reel v2: ${shotsUsed} screenshots + ${geminiUsed} imagens Gemini + ${iconsUsed} ícones de ${scenes.length} cenas`
+            `[video-task] reel v2: ${shotsUsed} screenshots + ${geminiUsed} imagens Gemini + ${wmUsed} wordmarks + ${iconsUsed} ícones de ${scenes.length} cenas`
           );
         }
+        // M-107 #5 — NAME-REVEAL no frame final: nome da PRIMEIRA ferramenta citada
+        // (primeiro domínio não-vazio → wordmark); sem domínio, cai no @handle. O
+        // template renderiza esse texto GIGANTE acima da pill de CTA (memorização).
+        const firstDomain = (payload.brollDomains || []).find(
+          (d) => !!d && d.trim().length > 0
+        );
+        const reveal =
+          (firstDomain && toolWordmarkFromDomain(firstDomain)) || handle || "";
         videoBuffer = await buildAnimatedReel({
           scenes,
           narrationSegments,
@@ -333,6 +362,7 @@ export const videoTask = task({
           handle,
           musicBuffer,
           jobId: `${jobId}a`,
+          reveal,
         });
         console.log(
           `[video-task] reel ANIMADO gerado: ${(videoBuffer.length / 1024 / 1024).toFixed(1)}MB`

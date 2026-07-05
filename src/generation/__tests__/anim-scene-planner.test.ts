@@ -5,6 +5,8 @@ import {
   extractStat,
   splitList,
   emphasize,
+  dedupeKickerTitle,
+  toolWordmarkFromDomain,
 } from "../anim-scene-planner.js";
 
 describe("anim-scene-planner — extractStat", () => {
@@ -146,5 +148,126 @@ describe("anim-scene-planner — planAnimScenes", () => {
     for (const s of scenes) {
       expect(["stat", "list", "cta", "statement"]).toContain(s.type);
     }
+  });
+});
+
+// M-107 #3 — o título central do beat nunca repete o rótulo da pílula (kicker).
+describe("dedupeKickerTitle — mata kicker==título (M-107 #3)", () => {
+  it("duplicação EXATA: re-destila do conteúdo após o separador forte", () => {
+    // slide "O problema: todo mundo assina primeiro e testa depois"
+    const out = dedupeKickerTitle(
+      "O PROBLEMA",
+      "O problema: todo mundo assina primeiro e testa depois",
+      "O problema: todo mundo assina primeiro e testa depois",
+      8
+    );
+    const norm = out.toLowerCase();
+    expect(norm).not.toBe("o problema");
+    expect(norm).toContain("todo mundo");
+  });
+
+  it("PREFIXO: kicker é prefixo do título destilado → re-destila", () => {
+    // título candidato "O problema todo" começa com o kicker "O problema"
+    const out = dedupeKickerTitle(
+      "O PROBLEMA",
+      "O problema todo mundo assina primeiro",
+      "O problema: todo mundo assina primeiro e testa depois",
+      8
+    );
+    expect(out.toLowerCase().startsWith("o problema")).toBe(false);
+    expect(out.toLowerCase()).toContain("todo mundo");
+  });
+
+  it("SEM separador: pula as 2 primeiras palavras", () => {
+    // sem dois-pontos/travessão/ponto → resgate = slide sem as 2 primeiras palavras
+    const out = dedupeKickerTitle(
+      "A VIRADA",
+      "A virada",
+      "A virada muda tudo pra quem cria conteúdo",
+      8
+    );
+    expect(out.toLowerCase()).not.toBe("a virada");
+    expect(out.toLowerCase()).toContain("muda tudo");
+  });
+
+  it("SEM duplicação: devolve o título destilado intacto", () => {
+    const out = dedupeKickerTitle(
+      "A VERDADE",
+      "todo mundo assina primeiro e testa depois",
+      "todo mundo assina primeiro e testa depois",
+      8
+    );
+    expect(out.toLowerCase()).toContain("todo mundo");
+    // não deve virar resgate (nada foi re-destilado)
+    expect(out.toLowerCase().startsWith("todo mundo")).toBe(true);
+  });
+
+  it("ignora acento e caixa na comparação", () => {
+    const out = dedupeKickerTitle(
+      "A VIRADA",
+      "A viradá",
+      "A viradá: chega de pagar caro",
+      8
+    );
+    expect(out.toLowerCase()).toContain("chega de pagar");
+  });
+});
+
+describe("planAnimScenes — título não repete o kicker (M-107 #3 integração)", () => {
+  it("slide 'O problema: ...' produz título de CONTEÚDO, não 'O problema'", () => {
+    const scenes = planAnimScenes(
+      [
+        "Você paga por IA que é grátis.",
+        "O problema: todo mundo assina primeiro e testa depois, e o boleto chega.",
+        "Salva esse e me segue que todo dia eu posto uma ferramenta.",
+      ],
+      { hookFrase: "VOCÊ PAGA POR IA QUE É GRÁTIS" }
+    );
+    // cena 1 (miolo) — kicker "O PROBLEMA"; título NÃO pode ser "O problema"
+    const mid = scenes[1];
+    const title = (mid.title || mid.text || "").toLowerCase().replace(/\*/g, "");
+    expect(title).not.toBe("o problema");
+    expect(title).toContain("todo mundo");
+  });
+});
+
+// M-107 #4/#5 — wordmark/reveal a partir do domínio.
+describe("toolWordmarkFromDomain — nome da ferramenta do domínio (M-107 #4/#5)", () => {
+  it("canva.com → Canva", () => {
+    expect(toolWordmarkFromDomain("canva.com")).toBe("Canva");
+  });
+  it("tira www. e capitaliza", () => {
+    expect(toolWordmarkFromDomain("www.notion.so")).toBe("Notion");
+  });
+  it("tira esquema e path", () => {
+    expect(toolWordmarkFromDomain("https://chatgpt.com/share/abc")).toBe("Chatgpt");
+  });
+  it("subdomínio: usa o rótulo principal antes do TLD", () => {
+    expect(toolWordmarkFromDomain("app.midjourney.com")).toBe("Midjourney");
+  });
+  it("vazio → string vazia", () => {
+    expect(toolWordmarkFromDomain("")).toBe("");
+    expect(toolWordmarkFromDomain("   ")).toBe("");
+  });
+});
+
+// M-106 #3 — manchete nunca começa/termina em palavra de ligação.
+import { distillHeadline as dh } from "../anim-scene-planner.js";
+describe("distillHeadline — pontas sem conector (M-106 #3)", () => {
+  it("apara conector pendurado no fim do corte duro", () => {
+    const out = dh("salva esse e me segue que todo dia eu posto uma ferramenta nova", 8);
+    expect(out.split(/\s+/).length).toBeGreaterThanOrEqual(2);
+    expect(/\b(e|que|eu|o|a|pra|de)$/i.test(out)).toBe(false);
+  });
+  it("apara conector na abertura", () => {
+    const out = dh("esse e me segue pra mais conteúdo de IA aplicada", 8);
+    expect(/^(e|que|esse|essa|isso)\b/i.test(out)).toBe(false);
+  });
+  it("frase curta e completa passa intacta", () => {
+    expect(dh("Pare de pagar por ferramentas", 8)).toBe("Pare de pagar por ferramentas");
+  });
+  it("nunca devolve vazio nem 1 palavra por causa do aparo", () => {
+    const out = dh("e o que vai", 8);
+    expect(out.split(/\s+/).filter(Boolean).length).toBeGreaterThanOrEqual(2);
   });
 });

@@ -91,10 +91,15 @@ export const carouselTask = task({
 
     // W-28 — formato "fio": resolve a identidade do autor (nome + foto de perfil)
     // UMA vez para todos os slides. Best-effort: sem token/conta → monograma.
+    // M-107 #2 — o DRAMATIC também usa a identidade agora: chip completo
+    // (avatar+nome+handle) em todo slide + slide de conversão com avatar real
+    // (régua dos 11 concorrentes: 7/8 têm chip completo; 5/5 fecham com
+    // follow-card). Sem avatar/nome → chip antigo (losango+handle), gracioso.
     const isThread = payload.template === "thread";
+    const isDramatic = payload.template === "dramatic";
     let authorName: string | undefined;
     let avatarPath: string | undefined;
-    if (isThread) {
+    if (isThread || isDramatic) {
       // O token fica no BANCO (criptografado) no fluxo SaaS; o env var só existe
       // no modo single-client. Tenta o banco primeiro (decripta), cai pro env.
       // Sem isso, o avatar do fio sempre caía no monograma no SaaS.
@@ -132,7 +137,7 @@ export const carouselTask = task({
       }
       if (!authorName) authorName = config.instagramHandle;
       console.log(
-        `[carousel-task] fio: autor=${authorName ?? "?"} avatar=${
+        `[carousel-task] identidade (${payload.template}): autor=${authorName ?? "?"} avatar=${
           avatarPath ? "foto" : "monograma"
         }`
       );
@@ -230,6 +235,50 @@ export const carouselTask = task({
           `[carousel-task] slide ${i + 1}/${payload.slides.length} uploaded: ${url}`
         );
       }
+      // M-107 #10 — SLIDE DE CONVERSÃO ("siga pra não perder"): 5/5 carrosséis da
+      // régua fecham com um follow-card (avatar + nome + botão Seguir). Slide
+      // SINTÉTICO appendado após os da IA — não conta pro numerador dos slides de
+      // conteúdo (o flag followSlide curto-circuita o render, sem cascata/foto).
+      // Guarda do teto: a Meta aceita no máx. 10 imagens por carrossel — com 10
+      // slides de conteúdo o follow é pulado (nunca degrada o post inteiro).
+      // Best-effort: falha no follow NÃO derruba o carrossel (os slides já subiram).
+      // Kill-switch: CAROUSEL_FOLLOW_SLIDE=off.
+      if (isDramatic && envFlag("CAROUSEL_FOLLOW_SLIDE", true)) {
+        if (urls.length >= 10) {
+          console.log(
+            "[carousel-task] follow-slide pulado: carrossel já tem 10 imagens (teto Meta)"
+          );
+        } else {
+          try {
+            const followBuffer = await generateImage({
+              text: "__FOLLOW__", // ignorado pelo render (flag curto-circuita)
+              width: 1080,
+              height: 1080,
+              niche: config.nicho,
+              instagramHandle: config.instagramHandle,
+              slideNumber: payload.slides.length + 1,
+              totalSlides: payload.slides.length + 1,
+              template: payload.template,
+              followSlide: true,
+              authorName,
+              avatarPath,
+            });
+            assertImageWithinMetaLimits(followBuffer, "slide follow");
+            const followKey = makeR2Key(config.clientId, "png");
+            const followUrl = await uploadToR2(followKey, followBuffer, "image/png");
+            urls.push(followUrl);
+            if (payload.returnBuffers) buffers.push(followBuffer);
+            console.log(`[carousel-task] follow-slide uploaded: ${followUrl}`);
+          } catch (e) {
+            console.warn(
+              `[carousel-task] follow-slide falhou (carrossel segue sem ele): ${
+                e instanceof Error ? e.message : String(e)
+              }`
+            );
+          }
+        }
+      }
+
       // M-103 — resumo da coerência visual (diagnóstico). shotsUsed = screenshots
       // REAIS aplicados (conta no sucesso); geminiUsed = TENTATIVAS Gemini (conta
       // no attempt, p/ o teto de cota) — pode incluir um 429 que caiu no gradiente.

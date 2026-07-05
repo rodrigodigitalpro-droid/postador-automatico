@@ -78,10 +78,16 @@ export function planAnimScenes(
 
     // ── FINAL (último de vários): CTA. ──
     if (i === last && clean.length > 1) {
+      // M-106 #3 — o stripCtaVerb pode deixar um fragmento sem oração ("esse e
+      // me segue…"); se o apoio destilado ficar com <3 palavras de conteúdo,
+      // cai pra frase INTEIRA destilada (com o verbo) — sentença completa na
+      // tela é melhor que fragmento pendurado.
+      const support = distillHeadline(stripCtaVerb(slide), 8);
+      const supportOk = support.split(/\s+/).filter(Boolean).length >= 3;
       scenes.push({
         type: "cta",
         pill: ctaPill(slide),
-        text: emphasize(distillHeadline(stripCtaVerb(slide), 8)),
+        text: emphasize(supportOk ? support : distillHeadline(slide, 8)),
       });
       continue;
     }
@@ -93,7 +99,10 @@ export function planAnimScenes(
         type: "stat",
         kicker,
         number: stat.number,
-        text: emphasize(distillHeadline(stat.rest, 9)),
+        // M-107 #3 — dedupe também no STAT: slide "O problema: você paga 5
+        // apps..." caía com kicker "O PROBLEMA" E texto "O problema" (visto na
+        // prova do reel v4). Mesmo resgate do ramo list.
+        text: emphasize(dedupeKickerTitle(kicker, stat.rest, slide, 9)),
       });
       continue;
     }
@@ -107,7 +116,9 @@ export function planAnimScenes(
       scenes.push({
         type: "list",
         kicker,
-        title: emphasize(distillHeadline(lt || slide, 7)),
+        // M-107 #3 — mata kicker==título: se o título destilado repetir o kicker,
+        // re-destila do CONTEÚDO do slide (texto após o separador forte).
+        title: emphasize(dedupeKickerTitle(kicker, lt || slide, slide, 7)),
         items: items.slice(0, 4).map((it) => distillHeadline(it, 6)),
       });
       continue;
@@ -116,7 +127,9 @@ export function planAnimScenes(
     scenes.push({
       type: "statement",
       kicker,
-      title: emphasize(distillHeadline(slide, 9)),
+      // M-107 #3 — idem para statement: o espaço nobre central carrega o
+      // CONTEÚDO, nunca repete o rótulo da pílula ("O PROBLEMA" + "O problema").
+      title: emphasize(dedupeKickerTitle(kicker, slide, slide, 9)),
     });
   }
 
@@ -128,10 +141,32 @@ export function planAnimScenes(
 const FILLER_LEAD =
   /^(e|mas|então|entao|aí|ai|olha|veja|sabe|tipo|enfim|ou seja|por isso|agora|daí|dai)\b[\s,:-]*/i;
 
+// M-106 #3 — palavras de LIGAÇÃO que não podem sobrar penduradas na PONTA da
+// manchete: o corte duro em N palavras produzia "esse e me segue que todo dia
+// eu" parado na tela (visto no frame do CTA do demo — amadorismo gritante).
+const STOP_TAIL = new Set([
+  "e", "que", "o", "a", "os", "as", "de", "do", "da", "dos", "das", "em",
+  "no", "na", "nos", "nas", "um", "uma", "uns", "umas", "pra", "pro", "para",
+  "com", "por", "sem", "se", "seu", "sua", "meu", "minha", "mas", "ou",
+  "quando", "enquanto", "porque", "pois", "até", "ate", "eu", "você", "voce",
+  "te", "me", "é", "foi", "são", "sao", "ser", "tá", "ta", "está", "esta",
+  "vai", "vão", "vao", "tem", "como", "onde", "quem", "qual", "esse", "essa",
+  "isso", "este", "aquele", "aquela", "aquilo", "cada", "já", "ja", "só",
+  "so", "também", "tambem", "ainda", "aí", "ai", "então", "entao", "sobre",
+  "entre", "depois", "antes",
+]);
+// Conectores puros que não abrem manchete ("e me segue…" após o stripCtaVerb).
+const STOP_LEAD = new Set([
+  "e", "que", "mas", "ou", "aí", "ai", "então", "entao", "também", "tambem",
+  "esse", "essa", "isso", "pois",
+]);
+const normWord = (w: string) => w.toLowerCase().replace(/[.,;:!?…]+$/u, "");
+
 /**
  * Distila um texto FALADO numa MANCHETE curta de tela: 1ª oração, sem filler de
  * abertura, limitada a `maxWords` palavras, sem pontuação final. NUNCA vazio
- * (cai no texto original aparado).
+ * (cai no texto original aparado). M-106 #3: nunca começa nem termina em
+ * palavra de ligação (recua até palavra de conteúdo).
  */
 export function distillHeadline(text: string, maxWords = 8): string {
   let s = (text || "").replace(/\s+/g, " ").trim();
@@ -150,10 +185,106 @@ export function distillHeadline(text: string, maxWords = 8): string {
   // limite duro de palavras
   let words = s.split(/\s+/).filter(Boolean);
   if (words.length > maxWords) words = words.slice(0, maxWords);
+  // M-106 #3 — apara as pontas até palavra de CONTEÚDO. Se sobrar curto demais
+  // (<2), mantém o corte original: conector pendurado é ruim, manchete de 1
+  // palavra é pior.
+  const trimmed = [...words];
+  while (
+    trimmed.length > 2 &&
+    STOP_TAIL.has(normWord(trimmed[trimmed.length - 1]))
+  ) {
+    trimmed.pop();
+  }
+  while (trimmed.length > 2 && STOP_LEAD.has(normWord(trimmed[0]))) {
+    trimmed.shift();
+  }
+  if (trimmed.length >= 2) words = trimmed;
   return words
     .join(" ")
     .replace(/[.,;:!?…\s]+$/u, "")
     .trim();
+}
+
+/** Normaliza p/ comparação: minúsculo, sem acento, sem pontuação de borda, trim. */
+function normForCompare(s: string): string {
+  return (s || "")
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "") // remove diacríticos combinantes
+    .toLowerCase()
+    .replace(/[*]/g, "") // ignora marcadores de **negrito**
+    .replace(/[.,;:!?…"'()–—-]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * M-107 #3 — impede que o título central do beat REPITA o rótulo da pílula
+ * (kicker). Se o título candidato destilado, normalizado, for IGUAL ao kicker
+ * OU um PREFIXO dele (kicker "O PROBLEMA" ⊃ título "O problema"), o título é
+ * RE-DESTILADO do CONTEÚDO do slide:
+ *   - texto APÓS o primeiro separador forte (dois-pontos/ponto/travessão);
+ *   - se não houver separador, pula as 2 primeiras palavras do slide.
+ * Sem duplicação → devolve o título destilado normal (intacto). Nunca vazio
+ * (cai no destilado original se o resgate ficar curto demais). PURA.
+ */
+export function dedupeKickerTitle(
+  kicker: string,
+  titleSource: string,
+  slideText: string,
+  maxWords = 8
+): string {
+  const base = distillHeadline(titleSource, maxWords);
+  const k = normForCompare(kicker);
+  if (!k) return base;
+  const t = normForCompare(base);
+  // duplicação = título == kicker, OU um é PREFIXO do outro (cobre kicker "O
+  // PROBLEMA" ⊃ título "O problema", e título "O problema todo mundo" ⊃ kicker).
+  const dup =
+    t.length > 0 &&
+    (t === k || t.startsWith(k + " ") || k.startsWith(t + " "));
+  if (!dup) return base;
+  // resgate: conteúdo após o 1º separador forte do slide.
+  const slide = (slideText || "").trim();
+  const sep = slide.search(/[:：]|\s[–—]\s|(?<=\S)\.\s/);
+  let rescue = "";
+  if (sep >= 0) {
+    // pega o restante após o separador encontrado
+    const afterColon = slide.replace(/^[^:：]*[:：]\s*/, "");
+    const afterDash = slide.replace(/^.*?\s[–—]\s/, "");
+    const afterDot = slide.replace(/^[^.]*\.\s+/, "");
+    // escolhe o resgate mais curto que NÃO seja o slide inteiro (o corte ocorreu)
+    const cands = [afterColon, afterDash, afterDot]
+      .map((c) => c.trim())
+      .filter((c) => c && normForCompare(c) !== normForCompare(slide));
+    rescue = cands.sort((a, b) => a.length - b.length)[0] || "";
+  }
+  if (!rescue) {
+    // sem separador → pula as 2 primeiras palavras
+    rescue = slide.split(/\s+/).slice(2).join(" ").trim();
+  }
+  const rescued = distillHeadline(rescue, maxWords);
+  // se o resgate ficou vazio ou ainda duplica, mantém o destilado base (nunca vazio)
+  if (!rescued || normForCompare(rescued) === k) return base;
+  return rescued;
+}
+
+/**
+ * M-107 #4/#5 — WORDMARK a partir de um domínio: tira o esquema/www e o TLD,
+ * pega o rótulo principal e capitaliza a 1ª letra ("canva.com"→"Canva",
+ * "https://www.chat.openai.com/"→"Openai"). PURA. String vazia → "".
+ */
+export function toolWordmarkFromDomain(domain: string): string {
+  let d = (domain || "").trim().toLowerCase();
+  if (!d) return "";
+  // remove esquema, path, query e www.
+  d = d.replace(/^[a-z]+:\/\//, "").replace(/[/?#].*$/, "").replace(/^www\./, "");
+  if (!d) return "";
+  const parts = d.split(".").filter(Boolean);
+  if (parts.length === 0) return "";
+  // o rótulo principal é o penúltimo segmento (antes do TLD); se só houver 1, é ele.
+  const label = parts.length >= 2 ? parts[parts.length - 2] : parts[0];
+  if (!label) return "";
+  return label.charAt(0).toUpperCase() + label.slice(1);
 }
 
 /** Token de número/estatística "punchy" perto do início → {number, rest}. null se não houver. */

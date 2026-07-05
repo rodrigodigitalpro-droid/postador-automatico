@@ -56,6 +56,11 @@ export interface BuildAnimatedReelParams {
   musicBuffer?: Buffer | null;
   /** Id do job (nome do dir temp). */
   jobId: string;
+  /**
+   * M-107 #5 — NAME-REVEAL: palavra/nome GIGANTE na última cena (cartão de
+   * memorização). Repassado ao template como AnimReelData.reveal. Opcional.
+   */
+  reveal?: string;
 }
 
 /**
@@ -94,7 +99,7 @@ function ffmpegBin(): string {
 export async function buildAnimatedReel(
   params: BuildAnimatedReelParams
 ): Promise<Buffer> {
-  const { scenes, narrationSegments, accent, handle, musicBuffer, jobId } =
+  const { scenes, narrationSegments, accent, handle, musicBuffer, jobId, reveal } =
     params;
 
   if (scenes.length === 0) throw new Error("anim-reel: sem cenas");
@@ -119,6 +124,14 @@ export async function buildAnimatedReel(
       ...sc,
       durationMs: narrationSegments[i].durationMs,
     })),
+    // M-106 #5a — texto FALADO por cena → legenda KARAOKÊ aproximada no template
+    // (palavras distribuídas proporcionalmente na janela da cena; vale pra
+    // qualquer voz, sem word boundaries do TTS).
+    narrations: narrationSegments.map((s) => s.text),
+    // M-106 #7a — tarja vermelha do hook (doutrina M-54); REEL_RED_HOOK=off desliga.
+    redHook: (process.env.REEL_RED_HOOK ?? "on").toLowerCase() !== "off",
+    // M-107 #5 — name-reveal gigante no frame final (só se fornecido).
+    reveal: reveal && reveal.trim() ? reveal.trim() : undefined,
   };
 
   const dir = path.join(os.tmpdir(), `anim-${jobId}`);
@@ -219,7 +232,14 @@ export async function buildAnimatedReel(
     //    era mentira). Música entra mais alta (0.42) e recua sob a narração;
     //  • loudnorm -14 LUFS / -1 dBTP: todo reel sai no MESMO volume competitivo do
     //    Reels e sobrevive à recompressão do Instagram.
-    const videoFx = "[0:v]noise=alls=8:allf=t+u,vignette=PI/5[v]";
+    // M-106 #5e — GLOW/bloom nos acentos (ciano/violeta/tarja) ANTES do grão:
+    // split → blur num ramo → blend screen a 30% devolve o brilho suave que
+    // separa motion design de "HTML printado". Depois o grão temporal + vinheta
+    // (M-100) por cima de tudo. REEL_GLOW=off desliga (custo ~10-15% no encode).
+    const glowOn = (process.env.REEL_GLOW ?? "on").toLowerCase() !== "off";
+    const videoFx = glowOn
+      ? "[0:v]split[vb][vg];[vg]gblur=sigma=16[vgb];[vb][vgb]blend=all_mode=screen:all_opacity=0.30,noise=alls=8:allf=t+u,vignette=PI/5[v]"
+      : "[0:v]noise=alls=8:allf=t+u,vignette=PI/5[v]";
     let filter: string;
     if (hasMusic) {
       args.push("-stream_loop", "-1", "-i", musicPath);

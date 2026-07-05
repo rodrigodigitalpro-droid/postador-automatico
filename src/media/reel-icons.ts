@@ -24,10 +24,20 @@ export const REEL_ICONS: Record<string, string> = {
   calendar: `<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>`,
 };
 
-/** Palavra-chave da fala → ícone (piso quando não há imagem/screenshot). PURA. */
-export function iconForText(text: string): string {
+/**
+ * Palavra-chave da fala → ícone (piso quando não há imagem/screenshot). PURA.
+ * M-106 #4 — `used` (opcional): ícones já usados no MESMO reel são pulados —
+ * a regra segue descendo até achar um match inédito (o demo repetiu `sparkles`
+ * em 2 de 4 cenas). Regras de CTA vêm PRIMEIRO (comenta→chat, segue/salva→
+ * check) pro fim do reel não herdar ícone genérico. Default: primeiro ícone
+ * livre de uma rotação on-brand (não trava no sparkles).
+ */
+export function iconForText(text: string, used?: Set<string>): string {
   const s = (text || "").toLowerCase();
+  const free = (name: string) => !used || !used.has(name);
   const rules: Array<[RegExp, string]> = [
+    [/coment|responde aqui/, "chat"],
+    [/\bsegue\b|\bseguir\b|\bsiga\b|salv|compartilh|inscrev/, "check"],
     [/gr[áa]tis|de gra|free|pagar|dinheiro|custo|barato|R\$|invest/, "dollar"],
     [/tempo|hora|minuto|r[áa]pido|segundos|agiliza|acelera/, "clock"],
     [/ideia|criativ|pens|imagina|insight/, "idea"],
@@ -44,6 +54,10 @@ export function iconForText(text: string): string {
     [/lan[çc]a|come[çc]a|hoje|novo|potencial|turbina/, "rocket"],
     [/agenda|planej|semana|dia|calend[áa]rio|rotina/, "calendar"],
   ];
-  for (const [re, name] of rules) if (re.test(s)) return name;
-  return "sparkles"; // default on-brand (IA)
+  for (const [re, name] of rules) if (re.test(s) && free(name)) return name;
+  // default rotativo on-brand: o primeiro livre (sparkles → zap → idea → target).
+  for (const name of ["sparkles", "zap", "idea", "target", "rocket"]) {
+    if (free(name)) return name;
+  }
+  return "sparkles";
 }

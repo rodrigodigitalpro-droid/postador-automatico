@@ -13,6 +13,8 @@ vi.mock("../image-relevance.js", () => ({
   // Ranking identidade (mantém ordem); score alto pra passar o piso sempre.
   rankByRelevance: vi.fn((pool: unknown[]) => pool),
   relevanceScore: vi.fn().mockReturnValue(10),
+  // M-106 #1 — piso duplo: o fetcher agora exige também strongScore >= 1.
+  strongScore: vi.fn().mockReturnValue(10),
 }));
 
 import { fetchPexelsPhoto } from "../pexels-fetcher.js";

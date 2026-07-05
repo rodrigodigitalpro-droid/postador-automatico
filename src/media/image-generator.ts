@@ -25,6 +25,12 @@ export interface ImageParams {
   template?: string;
   /** W-28 (thread) — nome de exibição do autor no card (ex.: nome da conta). */
   authorName?: string;
+  /**
+   * M-107 #1 — slide de CONVERSÃO ("__FOLLOW__", appendado pelo carousel-task):
+   * o renderer curto-circuita pro follow-card e NADA de fundo é buscado
+   * (a cascata de imagem é pulada — o card tem arte própria).
+   */
+  followSlide?: boolean;
   /** W-28 (thread) — caminho local da foto de perfil (avatar). Ausente → monograma. */
   avatarPath?: string;
   /**
@@ -151,9 +157,13 @@ export async function generateImage(params: ImageParams): Promise<Buffer> {
   // e mata o bug do NaN: env malformado ("low"/typo/negativo) DESLIGAVA o piso
   // silenciosamente (score < NaN é SEMPRE falso → qualquer foto passa = M-98).
   // Agora cai em 1 COM warn.
-  const stockMinScore = envInt("CAROUSEL_STOCK_MIN_SCORE", 1);
+  // M-106 #1 — default 1→2: com piso 1, uma única palavra casada aprovava a foto
+  // (foi assim que um jogo de puzzle ilustrou "rollout do modelo" e um ônibus da
+  // NASA virou capa de IA). 2 palavras + a exigência de palavra FORTE (strongScore
+  // nos fetchers) = ou a foto casa de verdade, ou gradiente da marca.
+  const stockMinScore = envInt("CAROUSEL_STOCK_MIN_SCORE", 2);
   const budget = params.carouselBudget;
-  if (!backgroundPath && isCarousel && carouselImages && budget) {
+  if (!backgroundPath && isCarousel && carouselImages && budget && !params.followSlide) {
     // Degrau STOCK (M-105): Pexels primeiro, Pixabay depois — ambos COM a query do
     // slide, orientação vertical/portrait e o PISO de relevância. Conta stockUsed
     // no SUCESSO, respeitando o teto por carrossel. Cada fonte é fail-safe (null).
@@ -169,7 +179,11 @@ export async function generateImage(params: ImageParams): Promise<Buffer> {
 
     // (1) UI real da ferramenta citada neste slide (slideDomains[i]). Grátis →
     //     conta no SUCESSO (queremos tentar em cada slide de ferramenta).
+    //     NUNCA na capa (M-107 #6): slideDomains[0] agora carrega a marca central
+    //     do post SÓ pro selo de logo — a capa quer foto dramática (Gemini/stock),
+    //     não um print de homepage como fundo.
     if (
+      !isCover &&
       params.logoDomain &&
       toolScreenshotEnabled() &&
       budget.shotsUsed.n < budget.maxShots
@@ -223,14 +237,16 @@ export async function generateImage(params: ImageParams): Promise<Buffer> {
   if (!backgroundPath && !isCarousel && wantsAi) {
     backgroundPath = await tryGenerateAiBackground(params, width, height);
   }
-  // Fallback (imagem única): foto do Pixabay pelo tema (imageQuery).
-  if (
-    !backgroundPath &&
-    !isCarousel &&
-    provider !== "none" &&
-    process.env.PIXABAY_API_KEY
-  ) {
-    backgroundPath = await tryFetchPixabayBackground(params, width, height);
+  // M-106 #1 — IMAGEM ÚNICA agora passa pelo MESMO stock ranqueado do carrossel
+  // (M-105: Pexels→Pixabay com denylist + ranking + piso duplo). Antes usava o
+  // fetchPixabayPhoto legado por POPULARIDADE, sem relevância — o caminho "mesa
+  // pra geladeira" continuava vivo neste formato. Piso reprovado → gradiente da
+  // marca (nunca foto de outro assunto).
+  if (!backgroundPath && !isCarousel && provider !== "none" && stockEnabled) {
+    const q = params.imageQuery?.trim();
+    if (q) {
+      backgroundPath = await tryFetchStockBackground(q, params, stockMinScore);
+    }
   }
 
   // Logo REAL da ferramenta (logo.dev) — só no template "dramatic", quando o
@@ -261,6 +277,8 @@ export async function generateImage(params: ImageParams): Promise<Buffer> {
     template: params.template,
     author_name: params.authorName,
     avatar_path: params.avatarPath,
+    // M-107 #1 — curto-circuita o render pro slide de conversão (follow-card).
+    follow_slide: params.followSlide || undefined,
   };
 
   try {

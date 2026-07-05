@@ -33,7 +33,7 @@ import io
 import json
 import os
 import unicodedata
-from PIL import Image, ImageDraw, ImageFont, ImageFilter
+from PIL import Image, ImageDraw, ImageFont, ImageFilter, ImageEnhance, ImageChops
 
 # ---------------------------------------------------------------------------
 # Paletas premium por nicho (D-08)
@@ -747,7 +747,58 @@ def _dramatic_bottom_gradient(width, height, start_y, end_y, max_a=238):
     return g
 
 
-def _dramatic_brand(draw, cx, y, handle, scale=1.0, light=True, base=None):
+def _dramatic_identity_chip(draw, cx, y, handle, author_name, avatar_path, scale, use_dark, img):
+    """M-107 #2 — CHIP DE IDENTIDADE COMPLETO: avatar CIRCULAR pequeno (~44px @1080)
+    + nome em bold + @handle em cinza menor ao lado, centralizado em cx. SEM selo
+    de verificado — a conta NÃO é verificada; copiar o selo azul do @diegoalmeida
+    seria DESONESTO (pareceria uma verificação que não existe). O contraste (texto
+    claro/escuro) segue o mesmo cálculo do losango. `img` recebe o paste do avatar
+    circular (a mesma imagem RGBA que `draw` desenha)."""
+    av = int(44 * scale)
+    name = (author_name or "").strip()
+    name_fnt = load_inter(int(30 * scale), 700)
+    handle_txt = f"@{handle}" if handle else ""
+    handle_fnt = load_light_font(int(25 * scale))
+    gap_av = int(16 * scale)      # avatar → texto
+    gap_txt = int(12 * scale)     # nome → handle
+    name_w = _dramatic_measure(draw, name, name_fnt)[0] if name else 0
+    handle_w = _dramatic_measure(draw, handle_txt, handle_fnt)[0] if handle_txt else 0
+    text_w = name_w + (gap_txt + handle_w if handle_txt and name else handle_w)
+    total = av + gap_av + text_w
+    x0 = cx - total // 2
+    # CLAMP nas bordas: o chip completo (avatar+nome+handle) é bem mais largo que
+    # o losango — ancorado num cx de canto (slide numerado) ele estourava o quadro
+    # e o handle saía cortado (visto na prova offline do M-107).
+    edge = int(0.031 * img.width)
+    x0 = max(edge, min(x0, img.width - edge - total))
+    # Avatar circular real (make_avatar cai no monograma se a foto falhar).
+    accent = DRAMATIC_ACCENT
+    avatar = make_avatar(avatar_path, name or handle, av, accent)
+    img.paste(avatar, (x0, y - int(2 * scale)), avatar)
+    tx = x0 + av + gap_av
+    # cor com contraste automático + stroke na cor oposta (legível em qualquer fundo)
+    sw = max(1, int(2 * scale))
+    if use_dark:
+        name_fill, handle_fill, stroke = DRAMATIC_INK, (90, 96, 104), (255, 255, 255, 150)
+    else:
+        name_fill, handle_fill, stroke = DRAMATIC_WHITE, (196, 200, 208), (0, 0, 0, 150)
+    # centraliza verticalmente o texto na altura do avatar
+    _, nh = _dramatic_measure(draw, name or handle_txt or "A", name_fnt)
+    ty = y + (av - nh) // 2 - int(3 * scale)
+    if name:
+        draw.text((tx, ty), name, font=name_fnt, fill=name_fill,
+                  stroke_width=sw, stroke_fill=stroke)
+        tx += name_w + gap_txt
+    if handle_txt:
+        # alinha o handle pela BASELINE do nome (fica levemente mais baixo)
+        _, hh = _dramatic_measure(draw, handle_txt, handle_fnt)
+        hy = ty + (nh - hh)
+        draw.text((tx, hy), handle_txt, font=handle_fnt, fill=handle_fill,
+                  stroke_width=sw, stroke_fill=stroke)
+
+
+def _dramatic_brand(draw, cx, y, handle, scale=1.0, light=True, base=None,
+                    avatar_path=None, author_name=None, img=None):
     """Spark losango ciano + @handle centralizado em cx.
 
     CONTRASTE AUTOMÁTICO: se `base` (a imagem de fundo RGBA) for passada, amostra
@@ -755,7 +806,28 @@ def _dramatic_brand(draw, cx, y, handle, scale=1.0, light=True, base=None):
     claro) ou CLARO (fundo escuro). Sempre desenha com um CONTORNO na cor oposta
     (stroke) — assim o @ fica legível em qualquer foto (clara, escura ou mista) e
     nunca some no fundo (queixa do fundador: @ branco em foto quase-branca). Sem
-    `base`, mantém o comportamento por `light` (slides de fundo branco)."""
+    `base`, mantém o comportamento por `light` (slides de fundo branco).
+
+    M-107 #2 — QUANDO `avatar_path` + `author_name` chegam (e `img` para colar o
+    avatar), desenha o CHIP COMPLETO (avatar circular + nome bold + handle cinza),
+    SEM selo de verificado. Sem eles → o losango + @handle de sempre."""
+    # amostra de luminância (compartilhada pelo losango e pelo chip completo)
+    use_dark_default = not light
+    if avatar_path and author_name and img is not None:
+        use_dark = use_dark_default
+        if base is not None:
+            try:
+                th = int(48 * scale)
+                box = (max(0, cx - int(160 * scale)), max(0, y),
+                       min(base.width, cx + int(160 * scale)), min(base.height, y + th))
+                avg = base.convert("RGB").crop(box).resize((1, 1), Image.BILINEAR).getpixel((0, 0))
+                lum = 0.299 * avg[0] + 0.587 * avg[1] + 0.114 * avg[2]
+                use_dark = lum >= 150
+            except Exception:
+                pass
+        _dramatic_identity_chip(draw, cx, y, handle, author_name, avatar_path,
+                                scale, use_dark, img)
+        return
     txt = f"@{handle}" if handle else "@"
     fnt = load_light_font(int(30 * scale))
     tw = _dramatic_measure(draw, txt, fnt)[0]
@@ -802,11 +874,41 @@ def _dramatic_pill(draw, cx, y, text, fnt, pad_x=34, pad_y=18, fill=DRAMATIC_WHI
     return h
 
 
-def _dramatic_base(width, height, bg_path, palette):
+def _brand_grade(photo, palette):
+    """M-106 #2 — GRADE DE COR DA MARCA sobre toda foto de fundo.
+
+    Sem isto, cada slide chegava com a cor crua da fonte (verde-limao de stock,
+    matrix, videogame) e o carrossel nao parecia UMA marca. Receita (Pillow puro):
+    dessatura ~40%%, multiplica suavemente com o gradiente da paleta do nicho e
+    preserva profundidade re-misturando com a foto dessaturada. E o equivalente
+    raster do REEL_STYLE_SUFFIX que o degrau Gemini ja pede por prompt - agora os
+    degraus screenshot e stock saem com a MESMA identidade.
+    Kill-switch: env BRAND_GRADE=off (herdado da task; ver BRAND_GRADE_ON).
+    """
+    bg1 = hex_to_rgb(palette["bg1"])
+    bg2 = hex_to_rgb(palette["bg2"])
+    desat = ImageEnhance.Color(photo).enhance(0.6)
+    grad = draw_gradient(photo.size, bg1, bg2).convert("RGB")
+    # multiply puxa a foto para o range tonal da marca; blend 0.65/0.35 mantem
+    # a leitura da foto (multiply puro escureceria demais fundo claro).
+    tinted = ImageChops.multiply(desat, grad)
+    graded = Image.blend(desat, tinted, 0.35)
+    # leve reforco de contraste para a foto nao ficar "lavada" pos-multiply.
+    return ImageEnhance.Contrast(graded).enhance(1.06)
+
+
+# M-106 #2 — kill-switch da grade de cor (o processo Python herda o env da task).
+BRAND_GRADE_ON = os.environ.get("BRAND_GRADE", "on").lower() != "off"
+
+
+def _dramatic_base(width, height, bg_path, palette, brand_grade=BRAND_GRADE_ON):
     """Fundo dos slides com foto: usa a imagem IA (cover) ou cai para gradiente do nicho."""
     if bg_path and isinstance(bg_path, str) and os.path.exists(bg_path):
         try:
-            return cover_resize(Image.open(bg_path).convert("RGB"), (width, height)).convert("RGBA")
+            photo = cover_resize(Image.open(bg_path).convert("RGB"), (width, height))
+            if brand_grade:
+                photo = _brand_grade(photo, palette)
+            return photo.convert("RGBA")
         except Exception as e:
             print(f"[WARN] dramatic background_path falhou ({e}), usando gradiente", file=sys.stderr)
     bg1 = hex_to_rgb(palette["bg1"])
@@ -814,12 +916,27 @@ def _dramatic_base(width, height, bg_path, palette):
     return draw_gradient((width, height), bg1, bg2).convert("RGBA")
 
 
-def _dramatic_cover(width, height, headline, bg_path, handle, palette):
+def _dramatic_draw_lines_stroke(draw, lines, fnt, x, y, line_h, fill, stroke_w, stroke_fill):
+    """Como _dramatic_draw_lines, mas com CONTORNO (stroke) por linha — peso de
+    manchete de tabloide (M-107 #11). Alinhado à esquerda."""
+    for ln in lines:
+        draw.text((x, y), ln, font=fnt, fill=fill,
+                  stroke_width=stroke_w, stroke_fill=stroke_fill)
+        y += line_h
+    return y
+
+
+def _dramatic_cover(width, height, headline, bg_path, handle, palette,
+                    logo_path=None, avatar_path=None, author_name=None):
     M = int(84 * width / 1080.0)
+    # A CAPA continua FULL-BLEED (5/5 capas de referência são full-bleed) — só o
+    # miolo (numerados) virou card controlado (M-107 #8).
     base = _dramatic_base(width, height, bg_path, palette)
+    # M-107 #11 — tarja inferior mais DENSA e começando um pouco mais alto (peso
+    # de manchete de tabloide): alpha máx 246→252, start 0.415→0.40.
     base = Image.alpha_composite(
         base,
-        _dramatic_bottom_gradient(width, height, int(height * 0.415), int(height * 0.763), 246),
+        _dramatic_bottom_gradient(width, height, int(height * 0.40), int(height * 0.763), 252),
     )
     d = ImageDraw.Draw(base)
     fnt, lines, lh = _dramatic_fit(
@@ -828,18 +945,38 @@ def _dramatic_cover(width, height, headline, bg_path, handle, palette):
     )
     block_h = len(lines) * lh
     y = int(height * 0.881) - block_h
-    _dramatic_draw_lines(d, lines, fnt, M, y, lh, DRAMATIC_WHITE)
-    _dramatic_brand(d, width // 2, y - int(70 * width / 1080.0), handle, light=True, base=base)
+    # M-107 #11 — STROKE sutil na manchete (preto translúcido) → ganha peso de
+    # tabloide e nunca some na foto sob a tarja.
+    _dramatic_draw_lines_stroke(
+        d, lines, fnt, M, y, lh, DRAMATIC_WHITE,
+        max(2, int(3 * width / 1080.0)), (0, 0, 0, 170),
+    )
+    # M-107 #6 — LOGO REAL da marca da notícia (logo.dev) como selo na capa, quando
+    # o post é sobre uma empresa/produto específico (slideDomains[0] != "").
+    # Selo PEQUENO de canto (small=True): 6/8 capas de referência trazem o logo
+    # discreto — o selo grande centrado é só do miolo.
+    if logo_path:
+        base = _dramatic_logo_badge(base, logo_path, width, height, small=True)
+        d = ImageDraw.Draw(base)
+    # M-106 #6 — handle no TOPO da capa (antes flutuava no MEIO da foto, em area
+    # ocupada/clara); topo e a zona morta visual, como nos slides numerados.
+    # M-107 #2 — chip completo (avatar+nome+handle) quando disponível.
+    _dramatic_brand(d, width // 2, int(height * 0.052), handle, light=True, base=base,
+                    avatar_path=avatar_path, author_name=author_name, img=base)
     _dramatic_pill(d, width // 2, int(height * 0.924), "Deslize para o lado  →",
                    load_light_font(int(30 * width / 1080.0)))
     return base.convert("RGB")
 
 
-def _dramatic_logo_badge(base, logo_path, width, height):
+def _dramatic_logo_badge(base, logo_path, width, height, small=False):
     """Cola o LOGO REAL da ferramenta (logo.dev) como um selo branco arredondado
     no terço superior do slide — a 'cara' real da ferramenta valida a coerência
     do conteúdo (pedido do fundador). `base` é RGBA. Falha graciosamente
-    (retorna base intacta) se o arquivo não abrir / for inválido."""
+    (retorna base intacta) se o arquivo não abrir / for inválido.
+
+    M-107 #6 — `small=True` (CAPA): selo DISCRETO no canto superior esquerdo
+    (nas referências o logo da capa é pequeno; o selo grande centrado brigaria
+    com a manchete e o chip). O selo grande centrado segue nos numerados."""
     try:
         logo = Image.open(logo_path).convert("RGBA")
     except Exception:
@@ -847,15 +984,15 @@ def _dramatic_logo_badge(base, logo_path, width, height):
     lw, lh = logo.size
     if lw <= 0 or lh <= 0:
         return base
-    badge_w = int(440 * width / 1080.0)
-    pad = int(52 * width / 1080.0)
+    badge_w = int((190 if small else 440) * width / 1080.0)
+    pad = int((24 if small else 52) * width / 1080.0)
     inner = badge_w - 2 * pad
     scale = min(inner / lw, inner / lh)
     nw, nh = max(1, int(lw * scale)), max(1, int(lh * scale))
     logo = logo.resize((nw, nh), Image.LANCZOS)
     badge_h = nh + 2 * pad
-    bx = (width - badge_w) // 2
-    by = int(height * 0.135)
+    bx = int(84 * width / 1080.0) if small else (width - badge_w) // 2
+    by = int(120 * width / 1080.0) if small else int(height * 0.135)
     card = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     cd = ImageDraw.Draw(card)
     cd.rounded_rectangle(
@@ -866,36 +1003,79 @@ def _dramatic_logo_badge(base, logo_path, width, height):
     return Image.alpha_composite(base, card)
 
 
-def _dramatic_numbered(width, height, number, title, subtitle, bg_path, handle, palette, logo_path=None):
+def _dramatic_photo_card(base, bg_path, palette, width, height, top, card_h):
+    """M-107 #8 — GABARITO VISUAL FIXO: a foto do slide numerado entra como CARD
+    CONTROLADO (faixa superior arredondada) sobre a base preta da marca, em vez de
+    full-bleed atrás do texto. 7/8 referências usam foto controlada sobre base
+    preta → o post inteiro ganha cara de UM sistema. A foto recebe o _brand_grade
+    (M-106) e uma borda sutil (branco a 12%). `base` é RGBA (o gradiente da marca).
+    Falha graciosa: sem foto/erro → devolve `base` intacta (fica só o gradiente)."""
+    if not (bg_path and isinstance(bg_path, str) and os.path.exists(bg_path)):
+        return base
+    try:
+        photo = cover_resize(Image.open(bg_path).convert("RGB"), (width, card_h))
+        if BRAND_GRADE_ON:
+            photo = _brand_grade(photo, palette)
+        radius = int(28 * width / 1080.0)
+        mask = Image.new("L", (width, card_h), 0)
+        ImageDraw.Draw(mask).rounded_rectangle(
+            [0, 0, width - 1, card_h - 1], radius=radius, fill=255
+        )
+        card = Image.new("RGBA", (width, card_h), (0, 0, 0, 0))
+        card.paste(photo, (0, 0), mask)
+        base.paste(card, (0, top), card)
+        # Borda sutil (1-2px, branco a 12%) para separar o card do fundo preto.
+        bd = ImageDraw.Draw(base)
+        bd.rounded_rectangle(
+            [0, top, width - 1, top + card_h - 1],
+            radius=radius, outline=(255, 255, 255, 31),
+            width=max(1, int(2 * width / 1080.0)),
+        )
+    except Exception as e:
+        print(f"[WARN] dramatic photo card falhou ({e}), só gradiente", file=sys.stderr)
+    return base
+
+
+def _dramatic_numbered(width, height, number, title, subtitle, bg_path, handle, palette,
+                       logo_path=None, avatar_path=None, author_name=None):
     M = int(84 * width / 1080.0)
-    base = _dramatic_base(width, height, bg_path, palette)
-    base = Image.alpha_composite(
-        base,
-        _dramatic_bottom_gradient(width, height, int(height * 0.474), int(height * 0.770), 240),
-    )
-    # M-100 — NUMERAL GIGANTE fantasma na faixa superior (vazia): âncora editorial
-    # de contagem (sinaliza conteúdo finito e escaneável → gatilho de SAVE) e dá
-    # ritmo entre slides. Semi-transparente, atrás do conteúdo.
-    ghost = Image.new("RGBA", (width, height), (0, 0, 0, 0))
-    gd = ImageDraw.Draw(ghost)
-    gfnt = load_archivo(int(440 * width / 1080.0))
-    gd.text((int(M * 0.55), int(height * 0.045)), str(number), font=gfnt, fill=(255, 255, 255, 24))
-    base = Image.alpha_composite(base, ghost)
+    # M-107 #8 — o FUNDO é SEMPRE o gradiente escuro da marca (nunca a foto
+    # full-bleed): a foto vira um CARD controlado na faixa superior. Sem isso cada
+    # slide chegava com uma foto crua diferente e o carrossel parecia 7 posts.
+    bg1 = hex_to_rgb(palette["bg1"])
+    bg2 = hex_to_rgb(palette["bg2"])
+    base = draw_gradient((width, height), bg1, bg2).convert("RGBA")
+    # Foto como CARD arredondado na faixa de topo (~52% da altura) com brand grade
+    # e borda sutil. Sem foto → fica só o gradiente da marca (coerente).
+    card_h = int(height * 0.52)
+    base = _dramatic_photo_card(base, bg_path, palette, width, height, 0, card_h)
+    # M-107 #1 — NUMERAL removido: 0/11 referências numeram; a progressão é guiada
+    # pela capa "deslize" (reverte o numeral do M-100). Sem faixa de topo vazia
+    # para ancorar → não há mais numeral fantasma.
     d = ImageDraw.Draw(base)
-    # M-100 — o número inline saiu: o numeral fantasma gigante + a barra de accent
-    # já marcam a sequência (evita o "1 ... 1" redundante). Só o título aqui.
     head = title.upper() if title else str(number)
     fnt, lines, lh = _dramatic_fit(
-        d, head, load_archivo, width - 2 * M, int(height * 0.27),
+        d, head, load_archivo, width - 2 * M, int(height * 0.20),
         int(64 * width / 1080.0), int(40 * width / 1080.0), 1.05
     )
+    # M-106 #6 — TETO de densidade do subtitulo: 3 linhas. Primeiro tenta 39px;
+    # se estourar, reduz para 34px; ainda estourando, trunca na 3a linha com
+    # reticencias. O subtitulo agora fica sobre o GRADIENTE (não sobre a foto),
+    # então é sempre legível.
     sfnt = load_light_font(int(39 * width / 1080.0))
     slines = _dramatic_wrap(d, subtitle, sfnt, width - 2 * M) if subtitle else []
+    if len(slines) > 3:
+        sfnt = load_light_font(int(34 * width / 1080.0))
+        slines = _dramatic_wrap(d, subtitle, sfnt, width - 2 * M)
+    if len(slines) > 3:
+        slines = slines[:3]
+        slines[-1] = slines[-1].rstrip(" .,;:") + "…"
     sasc, sdesc = sfnt.getmetrics()
     slh = int((sasc + sdesc) * 1.22)
     gap = int(26 * width / 1080.0)
     total = len(lines) * lh + (gap + len(slines) * slh if slines else 0)
-    y = int(height * 0.900) - total
+    # Bloco título+subtítulo ancorado EMBAIXO, sobre o gradiente (abaixo do card).
+    y = int(height * 0.905) - total
     d.rounded_rectangle(
         [M, y - int(34 * width / 1080.0), M + int(70 * width / 1080.0), y - int(24 * width / 1080.0)],
         radius=int(6 * width / 1080.0), fill=DRAMATIC_ACCENT,
@@ -904,14 +1084,17 @@ def _dramatic_numbered(width, height, number, title, subtitle, bg_path, handle, 
     if slines:
         y += gap
         _dramatic_draw_lines(d, slines, sfnt, M, y, slh, (232, 234, 238))
+    # M-107 #2 — chip de identidade completo (avatar + nome + handle) quando há
+    # avatar/nome; senão losango + @handle (comportamento atual). Posição de topo.
     _dramatic_brand(d, width - int(215 * width / 1080.0), int(70 * width / 1080.0),
-                    handle, scale=0.92, light=True, base=base)
+                    handle, scale=0.92, light=True, base=base,
+                    avatar_path=avatar_path, author_name=author_name, img=base)
     if logo_path:
         base = _dramatic_logo_badge(base, logo_path, width, height)
     return base.convert("RGB")
 
 
-def _dramatic_text(width, height, text, handle):
+def _dramatic_text(width, height, text, handle, avatar_path=None, author_name=None):
     M = int(84 * width / 1080.0)
     base = Image.new("RGB", (width, height), DRAMATIC_WHITE)
     d = ImageDraw.Draw(base)
@@ -939,48 +1122,179 @@ def _dramatic_text(width, height, text, handle):
         lh = int((asc + desc) * lead)
         y = _dramatic_draw_lines(d, lines, fnt, M, y, lh, fill)
         y += gp
-    _dramatic_brand(d, width // 2, int(height * 0.926), handle, light=False)
+    # M-107 #2 — chip completo no rodapé (fundo branco → contraste escuro).
+    _dramatic_brand(d, width // 2, int(height * 0.926), handle, light=False,
+                    avatar_path=avatar_path, author_name=author_name, img=base)
     return base
 
 
-def _dramatic_cta(width, height, headline, accent_word, before, after, handle):
+def _dramatic_cta(width, height, headline, accent_word, before, after, handle,
+                  avatar_path=None, author_name=None):
+    """M-106 #6 — CTA com CAIXA DE COMANDO: pergunta em Archivo + palavra de
+    comando (COMENTA/SALVA/...) numa caixa violeta gigante, bloco CENTRADO
+    verticalmente (antes ancorava no topo e a metade de baixo ficava vazia;
+    e a altura da caixa era medida no prefixo `before` — com before vazio a
+    caixa colapsava e a palavra transbordava)."""
     M = int(84 * width / 1080.0)
     base = Image.new("RGB", (width, height), DRAMATIC_WHITE)
     d = ImageDraw.Draw(base)
-    _dramatic_brand(d, width // 2, int(height * 0.111), handle, scale=1.15, light=False)
+    _dramatic_brand(d, width // 2, int(height * 0.082), handle, scale=1.15, light=False,
+                    avatar_path=avatar_path, author_name=author_name, img=base)
+    # mede tudo ANTES pra centralizar o conjunto (pergunta + caixa + apoio)
     fnt, lines, lh = _dramatic_fit(
         d, headline, load_archivo, width - 2 * M, int(height * 0.31),
         int(60 * width / 1080.0), int(40 * width / 1080.0), 1.12
     )
-    y = int(height * 0.267)
+    head_h = len(lines) * lh
+    gap1 = int(64 * width / 1080.0)
+    cfnt = load_archivo(int(52 * width / 1080.0))
+    aw, ah = _dramatic_measure(d, accent_word, cfnt)
+    pad_x = int(40 * width / 1080.0)
+    pad_y = int(24 * width / 1080.0)
+    box_w = aw + pad_x * 2
+    box_h = ah + pad_y * 2
+    afnt = load_light_font(int(44 * width / 1080.0))
+    alines = _dramatic_wrap(d, after, afnt, width - 2 * M) if after else []
+    aasc, adesc = afnt.getmetrics()
+    alh = int((aasc + adesc) * 1.3)
+    gap2 = int(50 * width / 1080.0) if alines else 0
+    total_h = head_h + gap1 + box_h + (gap2 + len(alines) * alh)
+    y = max(int(height * 0.22), (height - total_h) // 2)
     y = _dramatic_draw_lines(d, lines, fnt, M, y, lh, DRAMATIC_INK)
-    y += int(60 * width / 1080.0)
-    cfnt = load_light_font(int(46 * width / 1080.0))
-    bw = _dramatic_measure(d, before, cfnt)[0]
-    awn = _dramatic_measure(d, accent_word, cfnt)[0]
-    pad = int(22 * width / 1080.0)
-    box_w = awn + pad * 2
-    gap = int(16 * width / 1080.0)
-    total = bw + gap + box_w
-    x = (width - total) // 2
-    th = _dramatic_measure(d, before, cfnt)[1]
-    cy = y
-    d.text((x, cy), before, font=cfnt, fill=DRAMATIC_INK)
-    bx = x + bw + gap
+    y += gap1
+    bx = (width - box_w) // 2
     d.rounded_rectangle(
-        [bx, cy - int(8 * width / 1080.0), bx + box_w, cy + th + int(18 * width / 1080.0)],
-        radius=int(16 * width / 1080.0), fill=DRAMATIC_HILITE,
+        [bx, y, bx + box_w, y + box_h],
+        radius=int(20 * width / 1080.0), fill=DRAMATIC_HILITE,
     )
-    d.text((bx + pad, cy), accent_word, font=cfnt, fill=DRAMATIC_WHITE)
-    if after:
-        y2 = cy + th + int(50 * width / 1080.0)
-        afnt = load_light_font(int(44 * width / 1080.0))
-        alines = _dramatic_wrap(d, after, afnt, width - 2 * M)
-        aasc, adesc = afnt.getmetrics()
-        alh = int((aasc + adesc) * 1.3)
+    d.text((bx + pad_x, y + pad_y - int(4 * width / 1080.0)), accent_word,
+           font=cfnt, fill=DRAMATIC_WHITE)
+    if alines:
+        y2 = y + box_h + gap2
         _dramatic_draw_lines(d, alines, afnt, M, y2, alh, (44, 46, 52),
                              align="center", center_w=width - 2 * M)
     return base
+
+
+def _diagonal_gradient(size, c1, c2):
+    """Gradiente DIAGONAL (topo-esq → base-dir) c1→c2, sem numpy. Base do slide de
+    conversão (pattern-interrupt vibrante, oposto ao resto do post). Implementado
+    por composição barata de um gradiente vertical + uma máscara horizontal."""
+    w, h = size
+    vert = Image.new("RGB", (w, h), c1)
+    vd = ImageDraw.Draw(vert)
+    for y in range(h):
+        t = y / max(1, h - 1)
+        vd.line([(0, y), (w, y)], fill=(
+            int(c1[0] + (c2[0] - c1[0]) * t),
+            int(c1[1] + (c2[1] - c1[1]) * t),
+            int(c1[2] + (c2[2] - c1[2]) * t),
+        ))
+    horiz = Image.new("L", (w, h), 0)
+    hd = ImageDraw.Draw(horiz)
+    step = max(2, w // 256)
+    for x in range(0, w, step):
+        hd.line([(x, 0), (x, h)], fill=int(255 * (x / max(1, w - 1))), width=step)
+    c2img = Image.new("RGB", (w, h), c2)
+    return Image.composite(c2img, vert, horiz)
+
+
+def _dramatic_follow(width, height, handle, author_name, avatar_path, palette):
+    """M-107 #1/#6 (item 1 da fila) — SLIDE DE CONVERSÃO DEDICADO (o mais valioso).
+    5/5 carrosséis de referência fecham com um slide-CTA visual de follow com prova
+    social. Aqui: fundo pattern-interrupt (gradiente accent→violeta VIBRANTE
+    diagonal, OPOSTO ao resto do post) + card branco central com avatar circular
+    REAL grande, nome bold, @handle cinza, botão IG "Seguir" azul e uma linha de
+    benefício. SEM selo de verificado (a conta não é verificada — seria desonesto)."""
+    s = width / 1080.0
+    # Pattern-interrupt: accent (ciano da marca) → violeta vibrante, diagonal.
+    bg = _diagonal_gradient((width, height), DRAMATIC_ACCENT, DRAMATIC_HILITE).convert("RGBA")
+    d = ImageDraw.Draw(bg, "RGBA")
+    # partículas/pontos sutis (textura, quebra o gradiente liso)
+    import random as _random
+    rng = _random.Random(42)  # determinístico → mesmo resultado em dev e prod
+    for _ in range(90):
+        px = rng.randint(0, width - 1)
+        py = rng.randint(0, height - 1)
+        pr = int(rng.choice([3, 4, 6, 8]) * s)
+        d.ellipse([px - pr, py - pr, px + pr, py + pr], fill=(255, 255, 255, 26))
+
+    # Card branco arredondado central
+    card_w = int(820 * s)
+    card_h = int(880 * s)
+    cx0 = (width - card_w) // 2
+    cy0 = (height - card_h) // 2
+    radius = int(48 * s)
+    # sombra suave
+    shadow = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    ImageDraw.Draw(shadow).rounded_rectangle(
+        [cx0, cy0 + int(16 * s), cx0 + card_w, cy0 + card_h + int(24 * s)],
+        radius=radius, fill=(0, 0, 0, 90),
+    )
+    shadow = shadow.filter(ImageFilter.GaussianBlur(int(26 * s)))
+    bg = Image.alpha_composite(bg, shadow)
+    d = ImageDraw.Draw(bg, "RGBA")
+    d.rounded_rectangle([cx0, cy0, cx0 + card_w, cy0 + card_h],
+                        radius=radius, fill=(255, 255, 255, 255))
+
+    ccx = width // 2  # centro horizontal do card
+    ink = (17, 18, 20)
+    muted = (110, 116, 124)
+    cur_y = cy0 + int(80 * s)
+
+    # Avatar circular REAL grande (~180px), com anel accent fino
+    av = int(180 * s)
+    ring = int(6 * s)
+    ax = ccx - av // 2
+    d.ellipse([ax - ring, cur_y - ring, ax + av + ring, cur_y + av + ring],
+              fill=DRAMATIC_ACCENT + (255,))
+    avatar = make_avatar(avatar_path, author_name or handle, av, DRAMATIC_ACCENT)
+    bg.paste(avatar, (ax, cur_y), avatar)
+    d = ImageDraw.Draw(bg, "RGBA")
+    cur_y += av + int(44 * s)
+
+    # Nome em bold preto
+    name = (author_name or (str(handle).replace("_", " ").title() if handle else "")).strip()
+    if name:
+        nfnt = load_inter(int(50 * s), 700)
+        # encolhe se não couber no card
+        while _dramatic_measure(d, name, nfnt)[0] > card_w - int(80 * s) and nfnt.size > int(30 * s):
+            nfnt = load_inter(nfnt.size - int(2 * s), 700)
+        nw, nh = _dramatic_measure(d, name, nfnt)
+        d.text((ccx - nw // 2, cur_y), name, font=nfnt, fill=ink)
+        cur_y += nh + int(20 * s)
+
+    # @handle em cinza
+    if handle:
+        hfnt = load_light_font(int(36 * s))
+        htxt = f"@{handle}"
+        hw, hh = _dramatic_measure(d, htxt, hfnt)
+        d.text((ccx - hw // 2, cur_y), htxt, font=hfnt, fill=muted)
+        cur_y += hh + int(52 * s)
+    else:
+        cur_y += int(52 * s)
+
+    # Botão IG "Seguir" (retângulo arredondado azul #0095F6, texto branco)
+    ig_blue = (0, 149, 246)
+    bfnt = load_inter(int(40 * s), 700)
+    btxt = "Seguir"
+    bw_txt, bh_txt = _dramatic_measure(d, btxt, bfnt)
+    btn_w = max(int(360 * s), bw_txt + int(120 * s))
+    btn_h = int(88 * s)
+    bx0 = ccx - btn_w // 2
+    d.rounded_rectangle([bx0, cur_y, bx0 + btn_w, cur_y + btn_h],
+                        radius=int(18 * s), fill=ig_blue + (255,))
+    d.text((ccx - bw_txt // 2, cur_y + (btn_h - bh_txt) // 2 - int(4 * s)),
+           btxt, font=bfnt, fill=(255, 255, 255))
+    cur_y += btn_h + int(44 * s)
+
+    # Linha de benefício em cinza escuro
+    benefit = "IA na prática, todo dia"
+    efnt = load_light_font(int(34 * s))
+    ew, eh = _dramatic_measure(d, benefit, efnt)
+    d.text((ccx - ew // 2, cur_y), benefit, font=efnt, fill=(70, 74, 82))
+
+    return bg.convert("RGB")
 
 
 def _strip_leading_number(text: str) -> str:
@@ -1016,14 +1330,30 @@ def render_dramatic(args: dict, width: int, height: int, palette: dict) -> Image
     do nicho. Slide de texto e CTA são fundo branco.
     """
     text = (args.get("text", "") or "").replace("**", "").replace("*", "").replace("`", "")
-    handle = args.get("instagram_handle")
+    # Normaliza o handle: o chip/pill SEMPRE prepende "@", então um valor que já
+    # venha com "@" viraria "@@handle" (visto na prova offline do M-107).
+    handle = (args.get("instagram_handle") or "").lstrip("@") or None
     bg_path = args.get("background_path")
     sn = int(args.get("slide_number") or 1)
     ts = int(args.get("total_slides") or 1)
+    # M-107 #2 — identidade do autor (chip completo avatar+nome+handle em TODOS
+    # os layouts; régua: 7/8 concorrentes). Ausente → losango+@handle de sempre.
+    author_name = (args.get("author_name") or "").strip() or None
+    avatar_path = args.get("avatar_path")
 
-    # CAPA
+    # M-107 #1 — SLIDE DE CONVERSÃO: flag curto-circuita o roteamento posicional
+    # (o carousel-task appenda um slide sintético "__FOLLOW__" ao final; o texto
+    # nunca é renderizado). Assim a numeração dos slides da IA não muda.
+    if args.get("follow_slide"):
+        return _dramatic_follow(
+            width, height, handle, author_name, avatar_path, palette,
+        )
+
+    # CAPA — recebe também o logo da marca central (M-107 #6, slideDomains[0]).
     if sn == 1:
-        return _dramatic_cover(width, height, text, bg_path, handle, palette)
+        return _dramatic_cover(width, height, text, bg_path, handle, palette,
+                               logo_path=args.get("logo_path"),
+                               avatar_path=avatar_path, author_name=author_name)
 
     # CTA (último slide)
     if sn == ts:
@@ -1041,18 +1371,27 @@ def render_dramatic(args: dict, width: int, height: int, palette: dict) -> Image
             base = Image.new("RGB", (width, height), DRAMATIC_WHITE)
             d = ImageDraw.Draw(base)
             M = int(84 * width / 1080.0)
-            _dramatic_brand(d, width // 2, int(height * 0.111), handle, scale=1.15, light=False)
+            _dramatic_brand(d, width // 2, int(height * 0.111), handle, scale=1.15, light=False,
+                            avatar_path=avatar_path, author_name=author_name, img=base)
             fnt, lines, lh = _dramatic_fit(
                 d, headline, load_archivo, width - 2 * M, int(height * 0.45),
                 int(60 * width / 1080.0), int(40 * width / 1080.0), 1.12
             )
-            _dramatic_draw_lines(d, lines, fnt, M, int(height * 0.30), lh, DRAMATIC_INK)
+            # M-106 #6 — bloco CENTRADO verticalmente (antes ancorava em 30%%
+            # da altura e a metade de baixo ficava vazia).
+            block_h = len(lines) * lh
+            y0 = max(int(height * 0.24), (height - block_h) // 2)
+            _dramatic_draw_lines(d, lines, fnt, M, y0, lh, DRAMATIC_INK)
             return base
-        return _dramatic_cta(width, height, headline, accent_word, "Comente", after, handle)
+        # M-106 #6 — a PALAVRA depois de "::" ja e o comando (COMENTA/SALVA/...);
+        # o prefixo fixo "Comente" virava redundancia ("Comente COMENTA").
+        return _dramatic_cta(width, height, headline, accent_word.upper(), "", after, handle,
+                             avatar_path=avatar_path, author_name=author_name)
 
     # SLIDE DE TEXTO (penúltimo)
     if sn == ts - 1:
-        return _dramatic_text(width, height, text, handle)
+        return _dramatic_text(width, height, text, handle,
+                              avatar_path=avatar_path, author_name=author_name)
 
     # SLIDE NUMERADO (demais) — número exibido = sn - 1 (capa é o slide 1, então
     # a 1ª ferramenta = slide 2 → exibe 1, batendo com a numeração PLANA da
@@ -1066,6 +1405,7 @@ def render_dramatic(args: dict, width: int, height: int, palette: dict) -> Image
     return _dramatic_numbered(
         width, height, sn - 1, title, subtitle, bg_path, handle, palette,
         logo_path=args.get("logo_path"),
+        avatar_path=avatar_path, author_name=author_name,
     )
 
 

@@ -23,7 +23,17 @@ describe("hasDeniedTag (M-79 — mata animal/natureza)", () => {
   it("aceita tags de tecnologia/trabalho (tema do reel)", () => {
     expect(hasDeniedTag("laptop, coding, software")).toBe(false);
     expect(hasDeniedTag("person, office, computer")).toBe(false);
-    expect(hasDeniedTag("artificial intelligence, robot, data")).toBe(false);
+    expect(hasDeniedTag("artificial intelligence, data, server")).toBe(false);
+  });
+
+  it("M-106: rejeita clichês visuais de IA (robô/matrix/binário/cérebro)", () => {
+    // Mudança DELIBERADA de política: 'robot' era aceito (teste antigo), mas o
+    // fundador rejeitou o visual de robô/matrix como cara-de-IA; o prompt do
+    // Gemini já proibia — agora o stock/b-roll também barra.
+    expect(hasDeniedTag("artificial intelligence, robot, data")).toBe(true);
+    expect(hasDeniedTag("matrix, code")).toBe(true);
+    expect(hasDeniedTag("binary, numbers")).toBe(true);
+    expect(hasDeniedTag("human brain, neurons")).toBe(true);
   });
 
   it("casa palavra inteira (não casa substring acidental)", () => {

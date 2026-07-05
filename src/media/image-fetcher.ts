@@ -19,6 +19,7 @@ import {
   hasDeniedTag,
   rankByRelevance,
   relevanceScore,
+  strongScore,
 } from "./image-relevance.js";
 
 // Pixabay bloqueia User-Agents de bots (ex.: "node", "Python-urllib") com 403.
@@ -229,22 +230,28 @@ export async function fetchPixabayPhotoRanked(
 
     // (3) PISO — se nem o topo do pool casa, desiste (melhor gradiente que foto
     //     errada). Este é o coração da defesa contra o M-98.
+    // M-106 #1 — piso DUPLO: score total >= minScore E ao menos 1 palavra FORTE
+    // (não-genérica) casada. "technology" sozinha deixou passar foto de jogo e
+    // ônibus da NASA; palavra-curinga não sustenta mais o piso (strongScore).
+    const meetsFloor = (tags: string | undefined) =>
+      relevanceScore(tags, q) >= minScore && strongScore(tags, q) >= 1;
     const topScore = relevanceScore(ranked[0]?.tags, q);
-    if (topScore < minScore) {
+    if (!meetsFloor(ranked[0]?.tags)) {
       console.warn(
-        `[image-fetcher] Pixabay(ranked) top score ${topScore} < ${minScore} para "${q}" — pulando (gradiente)`
+        `[image-fetcher] Pixabay(ranked) topo reprovado no piso (score/strong) para "${q}" — pulando (gradiente)`
       );
       return null;
     }
 
-    // Varia por index só ENTRE os que empatam no topo (mesmo topScore); se o
-    // índice sorteado cair num item de score < minScore, volta pro [0] (o jitter
+    // Varia por index só ENTRE os que empatam no topo (mesmo topScore) E passam
+    // o piso; se o índice sorteado cair num item fraco, volta pro [0] (o jitter
     // nunca deve trazer um item fraco só por variedade).
-    const topTie = ranked.filter((h) => relevanceScore(h.tags, q) === topScore);
+    const topTie = ranked.filter(
+      (h) => relevanceScore(h.tags, q) === topScore && meetsFloor(h.tags)
+    );
     const jitter = Math.floor(Math.random() * Math.min(topTie.length, 6));
     const picked = topTie[((opts.index ?? 0) + jitter) % topTie.length];
-    const hit =
-      picked && relevanceScore(picked.tags, q) >= minScore ? picked : ranked[0];
+    const hit = picked && meetsFloor(picked.tags) ? picked : ranked[0];
 
     const photoUrl = hit.largeImageURL || hit.webformatURL || hit.imageURL;
     if (!photoUrl) return null;

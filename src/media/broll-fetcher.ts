@@ -54,6 +54,11 @@ const BROLL_DENY = [
   "sunset", "sunrise", "sky", "clouds", "landscape", "scenery", "camping",
   "hiking", "flower", "flowers", "plant", "plants", "tree", "trees", "leaf",
   "leaves", "grass", "wild", "safari", "garden", "meadow", "field",
+  // M-106 #1 — clichês visuais de IA (espelha STOCK_DENY em image-relevance.ts;
+  // os dois mudam JUNTOS): matrix/binário/robô humanoide/cérebro entravam pelo
+  // stock apesar de o prompt proibi-los. "android" fica fora (celular legítimo).
+  "robot", "robots", "cyborg", "humanoid", "brain", "matrix", "binary",
+  "hologram",
 ];
 
 /** Alguma tag do clipe bate na denylist? (palavra inteira, minúsculo). */
