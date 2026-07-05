@@ -43,6 +43,15 @@ export const MarketAngleSchema = z.object({
   angle: z.string().min(1),
   /** Tipo: 'sazonal' | 'tendência' | 'debate' | 'recorrente' | 'evento' etc. */
   type: z.string().min(1),
+  /**
+   * M-110 #prova-documental — URL da FONTE REAL da notícia deste ângulo, quando o
+   * brief veio do Google Search grounding (fatos reais dos últimos dias). É a
+   * ÚNICA fonte de verdade das URLs no motor: a prova documental do carrossel só
+   * pode citar uma URL que CONSTE aqui (cross-check em generate-content). Opcional
+   * — o caminho sem grounding (memória do modelo) não tem fonte verificável, então
+   * omite; briefs antigos sem `url` seguem válidos.
+   */
+  url: z.string().optional(),
 });
 
 /**
@@ -127,8 +136,18 @@ Each angle must be SPECIFIC and concrete (a NAMED event/topic) and tie back to "
 
 ${musicSourcing} NEVER name copyrighted songs or artists — translate the trend into ONE mood from this exact list: ${MUSIC_MOODS.join("|")}.
 
+${
+    grounded
+      ? `For EACH angle that comes from a REAL news story you found via search, ALSO return its "url" = the FULL, REAL source URL you actually used (the publisher's article link, e.g. "https://www.reuters.com/technology/..."). Copy it EXACTLY as found — NEVER invent, shorten, or guess a URL. If an angle has no single real source URL (a broad seasonal framing, a general debate), OMIT the "url" field for that angle. Do NOT fabricate a link just to fill the field.`
+      : `Do NOT include any "url" field — without live search you have no real source link, and a guessed URL would be fabricated.`
+  }
+
 Respond with ONLY valid JSON (no markdown, no commentary) in this exact shape:
-{"angles":[{"hook":"<a scroll-stopping opening line>","angle":"<why it's timely right now, 1 sentence>","type":"<sazonal|tendência|debate|recorrente|evento|lançamento>"}],"music":{"mood":"<one mood from the list>","style":"<3-6 words describing the trending sound>"}}
+{"angles":[{"hook":"<a scroll-stopping opening line>","angle":"<why it's timely right now, 1 sentence>","type":"<sazonal|tendência|debate|recorrente|evento|lançamento>"${
+    grounded
+      ? `,"url":"<the REAL source URL for this angle, copied exactly; OMIT if none>"`
+      : ""
+  }}],"music":{"mood":"<one mood from the list>","style":"<3-6 words describing the trending sound>"}}
 Return between 3 and 5 angles. JSON only.`;
 }
 
@@ -192,6 +211,87 @@ export function looksBroadTrend(angle: MarketAngle): boolean {
   return BROAD_TREND_RE.test(`${angle.hook} ${angle.angle} ${angle.type}`);
 }
 
+// ── M-110 #prova-documental — CROSS-CHECK da fonte contra o brief real ──────────
+// A prova documental do carrossel só pode citar uma FONTE que conste do brief que
+// gerou o post (que veio do Google Search grounding — URLs reais). O `sourceProof`
+// da IA é validado aqui ANTES de virar slide; reprovou → o motor descarta o campo
+// e o post segue SEM o slide (nunca bloqueia). Funções PURAS e testáveis.
+
+/**
+ * Extrai o DOMÍNIO base de uma URL/domínio (minúsculo, sem "www.", sem porta/path).
+ * Tolerante: aceita "https://www.reuters.com/tech/x" ou "Reuters.com" → "reuters.com".
+ * Retorna "" quando não dá pra extrair um host plausível. PURA.
+ */
+export function extractDomain(raw: string | null | undefined): string {
+  if (!raw) return "";
+  let s = String(raw).trim().toLowerCase();
+  if (!s) return "";
+  // remove esquema e credenciais
+  s = s.replace(/^[a-z][a-z0-9+.-]*:\/\//, "");
+  // primeiro segmento antes de "/", "?" ou "#" = host
+  s = s.split(/[/?#]/, 1)[0] || "";
+  s = s.replace(/^www\./, "");
+  s = s.split(":", 1)[0]; // tira porta
+  // host precisa ter ao menos um ponto e nenhum espaço (senão não é domínio)
+  if (!s.includes(".") || /\s/.test(s)) return "";
+  return s;
+}
+
+/** Normaliza um texto para comparação aproximada: minúsculo, sem acento, só
+ * palavras (>=4 letras) — bom p/ casar manchetes que a IA pode reordenar/recortar. */
+function significantWords(text: string): Set<string> {
+  const norm = (text || "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .replace(/[^a-z0-9\s]/g, " ");
+  return new Set(norm.split(/\s+/).filter((w) => w.length >= 4));
+}
+
+/**
+ * M-110 — o `sourceProof` da IA aponta para uma fonte que REALMENTE consta do
+ * brief usado na geração? Critério (qualquer um aprova):
+ *   1) MATCH POR URL EXATA — a url do proof bate (após normalizar domínio) com a
+ *      url de algum ângulo do brief; OU
+ *   2) DOMÍNIO + MANCHETE — o domínio do proof bate com o de algum ângulo E a
+ *      manchete do proof compartilha >= 3 palavras significativas com o hook/angle
+ *      DAQUELE ângulo (defesa contra "domínio certo, manchete inventada").
+ * Sem nenhum ângulo com URL no brief → SEMPRE false (nada verificável → descarta).
+ * PURA e testável.
+ */
+export function sourceProofMatchesBrief(
+  proof: { publisher: string; headline: string; url: string } | null | undefined,
+  brief: MarketBrief | null | undefined
+): boolean {
+  if (!proof || !brief) return false;
+  const proofDomain = extractDomain(proof.url);
+  if (!proofDomain) return false;
+
+  const withUrl = brief.angles.filter((a) => extractDomain(a.url) !== "");
+  if (withUrl.length === 0) return false; // brief sem fonte verificável
+
+  const proofHeadWords = significantWords(proof.headline);
+  for (const a of withUrl) {
+    const angleDomain = extractDomain(a.url);
+    if (angleDomain !== proofDomain) continue;
+    // (1) domínio bate — se a URL inteira coincide, aprova direto.
+    if ((a.url || "").trim().toLowerCase() === proof.url.trim().toLowerCase()) {
+      return true;
+    }
+    // (2) domínio bate + manchete aproximada (>=2 palavras significativas comuns
+    //     com o hook/angle do ângulo daquele domínio).
+    const angleWords = significantWords(`${a.hook} ${a.angle}`);
+    let common = 0;
+    for (const w of proofHeadWords) if (angleWords.has(w)) common++;
+    // 3 palavras (não 2): no nicho de IA o vocabulário é repetitivo
+    // ("modelo", "lança", "inteligência") — 2 palavras casava manchete de UMA
+    // notícia com a URL de OUTRA do mesmo veículo (review M-110). Se a manchete
+    // é curta demais pra ter 3 significativas, só a URL EXATA aprova.
+    if (proofHeadWords.size >= 3 && common >= 3) return true;
+  }
+  return false;
+}
+
 /**
  * Formata o brief como um bloco <market_pulse> para o prompt de geração. PURA.
  * M-77 — `newsMode`: quando LIGADO (nicho rápido tipo IA, decidido por NEWS_RATE),
@@ -219,7 +319,13 @@ export function formatMarketBriefForPrompt(
   }
 
   const lines = angles
-    .map((a) => `- [${a.type}] ${a.hook} — ${a.angle}`)
+    .map((a) => {
+      // M-110 — mostra a FONTE real do ângulo (quando o brief a trouxer, via
+      // grounding) para a IA poder COPIAR fielmente no sourceProof da prova
+      // documental. Sem url no ângulo → nada é anexado (nada a copiar).
+      const src = a.url && extractDomain(a.url) ? ` [source: ${a.url}]` : "";
+      return `- [${a.type}] ${a.hook} — ${a.angle}${src}`;
+    })
     .join("\n");
   const note = brief.note ? `\n${brief.note}` : "";
 

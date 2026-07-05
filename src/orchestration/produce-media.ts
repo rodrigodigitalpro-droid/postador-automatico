@@ -89,6 +89,13 @@ export interface ProduceMediaTasks {
     slideDomains?: string[];
     /** M-103 — query de imagem de fundo POR SLIDE (tema do slide), alinhada a slides. */
     slideQueries?: string[];
+    /** M-110 — referência de prova documental JÁ VALIDADA (gera slide sintético de fonte). */
+    sourceProof?: {
+      publisher: string;
+      headline: string;
+      dateISO?: string;
+      url: string;
+    };
   }) => Promise<TaskInvocationResult<{ urls: string[] }>>;
   videoTask: (payload: {
     slides: string[];
@@ -185,6 +192,9 @@ export async function produceMedia(
           generatedContent.slideQueries,
           generatedContent.slides.length
         ),
+        // M-110 — prova documental já validada pelo motor (generate-content). O
+        // carousel-task decide se insere o slide (só template dramatic + kill-switch).
+        sourceProof: generatedContent.sourceProof,
       });
 
       if (!carouselResult.ok) {

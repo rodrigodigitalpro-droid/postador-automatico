@@ -14,7 +14,17 @@ import { canAddAccount, toPlan } from '@/lib/plans';
 
 const OAUTH_STATE_COOKIE = 'th_oauth_state';
 const THREADS_AUTH_BASE = 'https://threads.net/oauth/authorize';
-const SCOPES = ['threads_basic', 'threads_content_publish'].join(',');
+// M-110 #threads-metrics — threads_manage_insights é OBRIGATÓRIO para o
+// collect-insights ler /insights do Threads (views/likes/replies/reposts/
+// quotes). Sem ele a API nega a coleta e a rede MAIS usada da conta não alimenta
+// o loop de aprendizado. Contas conectadas ANTES desta mudança precisam
+// RECONECTAR para conceder o novo escopo (a página de insights avisa quando a
+// API negar por permissão — honesto e acionável).
+const SCOPES = [
+  'threads_basic',
+  'threads_content_publish',
+  'threads_manage_insights',
+].join(',');
 
 function getRedirectUri(): string {
   const base = process.env.NEXT_PUBLIC_APP_URL ?? 'http://localhost:3000';

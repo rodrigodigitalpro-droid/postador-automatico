@@ -1,0 +1,21 @@
+-- M-110 #permalink + #threads-metrics — link real do post publicado + coleta
+-- de métricas do Threads.
+--
+-- APLICAR NO NEON À MÃO, ANTES DO DEPLOY (regra drizzle-migration-ordering):
+-- o schema.ts (web/db + espelho src/db) já foi atualizado para conter a coluna
+-- `permalink`. Se o deploy subir antes deste SQL, o SELECT do painel/motor veria
+-- uma coluna que ainda não existe no banco e quebraria. Aplique este SQL
+-- primeiro, confirme no Neon, só então faça o deploy.
+--
+-- Escopo mínimo/aditivo: a COLETA DE MÉTRICAS DO THREADS NÃO precisa de coluna
+-- nova — reusa as colunas de métrica que já existem em `publications`:
+--   views            -> reach
+--   likes            -> likes
+--   replies          -> comments
+--   reposts + quotes -> shares
+-- Portanto a ÚNICA mudança de esquema aqui é a coluna `permalink` (link público
+-- do post), coletada de graça no mesmo GET de campos da mídia (IG e Threads).
+
+-- Nullable de propósito: NULL = ainda não coletado (ou rede que não devolve
+-- permalink). O histórico só mostra o link quando ele existir. Sem default.
+ALTER TABLE "publications" ADD COLUMN IF NOT EXISTS "permalink" text;

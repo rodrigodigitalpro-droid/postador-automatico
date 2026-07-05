@@ -34,6 +34,20 @@ export interface ImageParams {
   /** W-28 (thread) — caminho local da foto de perfil (avatar). Ausente → monograma. */
   avatarPath?: string;
   /**
+   * M-110 — slide SINTÉTICO de PROVA DOCUMENTAL (template "dramatic" de notícia):
+   * card branco/creme recriando a FONTE da matéria (publisher + manchete + data +
+   * URL real JÁ VALIDADA pelo motor). Quando presente, curto-circuita a cascata de
+   * fundo (igual followSlide — o card tem arte própria) e é repassado ao python
+   * como `proof_slide`. O motor já validou a url contra o brief; a IA nunca escreve
+   * URL solta — o renderer a desenha determinísticamente a partir deste dado.
+   */
+  proofSlide?: {
+    publisher: string;
+    headline: string;
+    dateISO?: string;
+    url: string;
+  };
+  /**
    * M-45 — query da foto de fundo derivada do TEMA do post (2-4 palavras EN
    * geradas pela IA). Quando ausente, a busca cai para a query do nicho — então
    * a foto deixa de ser genérica e passa a conversar com o conteúdo do post.
@@ -163,7 +177,14 @@ export async function generateImage(params: ImageParams): Promise<Buffer> {
   // nos fetchers) = ou a foto casa de verdade, ou gradiente da marca.
   const stockMinScore = envInt("CAROUSEL_STOCK_MIN_SCORE", 2);
   const budget = params.carouselBudget;
-  if (!backgroundPath && isCarousel && carouselImages && budget && !params.followSlide) {
+  if (
+    !backgroundPath &&
+    isCarousel &&
+    carouselImages &&
+    budget &&
+    !params.followSlide &&
+    !params.proofSlide // M-110 — o card de prova tem arte própria, não busca fundo
+  ) {
     // Degrau STOCK (M-105): Pexels primeiro, Pixabay depois — ambos COM a query do
     // slide, orientação vertical/portrait e o PISO de relevância. Conta stockUsed
     // no SUCESSO, respeitando o teto por carrossel. Cada fonte é fail-safe (null).
@@ -279,6 +300,9 @@ export async function generateImage(params: ImageParams): Promise<Buffer> {
     avatar_path: params.avatarPath,
     // M-107 #1 — curto-circuita o render pro slide de conversão (follow-card).
     follow_slide: params.followSlide || undefined,
+    // M-110 — slide sintético de PROVA DOCUMENTAL (card de fonte). O motor já
+    // validou a url contra o brief antes de chegar aqui.
+    proof_slide: params.proofSlide || undefined,
   };
 
   try {

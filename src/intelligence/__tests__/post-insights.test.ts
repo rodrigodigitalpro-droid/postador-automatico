@@ -36,16 +36,24 @@ describe("parseInsightsResponse", () => {
 });
 
 describe("parseMediaFields", () => {
-  it("mapeia like_count e comments_count", () => {
-    const parsed = parseMediaFields({ like_count: 300, comments_count: 25 });
+  it("mapeia like_count, comments_count e permalink", () => {
+    const parsed = parseMediaFields({
+      like_count: 300,
+      comments_count: 25,
+      permalink: "https://www.instagram.com/p/ABC123/",
+    });
     expect(parsed.likes).toBe(300);
     expect(parsed.comments).toBe(25);
+    // M-110 #permalink — link real do post vem no mesmo GET de campos.
+    expect(parsed.permalink).toBe("https://www.instagram.com/p/ABC123/");
   });
 
-  it("retorna null para campos ausentes", () => {
+  it("retorna null para campos ausentes (inclui permalink vazio)", () => {
     const parsed = parseMediaFields({});
     expect(parsed.likes).toBeNull();
     expect(parsed.comments).toBeNull();
+    expect(parsed.permalink).toBeNull();
+    expect(parseMediaFields({ permalink: "" }).permalink).toBeNull();
   });
 });
 
@@ -58,6 +66,7 @@ describe("computeEngagementRate", () => {
       comments: null,
       saves: null,
       shares: null,
+      permalink: null,
       ...p,
     };
   }

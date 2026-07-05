@@ -1,8 +1,8 @@
 import { headers } from 'next/headers';
 import { auth } from '@/lib/auth';
 import { db } from '@/lib/db';
-import { publications, linkClicks } from '@/db/schema';
-import { and, eq, sql } from 'drizzle-orm';
+import { publications, publicationTargets, linkClicks } from '@/db/schema';
+import { and, eq, inArray, isNotNull, sql } from 'drizzle-orm';
 import { BarChart3 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 
@@ -43,10 +43,9 @@ type Row = {
   shares: number | null;
   engagementRate: number | null;
   metricsCollectedAt: Date | null;
-  // M-108 #C5 — id da mídia na rede de origem. Só posts com platformMediaId
-  // entram na coleta de métricas (collect-insights lê o Instagram por esse id);
-  // posts SEM ele (ex.: texto puro do Threads) nunca terão métricas — logo não
-  // podem ser contados como "coleta pendente" (seria uma promessa falsa).
+  // M-108 #C5 — id da mídia do Instagram na publicação (o collect-insights lê o
+  // IG por esse id). M-110: já NÃO é o único sinal de "coletável" — posts só do
+  // Threads têm o id no publication_targets, não aqui (ver hasThreadsMetricTarget).
   platformMediaId: string | null;
 };
 
@@ -146,6 +145,29 @@ export default async function InsightsPage() {
     .from(publications)
     .where(and(eq(publications.userId, userId), eq(publications.status, 'published')));
 
+  // M-110 #threads-metrics — quais publicações têm um alvo THREADS publicado com
+  // media id (portanto COLETÁVEL: o collect-insights busca /insights do Threads
+  // por esse id). Usado para contar "coleta pendente" também no Threads — antes
+  // (M-108) o Threads era considerado "não suportado" e ficava fora da conta.
+  const pubIds = rows.map((r) => r.id);
+  const threadsTargetRows =
+    pubIds.length === 0
+      ? []
+      : await db
+          .select({ publicationId: publicationTargets.publicationId })
+          .from(publicationTargets)
+          .where(
+            and(
+              inArray(publicationTargets.publicationId, pubIds),
+              eq(publicationTargets.platform, 'threads'),
+              eq(publicationTargets.status, 'published'),
+              isNotNull(publicationTargets.platformMediaId),
+            ),
+          );
+  const collectableThreads = new Set(
+    threadsTargetRows.map((t) => t.publicationId),
+  );
+
   // Cliques por publicação (funil de conversão — Fase 4).
   const clickRows = await db
     .select({
@@ -180,18 +202,29 @@ export default async function InsightsPage() {
     }
     return latest;
   }, null);
-  // M-108 #C5 — "coleta pendente" só pode contar posts que REALMENTE vão receber
-  // métricas: publicados, com platformMediaId (o collect-insights lê o Instagram
-  // por esse id) e ainda sem coleta. Antes contávamos rows.length - withMetrics,
-  // o que inflava o número com posts que nunca terão métricas (ex.: texto puro do
-  // Threads, sem platformMediaId) — uma promessa que o produto não cumpre.
+  // M-110 — "coleta pendente" agora conta posts COLETÁVEIS de QUALQUER rede,
+  // ainda sem coleta: tem id do Instagram (platformMediaId) OU um alvo Threads
+  // publicado com media id (collectableThreads). Antes (M-108) o Threads ficava
+  // de fora — agora o collect-insights lê /insights do Threads, então esses posts
+  // realmente vão receber métricas e podem entrar na conta honestamente.
+  const isCollectable = (r: Row): boolean =>
+    r.platformMediaId != null || collectableThreads.has(r.id);
   const pendingCollection = rows.filter(
-    (r) => r.platformMediaId != null && r.metricsCollectedAt == null,
+    (r) => isCollectable(r) && r.metricsCollectedAt == null,
   ).length;
-  // Posts sem platformMediaId: hoje são os do Threads (texto/mídia nativa), cuja
-  // coleta de métricas AINDA NÃO é suportada por nós. Não é limitação da API do
-  // Threads (ela expõe insights) — é escopo que ainda não implementamos.
-  const noMediaIdCount = rows.filter((r) => r.platformMediaId == null).length;
+  // Posts que NÃO são coletáveis (sem id do IG e sem alvo Threads com media id):
+  // ex.: rede sem coleta de insights implementada. Sem promessa falsa — o número
+  // só aparece se realmente existir algo nessa situação.
+  const noMediaIdCount = rows.filter((r) => !isCollectable(r)).length;
+  // M-110 — posts do Threads COLETÁVEIS mas ainda sem métricas. Serve para o
+  // aviso de RECONEXÃO: a coleta do Threads exige o escopo threads_manage_insights
+  // (adicionado no OAuth em M-110); contas conectadas ANTES disso precisam
+  // reconectar para liberar as métricas. Só mostramos o aviso quando HÁ posts
+  // nessa situação (honesto: se já vierem métricas, o escopo está OK e o aviso
+  // some sozinho na próxima coleta).
+  const pendingThreadsCount = rows.filter(
+    (r) => collectableThreads.has(r.id) && r.metricsCollectedAt == null,
+  ).length;
   const lastCollectedLabel = relativeSince(lastCollectedAt);
 
   const byPillar = aggregate(withMetrics, (r) => r.pillar);
@@ -247,13 +280,13 @@ export default async function InsightsPage() {
             <StatCard
               label="Engajamento médio"
               value={pct(avgRate)}
-              // M-108 #C5 — deixa explícito que o engajamento vem do Instagram
-              // (é de lá que o collect-insights lê as métricas); posts sem
-              // métricas ainda ficam de fora dessa média.
+              // M-110 — o engajamento agora vem do Instagram E do Threads (o
+              // collect-insights lê /insights das duas redes); posts sem métricas
+              // ainda ficam de fora dessa média.
               hint={
                 withMetrics.length === 0
-                  ? 'Métricas do Instagram ainda não coletadas'
-                  : `${withMetrics.length} com métricas · engajamento do Instagram`
+                  ? 'Métricas do Instagram e Threads ainda não coletadas'
+                  : `${withMetrics.length} com métricas · Instagram e Threads`
               }
             />
             <StatCard label="Alcance total" value={num(totalReach)} />
@@ -278,15 +311,30 @@ export default async function InsightsPage() {
             </p>
           )}
 
-          {/* M-108 #C5 — nota separada para posts sem platformMediaId (hoje, os do
-              Threads). Não é "coleta pendente" (nunca vai rodar): a coleta de
-              métricas do Threads ainda não é suportada por nós. Frase escrita com
-              cuidado — NÃO dizemos que a API do Threads não expõe insights (ela
-              expõe); a limitação é do nosso lado. */}
+          {/* M-110 — a coleta de métricas do Threads AGORA é suportada (obsoletou
+              a nota "não suportada" do M-108). O aviso que resta é de RECONEXÃO:
+              a coleta exige o escopo threads_manage_insights, adicionado ao OAuth
+              nesta versão; quem conectou o Threads ANTES precisa reconectar para
+              liberar as métricas. Honesto e acionável — só aparece enquanto há
+              posts coletáveis do Threads ainda sem métricas (após a coleta rodar
+              com o escopo certo, o aviso some sozinho). */}
+          {pendingThreadsCount > 0 && (
+            <p className="text-xs text-muted-foreground">
+              {pendingThreadsCount} post{pendingThreadsCount === 1 ? '' : 's'} do
+              Threads aguardando métricas. Se elas não aparecerem após algumas
+              horas,{' '}
+              <a href="/settings" className="underline hover:text-foreground">
+                reconecte o Threads
+              </a>{' '}
+              para liberar a coleta (é preciso conceder a permissão de métricas).
+            </p>
+          )}
+          {/* Redes sem coleta de insights implementada (nem IG, nem Threads
+              coletável). Sem promessa falsa: só aparece se realmente existir. */}
           {noMediaIdCount > 0 && (
             <p className="text-xs text-muted-foreground">
-              {noMediaIdCount} post{noMediaIdCount === 1 ? '' : 's'} do Threads sem
-              métricas — a coleta de métricas do Threads ainda não é suportada.
+              {noMediaIdCount} post{noMediaIdCount === 1 ? '' : 's'} sem coleta de
+              métricas disponível.
             </p>
           )}
 

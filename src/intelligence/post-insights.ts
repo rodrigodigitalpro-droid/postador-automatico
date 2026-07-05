@@ -53,6 +53,11 @@ export interface PostMetrics {
   comments: number | null;
   saves: number | null;
   shares: number | null;
+  // M-110 #permalink — link REAL do post na rede de origem. Vem de graça no
+  // MESMO GET de campos da mídia (?fields=...,permalink), sem chamada extra. O
+  // histórico usa este link em vez de MONTAR a URL a partir do platformMediaId
+  // (id numérico ≠ shortcode do IG → 404). null quando a rede não devolveu.
+  permalink: string | null;
 }
 
 /** Métricas pedidas a /insights (as sempre-disponíveis vêm dos campos da mídia). */
@@ -65,6 +70,8 @@ interface MetaInsightsResponse {
 interface MetaMediaFieldsResponse {
   like_count?: number;
   comments_count?: number;
+  // M-110 #permalink — URL pública do post no IG (vem no mesmo GET de campos).
+  permalink?: string;
 }
 
 /** Lê o primeiro valor de uma métrica nomeada da resposta de /insights. */
@@ -88,14 +95,20 @@ export function parseInsightsResponse(
   };
 }
 
-/** Parse PURO dos campos da mídia → likes/comments. */
+/** Parse PURO dos campos da mídia → likes/comments/permalink. */
 export function parseMediaFields(raw: MetaMediaFieldsResponse): {
   likes: number | null;
   comments: number | null;
+  permalink: string | null;
 } {
   return {
     likes: typeof raw.like_count === "number" ? raw.like_count : null,
     comments: typeof raw.comments_count === "number" ? raw.comments_count : null,
+    // M-110 #permalink — só grava se vier string não-vazia (defensivo).
+    permalink:
+      typeof raw.permalink === "string" && raw.permalink.length > 0
+        ? raw.permalink
+        : null,
   };
 }
 
@@ -133,16 +146,20 @@ export async function fetchMediaInsights(
     comments: null,
     saves: null,
     shares: null,
+    permalink: null,
   };
 
   let fieldsOk = false;
   let insightsOk = false;
 
-  // 1) Campos da mídia (like_count, comments_count) — quase sempre disponíveis.
+  // 1) Campos da mídia (like_count, comments_count, permalink) — quase sempre
+  // disponíveis. M-110 #permalink: adicionamos `permalink` ao MESMO GET (sem
+  // chamada extra) pra o histórico linkar o post real em vez de montar a URL
+  // do platformMediaId (id numérico ≠ shortcode → 404).
   try {
     const fieldsUrl =
       `${META_API_BASE}/${mediaId}` +
-      `?fields=like_count,comments_count&access_token=${accessToken}`;
+      `?fields=like_count,comments_count,permalink&access_token=${accessToken}`;
     // M-65 #7: timeout client-side — sem ele uma conexão pendurada à Graph API
     // consome o run de collect-insights e pode cortar o lote no meio.
     const res = await fetch(fieldsUrl, { signal: AbortSignal.timeout(15_000) });
@@ -151,6 +168,7 @@ export async function fetchMediaInsights(
       const parsed = parseMediaFields(data);
       metrics.likes = parsed.likes;
       metrics.comments = parsed.comments;
+      metrics.permalink = parsed.permalink;
       fieldsOk = true;
     }
   } catch {

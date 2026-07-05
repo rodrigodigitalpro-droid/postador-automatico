@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { headers } from 'next/headers';
-import { History as HistoryIcon } from 'lucide-react';
+import { History as HistoryIcon, ExternalLink } from 'lucide-react';
 import { auth } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { publications, socialAccounts, publicationTargets } from '@/db/schema';
@@ -127,17 +127,30 @@ function thumbnailUrl(pub: {
   return pub.coverUrl ?? firstMediaUrl(pub.mediaUrls) ?? pub.mediaUrl ?? null;
 }
 
-// M-108 #C3 — link externo do post publicado. HONESTIDADE/robustez: NÃO montamos
-// URL do Instagram a partir do platformMediaId (é um id numérico, não o
-// shortcode → geraria um link 404). EXCEÇÃO permitida: no YouTube o
-// platformMediaId É o videoId, então dá pra linkar direto o Short. Só quando
-// alguma rede-alvo é 'youtube'. Qualquer outro caso → null (sem link).
+// M-108 #C3 / M-110 #permalink — link externo do post publicado.
+// PRIORIDADE:
+//   1) permalink coletado (IG e Threads devolvem o link real no collect-insights)
+//      → link CONFIÁVEL para qualquer rede, inclusive texto puro do Threads.
+//   2) YouTube: o platformMediaId É o videoId → derivável direto pro /shorts.
+// HONESTIDADE/robustez: NUNCA montamos URL do Instagram a partir do
+// platformMediaId (id numérico ≠ shortcode → 404). Sem permalink e sem YouTube
+// → null (sem link, em vez de um link quebrado).
 function externalPostUrl(pub: {
+  permalink: string | null;
   platformMediaId: string | null;
   targetPlatforms: string[];
 }): string | null {
-  if (!pub.platformMediaId) return null;
-  if (pub.targetPlatforms.includes('youtube')) {
+  // Guarda de protocolo: o permalink vem da API da Meta/Threads (confiável),
+  // mas href é superfície de XSS — só http(s) passa (review M-110).
+  if (pub.permalink) {
+    try {
+      const u = new URL(pub.permalink);
+      if (u.protocol === 'https:' || u.protocol === 'http:') return pub.permalink;
+    } catch {
+      // URL inválida gravada → sem link (nunca href cru)
+    }
+  }
+  if (pub.platformMediaId && pub.targetPlatforms.includes('youtube')) {
     return `https://www.youtube.com/shorts/${pub.platformMediaId}`;
   }
   return null;
@@ -178,6 +191,8 @@ export default async function HistoryPage({
       mediaUrl: publications.mediaUrl,
       // M-108 #C3 — para YouTube publicado, este id é o videoId (linka p/ Shorts).
       platformMediaId: publications.platformMediaId,
+      // M-110 #permalink — link real do post (IG/Threads), coletado no insights.
+      permalink: publications.permalink,
       platform: socialAccounts.platform,
       platformUsername: socialAccounts.platformUsername,
     })
@@ -355,11 +370,13 @@ export default async function HistoryPage({
                 // 'Parcial' só quando o post publicou no geral MAS uma rede falhou.
                 const isPartial = status === 'published' && failedTargets.length > 0;
 
-                // M-108 #C3 — miniatura + link externo (só YouTube; ver helper).
+                // M-108 #C3 / M-110 — miniatura + link externo (permalink real
+                // do IG/Threads quando coletado; YouTube derivável; ver helper).
                 const thumb = thumbnailUrl(pub);
                 const postUrl =
                   status === 'published'
                     ? externalPostUrl({
+                        permalink: pub.permalink,
                         platformMediaId: pub.platformMediaId,
                         targetPlatforms,
                       })
@@ -382,10 +399,14 @@ export default async function HistoryPage({
 
                 return (
                   <tr key={pub.id} className="border-b last:border-0">
-                    {/* M-108 #C3 — miniatura ~40px. NUNCA montamos link do
-                        Instagram a partir do platformMediaId (id ≠ shortcode →
-                        404); só o YouTube linka (videoId → /shorts). Sem mídia
-                        (ex.: texto do Threads) → placeholder discreto. */}
+                    {/* M-108 #C3 / M-110 — miniatura ~40px + "abrir post".
+                        NUNCA montamos link do Instagram a partir do
+                        platformMediaId (id ≠ shortcode → 404): o link vem do
+                        permalink coletado (IG/Threads) ou é derivado do YouTube
+                        (ver externalPostUrl). Com mídia: a thumbnail vira o link.
+                        SEM mídia mas COM link (ex.: texto puro do Threads com
+                        permalink coletado): placeholder clicável com ícone. Sem
+                        nada: placeholder discreto. */}
                     <td className="px-4 py-3">
                       {thumb ? (
                         postUrl ? (
@@ -394,6 +415,7 @@ export default async function HistoryPage({
                             target="_blank"
                             rel="noopener noreferrer"
                             className="block"
+                            title="Abrir post"
                           >
                             {/* eslint-disable-next-line @next/next/no-img-element */}
                             <img
@@ -410,6 +432,16 @@ export default async function HistoryPage({
                             className="size-10 rounded object-cover"
                           />
                         )
+                      ) : postUrl ? (
+                        <a
+                          href={postUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="flex size-10 items-center justify-center rounded bg-muted text-muted-foreground hover:bg-muted/70 hover:text-foreground"
+                          title="Abrir post"
+                        >
+                          <ExternalLink className="size-4" />
+                        </a>
                       ) : (
                         <div className="size-10 rounded bg-muted" aria-hidden />
                       )}

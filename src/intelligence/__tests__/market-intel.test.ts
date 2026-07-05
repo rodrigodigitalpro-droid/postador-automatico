@@ -7,6 +7,8 @@ import {
   looksSeasonalVague,
   isStrongNewsBrief,
   looksBroadTrend,
+  extractDomain,
+  sourceProofMatchesBrief,
   todayUTC,
   type MarketBrief,
 } from "../market-intel.js";
@@ -313,5 +315,144 @@ describe("M-109 — filtro de trend amplo (cliente desliga trendjacking)", () =>
     const out = formatMarketBriefForPrompt(allBroad, false, { allowBroadTrends: false });
     expect(out).toContain("Final da Champions");
     expect(out).toContain("Filme viral");
+  });
+});
+
+
+describe("extractDomain (M-110)", () => {
+  it("extrai domínio de URL completa (sem esquema, www, path)", () => {
+    expect(
+      extractDomain("https://www.reuters.com/technology/openai-gpt/")
+    ).toBe("reuters.com");
+    expect(extractDomain("http://theverge.com/2026/7/2/x?ref=a")).toBe(
+      "theverge.com"
+    );
+  });
+
+  it("normaliza caixa e aceita domínio cru", () => {
+    expect(extractDomain("Reuters.com")).toBe("reuters.com");
+    expect(extractDomain("FORTUNE.COM/a/b")).toBe("fortune.com");
+  });
+
+  it("retorna '' para entrada sem host plausível", () => {
+    expect(extractDomain("")).toBe("");
+    expect(extractDomain(null)).toBe("");
+    expect(extractDomain("nao é url")).toBe(""); // tem espaço → inválido
+    expect(extractDomain("semponto")).toBe(""); // sem ponto → não é domínio
+  });
+});
+
+describe("sourceProofMatchesBrief (M-110 — arquitetura de honestidade)", () => {
+  const briefWithUrls: MarketBrief = {
+    niche: "inteligência artificial",
+    date: "2026-07-03",
+    angles: [
+      {
+        hook: "OpenAI lança GPT-5.5 com raciocínio em tempo real",
+        angle: "novo modelo frontier muda o jogo",
+        type: "lançamento",
+        url: "https://www.reuters.com/technology/openai-gpt-55-launch/",
+      },
+      {
+        hook: "Gemini agora roda agentes no seu computador",
+        angle: "Google entra na corrida dos agentes",
+        type: "lançamento",
+        url: "https://www.theverge.com/2026/7/2/gemini-agents",
+      },
+    ],
+  };
+
+  it("APROVA por URL exata", () => {
+    const proof = {
+      publisher: "Reuters",
+      headline: "OpenAI lança GPT-5.5 com raciocínio em tempo real",
+      url: "https://www.reuters.com/technology/openai-gpt-55-launch/",
+    };
+    expect(sourceProofMatchesBrief(proof, briefWithUrls)).toBe(true);
+  });
+
+  it("APROVA por domínio + manchete aproximada (recorte fiel)", () => {
+    const proof = {
+      publisher: "Reuters",
+      // path diferente, mas mesmo domínio + manchete compartilha palavras
+      headline: "OpenAI lança GPT-5.5 com raciocínio melhor",
+      url: "https://www.reuters.com/tech/openai-story-updated/",
+    };
+    expect(sourceProofMatchesBrief(proof, briefWithUrls)).toBe(true);
+  });
+
+  it("REPROVA domínio certo mas manchete inventada (sem overlap)", () => {
+    const proof = {
+      publisher: "Reuters",
+      headline: "Bitcoin dispara para novo recorde histórico hoje",
+      url: "https://www.reuters.com/markets/crypto-story/",
+    };
+    expect(sourceProofMatchesBrief(proof, briefWithUrls)).toBe(false);
+  });
+
+  it("REPROVA domínio que não consta do brief (fonte fabricada)", () => {
+    const proof = {
+      publisher: "Fake News",
+      headline: "OpenAI lança GPT-5.5 com raciocínio em tempo real",
+      url: "https://www.fakenews.example/openai-gpt-55/",
+    };
+    expect(sourceProofMatchesBrief(proof, briefWithUrls)).toBe(false);
+  });
+
+  it("REPROVA quando o brief não tem NENHUM ângulo com URL (nada verificável)", () => {
+    const briefNoUrls: MarketBrief = {
+      niche: "ia",
+      date: "2026-07-03",
+      angles: [
+        { hook: "OpenAI lança GPT-5.5", angle: "novo modelo", type: "lançamento" },
+      ],
+    };
+    const proof = {
+      publisher: "Reuters",
+      headline: "OpenAI lança GPT-5.5",
+      url: "https://www.reuters.com/technology/openai-gpt-55/",
+    };
+    expect(sourceProofMatchesBrief(proof, briefNoUrls)).toBe(false);
+  });
+
+  it("REPROVA proof sem url ou brief nulo (entradas degeneradas)", () => {
+    expect(sourceProofMatchesBrief(null, briefWithUrls)).toBe(false);
+    expect(
+      sourceProofMatchesBrief(
+        { publisher: "R", headline: "H", url: "" },
+        briefWithUrls
+      )
+    ).toBe(false);
+    expect(
+      sourceProofMatchesBrief(
+        { publisher: "R", headline: "H", url: "https://reuters.com/x" },
+        null
+      )
+    ).toBe(false);
+  });
+});
+
+describe("formatMarketBriefForPrompt — fonte para prova documental (M-110)", () => {
+  it("anexa [source: url] no ângulo que tem URL, e omite no que não tem", () => {
+    const brief: MarketBrief = {
+      niche: "ia",
+      date: "2026-07-03",
+      angles: [
+        {
+          hook: "OpenAI lança GPT-5.5",
+          angle: "novo modelo",
+          type: "lançamento",
+          url: "https://www.reuters.com/technology/openai-gpt-55/",
+        },
+        { hook: "Reflexão geral sobre IA", angle: "sem fonte", type: "debate" },
+      ],
+    };
+    const out = formatMarketBriefForPrompt(brief);
+    expect(out).toContain(
+      "[source: https://www.reuters.com/technology/openai-gpt-55/]"
+    );
+    // o 2º ângulo (sem url) não ganha tag de fonte
+    expect(out).toContain("Reflexão geral sobre IA — sem fonte");
+    expect(out).not.toContain("sem fonte [source:");
   });
 });

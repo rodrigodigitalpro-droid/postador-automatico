@@ -225,6 +225,13 @@ export const publications = pgTable(
     // engagementRate = (likes+comments+saves+shares) / max(reach,1).
     engagementRate: real('engagement_rate'),
     metricsCollectedAt: timestamp('metrics_collected_at'),
+    // ── M-110 #permalink — LINK REAL do post na rede de origem ──
+    // Coletado junto das métricas (collect-insights): IG e Threads devolvem o
+    // permalink no MESMO GET de campos da mídia (sem chamada extra). O histórico
+    // usa este link em vez de MONTAR a URL do platformMediaId (id numérico ≠
+    // shortcode do IG → 404). Nullable: só populado após a coleta rodar; posts
+    // do YouTube não precisam (a UI deriva youtube.com/shorts/{platformMediaId}).
+    permalink: text('permalink'),
     // ── Fase 4 (instrumentação de conversão) ──
     // Short code do link rastreável (/r/<code>) e URL final com UTMs.
     // Populados apenas quando há destinationUrl na estratégia (ex.: fundo).

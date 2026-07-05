@@ -11,6 +11,8 @@ import {
   getOrCreateDailyBrief,
   formatMarketBriefForPrompt,
   hasHotNewsAngle,
+  sourceProofMatchesBrief,
+  type MarketBrief,
 } from "../src/intelligence/market-intel.js";
 import {
   loadRecentContent,
@@ -140,8 +142,11 @@ export const generateContentTask = task({
     // Threads já faz. Gated por NEWS_DRIVEN (default on).
     let marketPulse: string | undefined;
     let newsMode = false;
+    // M-110 — o brief é hoisted (era local do try) para o cross-check da prova
+    // documental abaixo poder validar o sourceProof contra o MESMO brief usado.
+    let brief: MarketBrief | null = null;
     try {
-      const brief = await getOrCreateDailyBrief(
+      brief = await getOrCreateDailyBrief(
         client.nicho,
         undefined,
         strategyContext?.strategy.positioning
@@ -220,6 +225,25 @@ export const generateContentTask = task({
     console.log(
       `[generate-content] format=${content.format} hashtags=${(content.hashtags ?? []).length}`
     );
+
+    // ── M-110 #prova-documental — CROSS-CHECK da fonte contra o brief real. ──
+    // Arquitetura de honestidade: a IA só emite uma REFERÊNCIA (sourceProof); o
+    // MOTOR é quem decide se ela é confiável. A url do proof precisa constar do
+    // brief que gerou o post (URLs reais do grounding). Reprovou → DESCARTA o
+    // campo e o post segue SEM o slide (best-effort, nunca bloqueia). É o que
+    // impede a IA de "escrever URL solta": um link inventado simplesmente some.
+    if (content.format === "carousel" && content.sourceProof) {
+      if (sourceProofMatchesBrief(content.sourceProof, brief)) {
+        console.log(
+          `[generate-content] M-110: sourceProof validado (${content.sourceProof.publisher}) — slide de prova habilitado`
+        );
+      } else {
+        console.warn(
+          "[generate-content] M-110: sourceProof descartado (fonte não verificada no brief)"
+        );
+        delete content.sourceProof;
+      }
+    }
 
     return { ...content, editorial, quality };
   },

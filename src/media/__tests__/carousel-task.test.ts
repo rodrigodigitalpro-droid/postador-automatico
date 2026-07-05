@@ -180,3 +180,101 @@ describe("carousel-task logic", () => {
     );
   });
 });
+
+// M-110 — SLIDE DE PROVA DOCUMENTAL: espelha a lógica de inserção da carousel-task
+// (splice na POSIÇÃO 1, após a capa; respeita o teto de 10 da Meta; proofSlide
+// curto-circuita o fundo). Testa a DECISÃO/ordem sem o runtime do Trigger.dev.
+describe("carousel-task proof-slide (M-110)", () => {
+  const PROOF = {
+    publisher: "Reuters",
+    headline: "OpenAI lança GPT-5.5",
+    dateISO: "2026-07-03",
+    url: "https://www.reuters.com/technology/openai-gpt-55/",
+  };
+
+  /** Reproduz o núcleo do carousel-task: gera N slides de conteúdo (urls) e, se
+   *  houver sourceProof + dramatic + kill-switch on, insere o slide de prova na
+   *  posição 1 (splice) desde que não estoure o teto de 10. Retorna as urls. */
+  async function simulate(opts: {
+    slideCount: number;
+    sourceProof?: typeof PROOF;
+    proofEnabled?: boolean;
+    isDramatic?: boolean;
+  }): Promise<string[]> {
+    const urls: string[] = [];
+    for (let i = 0; i < opts.slideCount; i++) {
+      const buf = await generateImage({
+        text: `slide ${i}`,
+        niche: "ia",
+        slideNumber: i + 1,
+        totalSlides: opts.slideCount,
+        template: "dramatic",
+      });
+      urls.push(await uploadToR2(`content-${i}.png`, buf, "image/png"));
+    }
+    const isDramatic = opts.isDramatic !== false;
+    const proofOn = opts.proofEnabled !== false;
+    if (isDramatic && opts.sourceProof && proofOn) {
+      if (urls.length >= 10) {
+        // teto Meta: pula (sem inserir)
+      } else {
+        const proofBuf = await generateImage({
+          text: "__PROOF__",
+          niche: "ia",
+          template: "dramatic",
+          proofSlide: opts.sourceProof,
+        });
+        const proofUrl = await uploadToR2("proof.png", proofBuf, "image/png");
+        urls.splice(1, 0, proofUrl); // POSIÇÃO 1 (após a capa)
+      }
+    }
+    return urls;
+  }
+
+  it("insere o slide de prova na POSIÇÃO 2 (índice 1), logo após a capa", async () => {
+    const urls = await simulate({ slideCount: 5, sourceProof: PROOF });
+    expect(urls).toHaveLength(6); // 5 conteúdo + 1 prova
+    expect(urls[1]).toBe("https://r2.example.com/proof.png"); // índice 1 = prova
+    expect(urls[0]).not.toBe("https://r2.example.com/proof.png"); // capa intacta
+  });
+
+  it("proofSlide é passado ao generateImage e curto-circuita o fundo (sem imageQuery)", async () => {
+    await simulate({ slideCount: 3, sourceProof: PROOF });
+    expect(generateImage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        proofSlide: PROOF,
+        text: "__PROOF__",
+      })
+    );
+  });
+
+  it("respeita o teto de 10 imagens da Meta: com 10 slides, NÃO insere", async () => {
+    const urls = await simulate({ slideCount: 10, sourceProof: PROOF });
+    expect(urls).toHaveLength(10); // sem espaço → pula
+    expect(urls).not.toContain("https://r2.example.com/proof.png");
+  });
+
+  it("sem sourceProof → nenhum slide de prova (comportamento atual)", async () => {
+    const urls = await simulate({ slideCount: 4 });
+    expect(urls).toHaveLength(4);
+    expect(urls).not.toContain("https://r2.example.com/proof.png");
+  });
+
+  it("kill-switch off (CAROUSEL_PROOF_SLIDE) → não insere mesmo com fonte", async () => {
+    const urls = await simulate({
+      slideCount: 4,
+      sourceProof: PROOF,
+      proofEnabled: false,
+    });
+    expect(urls).toHaveLength(4);
+  });
+
+  it("template não-dramatic → não insere (só dramatic tem o slide)", async () => {
+    const urls = await simulate({
+      slideCount: 4,
+      sourceProof: PROOF,
+      isDramatic: false,
+    });
+    expect(urls).toHaveLength(4);
+  });
+});

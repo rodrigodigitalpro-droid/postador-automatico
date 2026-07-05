@@ -174,6 +174,11 @@ export const publications = pgTable(
     shares: integer("shares"),
     engagementRate: real("engagement_rate"),
     metricsCollectedAt: timestamp("metrics_collected_at"),
+    // M-110 #permalink — LINK REAL do post na rede de origem (espelha web/db).
+    // Escrito pelo collect-insights (IG e Threads devolvem no GET de campos, sem
+    // custo extra). O histórico usa este link em vez de montar a URL do
+    // platformMediaId (id ≠ shortcode do IG → 404). Nullable.
+    permalink: text("permalink"),
     // Fase 4 — instrumentação de conversão.
     shortCode: text("short_code"),
     trackedUrl: text("tracked_url"),

@@ -107,6 +107,63 @@ describe("GeneratedContentSchema", () => {
       });
       expect(result.success).toBe(true);
     });
+
+    it("aceita carousel com sourceProof completo (M-110)", () => {
+      const result = GeneratedContentSchema.safeParse({
+        format: "carousel",
+        template: "dramatic",
+        slides: ["CAPA", "Ponto::sub", "Reflexão.", "Salva::SALVA"],
+        caption: "Legenda com CTA.",
+        hashtags: VALID_HASHTAGS,
+        sourceProof: {
+          publisher: "Reuters",
+          headline: "OpenAI lança GPT-5.5",
+          dateISO: "2026-07-03",
+          url: "https://www.reuters.com/technology/openai-gpt-55/",
+        },
+      });
+      expect(result.success).toBe(true);
+      if (result.success && result.data.format === "carousel") {
+        expect(result.data.sourceProof?.publisher).toBe("Reuters");
+        expect(result.data.sourceProof?.url).toContain("reuters.com");
+      }
+    });
+
+    it("aceita carousel com sourceProof SEM dateISO (opcional)", () => {
+      const result = GeneratedContentSchema.safeParse({
+        format: "carousel",
+        slides: ["a", "b"],
+        caption: "cap",
+        hashtags: VALID_HASHTAGS,
+        sourceProof: {
+          publisher: "The Verge",
+          headline: "Gemini roda agentes",
+          url: "https://www.theverge.com/2026/7/2/gemini-agents",
+        },
+      });
+      expect(result.success).toBe(true);
+    });
+
+    it("carousel SEM sourceProof continua válido (payloads antigos)", () => {
+      const result = GeneratedContentSchema.safeParse({
+        format: "carousel",
+        slides: ["a", "b"],
+        caption: "cap",
+        hashtags: VALID_HASHTAGS,
+      });
+      expect(result.success).toBe(true);
+    });
+
+    it("rejeita sourceProof sem url (url é obrigatória dentro do objeto)", () => {
+      const result = GeneratedContentSchema.safeParse({
+        format: "carousel",
+        slides: ["a", "b"],
+        caption: "cap",
+        hashtags: VALID_HASHTAGS,
+        sourceProof: { publisher: "Reuters", headline: "X" },
+      });
+      expect(result.success).toBe(false);
+    });
   });
 
   describe("video variant", () => {

@@ -1,11 +1,12 @@
 // trigger/collect-insights.ts
 import { schedules, logger } from "@trigger.dev/sdk";
 import { randomUUID } from "node:crypto";
-import { and, eq, gte, isNotNull, desc } from "drizzle-orm";
+import { and, eq, gte, isNotNull, isNull, desc } from "drizzle-orm";
 import { db } from "../src/db/client.js";
 import {
   publications,
   socialAccounts,
+  publicationTargets,
   followerSnapshots,
 } from "../src/db/schema.js";
 import {
@@ -13,6 +14,10 @@ import {
   computeEngagementRate,
   fetchFollowersCount,
 } from "../src/intelligence/post-insights.js";
+import {
+  fetchThreadsMetrics,
+  ThreadsInsightsScopeError,
+} from "../src/intelligence/threads-insights.js";
 import { decryptToken } from "../src/crypto/token-crypto.js";
 
 const BATCH_LIMIT = 40;
@@ -24,12 +29,17 @@ const COLLECT_WINDOW_DAYS = 30;
  *
  * Agendada (a cada 6h). Também disparável manualmente.
  *
- * Seleciona publicações status='published' COM platformMediaId, publicadas nos
- * últimos 30 dias, e atualiza reach/likes/comments/saves/shares + engagementRate.
+ * INSTAGRAM: publicações status='published' COM platformMediaId, publicadas nos
+ * últimos 30 dias → atualiza reach/likes/comments/saves/shares + engagementRate
+ * + permalink (M-110).
+ * THREADS (M-110): alvos 'threads' publicados com media id em publication_targets
+ * cujo post-pai ainda não tem métricas → mapeia views/likes/replies/reposts+
+ * quotes pras MESMAS colunas + permalink. Mesma janela/limite do IG.
  * Erros são isolados POR ITEM (uma falha não derruba o lote). O token é lido do
  * banco (cifrado em repouso) e NUNCA é logado.
  *
- * Returns: { collected, failed }
+ * Returns: { collected, failed, threadsCollected, threadsFailed,
+ *            threadsScopeDenied, followersTracked }
  */
 export const collectInsightsTask = schedules.task({
   id: "collect-insights",
@@ -85,6 +95,9 @@ export const collectInsightsTask = schedules.task({
             saves: metrics.saves,
             shares: metrics.shares,
             engagementRate,
+            // M-110 #permalink — link real do post no IG, coletado de graça no
+            // mesmo GET de campos. Só sobrescreve se veio (?? mantém o anterior).
+            permalink: metrics.permalink ?? pub.permalink,
             metricsCollectedAt: new Date(),
           })
           .where(eq(publications.id, pub.id));
@@ -102,6 +115,141 @@ export const collectInsightsTask = schedules.task({
           error: error instanceof Error ? error.message : String(error),
         });
       }
+    }
+
+    // ── M-110 #threads-metrics: coleta de métricas dos posts do THREADS ──
+    // O Threads é a rede MAIS usada da conta, mas até agora não alimentava o
+    // loop de aprendizado (o loop acima só cobre o Instagram, via
+    // publications.platformMediaId = id do IG). O id do post do Threads vive em
+    // publication_targets.platformMediaId (persistido no publish-approved).
+    //
+    // Seleciona alvos Threads PUBLICADOS, com media id, cujo POST-PAI ainda não
+    // teve métricas coletadas (metricsCollectedAt IS NULL) e foi publicado na
+    // janela. Mesmos limites/janela do IG. Erros isolados POR ITEM. O token do
+    // Threads é lido da conta 'threads' ATIVA do dono (mesma resolução do
+    // publish-approved), decifrado na hora e NUNCA logado.
+    let threadsCollected = 0;
+    let threadsFailed = 0;
+    let threadsScopeDenied = 0;
+    try {
+      const threadsRows = await db
+        .select({
+          publicationId: publicationTargets.publicationId,
+          threadsMediaId: publicationTargets.platformMediaId,
+          userId: publications.userId,
+          permalink: publications.permalink,
+        })
+        .from(publicationTargets)
+        .innerJoin(
+          publications,
+          eq(publicationTargets.publicationId, publications.id)
+        )
+        .where(
+          and(
+            eq(publicationTargets.platform, "threads"),
+            eq(publicationTargets.status, "published"),
+            isNotNull(publicationTargets.platformMediaId),
+            // M-110 (fix de review) — SÓ posts Threads-ONLY (sem âncora do IG):
+            // num post multi-rede o loop do IG coleta e carimba primeiro, e as
+            // colunas de métrica são um conjunto só — Threads escreveria por
+            // cima (ou nunca rodaria, com o filtro antigo por metricsCollectedAt,
+            // perdendo as métricas do Threads PRA SEMPRE). Multi-rede → métricas
+            // do IG mandam (documentado; por-rede exigiria colunas próprias).
+            // E SEM filtro de "já coletado": igual ao IG, re-coleta a cada run
+            // na janela de 30d — engajamento cresce nas primeiras 48h.
+            isNull(publications.platformMediaId),
+            gte(publications.publishedAt, cutoff)
+          )
+        )
+        .orderBy(desc(publications.publishedAt))
+        .limit(BATCH_LIMIT);
+
+      logger.info("collect-insights: lote Threads selecionado", {
+        count: threadsRows.length,
+      });
+
+      // Cache do token da conta Threads por usuário (evita decifrar/consultar a
+      // mesma conta N vezes). null = usuário sem conta Threads ativa conectada.
+      const threadsTokenByUser = new Map<string, string | null>();
+
+      for (const t of threadsRows) {
+        try {
+          let token = threadsTokenByUser.get(t.userId);
+          if (token === undefined) {
+            const [account] = await db
+              .select()
+              .from(socialAccounts)
+              .where(
+                and(
+                  eq(socialAccounts.userId, t.userId),
+                  eq(socialAccounts.platform, "threads"),
+                  eq(socialAccounts.isActive, true)
+                )
+              )
+              .limit(1);
+            token = account ? decryptToken(account.accessToken) : null;
+            threadsTokenByUser.set(t.userId, token);
+          }
+          if (!token) {
+            // Conta Threads não conectada/ativa: não é falha coletável (nada a
+            // buscar). Loga leve e segue — não conta como falha de coleta.
+            logger.warn(
+              "collect-insights: sem conta Threads ativa para o post — pulando",
+              { publicationId: t.publicationId }
+            );
+            continue;
+          }
+
+          const metrics = await fetchThreadsMetrics(t.threadsMediaId!, token);
+          const engagementRate = computeEngagementRate(metrics);
+
+          await db
+            .update(publications)
+            .set({
+              reach: metrics.reach,
+              likes: metrics.likes,
+              comments: metrics.comments,
+              // Threads não tem "saves"; shares = reposts+quotes (ver
+              // threads-insights). saves fica null (não sobrescreve com 0 falso).
+              saves: metrics.saves,
+              shares: metrics.shares,
+              engagementRate,
+              // M-110 #permalink — link do post no Threads (mesmo GET de campos).
+              permalink: metrics.permalink ?? t.permalink,
+              metricsCollectedAt: new Date(),
+            })
+            .where(eq(publications.id, t.publicationId));
+
+          threadsCollected++;
+          logger.info("collect-insights: métricas do Threads coletadas", {
+            publicationId: t.publicationId,
+            reach: metrics.reach,
+            engagementRate,
+          });
+        } catch (error) {
+          // Escopo threads_manage_insights ausente: caso ACIONÁVEL. Loga claro
+          // (dono precisa reconectar o Threads) e NÃO carimba metricsCollectedAt
+          // — assim o post é re-tentado após a reconexão.
+          if (error instanceof ThreadsInsightsScopeError) {
+            threadsScopeDenied++;
+            logger.warn(
+              "collect-insights: Threads negou métricas por permissão — dono precisa RECONECTAR o Threads (escopo threads_manage_insights)",
+              { publicationId: t.publicationId }
+            );
+            continue;
+          }
+          threadsFailed++;
+          logger.error("collect-insights: falha ao coletar métricas do Threads", {
+            publicationId: t.publicationId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
+    } catch (err) {
+      // Falha da VARREDURA inteira (ex.: query) não pode derrubar o cron.
+      logger.error("collect-insights: varredura de métricas do Threads falhou", {
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
 
     // ── v4.5 (M-40): snapshot diário de seguidores por conta ativa ──
@@ -151,7 +299,15 @@ export const collectInsightsTask = schedules.task({
       });
     }
 
-    const result = { collected, failed, followersTracked };
+    const result = {
+      collected,
+      failed,
+      // M-110 #threads-metrics — visibilidade da nova frente no log/retorno.
+      threadsCollected,
+      threadsFailed,
+      threadsScopeDenied,
+      followersTracked,
+    };
     logger.info("collect-insights: concluído", result);
     return result;
   },

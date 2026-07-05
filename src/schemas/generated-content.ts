@@ -41,6 +41,28 @@ export const GeneratedContentSchema = z.discriminatedUnion("format", [
     // imageQuery global (comportamento pré-M-103). Corrige a raiz da incoerência:
     // antes UMA query servia todos os slides → foto do tema, não do slide.
     slideQueries: z.array(z.string().max(120)).optional(),
+    // M-110 #prova-documental — REFERÊNCIA de fonte externa (só carrossel dramatic
+    // de NOTÍCIA). A IA NÃO escreve URL em conteúdo (toda URL da IA é presumida
+    // inventada); aqui ela só emite uma REFERÊNCIA estruturada copiando FIELMENTE
+    // publisher/headline/url do <market_pulse> real. O MOTOR (generate-content)
+    // cross-checa a url contra o brief usado — reprovou → descarta o campo com log
+    // (o post segue sem o slide, nunca bloqueia). O RENDERER desenha a URL de forma
+    // determinística a partir do dado JÁ VALIDADO — a IA nunca "escreve URL solta".
+    // Opcional: payloads antigos seguem válidos; sem fonte no brief → a IA omite.
+    sourceProof: z
+      .object({
+        publisher: z.string().min(1).max(60),
+        headline: z.string().min(1).max(200),
+        // Data ISO (YYYY-MM-DD) da notícia, quando o brief a trouxer. Opcional.
+        dateISO: z.string().max(20).optional(),
+        url: z
+          .string()
+          .max(300)
+          // Defesa em profundidade (review M-110): o cross-check contra o brief
+          // já barraria lixo, mas href/render nunca deve ver javascript:/data:.
+          .refine((u) => /^https?:\/\//i.test(u), "sourceProof.url deve ser http(s)"),
+      })
+      .optional(),
   }),
   z.object({
     format: z.literal("video"),

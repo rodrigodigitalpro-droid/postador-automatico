@@ -65,6 +65,18 @@ export const carouselTask = task({
      * capa/texto/CTA). Ausente → cai no `imageQuery` global (comportamento pré-M-103).
      */
     slideQueries?: string[];
+    /**
+     * M-110 — REFERÊNCIA de prova documental JÁ VALIDADA pelo motor (generate-content
+     * cross-checou a url contra o brief). Quando presente E template dramatic, gera
+     * um slide SINTÉTICO de fonte na POSIÇÃO 2 (índice 1 do array, logo após a capa).
+     * Ausente → nenhum slide de prova (comportamento atual).
+     */
+    sourceProof?: {
+      publisher: string;
+      headline: string;
+      dateISO?: string;
+      url: string;
+    };
   }) => {
     // Validar slides — mínimo 2, máximo 10 (threat model: memory exhaustion)
     if (!Array.isArray(payload.slides) || payload.slides.length < 2) {
@@ -235,6 +247,65 @@ export const carouselTask = task({
           `[carousel-task] slide ${i + 1}/${payload.slides.length} uploaded: ${url}`
         );
       }
+
+      // M-110 — SLIDE DE PROVA DOCUMENTAL: quando o motor validou uma fonte real
+      // (payload.sourceProof) E o template é dramatic, insere um slide SINTÉTICO
+      // recriando o card da fonte (publisher + manchete + data + URL real) na
+      // POSIÇÃO 2 do carrossel (índice 1 do array) — logo APÓS a capa: a evidência
+      // valida o hook antes do miolo. ATENÇÃO: diferente do follow-slide (que é
+      // APPEND), este entra no MEIO do array via splice — a numeração dos slides da
+      // IA (capa=1, 1ª ferramenta=2...) fica intacta porque o render posicional do
+      // dramatic é curto-circuitado pela flag proofSlide (não usa slideNumber). O
+      // flag proofSlide também pula a cascata de fundo (o card tem arte própria).
+      // Best-effort: falha NÃO derruba o carrossel. Kill-switch CAROUSEL_PROOF_SLIDE.
+      // Teto da Meta: no máx. 10 imagens — sem espaço (já com 10) → pula com log.
+      if (
+        isDramatic &&
+        payload.sourceProof &&
+        envFlag("CAROUSEL_PROOF_SLIDE", true)
+      ) {
+        if (urls.length >= 10) {
+          console.log(
+            "[carousel-task] proof-slide pulado: carrossel já tem 10 imagens (teto Meta)"
+          );
+        } else {
+          try {
+            const proofBuffer = await generateImage({
+              text: "__PROOF__", // ignorado pelo render (flag curto-circuita)
+              width: 1080,
+              height: 1080,
+              niche: config.nicho,
+              instagramHandle: config.instagramHandle,
+              // slideNumber/totalSlides são irrelevantes p/ o render (a flag
+              // proofSlide curto-circuita o roteamento posicional); só descritivos.
+              slideNumber: 2,
+              totalSlides: payload.slides.length + 1,
+              template: payload.template,
+              proofSlide: payload.sourceProof,
+              authorName,
+              avatarPath,
+            });
+            assertImageWithinMetaLimits(proofBuffer, "slide prova");
+            const proofKey = makeR2Key(config.clientId, "png");
+            const proofUrl = await uploadToR2(proofKey, proofBuffer, "image/png");
+            // splice na POSIÇÃO 1 (após a capa) — NÃO append. urls e buffers
+            // andam juntos, então o splice tem de espelhar em ambos p/ não
+            // desalinhar o retorno base64 (video-task reconstrói por índice).
+            urls.splice(1, 0, proofUrl);
+            if (payload.returnBuffers) buffers.splice(1, 0, proofBuffer);
+            console.log(
+              `[carousel-task] proof-slide inserido na posição 2: ${proofUrl}`
+            );
+          } catch (e) {
+            console.warn(
+              `[carousel-task] proof-slide falhou (carrossel segue sem ele): ${
+                e instanceof Error ? e.message : String(e)
+              }`
+            );
+          }
+        }
+      }
+
       // M-107 #10 — SLIDE DE CONVERSÃO ("siga pra não perder"): 5/5 carrosséis da
       // régua fecham com um follow-card (avatar + nome + botão Seguir). Slide
       // SINTÉTICO appendado após os da IA — não conta pro numerador dos slides de

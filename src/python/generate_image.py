@@ -199,6 +199,51 @@ def load_light_font(size: int) -> ImageFont.FreeTypeFont:
     return load_font(size)  # fallback: bold bundled
 
 
+def load_serif(size: int) -> tuple:
+    """M-110 — fonte SERIF para a manchete do card de PROVA DOCUMENTAL (a "cara de
+    jornal"). O repo não empacota serif, então tentamos serifs do SISTEMA (Georgia/
+    Times no Windows dev, DejaVuSerif/Liberation no Linux Trigger.dev). Se NENHUMA
+    existir, caímos no Archivo Black — mas em tamanho MENOR e com o retorno
+    `is_serif=False` para o layout ajustar (tracking normal, sem fingir serif).
+    Retorna (fonte, is_serif). Fallback gracioso — nunca lança."""
+    candidates = [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf",
+        "/usr/share/fonts/truetype/liberation2/LiberationSerif-Regular.ttf",
+        "/usr/share/fonts/truetype/freefont/FreeSerif.ttf",
+        "C:/Windows/Fonts/georgia.ttf",
+        "C:/Windows/Fonts/times.ttf",
+        "C:/Windows/Fonts/constan.ttf",  # Constantia
+    ]
+    for path in candidates:
+        try:
+            return ImageFont.truetype(path, size=size), True
+        except Exception:
+            continue
+    # Sem serif no sistema: Archivo Black menor, tratado como NÃO-serif pelo layout.
+    return load_archivo(int(size * 0.82)), False
+
+
+def load_serif_bold(size: int) -> tuple:
+    """Variante mais pesada da serif (para a manchete). Mesmo fallback de load_serif.
+    Retorna (fonte, is_serif)."""
+    candidates = [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation2/LiberationSerif-Bold.ttf",
+        "/usr/share/fonts/truetype/freefont/FreeSerifBold.ttf",
+        "C:/Windows/Fonts/georgiab.ttf",
+        "C:/Windows/Fonts/timesbd.ttf",
+        "C:/Windows/Fonts/constanb.ttf",
+    ]
+    for path in candidates:
+        try:
+            return ImageFont.truetype(path, size=size), True
+        except Exception:
+            continue
+    return load_serif(size)
+
+
 def load_inter(size: int, weight: int = 400) -> ImageFont.FreeTypeFont:
     """
     Inter no PESO desejado a partir da fonte VARIÁVEL bundled (a Inter-Bold.ttf
@@ -1297,6 +1342,212 @@ def _dramatic_follow(width, height, handle, author_name, avatar_path, palette):
     return bg.convert("RGB")
 
 
+def _dramatic_proof(width, height, proof, handle, author_name, avatar_path, palette):
+    """M-110 #prova-documental — SLIDE DE PROVA: card branco/creme recriando a FONTE
+    da notícia sobre o gradiente escuro da marca. "A arte AFIRMA, a evidência
+    QUANTIFICA": 6/11 concorrentes usam screenshot/recriação de fonte externa.
+    Layout do card: pill "FONTE" (accent) no topo → nome do veículo (Inter bold caps)
+    → manchete REAL em serif grande → data em cinza → linha divisória → URL REAL (JÁ
+    validada pelo motor contra o brief) em itálico cinza pequeno na base. Chip de
+    identidade no topo do slide. SEM selo de verificado (a conta não é verificada).
+
+    A url é desenhada DETERMINÍSTICAMENTE a partir do dado já validado — a IA nunca
+    "escreve URL solta". Best-effort no chamador: qualquer erro aqui não derruba o
+    carrossel (o carousel-task captura). `proof` = {publisher, headline, dateISO?, url}."""
+    s = width / 1080.0
+    pub = str((proof or {}).get("publisher") or "").strip()
+    headline = str((proof or {}).get("headline") or "").strip()
+    date_iso = str((proof or {}).get("dateISO") or "").strip()
+    url = str((proof or {}).get("url") or "").strip()
+    handle = (handle or "").lstrip("@") or None
+
+    # Fundo: gradiente escuro da marca (mesma identidade dos outros slides).
+    bg1 = hex_to_rgb(palette["bg1"])
+    bg2 = hex_to_rgb(palette["bg2"])
+    base = draw_gradient((width, height), bg1, bg2).convert("RGBA")
+    d = ImageDraw.Draw(base, "RGBA")
+
+    # Chip de identidade no TOPO do slide (mesmo padrão das outras — canto/topo).
+    author_name = (author_name or "").strip() or None
+    _dramatic_brand(d, width // 2, int(0.052 * height), handle, scale=1.0, light=True,
+                    base=base, avatar_path=avatar_path, author_name=author_name, img=base)
+
+    # ── CARD branco/creme arredondado central (~86% da largura) ──
+    card_w = int(width * 0.86)
+    cx0 = (width - card_w) // 2
+    pad = int(58 * s)               # respiro interno do card
+    inner_w = card_w - 2 * pad
+    cream = (250, 249, 245)         # branco/creme (papel), não branco puro
+    ink = (24, 24, 27)
+    muted = (120, 124, 132)
+
+    # ── medição do conteúdo p/ dimensionar a altura do card ──
+    # Pill "FONTE"
+    pill_fnt = load_inter(int(24 * s), 700)
+    pill_txt = "FONTE"
+    # Publisher (Inter bold, caixa alta, pequeno)
+    pub_fnt = load_inter(int(34 * s), 800)
+    pub_up = pub.upper()
+    # Manchete em serif grande (auto-fit por redução até caber em 4 linhas)
+    def _fit_headline(max_lines=4):
+        size = int(64 * s)
+        min_size = int(38 * s)
+        while size >= min_size:
+            fnt, is_serif = load_serif_bold(size)
+            lines = _dramatic_wrap(d, headline, fnt, inner_w)
+            if len(lines) <= max_lines:
+                return fnt, lines, is_serif
+            size -= 2
+        fnt, is_serif = load_serif_bold(min_size)
+        lines = _dramatic_wrap(d, headline, fnt, inner_w)[:max_lines]
+        if lines:
+            lines[-1] = lines[-1].rstrip(" .,;:") + "…"
+        return fnt, lines, is_serif
+    hl_fnt, hl_lines, _hl_serif = _fit_headline()
+    hasc, hdesc = hl_fnt.getmetrics()
+    hl_lh = int((hasc + hdesc) * 1.14)
+    # Data (cinza)
+    date_fnt = load_light_font(int(28 * s))
+    # URL em itálico cinza pequeno (tenta itálico do sistema; senão light comum)
+    url_fnt = load_italic(int(27 * s))
+    url_display = _shorten_url(url, url_fnt, d, inner_w)
+
+    # alturas de cada bloco (com gaps)
+    _, pill_h = _dramatic_measure(d, pill_txt, pill_fnt)
+    pill_box_h = pill_h + int(20 * s)
+    _, pub_h = _dramatic_measure(d, pub_up or "A", pub_fnt)
+    _, date_h = _dramatic_measure(d, date_iso or "A", date_fnt)
+    _, url_h = _dramatic_measure(d, url_display or "A", url_fnt)
+    gap_pill = int(30 * s)
+    gap_pub = int(26 * s)
+    gap_after_hl = int(30 * s)
+    gap_before_div = int(28 * s)
+    gap_after_div = int(28 * s)
+    hl_block = len(hl_lines) * hl_lh
+    content_h = (
+        pill_box_h + gap_pill
+        + pub_h + gap_pub
+        + hl_block + gap_after_hl
+        + (date_h if date_iso else 0)
+        + gap_before_div + gap_after_div
+        + url_h
+    )
+    card_h = content_h + 2 * pad
+    # centraliza o card verticalmente (com leve deslocamento p/ o chip do topo)
+    cy0 = max(int(0.15 * height), (height - card_h) // 2 + int(12 * s))
+
+    # sombra suave do card
+    shadow = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    ImageDraw.Draw(shadow).rounded_rectangle(
+        [cx0, cy0 + int(14 * s), cx0 + card_w, cy0 + card_h + int(22 * s)],
+        radius=int(40 * s), fill=(0, 0, 0, 100),
+    )
+    shadow = shadow.filter(ImageFilter.GaussianBlur(int(24 * s)))
+    base = Image.alpha_composite(base, shadow)
+    d = ImageDraw.Draw(base, "RGBA")
+    d.rounded_rectangle([cx0, cy0, cx0 + card_w, cy0 + card_h],
+                        radius=int(40 * s), fill=cream + (255,))
+
+    accent = DRAMATIC_ACCENT
+    x = cx0 + pad
+    y = cy0 + pad
+
+    # Pill "FONTE" (accent) — canto superior esquerdo do card.
+    pw = _dramatic_measure(d, pill_txt, pill_fnt)[0] + int(28 * s)
+    d.rounded_rectangle([x, y, x + pw, y + pill_box_h],
+                        radius=int(pill_box_h // 2), fill=accent + (255,))
+    d.text((x + int(14 * s), y + (pill_box_h - pill_h) // 2 - int(2 * s)),
+           pill_txt, font=pill_fnt, fill=(10, 20, 24))
+    y += pill_box_h + gap_pill
+
+    # Nome do veículo (Inter bold, caixa alta).
+    if pub_up:
+        d.text((x, y), pub_up, font=pub_fnt, fill=ink)
+    y += pub_h + gap_pub
+
+    # Manchete REAL em serif grande.
+    for ln in hl_lines:
+        d.text((x, y), ln, font=hl_fnt, fill=ink)
+        y += hl_lh
+    # após o loop, y já está no fim do bloco da manchete; adiciona o gap acordado.
+    y += gap_after_hl
+
+    # Data em cinza.
+    if date_iso:
+        d.text((x, y), _format_date_pt(date_iso), font=date_fnt, fill=muted)
+        y += date_h
+    y += gap_before_div
+
+    # Linha divisória sutil.
+    d.line([(x, y), (x + inner_w, y)], fill=(220, 218, 210, 255),
+           width=max(1, int(2 * s)))
+    y += gap_after_div
+
+    # URL REAL em itálico cinza pequeno (JÁ validada pelo motor).
+    if url_display:
+        d.text((x, y), url_display, font=url_fnt, fill=(140, 144, 152))
+
+    return base.convert("RGB")
+
+
+def load_italic(size: int) -> ImageFont.FreeTypeFont:
+    """M-110 — fonte ITÁLICA para a URL do card de prova. Tenta itálicos do sistema;
+    fallback gracioso → fonte light comum (a URL só perde o itálico, segue legível)."""
+    candidates = [
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Oblique.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Italic.ttf",
+        "/usr/share/fonts/truetype/liberation2/LiberationSans-Italic.ttf",
+        "C:/Windows/Fonts/ariali.ttf",
+        "C:/Windows/Fonts/georgiai.ttf",
+    ]
+    for path in candidates:
+        try:
+            return ImageFont.truetype(path, size=size)
+        except Exception:
+            continue
+    return load_light_font(size)
+
+
+def _shorten_url(url: str, fnt, draw, max_w: int) -> str:
+    """M-110 — encurta a URL p/ caber numa linha do card SEM inventar nada: tira só
+    o esquema (https://) e o "www.", e trunca no meio do PATH com "…" quando estoura
+    a largura (mantém o domínio inteiro, que é o que prova a fonte). PURA-ish (usa
+    draw só p/ medir). Nunca acrescenta caractere ao domínio."""
+    u = (url or "").strip()
+    u = u.replace("https://", "").replace("http://", "")
+    if u.startswith("www."):
+        u = u[4:]
+    if _dramatic_measure(draw, u, fnt)[0] <= max_w:
+        return u
+    # trunca preservando o domínio (antes da 1ª "/") e cortando o path.
+    # PISO = o domínio inteiro: cortar dentro dele ("reuters.co…") viraria
+    # atribuição de fonte ENGANOSA — exatamente o oposto do slide de prova
+    # (pego em review adversarial do M-110). Se nem o domínio couber, devolve
+    # o domínio inteiro mesmo estourando (o auto-fit da fonte resolve acima).
+    slash = u.find("/")
+    domain_part = u[:slash] if slash > 0 else u
+    while len(u) > len(domain_part) and _dramatic_measure(draw, u + "…", fnt)[0] > max_w:
+        u = u[:-1]
+    if u == domain_part:
+        return domain_part
+    return (u + "…") if u else ""
+
+
+def _format_date_pt(date_iso: str) -> str:
+    """M-110 — formata YYYY-MM-DD como 'DD mmm YYYY' (pt-BR abreviado). Entrada fora
+    do padrão → devolve como veio (fallback gracioso, nunca lança)."""
+    import re as _re
+    m = _re.match(r"^(\d{4})-(\d{2})-(\d{2})$", (date_iso or "").strip())
+    if not m:
+        return (date_iso or "").strip()
+    meses = ["jan", "fev", "mar", "abr", "mai", "jun",
+             "jul", "ago", "set", "out", "nov", "dez"]
+    y, mo, dd = m.group(1), int(m.group(2)), m.group(3)
+    if not (1 <= mo <= 12):
+        return date_iso.strip()
+    return f"{dd} {meses[mo - 1]} {y}"
+
+
 def _strip_leading_number(text: str) -> str:
     """Remove um enumerador inicial ('1. ', '1)Item', '12) X') do título.
 
@@ -1347,6 +1598,15 @@ def render_dramatic(args: dict, width: int, height: int, palette: dict) -> Image
     if args.get("follow_slide"):
         return _dramatic_follow(
             width, height, handle, author_name, avatar_path, palette,
+        )
+
+    # M-110 — SLIDE DE PROVA DOCUMENTAL: a flag curto-circuita o roteamento
+    # posicional (o carousel-task insere um slide sintético "__PROOF__" na posição
+    # 2; o `text` nunca é renderizado). A url já foi validada pelo motor.
+    proof = args.get("proof_slide")
+    if proof:
+        return _dramatic_proof(
+            width, height, proof, handle, author_name, avatar_path, palette,
         )
 
     # CAPA — recebe também o logo da marca central (M-107 #6, slideDomains[0]).
