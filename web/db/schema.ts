@@ -5,6 +5,7 @@ import {
   real,
   boolean,
   timestamp,
+  uuid,
   index,
   uniqueIndex,
 } from 'drizzle-orm/pg-core';
@@ -572,6 +573,77 @@ export const linkClicks = pgTable(
   ],
 );
 
+// ============================================================
+// M-111 — RADAR DE VIRAIS (viral_candidates)
+// Descoberta automática diária de vídeos virais de IA prontos pra
+// RECONTEXTUALIZAR (tweet-reel). Cada linha é um CANDIDATO achado pelo radar
+// (Reddit JSON / YouTube Data — ambos de graça).
+//
+// SEGURANÇA EDITORIAL (inegociável): conteúdo de TERCEIROS NUNCA é publicado
+// automaticamente. O radar só DESCOBRE e enfileira candidatos 'new'; virar
+// reel exige ação humana no painel (o assemble-tweet-reel roda sob aprovação),
+// e a publicação resultante entra como 'pending'. A fonte é creditada na
+// legenda quando identificável (source_url/author).
+//
+// status: 'new' (recém-descoberto, aguardando triagem humana)
+//       | 'building' (humano mandou montar o reel)
+//       | 'used' (virou uma publication)
+//       | 'dismissed' (descartado — manual ou expirado pelo cap)
+//       | 'failed' (falha ao resolver/baixar a mídia; ver fail_reason)
+// ============================================================
+
+export const viralCandidates = pgTable(
+  'viral_candidates',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    // Dono do radar (a quem este candidato pertence). v1: só o fundador roda o
+    // radar (env VIRAL_RADAR_USER_ID) — nenhuma coluna nova por conta ainda.
+    userId: text('user_id').notNull(),
+    // 'reddit' | 'youtube' | 'manual'
+    sourcePlatform: text('source_platform').notNull(),
+    // Link da fonte (permalink do Reddit / watch?v= do YouTube) — creditado na
+    // legenda quando identificável. É a CHAVE DE DEDUP (skip se já existe).
+    sourceUrl: text('source_url').notNull(),
+    // MP4 direto quando conhecido (fallback_url do Reddit). null = precisa
+    // resolver depois (YouTube: download fica pro futuro; o card linka a fonte).
+    videoUrl: text('video_url'),
+    // Trilha DASH separada do Reddit (o fallback_url do vídeo vem SEM áudio),
+    // se derivável. null quando não há/aplicável.
+    audioUrl: text('audio_url'),
+    title: text('title'),
+    // Autor da fonte: 'u/fulano' (Reddit) ou nome do canal (YouTube).
+    author: text('author'),
+    // Upvotes (Reddit) / views (YouTube) — sinal de viralização.
+    score: integer('score').default(0),
+    thumbnailUrl: text('thumbnail_url'),
+    // Recontextualização PT-BR sugerida pela IA (frase do tweet-reel). Pode
+    // ficar null sob 429 do Gemini — o painel deixa o humano escrever.
+    suggestedPhrase: text('suggested_phrase'),
+    status: text('status').notNull().default('new'),
+    // Motivo da falha/descarte legível (ex.: 'expirado', erro de download).
+    failReason: text('fail_reason'),
+    // Preenchido quando o candidato vira uma publication (rastreabilidade).
+    usedPublicationId: text('used_publication_id'),
+    discoveredAt: timestamp('discovered_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    // Query quente do painel: candidatos de um usuário por status, mais
+    // recentes primeiro (fila de triagem + aplicação do cap por idade).
+    index('viral_candidates_user_status_discovered_idx').on(
+      t.userId,
+      t.status,
+      t.discoveredAt,
+    ),
+    // Dedup no BANCO (review M-111): corrida entre runs/manual não duplica.
+    uniqueIndex('viral_candidates_user_source_url_idx').on(
+      t.userId,
+      t.sourceUrl,
+    ),
+  ],
+);
+
 // Tipos inferidos
 export type User = typeof users.$inferSelect;
 export type NewUser = typeof users.$inferInsert;
@@ -607,3 +679,12 @@ export type LinkClick = typeof linkClicks.$inferSelect;
 export type NewLinkClick = typeof linkClicks.$inferInsert;
 export type VideoScript = typeof videoScripts.$inferSelect;
 export type NewVideoScript = typeof videoScripts.$inferInsert;
+export type ViralCandidate = typeof viralCandidates.$inferSelect;
+export type NewViralCandidate = typeof viralCandidates.$inferInsert;
+// M-111 — status do candidato do radar (ver comentário da tabela).
+export type ViralCandidateStatus =
+  | 'new'
+  | 'building'
+  | 'used'
+  | 'dismissed'
+  | 'failed';

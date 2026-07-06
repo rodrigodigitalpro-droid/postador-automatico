@@ -11,6 +11,7 @@ import {
   real,
   boolean,
   timestamp,
+  uuid,
   index,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
@@ -381,6 +382,53 @@ export const videoScripts = pgTable(
   ]
 );
 
+// M-111 — RADAR DE VIRAIS (viral_candidates). Espelha web/db/schema.ts.
+// O motor ESCREVE aqui (discover-viral-clips: descoberta diária) e LÊ (dedup +
+// cap). Descoberta NÃO publica: conteúdo de terceiros entra como candidato
+// 'new' e só vira reel/publication sob ação humana (segurança editorial).
+// Contrato FIXO (outro executor depende): status/colunas EXATAS abaixo.
+export const viralCandidates = pgTable(
+  "viral_candidates",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: text("user_id").notNull(),
+    // 'reddit' | 'youtube' | 'manual'
+    sourcePlatform: text("source_platform").notNull(),
+    // Permalink/watch?v= da fonte — creditado na legenda + CHAVE DE DEDUP.
+    sourceUrl: text("source_url").notNull(),
+    // MP4 direto (Reddit fallback_url) quando conhecido; null = resolver depois.
+    videoUrl: text("video_url"),
+    // Trilha DASH separada do Reddit (o vídeo vem sem áudio), se derivável.
+    audioUrl: text("audio_url"),
+    title: text("title"),
+    // 'u/fulano' (Reddit) ou nome do canal (YouTube).
+    author: text("author"),
+    // Upvotes (Reddit) / views (YouTube).
+    score: integer("score").default(0),
+    thumbnailUrl: text("thumbnail_url"),
+    // Recontextualização PT-BR sugerida (null sob 429 — painel deixa escrever).
+    suggestedPhrase: text("suggested_phrase"),
+    status: text("status").notNull().default("new"),
+    failReason: text("fail_reason"),
+    usedPublicationId: text("used_publication_id"),
+    discoveredAt: timestamp("discovered_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    index("viral_candidates_user_status_discovered_idx").on(
+      t.userId,
+      t.status,
+      t.discoveredAt
+    ),
+    // Dedup no BANCO (review M-111): corrida entre runs/manual não duplica.
+    uniqueIndex("viral_candidates_user_source_url_idx").on(
+      t.userId,
+      t.sourceUrl,
+    ),
+  ]
+);
+
 // Tipos inferidos
 export type SocialAccount = typeof socialAccounts.$inferSelect;
 export type NewSocialAccount = typeof socialAccounts.$inferInsert;
@@ -394,3 +442,11 @@ export type LinkClick = typeof linkClicks.$inferSelect;
 export type NewLinkClick = typeof linkClicks.$inferInsert;
 export type VideoScript = typeof videoScripts.$inferSelect;
 export type NewVideoScript = typeof videoScripts.$inferInsert;
+export type ViralCandidate = typeof viralCandidates.$inferSelect;
+export type NewViralCandidate = typeof viralCandidates.$inferInsert;
+export type ViralCandidateStatus =
+  | "new"
+  | "building"
+  | "used"
+  | "dismissed"
+  | "failed";

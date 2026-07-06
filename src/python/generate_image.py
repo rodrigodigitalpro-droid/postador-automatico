@@ -1690,6 +1690,133 @@ def _image_headline(text: str, max_chars: int = 130) -> str:
     return head
 
 
+# ---------------------------------------------------------------------------
+# M-111 — Overlay do "reel modo tweet" (montador tweet-reel-builder.ts).
+# Régua real dos 2 exemplos analisados (referencias/dossies):
+#   • ig-DaWB0Hcho9X (diegoalmeida × Higgsfield): card de tweet no terço superior
+#     — avatar circular real + nome bold + @handle cinza (SEM selo de verificado,
+#     a conta não é verificada) — e a FRASE em bold logo abaixo do card;
+#   • ig-DaaRInPBTqI (modocaverna × meme): FRASE PURA branca centrada, sem card.
+#
+# Este modo devolve um PNG RGBA TRANSPARENTE 1080x1920: o ffmpeg do builder
+# compõe sobre o canvas PRETO + o clipe letterboxed. Só o terço superior tem
+# tinta (card + frase); a metade de baixo fica transparente pro vídeo aparecer.
+# "Leia a legenda" pequeno em cinza fica ACIMA do rodapé (opcional).
+# ---------------------------------------------------------------------------
+def render_tweet_overlay(args: dict, width: int, height: int, palette: dict) -> Image.Image:
+    """PNG RGBA TRANSPARENTE 1080x1920 com o card de tweet + a frase por cima do
+    clipe. Reusa os helpers da casa (make_avatar/load_inter/load_light_font).
+
+    Args esperados:
+      author_name       (str)      nome de exibição do autor (nossa conta)
+      instagram_handle   (str)     @handle (sem selo de verificado)
+      avatar_path        (str|null) foto de perfil; ausente → monograma
+      phrase             (str)      frase PT-BR recontextualizada (~15-25 palavras)
+      show_read_caption  (bool)     desenha "Leia a legenda" discreto na base
+      tweet_card         (bool)     True = card de tweet (default); False = frase
+                                    pura estilo modocaverna (sem avatar/nome)
+    """
+    s = width / 1080.0
+    author_name = (args.get("author_name") or "").strip()
+    handle = args.get("instagram_handle")
+    avatar_path = args.get("avatar_path")
+    phrase = " ".join(str(args.get("phrase") or args.get("text") or "").split())
+    show_read_caption = bool(args.get("show_read_caption"))
+    # Card de tweet por padrão; frase pura (modocaverna) quando tweet_card=False.
+    tweet_card = args.get("tweet_card", True)
+    accent = hex_to_rgb(palette["accent"])
+
+    if not author_name:
+        author_name = str(handle).replace("_", " ").title() if handle else "Autor"
+
+    # Canvas TRANSPARENTE — o preto e o vídeo entram no ffmpeg do builder.
+    img = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img, "RGBA")
+
+    # Cores sobre fundo PRETO do reel: texto branco, handle cinza, sombra sutil
+    # pra descolar da imagem do vídeo se o overlay encostar no clipe.
+    white = (245, 247, 250)
+    muted = (150, 160, 172)          # cinza do @handle (estilo tweet dark)
+    shadow = (0, 0, 0, 170)
+
+    margin = int(72 * s)
+    inner_x0 = margin
+    inner_x1 = width - margin
+    inner_w = inner_x1 - inner_x0
+
+    y = int(220 * s)  # começa no terço superior (abaixo da safe-zone do topo do IG)
+
+    if tweet_card:
+        # ── Cabeçalho do card: avatar circular + nome bold + @handle cinza ──────
+        # SEM selo de verificado (M-111): copiar o azul do @diegoalmeida seria
+        # desonesto — a conta não é verificada.
+        av = int(104 * s)
+        avatar = make_avatar(avatar_path, author_name, av, accent)
+        ax, ay = inner_x0, y
+        img.paste(avatar, (ax, ay), avatar)
+
+        name_font = load_inter(int(40 * s), 700)
+        handle_font = load_light_font(int(31 * s))
+        name_x = ax + av + int(26 * s)
+        # Nome não pode invadir a borda direita; encolhe até caber (nunca trunca no
+        # caso comum — nomes das nossas contas são curtos).
+        name_size = int(40 * s)
+        avail = inner_x1 - name_x
+        while name_size > int(26 * s) and draw.textlength(author_name, font=name_font) > avail:
+            name_size -= int(2 * s)
+            name_font = load_inter(name_size, 700)
+        # nome (com sombra) alinhado ao topo do avatar
+        draw.text((name_x, ay + int(6 * s)), author_name, font=name_font, fill=white,
+                  stroke_width=max(1, int(2 * s)), stroke_fill=shadow)
+        if handle:
+            draw.text(
+                (name_x, ay + int(6 * s) + line_metrics(name_font)),
+                f"@{handle}", font=handle_font, fill=muted,
+                stroke_width=max(1, int(2 * s)), stroke_fill=shadow,
+            )
+        y = ay + av + int(52 * s)
+
+    # ── A FRASE: bold, quebrada em 3-4 linhas, alinhada como o exemplo ──────────
+    # No card (diegoalmeida) a frase fica à esquerda, colada no card; na frase
+    # pura (modocaverna) fica CENTRADA. Auto-fit: reduz a fonte até caber na
+    # largura E numa faixa que TERMINA antes de ~0.40*H — onde o clipe
+    # letterboxed começa no builder (M-111: card+frase no terço superior, clipe
+    # abaixo). Sem esse teto a frase de 4 linhas encostava no vídeo.
+    phrase_top_limit = int(height * 0.40)   # onde o clipe começa (builder)
+    phrase_area_h = max(int(height * 0.14), phrase_top_limit - y)
+    base = int(66 * s) if tweet_card else int(76 * s)
+    phrase_font, phrase_lines, lh = fit_text(
+        phrase, inner_w, phrase_area_h, base, loader=lambda sz: load_inter(sz, 700)
+    )
+    align_center = not tweet_card
+    for i, line in enumerate(phrase_lines):
+        ly = y + i * lh
+        if align_center:
+            lw = draw.textlength(line, font=phrase_font)
+            lx = inner_x0 + (inner_w - lw) / 2
+        else:
+            lx = inner_x0
+        draw.text((lx, ly), line, font=phrase_font, fill=white,
+                  stroke_width=max(1, int(2 * s)), stroke_fill=shadow, anchor="la")
+
+    # ── "Leia a legenda" discreto ACIMA do rodapé (só se a legenda tem contexto) ─
+    if show_read_caption:
+        rc_font = load_light_font(int(30 * s))
+        rc_txt = "Leia a legenda"
+        rc_w = draw.textlength(rc_txt, font=rc_font)
+        rc_x = (width - rc_w) / 2
+        rc_y = height - int(190 * s)  # acima da zona do rodapé/CTA do IG
+        # chip translúcido pra ancorar sobre o vídeo sem competir com a imagem
+        pad_x, pad_y = int(26 * s), int(14 * s)
+        draw.rounded_rectangle(
+            [rc_x - pad_x, rc_y - pad_y, rc_x + rc_w + pad_x, rc_y + line_metrics(rc_font) + pad_y - int(6 * s)],
+            radius=int(24 * s), fill=(0, 0, 0, 130),
+        )
+        draw.text((rc_x, rc_y), rc_txt, font=rc_font, fill=(220, 226, 233), anchor="la")
+
+    return img
+
+
 def main():
     if len(sys.argv) < 2:
         print("[ERROR] Uso: python generate_image.py '<JSON>'", file=sys.stderr)
@@ -1700,6 +1827,18 @@ def main():
     except json.JSONDecodeError as e:
         print(f"[ERROR] JSON inválido: {e}", file=sys.stderr)
         sys.exit(1)
+
+    # --- M-111: overlay do "reel modo tweet" — desvia ANTES do guard de `text`
+    # (este modo usa `phrase`, não `text`) e imprime um PNG RGBA TRANSPARENTE. ---
+    if bool(args.get("tweet_overlay")):
+        w = int(args.get("width", 1080))
+        h = int(args.get("height", 1920))
+        palette = select_palette(str(args.get("niche", "")))
+        overlay = render_tweet_overlay(args, w, h, palette)
+        buf = io.BytesIO()
+        overlay.save(buf, format="PNG")  # sem optimize: preserva o canal ALPHA
+        print(base64.b64encode(buf.getvalue()).decode("utf-8"), flush=True)
+        return
 
     text = args.get("text", "")
     if not text:

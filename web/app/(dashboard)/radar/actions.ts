@@ -1,0 +1,259 @@
+'use server';
+
+import { headers } from 'next/headers';
+import { redirect } from 'next/navigation';
+import { revalidatePath } from 'next/cache';
+import { z } from 'zod';
+import { auth } from '@/lib/auth';
+import { db } from '@/lib/db';
+import { viralCandidates, socialAccounts } from '@/db/schema';
+import { eq, and } from 'drizzle-orm';
+import { getUserAccess, PAYWALL_MESSAGE } from '@/lib/access';
+import { triggerTask } from '@/lib/trigger';
+
+// ============================================================
+// M-111 — RADAR DE VIRAIS (actions do painel).
+//
+// A vitrine de curadoria: o fundador aprova post a post. Cada ação aqui é a
+// FRONTEIRA REAL de confiança (a UI esconde botões, mas um POST direto não).
+//
+// SEGURANÇA EDITORIAL (inegociável): conteúdo de TERCEIROS NUNCA publica
+// automaticamente. buildViralReel só DISPARA a montagem — a task
+// assemble-tweet-reel entrega uma publication 'pending' pra aprovação humana no
+// dashboard, com a fonte creditada na legenda. Por isso o toast diz "entra na
+// fila de aprovação" e NUNCA "vai publicar".
+// ============================================================
+
+/**
+ * Busca o candidato, valida que pertence ao usuário e o retorna.
+ * Lança Error se não encontrado ou se ownership falhar (mesmo padrão de
+ * getOwnedPublication do actions.ts do dashboard).
+ */
+async function getOwnedCandidate(candidateId: string, userId: string) {
+  const [candidate] = await db
+    .select()
+    .from(viralCandidates)
+    .where(and(eq(viralCandidates.id, candidateId), eq(viralCandidates.userId, userId)))
+    .limit(1);
+
+  if (!candidate) {
+    throw new Error('Candidato não encontrado ou acesso negado');
+  }
+  return candidate;
+}
+
+// ============================================================
+// ACTION 1: buildViralReel — dispara a montagem do tweet-reel
+// ============================================================
+
+const buildViralReelSchema = z.object({
+  candidateId: z.string().min(1),
+  phrase: z
+    .string()
+    .trim()
+    .min(10, 'Escreva uma frase de recontextualização (mín. 10 caracteres).')
+    .max(280, 'A frase é muito longa (máx. 280 caracteres).'),
+});
+
+export type BuildViralReelResult =
+  | { success: true }
+  | { success: false; error: string };
+
+export async function buildViralReel(
+  candidateId: string,
+  phrase: string,
+): Promise<BuildViralReelResult> {
+  const session = await auth.api.getSession({ headers: await headers() });
+  if (!session?.user?.id) {
+    redirect('/login');
+  }
+  const userId = session.user.id;
+
+  const parsed = buildViralReelSchema.safeParse({ candidateId, phrase });
+  if (!parsed.success) {
+    return { success: false, error: parsed.error.errors[0]?.message ?? 'Dados inválidos' };
+  }
+
+  try {
+    // Ownership: o candidato tem que ser do dono do radar logado (IDOR).
+    const candidate = await getOwnedCandidate(parsed.data.candidateId, userId);
+
+    // Guarda de mídia: sem video_url resolvido não há o que montar (ex.:
+    // YouTube — o download automático chega depois). A UI já desabilita o
+    // botão, mas a server action é a fronteira REAL.
+    if (!candidate.videoUrl) {
+      return {
+        success: false,
+        error:
+          'Este candidato ainda não tem vídeo pra montar (YouTube: assista na fonte; o download automático chega depois).',
+      };
+    }
+
+    // Só faz sentido montar a partir de um candidato 'new' (recém-descoberto,
+    // aguardando triagem). Já usado/descartado/falho/em montagem = no-op
+    // enganoso — erro específico por estado.
+    if (candidate.status !== 'new') {
+      const MOTIVO: Record<string, string> = {
+        building: 'Este candidato já está sendo montado — aguarde o reel entrar na fila.',
+        used: 'Este candidato já virou um reel — veja na fila do dashboard.',
+        dismissed: 'Este candidato foi descartado.',
+        failed: 'Este candidato falhou ao resolver a mídia — descarte-o.',
+      };
+      return {
+        success: false,
+        error: MOTIVO[candidate.status] ?? 'Este candidato não pode ser montado no estado atual.',
+      };
+    }
+
+    // PAYWALL (W-26): montar um reel custa IA/processamento — exige plano ativo.
+    const { entitled } = await getUserAccess(userId);
+    if (!entitled) {
+      return { success: false, error: PAYWALL_MESSAGE };
+    }
+
+    // Conta social ativa (mesma resolução das outras actions: primeira ativa).
+    // O reel montado entra na fila desta conta (como 'pending').
+    const [account] = await db
+      .select()
+      .from(socialAccounts)
+      .where(and(eq(socialAccounts.userId, userId), eq(socialAccounts.isActive, true)))
+      .limit(1);
+    if (!account) {
+      return { success: false, error: 'Conecte uma conta do Instagram primeiro.' };
+    }
+
+    // Dispara a task do motor no shape EXATO do CONTRATO. A task marca o
+    // candidato como 'building', baixa a mídia, monta o reel e cria a
+    // publication 'pending' (nunca publica sozinho).
+    const trigger = await triggerTask('assemble-tweet-reel', {
+      candidateId: candidate.id,
+      phrase: parsed.data.phrase,
+      socialAccountId: account.id,
+      userId,
+    });
+
+    if (!trigger.ok) {
+      return {
+        success: false,
+        error: `Não foi possível iniciar a montagem: ${trigger.error}`,
+      };
+    }
+
+    // O card sai da lista de 'new' assim que o motor marca 'building'; revalida
+    // o radar e o dashboard (onde o reel 'pending' vai aparecer pra aprovação).
+    revalidatePath('/radar');
+    revalidatePath('/dashboard');
+
+    return { success: true };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Erro desconhecido';
+    return { success: false, error: message };
+  }
+}
+
+// ============================================================
+// ACTION 2: dismissCandidate — descarta um candidato da triagem
+// ============================================================
+
+export type DismissCandidateResult =
+  | { success: true }
+  | { success: false; error: string };
+
+export async function dismissCandidate(
+  candidateId: string,
+): Promise<DismissCandidateResult> {
+  const session = await auth.api.getSession({ headers: await headers() });
+  if (!session?.user?.id) {
+    redirect('/login');
+  }
+  const userId = session.user.id;
+
+  if (typeof candidateId !== 'string' || candidateId.length === 0) {
+    return { success: false, error: 'Candidato inválido' };
+  }
+
+  try {
+    // Ownership embutido no WHERE (impossível descartar candidato de outro
+    // usuário — IDOR). .returning() vazio = não era do usuário / não existe.
+    const updated = await db
+      .update(viralCandidates)
+      .set({ status: 'dismissed' })
+      .where(and(eq(viralCandidates.id, candidateId), eq(viralCandidates.userId, userId)))
+      .returning({ id: viralCandidates.id });
+
+    if (updated.length === 0) {
+      return { success: false, error: 'Candidato não encontrado ou acesso negado' };
+    }
+
+    revalidatePath('/radar');
+    return { success: true };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Erro desconhecido';
+    return { success: false, error: message };
+  }
+}
+
+// ============================================================
+// ACTION 3: addManualCandidate — o fundador cola um link que encontrou
+//
+// Cria um candidato source_platform 'manual' com video_url NULL (precisa
+// resolver) e title = a própria URL (o fundador reconhece o que colou).
+//
+// FORA DO V1 (explícito): o download automático de IG/TikTok NÃO é feito aqui —
+// o candidato manual entra sem video_url e o botão "Montar reel" fica
+// desabilitado até uma resolução futura existir. Colar o link é só para
+// PARQUEAR a descoberta humana ao lado das automáticas.
+// ============================================================
+
+const addManualCandidateSchema = z.object({
+  url: z
+    .string()
+    .trim()
+    .url('Cole um link válido (http:// ou https://).')
+    .max(2048, 'Link muito longo.')
+    .refine(
+      (u) => u.startsWith('http://') || u.startsWith('https://'),
+      'O link precisa começar com http:// ou https://.',
+    ),
+});
+
+export type AddManualCandidateResult =
+  | { success: true }
+  | { success: false; error: string };
+
+export async function addManualCandidate(
+  url: string,
+): Promise<AddManualCandidateResult> {
+  const session = await auth.api.getSession({ headers: await headers() });
+  if (!session?.user?.id) {
+    redirect('/login');
+  }
+  const userId = session.user.id;
+
+  const parsed = addManualCandidateSchema.safeParse({ url });
+  if (!parsed.success) {
+    return { success: false, error: parsed.error.errors[0]?.message ?? 'Link inválido' };
+  }
+
+  try {
+    await db.insert(viralCandidates).values({
+      userId,
+      sourcePlatform: 'manual',
+      sourceUrl: parsed.data.url,
+      // v1: sem download automático de IG/TikTok — entra sem vídeo, o botão
+      // "Montar reel" fica travado até uma resolução futura preencher video_url.
+      videoUrl: null,
+      title: parsed.data.url,
+      status: 'new',
+    })
+      // Dedup no banco (UNIQUE user_id+source_url): colar o mesmo link 2x não
+      // duplica — vira no-op e a mensagem avisa (review M-111).
+      .onConflictDoNothing();
+
+    revalidatePath('/radar');
+    return { success: true };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Erro desconhecido';
+    return { success: false, error: message };
+  }
+}

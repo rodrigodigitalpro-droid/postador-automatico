@@ -14,6 +14,7 @@ import {
   UserRound,
   ShieldCheck,
   Zap,
+  Radar,
 } from 'lucide-react';
 import { SignOutButton } from '@/components/sign-out-button';
 
@@ -33,6 +34,9 @@ const SECTIONS: Array<{
     items: [
       { href: '/dashboard', label: 'Fila de conteúdo', icon: LayoutDashboard },
       { href: '/strategy', label: 'Estratégia', icon: Target },
+      // M-111 — Radar de virais: vitrine de curadoria (visível pra todos; a
+      // página mostra empty-state honesto pra quem ainda não tem o radar ligado).
+      { href: '/radar', label: 'Radar', icon: Radar },
       { href: '/roteiros', label: 'Roteiros', icon: Clapperboard },
       { href: '/calendar', label: 'Calendário', icon: CalendarDays },
     ],

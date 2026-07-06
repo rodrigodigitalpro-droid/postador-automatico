@@ -1,0 +1,344 @@
+// trigger/assemble-tweet-reel.ts
+//
+// M-111 — MONTADOR do "reel modo tweet". Pega um candidato viral (Reddit/YouTube)
+// já descoberto pelo radar (tabela viral_candidates), baixa o clipe, renderiza o
+// overlay de tweet (card + frase PT-BR recontextualizada), monta o reel
+// letterboxed com áudio original e ENFILEIRA uma publicação 'pending' (NUNCA
+// publica automático — conteúdo de terceiro exige aprovação humana; a fonte é
+// creditada na legenda quando identificável).
+//
+// Contrato do payload (FIXO): { candidateId, phrase, socialAccountId, userId }.
+//
+// SEGURANÇA EDITORIAL (inegociável):
+//   • a publicação entra como 'pending' — o operador aprova no painel antes de ir;
+//   • a legenda credita a fonte ("🎥 via <author> — <plataforma>") quando há autor;
+//   • CTA aponta pra legenda (nunca promete DM/link na bio).
+//
+// FALHA GRACIOSA: qualquer passo que falhe → candidato marcado 'failed' com
+// fail_reason claro. A task NUNCA lança pro cron (fonte fora do ar, download que
+// estourou, ffmpeg quebrado — tudo vira 'failed', o radar segue).
+import { task } from "@trigger.dev/sdk";
+import { python } from "@trigger.dev/python";
+import { unlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { and, eq } from "drizzle-orm";
+import { db } from "../src/db/client.js";
+import { socialAccounts, publications, viralCandidates } from "../src/db/schema.js";
+import { decryptToken } from "../src/crypto/token-crypto.js";
+import {
+  fetchInstagramProfile,
+  downloadAvatarToTemp,
+} from "../src/publish/instagram-profile.js";
+import { buildTweetReel } from "../src/media/tweet-reel-builder.js";
+import { uploadToR2 } from "../src/r2-client.js";
+import { makeR2Key } from "../src/media/r2-keys.js";
+import { formatHashtags } from "../src/orchestration/publication-row.js";
+import { buildTweetReelCaption } from "../src/media/tweet-reel-caption.js";
+
+/** Teto de download do clipe (anti-abuso; DASH/mp4 de reels/short cabem folgados). */
+const MAX_VIDEO_BYTES = 200 * 1024 * 1024;
+const DOWNLOAD_TIMEOUT_MS = 60_000;
+
+/**
+ * Baixa uma URL de mídia para um arquivo temp, com timeout e TETO de bytes.
+ * Retorna o caminho local, ou LANÇA com mensagem clara (o caller vira 'failed').
+ * Aborta o stream assim que o teto é ultrapassado (não enche memória/disco).
+ */
+// M-111 (fix de review, SSRF) — o banco NÃO é fronteira de confiança: video_url
+// pode um dia vir de candidato manual/admin. Só CDNs conhecidos de mídia passam;
+// protocolo só http(s). Sem isto, um url tipo http://169.254.169.254/ viraria
+// download interno subido pro R2.
+const SAFE_MEDIA_HOSTS =
+  /(^|\.)(v\.redd\.it|redd\.it|reddit\.com|redditmedia\.com|googlevideo\.com|ytimg\.com)$/i;
+
+function assertSafeMediaUrl(raw: string): void {
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new Error(`url de mídia inválida`);
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    throw new Error(`protocolo proibido no download: ${parsed.protocol}`);
+  }
+  if (!SAFE_MEDIA_HOSTS.test(parsed.hostname)) {
+    throw new Error(`host de mídia não permitido: ${parsed.hostname}`);
+  }
+}
+
+async function downloadToTemp(url: string, ext: string): Promise<string> {
+  assertSafeMediaUrl(url);
+  const res = await fetch(url, {
+    signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
+    // UA de navegador — alguns CDNs (v.redd.it) recusam fetch sem UA.
+    headers: { "User-Agent": "Mozilla/5.0 (PostadorAutomatico tweet-reel)" },
+  });
+  if (!res.ok) {
+    throw new Error(`download ${url} respondeu ${res.status}`);
+  }
+  const declared = Number(res.headers.get("content-length") ?? 0);
+  if (declared > MAX_VIDEO_BYTES) {
+    throw new Error(
+      `clipe grande demais (${declared} bytes > teto ${MAX_VIDEO_BYTES})`
+    );
+  }
+  // Streaming com contador: o content-length pode mentir/faltar — aborta o
+  // stream NO MEIO ao passar do teto, sem materializar 200MB+ na RAM (review).
+  if (!res.body) throw new Error(`download ${url} sem corpo`);
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.length;
+    if (total > MAX_VIDEO_BYTES) {
+      await reader.cancel();
+      throw new Error(
+        `clipe grande demais (${total}+ bytes > teto ${MAX_VIDEO_BYTES})`
+      );
+    }
+    chunks.push(value);
+  }
+  if (total === 0) throw new Error(`download ${url} veio vazio`);
+  const bytes = Buffer.concat(chunks);
+  const filePath = join(tmpdir(), `tweetreel-src-${randomUUID()}.${ext}`);
+  await writeFile(filePath, bytes);
+  return filePath;
+}
+
+/**
+ * Renderiza o overlay do tweet (PNG RGBA transparente) via generate_image.py no
+ * modo tweet_overlay. Devolve o Buffer PNG. LANÇA em falha (stdout vazio).
+ */
+async function renderTweetOverlay(input: {
+  authorName?: string;
+  instagramHandle?: string;
+  avatarPath?: string;
+  phrase: string;
+  niche?: string;
+  showReadCaption: boolean;
+}): Promise<Buffer> {
+  const args = {
+    tweet_overlay: true,
+    width: 1080,
+    height: 1920,
+    niche: input.niche ?? "",
+    author_name: input.authorName,
+    instagram_handle: input.instagramHandle,
+    avatar_path: input.avatarPath,
+    phrase: input.phrase,
+    show_read_caption: input.showReadCaption,
+    tweet_card: true,
+  };
+  const result = await python.runScript("./src/python/generate_image.py", [
+    JSON.stringify(args),
+  ]);
+  const base64Data = result.stdout.trim();
+  if (!base64Data) {
+    throw new Error(
+      `overlay do tweet retornou stdout vazio. stderr: ${result.stderr}`
+    );
+  }
+  return Buffer.from(base64Data, "base64");
+}
+
+export const assembleTweetReel = task({
+  id: "assemble-tweet-reel",
+  // Retry conservador: os passos de rede já tratam falha graciosamente marcando
+  // 'failed'; um retry cobre só flakes transitórios de infra (não relança).
+  retry: { maxAttempts: 2, factor: 2, minTimeoutInMs: 1000, maxTimeoutInMs: 8000 },
+  run: async (payload: {
+    candidateId: string;
+    phrase: string;
+    socialAccountId: string;
+    userId: string;
+  }) => {
+    const { candidateId, phrase, socialAccountId, userId } = payload;
+
+    // Busca o candidato (dono = userId; a coluna user_id do radar).
+    const [candidate] = await db
+      .select()
+      .from(viralCandidates)
+      .where(and(eq(viralCandidates.id, candidateId), eq(viralCandidates.userId, userId)))
+      .limit(1);
+
+    if (!candidate) {
+      // Sem candidato não há o que marcar 'failed' — só loga e sai (não lança).
+      console.warn(
+        `[assemble-tweet-reel] candidato ${candidateId} não encontrado; abortando`
+      );
+      return { ok: false as const, reason: "candidato não encontrado" };
+    }
+
+    /** Marca o candidato 'failed' com um motivo claro. NUNCA lança. */
+    const markFailed = async (reason: string) => {
+      console.warn(`[assemble-tweet-reel] candidato ${candidateId} falhou: ${reason}`);
+      await db
+        .update(viralCandidates)
+        .set({ status: "failed", failReason: reason.slice(0, 500) })
+        .where(and(eq(viralCandidates.id, candidateId), eq(viralCandidates.userId, userId)))
+        .catch((e) =>
+          console.error(
+            `[assemble-tweet-reel] não consegui marcar 'failed': ${
+              e instanceof Error ? e.message : String(e)
+            }`
+          )
+        );
+    };
+
+    // Sem clipe direto conhecido → falha clara (o resolvedor de URL é de outro
+    // executor; aqui exigimos video_url pronto).
+    if (!candidate.videoUrl) {
+      await markFailed("video_url ausente (clipe não resolvido)");
+      return { ok: false as const, reason: "video_url ausente" };
+    }
+
+    // Marca 'building' (idempotência do radar: outro tick não pega o mesmo).
+    await db
+      .update(viralCandidates)
+      .set({ status: "building" })
+      .where(and(eq(viralCandidates.id, candidateId), eq(viralCandidates.userId, userId)));
+
+    let videoPath: string | undefined;
+    let audioPath: string | undefined;
+    let avatarPath: string | undefined;
+
+    try {
+      // ── Identidade do autor (nossa conta) — MESMO caminho do carousel-task ──
+      // Best-effort: sem token/perfil → monograma + nome pelo handle.
+      let authorName: string | undefined;
+      let instagramHandle: string | undefined;
+      let niche: string | undefined;
+      const [acc] = await db
+        .select({
+          accessToken: socialAccounts.accessToken,
+          platformAccountId: socialAccounts.platformAccountId,
+          platformUsername: socialAccounts.platformUsername,
+          nicho: socialAccounts.nicho,
+        })
+        .from(socialAccounts)
+        .where(and(eq(socialAccounts.id, socialAccountId), eq(socialAccounts.userId, userId)))
+        .limit(1);
+      if (acc) {
+        instagramHandle = acc.platformUsername ?? undefined;
+        niche = acc.nicho ?? undefined;
+        try {
+          const token = decryptToken(acc.accessToken);
+          const profile = await fetchInstagramProfile(
+            acc.platformAccountId,
+            token
+          );
+          if (profile) {
+            authorName = profile.name || profile.username;
+            if (!instagramHandle) instagramHandle = profile.username;
+            if (profile.profilePictureUrl) {
+              avatarPath = await downloadAvatarToTemp(profile.profilePictureUrl);
+            }
+          }
+        } catch (e) {
+          console.warn(
+            `[assemble-tweet-reel] perfil/identidade best-effort falhou: ${
+              e instanceof Error ? e.message : String(e)
+            }`
+          );
+        }
+      }
+      if (!authorName) authorName = instagramHandle;
+
+      // ── Download do clipe (teto 200MB + timeout) ──────────────────────────
+      videoPath = await downloadToTemp(candidate.videoUrl, "mp4");
+      // Faixa DASH de áudio separada do Reddit (v.redd.it), quando conhecida.
+      if (candidate.audioUrl) {
+        try {
+          audioPath = await downloadToTemp(candidate.audioUrl, "m4a");
+        } catch (e) {
+          // Áudio separado é opcional: sem ele o builder usa o embutido/mudo.
+          console.warn(
+            `[assemble-tweet-reel] áudio DASH separado falhou (segue com embutido/mudo): ${
+              e instanceof Error ? e.message : String(e)
+            }`
+          );
+        }
+      }
+
+      // ── Overlay do tweet (card + frase) ───────────────────────────────────
+      const overlayPng = await renderTweetOverlay({
+        authorName,
+        instagramHandle,
+        avatarPath,
+        phrase,
+        niche,
+        showReadCaption: true, // a legenda sempre traz crédito/contexto extra
+      });
+
+      // ── Monta o reel letterboxed ──────────────────────────────────────────
+      const mp4 = await buildTweetReel({
+        videoPath,
+        audioPath: audioPath ?? null,
+        overlayPng,
+        jobId: candidateId,
+      });
+
+      // ── Upload R2 ─────────────────────────────────────────────────────────
+      const clientId = userId.replace(/[^a-zA-Z0-9_-]/g, "-");
+      const key = makeR2Key(clientId, "mp4");
+      const mediaUrl = await uploadToR2(key, mp4, "video/mp4");
+
+      // ── Publicação 'pending' (revisão humana; nunca publica automático) ────
+      const caption = buildTweetReelCaption({
+        phrase,
+        author: candidate.author,
+        sourcePlatform: candidate.sourcePlatform,
+        sourceUrl: candidate.sourceUrl,
+      });
+      // Hashtags do nicho (poucas, honestas) — deriva do nicho da conta quando há.
+      const nicheTag = (niche || "").trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+      const hashtags = formatHashtags(
+        [nicheTag, "viral", "reels"].filter((t) => t.length > 0)
+      );
+
+      const publicationId = randomUUID();
+      const now = new Date();
+      await db.insert(publications).values({
+        id: publicationId,
+        userId,
+        socialAccountId,
+        format: "reel",
+        caption,
+        hashtags,
+        mediaUrl,
+        status: "pending", // SEGURANÇA EDITORIAL: aprovação humana obrigatória
+        // v4.2 — alvo padrão: só Instagram (JSON; o publish resolve).
+        targetPlatforms: JSON.stringify(["instagram"]),
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      // Candidato consumido: 'used' + id da publicação gerada.
+      await db
+        .update(viralCandidates)
+        .set({ status: "used", usedPublicationId: publicationId })
+        .where(and(eq(viralCandidates.id, candidateId), eq(viralCandidates.userId, userId)));
+
+      console.log(
+        `[assemble-tweet-reel] candidato ${candidateId} → publicação pending ${publicationId} (${mediaUrl})`
+      );
+      return { ok: true as const, publicationId, mediaUrl };
+    } catch (e) {
+      // Qualquer falha do pipeline → candidato 'failed' com motivo claro.
+      await markFailed(e instanceof Error ? e.message : String(e));
+      return {
+        ok: false as const,
+        reason: e instanceof Error ? e.message : String(e),
+      };
+    } finally {
+      // Cleanup dos temporários (aconteça o que acontecer).
+      for (const p of [videoPath, audioPath, avatarPath]) {
+        if (p) await unlink(p).catch(() => {});
+      }
+    }
+  },
+});
