@@ -792,6 +792,18 @@ def _dramatic_bottom_gradient(width, height, start_y, end_y, max_a=238):
     return g
 
 
+def _clean_author_name(name):
+    """M-111d — nome de perfil do IG vem com TAGLINE ("Rodrigo Felix | IA sem
+    complicação") e o chip virava um trem comprido (queixa do fundador no 1º
+    post real). Pro chip/follow vale só o NOME: corta no 1º separador de
+    tagline. Nunca devolve vazio (cai no nome original)."""
+    if not name:
+        return name
+    import re
+    cut = re.split(r"\s*[|–—]\s*|\s+-\s+", str(name), maxsplit=1)[0].strip()
+    return cut or name
+
+
 def _dramatic_identity_chip(draw, cx, y, handle, author_name, avatar_path, scale, use_dark, img):
     """M-107 #2 — CHIP DE IDENTIDADE COMPLETO: avatar CIRCULAR pequeno (~44px @1080)
     + nome em bold + @handle em cinza menor ao lado, centralizado em cx. SEM selo
@@ -799,16 +811,17 @@ def _dramatic_identity_chip(draw, cx, y, handle, author_name, avatar_path, scale
     seria DESONESTO (pareceria uma verificação que não existe). O contraste (texto
     claro/escuro) segue o mesmo cálculo do losango. `img` recebe o paste do avatar
     circular (a mesma imagem RGBA que `draw` desenha)."""
-    av = int(44 * scale)
-    name = (author_name or "").strip()
-    name_fnt = load_inter(int(30 * scale), 700)
+    # M-111d — layout EMPILHADO (nome em cima, handle embaixo), como nas
+    # referências: lado a lado, um nome longo virava um trem desalinhado.
+    av = int(52 * scale)
+    name = _clean_author_name((author_name or "").strip())
+    name_fnt = load_inter(int(28 * scale), 700)
     handle_txt = f"@{handle}" if handle else ""
-    handle_fnt = load_light_font(int(25 * scale))
-    gap_av = int(16 * scale)      # avatar → texto
-    gap_txt = int(12 * scale)     # nome → handle
+    handle_fnt = load_light_font(int(22 * scale))
+    gap_av = int(14 * scale)      # avatar → bloco de texto
     name_w = _dramatic_measure(draw, name, name_fnt)[0] if name else 0
     handle_w = _dramatic_measure(draw, handle_txt, handle_fnt)[0] if handle_txt else 0
-    text_w = name_w + (gap_txt + handle_w if handle_txt and name else handle_w)
+    text_w = max(name_w, handle_w)
     total = av + gap_av + text_w
     x0 = cx - total // 2
     # CLAMP nas bordas: o chip completo (avatar+nome+handle) é bem mais largo que
@@ -827,18 +840,18 @@ def _dramatic_identity_chip(draw, cx, y, handle, author_name, avatar_path, scale
         name_fill, handle_fill, stroke = DRAMATIC_INK, (90, 96, 104), (255, 255, 255, 150)
     else:
         name_fill, handle_fill, stroke = DRAMATIC_WHITE, (196, 200, 208), (0, 0, 0, 150)
-    # centraliza verticalmente o texto na altura do avatar
-    _, nh = _dramatic_measure(draw, name or handle_txt or "A", name_fnt)
-    ty = y + (av - nh) // 2 - int(3 * scale)
+    # bloco empilhado centralizado na altura do avatar
+    _, nh = _dramatic_measure(draw, name or "A", name_fnt)
+    _, hh = _dramatic_measure(draw, handle_txt or "A", handle_fnt)
+    line_gap = int(4 * scale)
+    block_h = (nh if name else 0) + (line_gap + hh if handle_txt and name else (hh if handle_txt else 0))
+    ty = y + (av - block_h) // 2 - int(2 * scale)
     if name:
         draw.text((tx, ty), name, font=name_fnt, fill=name_fill,
                   stroke_width=sw, stroke_fill=stroke)
-        tx += name_w + gap_txt
+        ty += nh + line_gap
     if handle_txt:
-        # alinha o handle pela BASELINE do nome (fica levemente mais baixo)
-        _, hh = _dramatic_measure(draw, handle_txt, handle_fnt)
-        hy = ty + (nh - hh)
-        draw.text((tx, hy), handle_txt, font=handle_fnt, fill=handle_fill,
+        draw.text((tx, ty), handle_txt, font=handle_fnt, fill=handle_fill,
                   stroke_width=sw, stroke_fill=stroke)
 
 
@@ -1299,7 +1312,7 @@ def _dramatic_follow(width, height, handle, author_name, avatar_path, palette):
     cur_y += av + int(44 * s)
 
     # Nome em bold preto
-    name = (author_name or (str(handle).replace("_", " ").title() if handle else "")).strip()
+    name = _clean_author_name((author_name or (str(handle).replace("_", " ").title() if handle else "")).strip())
     if name:
         nfnt = load_inter(int(50 * s), 700)
         # encolhe se não couber no card

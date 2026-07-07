@@ -4,6 +4,7 @@ import { and, eq, ne, desc, inArray } from "drizzle-orm";
 import { db } from "../src/db/client.js";
 import { publications, socialAccounts, subscriptions } from "../src/db/schema.js";
 import { hasActiveAccess } from "../src/billing/access.js";
+import { envFlag } from "../src/config/env.js";
 import { allowedFormatsForPlan } from "../src/billing/plan-formats.js";
 import { ClientConfigSchema } from "../src/schemas/client-config.js";
 import { accountToClientConfig } from "../src/orchestration/account-to-config.js";
@@ -222,7 +223,15 @@ export const enqueueForActiveAccountsTask = schedules.task({
         // rodízio abaixo só escolhe dentro dessa lista (ex.: starter nunca gera
         // reel). Fallback ['image'] cobre o caso improvável de dono elegível sem
         // linha no mapa (mantém o piso do produto, nunca zera a geração).
-        const allowedFormats = allowedByOwner.get(account.userId) ?? ["image"];
+        let allowedFormats = allowedByOwner.get(account.userId) ?? ["image"];
+      // M-112a — FREIO DE QUALIDADE do reel automático (veredito do fundador:
+      // o reel animado texto-first "tá inviável" — kicker fixo + cena sem
+      // visual). REEL_AUTOPILOT=off tira o reel do RODÍZIO até o v5
+      // visual-first sair; o "Gerar reel agora" manual continua (escolha
+      // explícita do humano). Default on = comportamento atual.
+      if (!envFlag("REEL_AUTOPILOT", true)) {
+        allowedFormats = allowedFormats.filter((f) => f !== "reel");
+      }
 
         // v4.3 AGENDA: horários do dia — fixos do usuário OU picos do nicho
         // (postsPerDay janelas). 1 post gerado POR HORÁRIO.

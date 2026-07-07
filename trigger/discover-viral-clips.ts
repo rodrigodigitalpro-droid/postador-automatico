@@ -133,10 +133,17 @@ export const discoverViralClipsTask = schedules.task({
         verdicts = await judgeAndPhraseBatch(fresh);
         phrasesGenerated = verdicts.filter((v) => v.phrase).length;
       } catch (err) {
+        // M-111c — juiz caído: YouTube (busca aberta) NÃO entra sem juiz —
+        // repetiria o painel cheio de lixo; a fonte volta no próximo run.
+        // Reddit/manual (pré-curados) seguem passando sem frase.
         logger.warn(
-          "discover-viral-clips: juiz/frases falhou — candidatos entram sem frase",
+          "discover-viral-clips: juiz/frases falhou — YouTube segurado neste run",
           { error: err instanceof Error ? err.message : String(err) }
         );
+        verdicts = fresh.map((c) => ({
+          relevant: c.sourcePlatform !== "youtube",
+          phrase: null,
+        }));
       }
     }
     const judged = fresh.filter((_, i) => verdicts[i].relevant);
@@ -363,16 +370,25 @@ async function judgeAndPhraseBatch(
     })
     .join("\n");
 
-  // M-111b — o lote agora JULGA a relevância ANTES de frasear (queixa do
-  // fundador: spam irrelevante em outras línguas passava direto pro painel).
+  // M-111b/c — o lote JULGA a relevância ANTES de frasear. Endurecido após a
+  // 2ª varredura (fazendas de conteúdo "história emocional de IA" passaram):
+  // critérios com exemplos explícitos e NA DÚVIDA → IRRELEVANTE.
   const systemInstruction =
-    "Você é o curador de um perfil brasileiro sobre INTELIGÊNCIA ARTIFICIAL. " +
-    "Para CADA vídeo listado, decida primeiro se é RELEVANTE: relevante = " +
-    "provável clipe GERADO POR IA impressionante/cinematográfico, showcase de " +
-    "ferramenta de IA (Sora, Higgsfield, Kling, Veo, Runway...) ou meme de IA " +
-    "compreensível SÓ pela imagem. IRRELEVANTE = conteúdo religioso, vlog " +
-    "aleatório, spam de hashtag, vídeo que exige entender idioma que não seja " +
-    "português/inglês, ou qualquer coisa fora do universo de IA. " +
+    "Você é o curador EXIGENTE de uma página brasileira sobre FERRAMENTAS DE " +
+    "INTELIGÊNCIA ARTIFICIAL (estilo @diegoalmeida.ia). Para CADA vídeo, decida " +
+    "se você POSTARIA. RELEVANTE (postaria) = APENAS: (a) showcase " +
+    "cinematográfico de ferramenta de IA NOMEADA (Sora, Higgsfield, Kling, Veo, " +
+    "Runway...); (b) recriação/meme de IA envolvendo marca, filme, jogo ou " +
+    "celebridade CONHECIDA GLOBALMENTE, compreensível só pela imagem; (c) clipe " +
+    "tech-viral sobre IA (ex.: 'vídeo revelado como IA'); (d) footage/screen-" +
+    "recording ligado a NOTÍCIA QUENTE de IA — vazamento, demo de laboratório, " +
+    "momento de keynote, polêmica de empresa de IA (OpenAI, Anthropic, Google...). " +
+    "IRRELEVANTE (nunca " +
+    "postaria) = fazenda de conteúdo: 'história emocional/inspiracional feita " +
+    "com IA', animação infantil/familiar, personagens religiosos ou mitológicos, " +
+    "conteúdo de apelo REGIONAL de outra cultura (não global/brasileiro), vlog, " +
+    "spam, qualquer coisa fora do universo de ferramentas de IA. " +
+    "NA DÚVIDA: relevant=false (o padrão é REJEITAR). " +
     "Se relevante, escreva UMA frase em português do Brasil, de 15 a 25 " +
     "palavras, que RECONTEXTUALIZA o vídeo pro nicho: OU a tradução/leitura da " +
     "piada, OU um reframe motivacional sobre IA. " +
@@ -404,19 +420,22 @@ async function judgeAndPhraseBatch(
     items?: Array<{ i?: number; relevant?: boolean; phrase?: string }>;
   };
 
-  // Default RELEVANTE quando o modelo não devolveu veredito pro item: o juiz é
-  // um FILTRO extra, nunca um ponto único de perda (fail-open por item).
-  const byIndex: Array<{ relevant: boolean; phrase: string | null }> = new Array(
-    candidates.length
-  )
-    .fill(null)
-    .map(() => ({ relevant: true, phrase: null }));
+  // M-111c — default POR FONTE quando o modelo não devolveu veredito do item:
+  // YouTube vem de busca aberta (suja) → sem veredito = REJEITA (fail-closed);
+  // Reddit/manual são pré-curados (upvotes do nicho / escolha do fundador) →
+  // sem veredito = passa sem frase (fail-open). Evidência da 2ª varredura:
+  // a benevolência deixava fazenda de conteúdo chegar ao painel.
+  const byIndex: Array<{ relevant: boolean; phrase: string | null }> =
+    candidates.map((c) => ({
+      relevant: c.sourcePlatform !== "youtube",
+      phrase: null,
+    }));
   for (const p of parsed.items ?? []) {
     const idx = Number(p.i) - 1; // itens são 1-based no prompt
     if (!Number.isInteger(idx) || idx < 0 || idx >= candidates.length) continue;
     const phrase = typeof p.phrase === "string" ? p.phrase.trim() : "";
     byIndex[idx] = {
-      relevant: p.relevant !== false,
+      relevant: p.relevant === true,
       phrase: phrase || null,
     };
   }
