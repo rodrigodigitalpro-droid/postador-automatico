@@ -53,6 +53,9 @@ const buildViralReelSchema = z.object({
     .trim()
     .min(10, 'Escreva uma frase de recontextualização (mín. 10 caracteres).')
     .max(280, 'A frase é muito longa (máx. 280 caracteres).'),
+  // M-111 #2 — a conta de destino é ESCOLHA do usuário (não "a primeira ativa"):
+  // quem tem 2+ contas decide onde o reel entra na fila.
+  socialAccountId: z.string().min(1, 'Escolha a conta que vai receber o reel.'),
 });
 
 export type BuildViralReelResult =
@@ -62,6 +65,7 @@ export type BuildViralReelResult =
 export async function buildViralReel(
   candidateId: string,
   phrase: string,
+  socialAccountId: string,
 ): Promise<BuildViralReelResult> {
   const session = await auth.api.getSession({ headers: await headers() });
   if (!session?.user?.id) {
@@ -69,7 +73,7 @@ export async function buildViralReel(
   }
   const userId = session.user.id;
 
-  const parsed = buildViralReelSchema.safeParse({ candidateId, phrase });
+  const parsed = buildViralReelSchema.safeParse({ candidateId, phrase, socialAccountId });
   if (!parsed.success) {
     return { success: false, error: parsed.error.errors[0]?.message ?? 'Dados inválidos' };
   }
@@ -111,20 +115,49 @@ export async function buildViralReel(
       return { success: false, error: PAYWALL_MESSAGE };
     }
 
-    // Conta social ativa (mesma resolução das outras actions: primeira ativa).
-    // O reel montado entra na fila desta conta (como 'pending').
+    // M-111 #2 — a conta veio da UI, mas a fronteira REAL é aqui: tem que
+    // pertencer ao usuário logado (IDOR) e estar ativa. Id de conta alheia ou
+    // desativada = mesmo erro genérico (não vaza existência).
     const [account] = await db
-      .select()
+      .select({ id: socialAccounts.id })
       .from(socialAccounts)
-      .where(and(eq(socialAccounts.userId, userId), eq(socialAccounts.isActive, true)))
+      .where(
+        and(
+          eq(socialAccounts.id, parsed.data.socialAccountId),
+          eq(socialAccounts.userId, userId),
+          eq(socialAccounts.isActive, true),
+        ),
+      )
       .limit(1);
     if (!account) {
-      return { success: false, error: 'Conecte uma conta do Instagram primeiro.' };
+      return { success: false, error: 'Conta não encontrada ou inativa. Conecte uma conta do Instagram primeiro.' };
     }
 
-    // Dispara a task do motor no shape EXATO do CONTRATO. A task marca o
-    // candidato como 'building', baixa a mídia, monta o reel e cria a
-    // publication 'pending' (nunca publica sozinho).
+    // M-111 #2 — claim atômico: marca 'building' AQUI, antes do disparo, com
+    // WHERE status='new' como lock otimista. Porquê: sem isto, dois cliques (ou
+    // duas abas) na janela entre o disparo e a task marcar 'building' montariam
+    // o MESMO candidato duas vezes. .returning() vazio = outro request ganhou.
+    const claimed = await db
+      .update(viralCandidates)
+      .set({ status: 'building' })
+      .where(
+        and(
+          eq(viralCandidates.id, candidate.id),
+          eq(viralCandidates.userId, userId),
+          eq(viralCandidates.status, 'new'),
+        ),
+      )
+      .returning({ id: viralCandidates.id });
+    if (claimed.length === 0) {
+      return {
+        success: false,
+        error: 'Este candidato já está sendo montado — aguarde o reel entrar na fila.',
+      };
+    }
+
+    // Dispara a task do motor no shape EXATO do CONTRATO. A task baixa a mídia,
+    // monta o reel e cria a publication 'pending' (nunca publica sozinho — o
+    // 'building' redundante que ela seta é no-op sobre o claim acima).
     const trigger = await triggerTask('assemble-tweet-reel', {
       candidateId: candidate.id,
       phrase: parsed.data.phrase,
@@ -133,6 +166,18 @@ export async function buildViralReel(
     });
 
     if (!trigger.ok) {
+      // Rollback do claim: o motor nem chegou a rodar — devolve o candidato pra
+      // triagem (WHERE status='building' pra não sobrescrever estado alheio).
+      await db
+        .update(viralCandidates)
+        .set({ status: 'new' })
+        .where(
+          and(
+            eq(viralCandidates.id, candidate.id),
+            eq(viralCandidates.userId, userId),
+            eq(viralCandidates.status, 'building'),
+          ),
+        );
       return {
         success: false,
         error: `Não foi possível iniciar a montagem: ${trigger.error}`,

@@ -1,7 +1,7 @@
 import { headers } from 'next/headers';
 import { auth } from '@/lib/auth';
 import { db } from '@/lib/db';
-import { viralCandidates } from '@/db/schema';
+import { viralCandidates, socialAccounts } from '@/db/schema';
 import { eq, and, desc, gte, inArray } from 'drizzle-orm';
 import { Radar, Flame } from 'lucide-react';
 import { PageHeader } from '@/components/page-header';
@@ -38,9 +38,11 @@ export default async function RadarPage() {
   const radarUserId = process.env.VIRAL_RADAR_USER_ID?.trim();
   const isRadarOwner = Boolean(radarUserId) && userId === radarUserId;
 
-  // Candidatos 'new' do usuário, maior score primeiro (fila de triagem). Falhos
-  // entram junto — o card mostra o fail_reason e só deixa descartar.
-  const [newCandidates, sentToQueue] = await Promise.all([
+  // Candidatos 'new' do usuário, mais recentes primeiro (M-111 #1 — viral tem
+  // prazo de validade: o que o radar achou HOJE vale mais que o recorde de
+  // ontem). Falhos entram junto — o card mostra o fail_reason e só deixa
+  // descartar.
+  const [newCandidates, sentToQueue, activeAccounts] = await Promise.all([
     db
       .select()
       .from(viralCandidates)
@@ -50,9 +52,8 @@ export default async function RadarPage() {
           inArray(viralCandidates.status, ['new', 'failed']),
         ),
       )
-      // score DESC (nulls por último via coalesce implícito do PG); desempate
-      // pelos mais recentes.
-      .orderBy(desc(viralCandidates.score), desc(viralCandidates.discoveredAt)),
+      // Mais recentes primeiro; desempate por score DESC.
+      .orderBy(desc(viralCandidates.discoveredAt), desc(viralCandidates.score)),
     // Seção compacta "Enviados pra fila": os 'used' dos últimos 7 dias.
     db
       .select()
@@ -66,6 +67,16 @@ export default async function RadarPage() {
       )
       .orderBy(desc(viralCandidates.discoveredAt))
       .limit(20),
+    // M-111 #2 — contas ativas pro seletor de destino do card (o usuário
+    // escolhe onde o reel entra na fila; a action revalida ownership).
+    db
+      .select({
+        id: socialAccounts.id,
+        platform: socialAccounts.platform,
+        platformUsername: socialAccounts.platformUsername,
+      })
+      .from(socialAccounts)
+      .where(and(eq(socialAccounts.userId, userId), eq(socialAccounts.isActive, true))),
   ]);
 
   const hasCandidates = newCandidates.length > 0;
@@ -143,7 +154,11 @@ export default async function RadarPage() {
       {hasCandidates && (
         <div className="space-y-3">
           {newCandidates.map((candidate) => (
-            <ViralCandidateCard key={candidate.id} candidate={candidate} />
+            <ViralCandidateCard
+              key={candidate.id}
+              candidate={candidate}
+              accounts={activeAccounts}
+            />
           ))}
         </div>
       )}
