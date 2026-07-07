@@ -10,8 +10,7 @@ import {
   publishedAfterISO,
   DEFAULT_SUBREDDITS,
   NEW_CANDIDATES_CAP,
-  type RadarCandidate,
-} from "../viral-radar.js";
+  type RadarCandidate, nonLatinRatio, hashtagCount, passesHeuristicQuality, youtubeIdFromUrl } from "../viral-radar.js";
 
 // ── Fixture: listing do Reddit /r/<sub>/top.json (subconjunto real dos campos) ──
 function redditChild(overrides: Record<string, unknown> = {}) {
@@ -285,5 +284,37 @@ describe("publishedAfterISO (M-111)", () => {
   it("retorna RFC3339 de agora - N dias", () => {
     const now = new Date("2026-07-05T00:00:00.000Z");
     expect(publishedAfterISO(7, now)).toBe("2026-06-28T00:00:00.000Z");
+  });
+});
+
+
+describe("M-111b — heurísticas de qualidade do radar", () => {
+  it("nonLatinRatio: título em devanágari/urdu estoura o limite; pt/en não", () => {
+    expect(nonLatinRatio("Sora 2 cinematic showcase")).toBe(0);
+    expect(nonLatinRatio("A IA mudou o jogo — çãé!")).toBe(0);
+    expect(nonLatinRatio("یا اللہ نمازی کی مدد فرما")).toBeGreaterThan(0.5);
+    expect(nonLatinRatio("नमस्ते दुनिया AI")).toBeGreaterThan(0.2);
+  });
+
+  it("hashtagCount conta farm de hashtag", () => {
+    expect(hashtagCount("Sora 2 é surreal")).toBe(0);
+    expect(hashtagCount("bus #video #viral #magic #ai #grandma #viralvideo")).toBe(6);
+  });
+
+  it("passesHeuristicQuality derruba spam e mantém showcase", () => {
+    const base = {
+      sourcePlatform: "youtube" as const,
+      sourceUrl: "https://www.youtube.com/watch?v=abc12345",
+      videoUrl: null, audioUrl: null, author: null, score: 0, thumbnailUrl: null,
+    };
+    expect(passesHeuristicQuality({ ...base, title: "Higgsfield Seedance 2.0 cinematic demo" })).toBe(true);
+    expect(passesHeuristicQuality({ ...base, title: "rangka bus dengan penumpang #video #viral #magic #automobile #ai #grandma #viralvideo" })).toBe(false);
+    expect(passesHeuristicQuality({ ...base, title: "یا اللہ نمازی کی مدد فرما #viral" })).toBe(false);
+    expect(passesHeuristicQuality({ ...base, title: null })).toBe(false);
+  });
+
+  it("youtubeIdFromUrl extrai o id de watch?v=", () => {
+    expect(youtubeIdFromUrl("https://www.youtube.com/watch?v=dQw4w9WgXcQ")).toBe("dQw4w9WgXcQ");
+    expect(youtubeIdFromUrl("https://v.redd.it/abc")).toBe(null);
   });
 });

@@ -4,9 +4,13 @@ import { and, eq, desc } from "drizzle-orm";
 import { db } from "../src/db/client.js";
 import { socialAccounts, viralCandidates } from "../src/db/schema.js";
 import { decryptToken } from "../src/crypto/token-crypto.js";
+import { envInt } from "../src/config/env.js";
 import { withModelFallback } from "../src/generation/gemini-client.js";
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import {
+  passesHeuristicQuality,
+  fetchYouTubeViewCounts,
+  youtubeIdFromUrl,
   fetchRedditViralVideos,
   fetchYouTubeViralShowcases,
   dedupeCandidates,
@@ -98,7 +102,17 @@ export const discoverViralClipsTask = schedules.task({
       .where(eq(viralCandidates.userId, userId));
     const knownUrls = new Set(existingRows.map((r) => r.sourceUrl));
 
-    let fresh = dedupeCandidates(found, knownUrls);
+    // M-111b — filtro heurístico barato ANTES do dedup: derruba spam óbvio
+    // (título ilegível pro público / farm de hashtag) sem gastar juiz de IA.
+    const heuristicPass = found.filter(passesHeuristicQuality);
+    const rejectedHeuristic = found.length - heuristicPass.length;
+    if (rejectedHeuristic > 0) {
+      logger.info("discover-viral-clips: rejeitados por heurística", {
+        rejectedHeuristic,
+      });
+    }
+
+    let fresh = dedupeCandidates(heuristicPass, knownUrls);
     // Teto de custo: no máximo N novos por run (o Gemini gera as frases em lote).
     if (fresh.length > MAX_NEW_PER_RUN) {
       fresh = fresh.slice(0, MAX_NEW_PER_RUN);
@@ -107,23 +121,36 @@ export const discoverViralClipsTask = schedules.task({
       deduped: fresh.length,
     });
 
-    // ── 3. suggested_phrase em LOTE (1 chamada Gemini; 429 → sem frase) ──
-    let phrases: (string | null)[] = fresh.map(() => null);
+    // ── 3. JUIZ de relevância + frase em LOTE (1 chamada Gemini) ──
+    // M-111b — o mesmo lote decide relevância E frase. Juiz indisponível
+    // (429/sem chave) → fail-open: todos passam SEM frase (as heurísticas já
+    // seguraram o spam óbvio; o humano continua sendo o gate final no painel).
+    let verdicts: Array<{ relevant: boolean; phrase: string | null }> =
+      fresh.map(() => ({ relevant: true, phrase: null }));
     let phrasesGenerated = 0;
     if (fresh.length > 0) {
       try {
-        phrases = await generatePhrasesBatch(fresh);
-        phrasesGenerated = phrases.filter((p) => p && p.trim()).length;
+        verdicts = await judgeAndPhraseBatch(fresh);
+        phrasesGenerated = verdicts.filter((v) => v.phrase).length;
       } catch (err) {
-        // Graceful: sem chave/429 persistente/JSON quebrado → candidatos entram
-        // SEM frase (o painel deixa o humano escrever). Nunca derruba o radar.
         logger.warn(
-          "discover-viral-clips: geração de frases falhou — candidatos entram sem frase",
+          "discover-viral-clips: juiz/frases falhou — candidatos entram sem frase",
           { error: err instanceof Error ? err.message : String(err) }
         );
-        phrases = fresh.map(() => null);
       }
     }
+    const judged = fresh.filter((_, i) => verdicts[i].relevant);
+    const rejectedByJudge = fresh.length - judged.length;
+    const phrases = fresh
+      .map((_, i) => verdicts[i])
+      .filter((v) => v.relevant)
+      .map((v) => v.phrase);
+    if (rejectedByJudge > 0) {
+      logger.info("discover-viral-clips: rejeitados pelo juiz de relevância", {
+        rejectedByJudge,
+      });
+    }
+    fresh = judged;
 
     // ── 4. INSERT como 'new' (a fonte é creditada; nada publica) ──
     let inserted = 0;
@@ -247,7 +274,28 @@ async function fetchYouTubeFromDono(userId: string): Promise<RadarCandidate[]> {
     for (const q of queries) {
       out.push(...(await fetchYouTubeViralShowcases(q, accessToken)));
     }
-    return out;
+    // M-111b — "viral" precisa de NÚMERO: a search API não traz views, então
+    // 1 chamada videos.list enche o score com as views REAIS e o piso corta o
+    // que não viralizou de verdade (VIRAL_YT_MIN_VIEWS; default 50k em 7 dias).
+    const ids = out
+      .map((c) => youtubeIdFromUrl(c.sourceUrl))
+      .filter((x): x is string => Boolean(x));
+    const views = await fetchYouTubeViewCounts(ids, accessToken);
+    const minViews = envInt("VIRAL_YT_MIN_VIEWS", 50_000);
+    const floored = out
+      .map((c) => {
+        const id = youtubeIdFromUrl(c.sourceUrl);
+        const v = id ? (views.get(id) ?? 0) : 0;
+        return { ...c, score: v };
+      })
+      // Sem estatística (Map vazio = falha graciosa do fetch) → não corta.
+      .filter((c) => views.size === 0 || c.score >= minViews);
+    logger.info("discover-viral-clips: piso de views do YouTube", {
+      antes: out.length,
+      depois: floored.length,
+      minViews,
+    });
+    return floored;
   } catch (err) {
     // Fonte YouTube fora do ar / token inválido: graceful (loga e segue).
     logger.warn(
@@ -295,9 +343,9 @@ async function youtubeAccessToken(refreshToken: string): Promise<string | null> 
  * frase). LANÇA em falha dura (sem chave / 429 persistente / JSON inválido) — o
  * chamador trata (candidatos entram sem frase). NÃO inventa fato além do título.
  */
-async function generatePhrasesBatch(
+async function judgeAndPhraseBatch(
   candidates: RadarCandidate[]
-): Promise<(string | null)[]> {
+): Promise<Array<{ relevant: boolean; phrase: string | null }>> {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
     throw new Error("GEMINI_API_KEY ausente — sem geração de frases");
@@ -315,15 +363,22 @@ async function generatePhrasesBatch(
     })
     .join("\n");
 
+  // M-111b — o lote agora JULGA a relevância ANTES de frasear (queixa do
+  // fundador: spam irrelevante em outras línguas passava direto pro painel).
   const systemInstruction =
-    "Você é editor de conteúdo viral de IA no Brasil. Para CADA vídeo listado, " +
-    "escreva UMA frase em português do Brasil, de 15 a 25 palavras, que " +
-    "RECONTEXTUALIZA o vídeo para o nicho de IA, no estilo dos exemplos: " +
-    "OU a tradução/leitura da piada do vídeo, OU um reframe motivacional sobre IA. " +
-    "REGRA DURA: NUNCA invente um fato sobre o vídeo além do que o título diz " +
-    "(sem números, datas, nomes ou alegações não presentes no título). " +
+    "Você é o curador de um perfil brasileiro sobre INTELIGÊNCIA ARTIFICIAL. " +
+    "Para CADA vídeo listado, decida primeiro se é RELEVANTE: relevante = " +
+    "provável clipe GERADO POR IA impressionante/cinematográfico, showcase de " +
+    "ferramenta de IA (Sora, Higgsfield, Kling, Veo, Runway...) ou meme de IA " +
+    "compreensível SÓ pela imagem. IRRELEVANTE = conteúdo religioso, vlog " +
+    "aleatório, spam de hashtag, vídeo que exige entender idioma que não seja " +
+    "português/inglês, ou qualquer coisa fora do universo de IA. " +
+    "Se relevante, escreva UMA frase em português do Brasil, de 15 a 25 " +
+    "palavras, que RECONTEXTUALIZA o vídeo pro nicho: OU a tradução/leitura da " +
+    "piada, OU um reframe motivacional sobre IA. " +
+    "REGRA DURA: NUNCA invente um fato além do que o título diz. " +
     "Responda APENAS JSON válido, sem markdown, EXATAMENTE: " +
-    '{"phrases":[{"i":<número do item>,"phrase":"<frase pt-BR>"}]}';
+    '{"items":[{"i":<número>,"relevant":<true|false>,"phrase":"<frase pt-BR ou vazio>"}]}';
 
   const prompt = `Vídeos:\n${list}`;
 
@@ -346,16 +401,24 @@ async function generatePhrasesBatch(
     .replace(/^```(?:json)?\n?/, "")
     .replace(/\n?```$/, "");
   const parsed = JSON.parse(raw) as {
-    phrases?: Array<{ i?: number; phrase?: string }>;
+    items?: Array<{ i?: number; relevant?: boolean; phrase?: string }>;
   };
 
-  const byIndex = new Array<string | null>(candidates.length).fill(null);
-  for (const p of parsed.phrases ?? []) {
+  // Default RELEVANTE quando o modelo não devolveu veredito pro item: o juiz é
+  // um FILTRO extra, nunca um ponto único de perda (fail-open por item).
+  const byIndex: Array<{ relevant: boolean; phrase: string | null }> = new Array(
+    candidates.length
+  )
+    .fill(null)
+    .map(() => ({ relevant: true, phrase: null }));
+  for (const p of parsed.items ?? []) {
     const idx = Number(p.i) - 1; // itens são 1-based no prompt
+    if (!Number.isInteger(idx) || idx < 0 || idx >= candidates.length) continue;
     const phrase = typeof p.phrase === "string" ? p.phrase.trim() : "";
-    if (Number.isInteger(idx) && idx >= 0 && idx < candidates.length && phrase) {
-      byIndex[idx] = phrase;
-    }
+    byIndex[idx] = {
+      relevant: p.relevant !== false,
+      phrase: phrase || null,
+    };
   }
   return byIndex;
 }

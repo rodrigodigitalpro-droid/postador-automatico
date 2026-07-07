@@ -30,10 +30,15 @@ export const DEFAULT_SUBREDDITS = [
 ];
 
 /** Queries default do YouTube (env VIRAL_YT_QUERIES sobrepõe, CSV). */
+// M-111b — queries ANCORADAS EM FERRAMENTA: "AI video viral" pescava spam
+// global de hashtag (queixa do fundador). Cada query nomeia um gerador — é
+// onde vivem as showcases cinematográficas do nicho.
 export const DEFAULT_YT_QUERIES = [
-  "Higgsfield showcase",
-  "Sora 2 showcase",
-  "AI video viral",
+  "Higgsfield AI showcase",
+  "Sora 2 cinematic",
+  "Kling AI cinematic",
+  "Veo 3 showcase",
+  "AI generated short film",
 ];
 
 /** Um candidato descoberto — espelha o subconjunto do contrato viral_candidates
@@ -332,6 +337,84 @@ export function mapYouTubeSearch(json: unknown): RadarCandidate[] {
   return out;
 }
 
+// ============================================================
+// M-111b — QUALIDADE DO RADAR (queixa do fundador: spam irrelevante em outras
+// línguas). Três camadas: (1) heurísticas puras abaixo; (2) views REAIS via
+// videos.list como piso de viralização; (3) juiz de relevância Gemini no cron.
+// ============================================================
+
+/** Proporção de caracteres fora do latim/comum. Título em devanágari/árabe/
+ *  bengali etc. não serve pro público pt-BR (o texto na tela é ilegível). PURA. */
+export function nonLatinRatio(text: string): number {
+  const chars = [...(text || "")].filter((c) => /\S/.test(c));
+  if (chars.length === 0) return 0;
+  // Comparação por code point (sem classes unicode frágeis): latim básico e
+  // estendido, pontuação geral, moeda e emojis NÃO contam como "outra língua".
+  const nonLatin = chars.filter((c) => {
+    const cp = c.codePointAt(0) ?? 0;
+    if (cp <= 0x024f) return false; // ASCII + latim-1 + latim estendido A/B
+    if (cp >= 0x1e00 && cp <= 0x1eff) return false; // latim estendido adicional
+    if (cp >= 0x2000 && cp <= 0x206f) return false; // pontuação geral
+    if (cp >= 0x20a0 && cp <= 0x20cf) return false; // símbolos de moeda
+    if (cp >= 0x1f000) return false; // emoji
+    return true;
+  }).length;
+  return nonLatin / chars.length;
+}
+
+/** Densidade de hashtags no título (spam-farm usa 6+). PURA. */
+export function hashtagCount(text: string): number {
+  return ((text || "").match(/#/g) ?? []).length;
+}
+
+/** Filtro heurístico barato PRÉ-juiz: derruba o spam óbvio sem gastar IA. PURA. */
+export function passesHeuristicQuality(c: RadarCandidate): boolean {
+  const title = c.title ?? "";
+  if (!title.trim()) return false;
+  if (nonLatinRatio(title) > 0.2) return false; // ilegível pro público
+  if (hashtagCount(title) > 4) return false; // spam-farm de hashtag
+  return true;
+}
+
+/**
+ * Busca as VIEWS reais dos vídeos (videos.list, 1 chamada por lote de até 50 ids)
+ * e devolve Map id→views. A search API não retorna estatísticas — sem isto o
+ * "viral" era só palavra na query. Falha graciosa → Map vazio (piso não aplica).
+ */
+export async function fetchYouTubeViewCounts(
+  videoIds: string[],
+  accessToken: string
+): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  if (videoIds.length === 0 || !accessToken) return out;
+  try {
+    const url =
+      "https://www.googleapis.com/youtube/v3/videos?part=statistics" +
+      `&id=${encodeURIComponent(videoIds.slice(0, 50).join(","))}`;
+    const res = await fetch(url, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      signal: AbortSignal.timeout(15_000),
+    });
+    const json = (await res.json()) as {
+      items?: Array<{ id?: string; statistics?: { viewCount?: string } }>;
+      error?: { code?: number; message?: string };
+    };
+    if (!res.ok || json.error) return out;
+    for (const it of json.items ?? []) {
+      if (it.id) out.set(it.id, Number(it.statistics?.viewCount ?? 0));
+    }
+  } catch {
+    // graceful — sem views, o piso simplesmente não corta
+  }
+  return out;
+}
+
+/** Extrai o videoId de uma sourceUrl watch?v=. PURA. */
+export function youtubeIdFromUrl(url: string): string | null {
+  const m = /[?&]v=([\w-]{6,})/.exec(url || "");
+  return m ? m[1] : null;
+}
+
 /** publishedAfter (RFC3339) = agora - N dias. PURA. */
 export function publishedAfterISO(days: number, now: Date = new Date()): string {
   return new Date(now.getTime() - days * 24 * 60 * 60 * 1000).toISOString();
@@ -350,9 +433,14 @@ export async function fetchYouTubeViralShowcases(
   const q = query.trim();
   if (!q || !accessToken) return [];
   try {
+    // M-111b — order=viewCount + query genérica pescava SPAM global de hashtag
+    // (shorts em urdu/indonésio de #viral, queixa do fundador). relevanceLanguage
+    // + regionCode puxam o pool anglófono onde vivem as showcases de IA; a
+    // relevância REAL é garantida depois (heurísticas + juiz Gemini + piso de views).
     const url =
       "https://www.googleapis.com/youtube/v3/search" +
       "?part=snippet&type=video&videoDuration=short&order=viewCount" +
+      "&relevanceLanguage=en&regionCode=US" +
       `&publishedAfter=${encodeURIComponent(publishedAfterISO(7))}` +
       `&q=${encodeURIComponent(q)}&maxResults=10`;
     const res = await fetch(url, {
