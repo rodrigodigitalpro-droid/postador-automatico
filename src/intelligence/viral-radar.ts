@@ -177,19 +177,79 @@ export function parseRedditListing(
  * com User-Agent próprio (o Reddit bloqueia UA vazio). Uma fonte fora do ar é
  * ISOLADA: loga e segue — nunca derruba o radar. Retorna a lista agregada.
  */
+/**
+ * M-111 (fix pós-1ª varredura) — o Reddit BLOQUEOU o .json público (403 até
+ * com UA de navegador, confirmado em 2026-07-06). O caminho oficial é a API
+ * OAuth com client_credentials (grátis, 100 req/min): app criado em
+ * reddit.com/prefs/apps → REDDIT_CLIENT_ID/REDDIT_CLIENT_SECRET no env.
+ * Sem as envs → tenta o caminho público (pode voltar a funcionar) e falha
+ * gracioso. Token cacheado no módulo (dura ~1h; margem de 5min).
+ */
+let redditTokenCache: { token: string; expiresAt: number } | null = null;
+
+async function redditAccessToken(): Promise<string | null> {
+  const id = process.env.REDDIT_CLIENT_ID;
+  const secret = process.env.REDDIT_CLIENT_SECRET;
+  if (!id || !secret) return null;
+  if (redditTokenCache && Date.now() < redditTokenCache.expiresAt) {
+    return redditTokenCache.token;
+  }
+  try {
+    const res = await fetch("https://www.reddit.com/api/v1/access_token", {
+      method: "POST",
+      headers: {
+        Authorization:
+          "Basic " + Buffer.from(`${id}:${secret}`).toString("base64"),
+        "Content-Type": "application/x-www-form-urlencoded",
+        "User-Agent": REDDIT_USER_AGENT,
+      },
+      body: "grant_type=client_credentials",
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!res.ok) {
+      console.warn(`[viral-radar] reddit oauth respondeu ${res.status}`);
+      return null;
+    }
+    const json = (await res.json()) as {
+      access_token?: string;
+      expires_in?: number;
+    };
+    if (!json.access_token) return null;
+    redditTokenCache = {
+      token: json.access_token,
+      expiresAt: Date.now() + ((json.expires_in ?? 3600) - 300) * 1000,
+    };
+    return json.access_token;
+  } catch (err) {
+    console.warn(
+      `[viral-radar] reddit oauth falhou (${
+        err instanceof Error ? err.message : String(err)
+      })`
+    );
+    return null;
+  }
+}
+
 export async function fetchRedditViralVideos(
   subreddits: string[],
   minScore: number
 ): Promise<RadarCandidate[]> {
   const all: RadarCandidate[] = [];
+  // Com OAuth vai pra oauth.reddit.com (caminho suportado); sem envs, tenta o
+  // público como última cartada.
+  const token = await redditAccessToken();
+  const base = token ? "https://oauth.reddit.com" : "https://www.reddit.com";
   for (const sub of subreddits) {
     const clean = sub.trim().replace(/^r\//i, "");
     if (!clean) continue;
     try {
       const res = await fetch(
-        `https://www.reddit.com/r/${encodeURIComponent(clean)}/top.json?t=day&limit=25`,
+        `${base}/r/${encodeURIComponent(clean)}/top${token ? "" : ".json"}?t=day&limit=25&raw_json=1`,
         {
-          headers: { "User-Agent": REDDIT_USER_AGENT },
+          headers: {
+            "User-Agent": REDDIT_USER_AGENT,
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          },
           signal: AbortSignal.timeout(15_000),
         }
       );
