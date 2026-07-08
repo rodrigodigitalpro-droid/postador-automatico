@@ -466,6 +466,24 @@ export function PublicationCard({
             <Badge variant="outline">
               {FORMAT_LABEL[publication.format] ?? publication.format}
             </Badge>
+            {/* M-114 #comment-to-DM — badge discreta quando o post tem funil de
+                DM. O motor já setou a dm_keyword E appendou o convite na própria
+                legenda (visível no preview acima); aqui o fundador SÓ vê, antes
+                de aprovar, que aquele post entrega o link no direct. Sem lógica
+                além da badge. */}
+            {publication.dmKeyword && (
+              <Tooltip>
+                <TooltipTrigger>
+                  <Badge variant="secondary" className="gap-1">
+                    💬 DM automático: “{publication.dmKeyword}”
+                  </Badge>
+                </TooltipTrigger>
+                <TooltipContent>
+                  Quem comentar “{publication.dmKeyword}” recebe o link no direct
+                  automaticamente. O convite já está na legenda.
+                </TooltipContent>
+              </Tooltip>
+            )}
           </div>
 
           {/* P2 (W-36) — regeneração TRAVADA (timeout > 25min): antes o card

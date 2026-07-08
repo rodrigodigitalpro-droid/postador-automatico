@@ -160,6 +160,15 @@ export const socialAccounts = pgTable(
     //   que faltam fazer. Default em código = 10 (DEFAULT_VIDEOS_PER_MONTH).
     monthlyCreditBudget: integer('monthly_credit_budget'),
     videosPerMonth: integer('videos_per_month'),
+    // ── M-114 #comment-to-DM — OPT-IN do funil comentário→direct ──
+    // Quando true, o MOTOR (não a IA) appenda a linha determinística de convite
+    // ("Comenta LINK que eu te mando o link no direct") à legenda dos posts que
+    // TÊM link rastreável real, e o cron comment-dm responde no direct quem
+    // comenta a keyword. Default FALSE: nenhuma conta existente entra no funil
+    // sem ação explícita do cliente (a promessa só nasce onde a entrega existe).
+    // Exige a permissão instagram_manage_messages no OAuth do Instagram — se
+    // faltar, o cron loga e segue (falha graciosa), sem quebrar o resto.
+    commentDmEnabled: boolean('comment_dm_enabled').default(false).notNull(),
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at')
       .defaultNow()
@@ -238,6 +247,13 @@ export const publications = pgTable(
     // Populados apenas quando há destinationUrl na estratégia (ex.: fundo).
     shortCode: text('short_code'),
     trackedUrl: text('tracked_url'),
+    // ── M-114 #comment-to-DM — KEYWORD do funil comentário→direct ──
+    // Palavra que dispara o envio do link no direct (default 'LINK', caps). NULL
+    // = post SEM funil DM (conta desligada OU post sem trackedUrl real). Setada
+    // deterministicamente pelo MOTOR no enqueue-content, JUNTO com o append da
+    // linha de convite na legenda — nunca escrita pela IA. O cron comment-dm só
+    // olha posts com dm_keyword NOT NULL + trackedUrl + status published.
+    dmKeyword: text('dm_keyword'),
     // ── v4.0 Sprint 2: quality gate (modo 'gate' do autopilot) ──
     // Nota 0-100 dada pela IA ao conteúdo antes de publicar + resumo da
     // avaliação. Null quando o gate não rodou (modo manual/auto).
@@ -385,6 +401,34 @@ export const commentReplies = pgTable(
     uniqueIndex('comment_replies_comment_id_idx').on(t.commentId),
     index('comment_replies_account_idx').on(t.socialAccountId),
   ],
+);
+
+// ============================================================
+// M-114 #comment-to-DM — IDEMPOTÊNCIA DO FUNIL COMENTÁRIO→DIRECT (dm_replies)
+// Mesmo padrão do comment_replies: cada comentário que casa a keyword é
+// atendido UMA vez (uniqueIndex em commentId). O cron comment-dm consulta esta
+// tabela antes de mandar o direct — comentário já com linha aqui NÃO recebe
+// segundo DM. status:
+//   'sent'   → private reply enviado com sucesso (link no direct)
+//   'failed' → falha ao enviar (fail_reason preenchido). Retry natural só
+//              acontece quando NÃO gravou linha (falha de infra antes do INSERT).
+// ============================================================
+
+export const dmReplies = pgTable(
+  'dm_replies',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    /** ID do comentário no Instagram — trava de idempotência (1 DM por comentário). */
+    commentId: text('comment_id').notNull().unique(),
+    publicationId: text('publication_id').notNull(),
+    userId: text('user_id').notNull(),
+    /** 'sent' | 'failed' */
+    status: text('status').notNull(),
+    /** Motivo da falha legível (null quando status='sent'). */
+    failReason: text('fail_reason'),
+    sentAt: timestamp('sent_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index('dm_replies_publication_idx').on(t.publicationId)],
 );
 
 // ============================================================
@@ -679,6 +723,10 @@ export type LinkClick = typeof linkClicks.$inferSelect;
 export type NewLinkClick = typeof linkClicks.$inferInsert;
 export type VideoScript = typeof videoScripts.$inferSelect;
 export type NewVideoScript = typeof videoScripts.$inferInsert;
+// M-114 — funil comentário→direct.
+export type DmReply = typeof dmReplies.$inferSelect;
+export type NewDmReply = typeof dmReplies.$inferInsert;
+export type DmReplyStatus = 'sent' | 'failed';
 export type ViralCandidate = typeof viralCandidates.$inferSelect;
 export type NewViralCandidate = typeof viralCandidates.$inferInsert;
 // M-111 — status do candidato do radar (ver comentário da tabela).

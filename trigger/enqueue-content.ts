@@ -8,6 +8,7 @@ import { produceMedia } from "../src/orchestration/produce-media.js";
 import { buildPublicationRow } from "../src/orchestration/publication-row.js";
 import { parseAutoPublishMode } from "../src/orchestration/auto-publish-mode.js";
 import { buildTrackedLink } from "../src/intelligence/utm.js";
+import { resolveDmFunnel } from "../src/engagement/comment-dm.js";
 import {
   scoreContentQuality,
   QUALITY_GATE_THRESHOLD,
@@ -237,6 +238,59 @@ export const enqueueContentTask = task({
       }
     }
 
+    // === Step 3.1 (M-114 #comment-to-DM): APPEND DETERMINÍSTICO do funil DM ===
+    //
+    // INVERSÃO DE HONESTIDADE — leitura obrigatória antes de mexer aqui:
+    //   A IA está PROIBIDA de escrever promessa de entrega por DM — a trava
+    //   DM_DELIVERY_RE no quality-gate (src/generation/quality-gate.ts) REPROVA
+    //   (nota 0) qualquer legenda que prometa "te mando no direct". Isso porque
+    //   HISTORICAMENTE a promessa era FALSA: não existia mecanismo de entrega.
+    //   Agora o mecanismo NASCE (cron comment-dm), e a arquitetura inverte: quem
+    //   escreve a linha "Comenta LINK que eu te mando o link no direct" é o
+    //   MOTOR, aqui, deterministicamente — e SÓ quando a entrega está GARANTIDA:
+    //     (a) a conta optou pelo funil (comment_dm_enabled=true) E
+    //     (b) o post tem link rastreável REAL (trackedUrl != null).
+    //   A promessa só existe onde a entrega existe. Por isso o append acontece
+    //   DEPOIS do gate/trava (a IA nunca escreveu nada; o motor escreve porque é
+    //   VERDADE). Sem trackedUrl OU conta desligada → NADA muda (nem keyword nem
+    //   linha). O fundador VÊ a legenda final na fila de aprovação (inspeção
+    //   humana antes do ar). NÃO tocar na trava DM_DELIVERY_RE — ela protege o
+    //   caminho da IA; este append é o caminho do MOTOR, honesto por construção.
+    let dmKeyword: string | null = null;
+    let captionBeforeDmAppend: string | null = null;
+    if (trackedUrl) {
+      const [dmAcct] = await db
+        .select({ commentDmEnabled: socialAccounts.commentDmEnabled })
+        .from(socialAccounts)
+        .where(eq(socialAccounts.id, clientConfig.socialAccountId))
+        .limit(1);
+      // resolveDmFunnel é a DECISÃO pura (opt-in + trackedUrl → append+keyword;
+      // senão legenda intacta + keyword null). Mantém a lógica testada idêntica
+      // à de produção.
+      const funnel = resolveDmFunnel({
+        caption: generatedContent.caption,
+        commentDmEnabled: dmAcct?.commentDmEnabled ?? false,
+        trackedUrl,
+      });
+      dmKeyword = funnel.dmKeyword;
+      if (dmKeyword) {
+        // CRÍTICO (review M-114): a linha appendada casaria com a PRÓPRIA
+        // DM_DELIVERY_RE no anti-slop do Step 3.5 e forçaria TODO post com
+        // funil pra revisão manual. O gate avalia a legenda PRÉ-append (o que
+        // a IA escreveu); a linha do motor é entrega garantida, não slop.
+        captionBeforeDmAppend = generatedContent.caption;
+        // Appenda a linha de convite à legenda (idempotente na regeneração).
+        generatedContent = {
+          ...generatedContent,
+          caption: funnel.caption,
+        };
+        logger.info("enqueue-content: funil comentário→DM ativado (M-114)", {
+          socialAccountId: clientConfig.socialAccountId,
+          dmKeyword,
+        });
+      }
+    }
+
     // === Step 3.5: MODO AUTOPILOT (v4.0 Sprint 2) ===
     // 'manual' → 'pending' (aprovação humana, default)
     // 'auto'   → 'approved' direto (confiança total)
@@ -262,7 +316,11 @@ export const enqueueContentTask = task({
       // auto-publicação (auto E gate). Violação DURA (CTA desonesta, clichê de
       // abertura, clichê de IA) NUNCA auto-publica → cai pra revisão humana
       // (pending). É o piso que falta debaixo do prompt e do juiz-LLM.
-      const slop = evaluateGeneratedContent(generatedContent);
+      const slop = evaluateGeneratedContent(
+        captionBeforeDmAppend !== null
+          ? { ...generatedContent, caption: captionBeforeDmAppend }
+          : generatedContent
+      );
       if (hasHardSlop(slop)) {
         logger.warn("enqueue-content: anti-slop bloqueou auto-publicação", {
           publicationFormat: generatedContent.format,
@@ -321,6 +379,8 @@ export const enqueueContentTask = task({
       qualityScore,
       qualityNotes,
       targetPlatforms: payload.targetPlatforms ?? null,
+      // M-114 — keyword do funil DM (null quando conta desligada / sem trackedUrl).
+      dmKeyword,
     });
 
     if (payload.replacePublicationId) {

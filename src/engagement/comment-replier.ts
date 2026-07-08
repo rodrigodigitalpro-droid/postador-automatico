@@ -110,11 +110,14 @@ export function parseReplyText(raw: string): string | null {
 /** Busca os comentários de uma mídia publicada. Lança em erro da API. */
 export async function fetchComments(
   mediaId: string,
-  accessToken: string
+  accessToken: string,
+  // review M-114 — o funil DM usa 100 (máx. da Graph por página): promessa
+  // publicada não pode perder quem comentou depois dos 25 primeiros.
+  limit = 25
 ): Promise<IgComment[]> {
   const url =
     `${META_GRAPH_BASE}/${mediaId}/comments` +
-    `?fields=id,text,username,timestamp&limit=25&access_token=${encodeURIComponent(accessToken)}`;
+    `?fields=id,text,username,timestamp&limit=${limit}&access_token=${encodeURIComponent(accessToken)}`;
   const res = await fetch(url);
   const data = (await res.json()) as {
     data?: Array<{

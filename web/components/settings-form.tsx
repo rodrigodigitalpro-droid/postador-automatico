@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useTransition } from 'react';
-import { Loader2, Save, Trash2 } from 'lucide-react';
+import { Loader2, Save, Trash2, Copy, Check, MessageCircle, Link2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -27,6 +27,7 @@ import {
 import {
   updateAccountSettings,
   deleteMyAccount,
+  setCommentDmEnabled,
 } from '@/app/(dashboard)/settings/actions';
 
 // ============================================================
@@ -66,13 +67,19 @@ interface SettingsFormProps {
     trendjackingEnabled: boolean;
     followSlideEnabled: boolean;
     reelVoice: string; // '' = padrão do sistema
+    // M-114 #comment-to-DM — opt-in do funil comentário→direct.
+    commentDmEnabled: boolean;
   };
+  // M-114 #controle-de-marca — URL pública da página de links (/links/{handle}),
+  // já montada no server (null quando a conta ainda não tem username salvo).
+  linkPageUrl: string | null;
 }
 
 export function SettingsForm({
   socialAccountId,
   username,
   initial,
+  linkPageUrl,
 }: SettingsFormProps) {
   const [nicho, setNicho] = useState(initial.nicho);
   const [tom, setTom] = useState(initial.tom);
@@ -234,6 +241,13 @@ export function SettingsForm({
         </CardContent>
       </Card>
 
+      {/* M-114 #comment-to-DM — social selling: community manager IA + funil DM. */}
+      <SocialSellingCard
+        socialAccountId={socialAccountId}
+        initialCommentDmEnabled={initial.commentDmEnabled}
+        linkPageUrl={linkPageUrl}
+      />
+
       {/* W-03 — zona de perigo (LGPD) */}
       <Card className="border-destructive/40">
         <CardHeader>
@@ -327,5 +341,169 @@ function ToggleRow({ id, label, description, checked, onChange }: ToggleRowProps
         />
       </button>
     </div>
+  );
+}
+
+// ============================================================
+// M-114 #comment-to-DM — CARD DE SOCIAL SELLING.
+//
+// Reúne os recursos de venda social que dependem das permissões novas do
+// Instagram (instagram_manage_comments + instagram_manage_messages):
+//   (a) community manager IA (reply-comments) — INFORMATIVO: hoje o motor roda
+//       pra toda conta ativa assim que a permissão de comentários existe; não há
+//       toggle por conta (fora do contrato do M-114), então só descrevemos.
+//   (b) comment-to-DM — TOGGLE real (social_accounts.comment_dm_enabled): liga o
+//       funil que entrega o link no direct. Opt-in honesto: nasce desligado.
+//   (c) URL pública da página de links (/links/{handle}) com botão copiar.
+//   (d) aviso de reconexão quando o funil DM é ligado — a permissão de mensagens
+//       só chega num novo OAuth; é honesto e acionável avisar isso.
+//
+// COPY 100% HONESTA: nunca prometemos o que a permissão ainda não concedeu. O
+// painel não tem sinal do grant real da Meta, então tratamos "ligado" como
+// "pendente de reconexão" até o cliente reconectar — daí o aviso persistente.
+// ============================================================
+interface SocialSellingCardProps {
+  socialAccountId: string;
+  initialCommentDmEnabled: boolean;
+  linkPageUrl: string | null;
+}
+
+function SocialSellingCard({
+  socialAccountId,
+  initialCommentDmEnabled,
+  linkPageUrl,
+}: SocialSellingCardProps) {
+  const [commentDm, setCommentDm] = useState(initialCommentDmEnabled);
+  const [copied, setCopied] = useState(false);
+  const [isPending, startTransition] = useTransition();
+
+  function handleToggleDm(next: boolean) {
+    const previous = commentDm;
+    setCommentDm(next); // otimista
+    startTransition(async () => {
+      const result = await setCommentDmEnabled({
+        socialAccountId,
+        enabled: next,
+      });
+      if (result.success) {
+        toast.success(
+          next
+            ? 'Funil de DM ligado — reconecte o Instagram pra conceder a permissão de mensagens.'
+            : 'Funil de DM desligado.',
+        );
+      } else {
+        setCommentDm(previous); // rollback
+        toast.error(result.error);
+      }
+    });
+  }
+
+  async function handleCopyLink() {
+    if (!linkPageUrl) return;
+    try {
+      await navigator.clipboard.writeText(linkPageUrl);
+      setCopied(true);
+      toast.success('Link copiado — cole na bio do Instagram.');
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      toast.error('Não foi possível copiar. Copie manualmente.');
+    }
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2 text-base">
+          <MessageCircle className="size-4 text-primary" />
+          Social selling
+        </CardTitle>
+        <CardDescription>
+          Transforme comentários em conversas no direct e leve as pessoas até os
+          seus links — sem você levantar um dedo.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-5">
+        {/* (a) Community manager IA — INFORMATIVO (sem toggle por conta). */}
+        <div className="rounded-lg border p-4 space-y-1">
+          <p className="text-sm font-medium">Responder comentários no tom da marca</p>
+          <p className="text-xs text-muted-foreground">
+            A IA responde os comentários dos seus posts na voz da sua marca. Fica
+            ativo automaticamente assim que o Instagram concede a permissão de
+            comentários — reconecte a conta se você conectou antes desta novidade.
+          </p>
+        </div>
+
+        {/* (b) Funil comment-to-DM — TOGGLE real (opt-in). */}
+        <div className="rounded-lg border p-4 space-y-4">
+          <ToggleRow
+            id="commentDm"
+            label="Comment-to-DM: entregar o link no direct de quem comentar"
+            description="Todo post com link real ganha a linha “Comenta LINK que te mando no direct” e o robô entrega em até 15 min. Desligar vale pra POSTS NOVOS — posts já publicados com o convite continuam sendo atendidos por 7 dias (promessa publicada é cumprida)."
+            checked={commentDm}
+            onChange={handleToggleDm}
+          />
+          {/* (d) Aviso de reconexão — honesto e acionável (só quando ligado). */}
+          {commentDm && (
+            <div className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/5 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
+              <MessageCircle className="mt-0.5 size-3.5 shrink-0" />
+              <span>
+                Requer reconectar o Instagram uma vez pra conceder a permissão de
+                mensagens. Até reconectar, o convite ainda não sai no direct.
+              </span>
+            </div>
+          )}
+          {isPending && (
+            <p className="flex items-center gap-1 text-xs text-muted-foreground">
+              <Loader2 className="size-3 animate-spin" /> Salvando...
+            </p>
+          )}
+        </div>
+
+        {/* (c) URL pública da página de links + copiar. */}
+        <div className="rounded-lg border p-4 space-y-2">
+          <p className="flex items-center gap-1.5 text-sm font-medium">
+            <Link2 className="size-4 text-primary" />
+            Sua página de links pública
+          </p>
+          {linkPageUrl ? (
+            <>
+              <div className="flex items-center gap-2">
+                <code className="flex-1 truncate rounded-md border bg-muted/40 px-2.5 py-1.5 text-xs">
+                  {linkPageUrl}
+                </code>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleCopyLink}
+                  className="shrink-0"
+                >
+                  {copied ? (
+                    <>
+                      <Check className="mr-1 size-3.5" />
+                      Copiado
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="mr-1 size-3.5" />
+                      Copiar
+                    </>
+                  )}
+                </Button>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Cole na bio do Instagram. Ela junta seus posts e ofertas com link
+                rastreado num só lugar — cada clique entra no seu funil.
+              </p>
+            </>
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              Sua página de links aparece aqui assim que a conexão do Instagram
+              trouxer o @ do seu perfil.
+            </p>
+          )}
+        </div>
+      </CardContent>
+    </Card>
   );
 }

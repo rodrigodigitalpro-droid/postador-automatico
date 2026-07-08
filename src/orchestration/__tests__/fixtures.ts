@@ -40,6 +40,8 @@ export function makeAccount(
     trendjackingEnabled: true,
     followSlideEnabled: true,
     reelVoice: null,
+    // M-114 — comment-to-DM é OPT-IN (default desligado).
+    commentDmEnabled: false,
     isActive: true,
     regenerationsUsedThisMonth: 0,
     regenerationsResetAt: null,

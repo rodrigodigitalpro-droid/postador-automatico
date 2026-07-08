@@ -95,6 +95,16 @@ export function ConnectionsCard({ connections }: ConnectionsCardProps) {
           oficiais (em andamento). O Kwai não oferece API pública de
           publicação — assim que oferecer, entra aqui.
         </p>
+        {/* M-114 #comment-to-DM — quem conectou o Instagram antes das novidades
+            de social selling precisa reconectar uma vez pra conceder as
+            permissões de comentários e mensagens. Nota honesta e acionável. */}
+        {'instagram' in connections && (
+          <p className="mt-2 text-xs text-muted-foreground">
+            Conectou o Instagram antes das novidades de social selling (responder
+            comentários e entregar link no direct)? Reconecte a conta uma vez pra
+            conceder as novas permissões.
+          </p>
+        )}
       </CardContent>
     </Card>
   );

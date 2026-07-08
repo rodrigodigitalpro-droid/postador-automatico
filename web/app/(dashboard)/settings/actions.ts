@@ -148,6 +148,62 @@ export async function updateAccountSettings(
 }
 
 // ============================================================
+// M-114 #comment-to-DM — OPT-IN do funil comentário→direct.
+// Liga/desliga social_accounts.comment_dm_enabled. Quando ligado, o MOTOR
+// (não a IA) appenda a linha determinística de convite à legenda dos posts com
+// link rastreável real e o cron comment-dm entrega o link no direct de quem
+// comenta a keyword. Nasce OPT-IN (default false): a promessa só existe onde a
+// entrega existe. Mesmo padrão de toggle dos controles de marca (M-109):
+// Zod + ownership embutido no WHERE (anti-IDOR).
+// ============================================================
+const commentDmSchema = z.object({
+  socialAccountId: z.string().min(1),
+  enabled: z.boolean(),
+});
+
+export type SetCommentDmResult =
+  | { success: true }
+  | { success: false; error: string };
+
+export async function setCommentDmEnabled(
+  rawData: unknown,
+): Promise<SetCommentDmResult> {
+  const session = await auth.api.getSession({ headers: await headers() });
+  if (!session?.user?.id) {
+    redirect('/login');
+  }
+
+  const parsed = commentDmSchema.safeParse(rawData);
+  if (!parsed.success) {
+    return { success: false, error: 'Dados inválidos.' };
+  }
+  const { socialAccountId, enabled } = parsed.data;
+
+  try {
+    // Ownership embutido no WHERE (anti-IDOR, mesmo padrão das demais actions).
+    const updated = await db
+      .update(socialAccounts)
+      .set({ commentDmEnabled: enabled, updatedAt: new Date() })
+      .where(
+        and(
+          eq(socialAccounts.id, socialAccountId),
+          eq(socialAccounts.userId, session.user.id),
+        ),
+      )
+      .returning({ id: socialAccounts.id });
+
+    if (updated.length === 0) {
+      return { success: false, error: 'Conta não encontrada ou acesso negado.' };
+    }
+    revalidatePath('/settings');
+    return { success: true };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Erro desconhecido';
+    return { success: false, error: message };
+  }
+}
+
+// ============================================================
 // v4.3 — AGENDA DO PILOTO AUTOMÁTICO
 // Dias da semana + horários (fixos OU picos automáticos com N posts/dia)
 // + redes-padrão. O motor lê estes campos no cron diário.

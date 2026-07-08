@@ -59,6 +59,13 @@ export interface BuildPublicationRowInput {
   qualityNotes?: string | null;
   /** v4.3 — redes-alvo padrão do autopilot (null = instagram na publicação). */
   targetPlatforms?: string[] | null;
+  /**
+   * M-114 #comment-to-DM — keyword do funil comentário→direct (null = post sem
+   * funil DM). O append da linha de convite na LEGENDA é feito ANTES (no
+   * enqueue-content, via appendDmFunnelToCaption), pois o motor decide isso com
+   * base na conta+trackedUrl; aqui só carimbamos a keyword na linha.
+   */
+  dmKeyword?: string | null;
 }
 
 /**
@@ -86,6 +93,7 @@ export function buildPublicationRow(
     qualityScore = null,
     qualityNotes = null,
     targetPlatforms = null,
+    dmKeyword = null,
   } = input;
 
   const row: NewPublication = {
@@ -117,6 +125,8 @@ export function buildPublicationRow(
       targetPlatforms && targetPlatforms.length > 0
         ? JSON.stringify(targetPlatforms)
         : null,
+    // M-114 — keyword do funil comentário→direct (null = sem funil).
+    dmKeyword,
     createdAt: now,
     updatedAt: now,
   };

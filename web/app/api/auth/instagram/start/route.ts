@@ -23,6 +23,18 @@ const SCOPES = [
   // exigem este escopo), por isso só o ALCANCE zerava. Exige reconexão da conta
   // pra o token novo carregar a permissão (token antigo não tem).
   'instagram_manage_insights',
+  // M-114 #comment-to-DM — destrava dois recursos de social selling:
+  //   instagram_manage_comments → o community manager IA responde comentários
+  //     no tom da marca (F-5 / reply-comments) e o cron comment-dm LÊ os
+  //     comentários que disparam o funil.
+  //   instagram_manage_messages → o cron comment-dm ENVIA o link no direct de
+  //     quem comenta a keyword.
+  // Contas conectadas ANTES do M-114 precisam RECONECTAR pra o token novo
+  // carregar estas permissões (token antigo não as tem). Em Dev Mode a Meta
+  // cobre a própria conta do app sem App Review; contas de terceiros exigem
+  // App Review destas duas permissões antes de irem a produção.
+  'instagram_manage_comments',
+  'instagram_manage_messages',
   'pages_show_list',
   'pages_read_engagement',
   'business_management',

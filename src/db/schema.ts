@@ -124,6 +124,11 @@ export const socialAccounts = pgTable(
     // Nullable; defaults em código (DEFAULT_MONTHLY_CREDIT_BUDGET / _VIDEOS_PER_MONTH).
     monthlyCreditBudget: integer("monthly_credit_budget"),
     videosPerMonth: integer("videos_per_month"),
+    // M-114 #comment-to-DM — OPT-IN do funil comentário→direct (espelha web/db).
+    // true = o MOTOR appenda a linha de convite na legenda dos posts COM link
+    // rastreável e o cron comment-dm responde no direct quem comenta a keyword.
+    // Default FALSE: conta existente não entra no funil sem ação do cliente.
+    commentDmEnabled: boolean("comment_dm_enabled").default(false).notNull(),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at")
       .defaultNow()
@@ -183,6 +188,11 @@ export const publications = pgTable(
     // Fase 4 — instrumentação de conversão.
     shortCode: text("short_code"),
     trackedUrl: text("tracked_url"),
+    // M-114 #comment-to-DM — KEYWORD do funil comentário→direct (espelha web/db).
+    // Palavra que dispara o link no direct ('LINK' default, caps). NULL = post
+    // SEM funil DM. Setada pelo MOTOR no enqueue-content (nunca pela IA), junto
+    // com o append da linha de convite na legenda.
+    dmKeyword: text("dm_keyword"),
     // v4.0 Sprint 2 — quality gate: nota 0-100 + resumo da avaliação da IA.
     qualityScore: integer("quality_score"),
     qualityNotes: text("quality_notes"),
@@ -354,6 +364,24 @@ export const commentReplies = pgTable(
   ]
 );
 
+// M-114 #comment-to-DM — idempotência do funil comentário→direct (espelha web).
+// O motor LÊ (comentários já atendidos) e ESCREVE (sent/failed). Mesmo padrão do
+// comment_replies: uniqueIndex em commentId trava 1 DM por comentário.
+// status: 'sent' (link enviado no direct) | 'failed' (fail_reason preenchido).
+export const dmReplies = pgTable(
+  "dm_replies",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    commentId: text("comment_id").notNull().unique(),
+    publicationId: text("publication_id").notNull(),
+    userId: text("user_id").notNull(),
+    status: text("status").notNull(),
+    failReason: text("fail_reason"),
+    sentAt: timestamp("sent_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index("dm_replies_publication_idx").on(t.publicationId)]
+);
+
 // M-53 — roteiros de vídeo (espelha web/db/schema.ts). O motor ESCREVE aqui
 // (video-script-task) e LÊ para a contabilidade de créditos do mês civil.
 export const videoScripts = pgTable(
@@ -442,6 +470,10 @@ export type LinkClick = typeof linkClicks.$inferSelect;
 export type NewLinkClick = typeof linkClicks.$inferInsert;
 export type VideoScript = typeof videoScripts.$inferSelect;
 export type NewVideoScript = typeof videoScripts.$inferInsert;
+// M-114 — funil comentário→direct.
+export type DmReply = typeof dmReplies.$inferSelect;
+export type NewDmReply = typeof dmReplies.$inferInsert;
+export type DmReplyStatus = "sent" | "failed";
 export type ViralCandidate = typeof viralCandidates.$inferSelect;
 export type NewViralCandidate = typeof viralCandidates.$inferInsert;
 export type ViralCandidateStatus =

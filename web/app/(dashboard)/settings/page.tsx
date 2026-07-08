@@ -5,6 +5,7 @@ import { auth } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { socialAccounts } from '@/db/schema';
 import { SettingsForm } from '@/components/settings-form';
+import { publicLinkPageUrl } from '@/lib/link-page-format';
 import { ConnectionsCard } from '@/components/connections-card';
 import { AutopilotModeCard } from '@/components/autopilot-mode-card';
 import { AutopilotScheduleCard } from '@/components/autopilot-schedule-card';
@@ -97,6 +98,12 @@ export default async function SettingsPage() {
         <SettingsForm
           socialAccountId={primary.id}
           username={primary.platformUsername}
+          // M-114 #controle-de-marca — URL pública da página de links
+          // (/links/{handle}) montada no server; null quando não há @ salvo.
+          linkPageUrl={publicLinkPageUrl(
+            primary.platformUsername,
+            process.env.NEXT_PUBLIC_APP_URL,
+          )}
           initial={{
             nicho: primary.nicho ?? '',
             tom: primary.tom ?? 'casual',
@@ -106,6 +113,8 @@ export default async function SettingsPage() {
             trendjackingEnabled: primary.trendjackingEnabled ?? true,
             followSlideEnabled: primary.followSlideEnabled ?? true,
             reelVoice: primary.reelVoice ?? '',
+            // M-114 #comment-to-DM — opt-in do funil (default false no schema).
+            commentDmEnabled: primary.commentDmEnabled ?? false,
           }}
         />
       ) : (
