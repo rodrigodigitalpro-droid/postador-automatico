@@ -536,7 +536,9 @@ def render_thread_card(args: dict, width: int, height: int, palette: dict) -> Im
     # M-84 — PRESERVA o ** (negrito por ênfase, parseado no corpo via richtext);
     # tira só backticks. Asterisco SOLTO é limpo no parse_richtext_tokens.
     text = (args.get("text", "") or "").replace("`", "")
-    author_name = (args.get("author_name") or "").strip()
+    # M-81/M-113 — nome LIMPO (tagline cortada): nome longo colidia com o menu
+    # do card; o encolhimento de fonte existente vira só a 2ª defesa.
+    author_name = _clean_author_name((args.get("author_name") or "").strip())
     handle = args.get("instagram_handle")
     avatar_path = args.get("avatar_path")
     bg_path = args.get("background_path")
@@ -985,7 +987,8 @@ def _dramatic_draw_lines_stroke(draw, lines, fnt, x, y, line_h, fill, stroke_w, 
 
 
 def _dramatic_cover(width, height, headline, bg_path, handle, palette,
-                    logo_path=None, avatar_path=None, author_name=None):
+                    logo_path=None, avatar_path=None, author_name=None,
+                    swipe_pill=True):
     M = int(84 * width / 1080.0)
     # A CAPA continua FULL-BLEED (5/5 capas de referência são full-bleed) — só o
     # miolo (numerados) virou card controlado (M-107 #8).
@@ -1021,8 +1024,9 @@ def _dramatic_cover(width, height, headline, bg_path, handle, palette,
     # M-107 #2 — chip completo (avatar+nome+handle) quando disponível.
     _dramatic_brand(d, width // 2, int(height * 0.052), handle, light=True, base=base,
                     avatar_path=avatar_path, author_name=author_name, img=base)
-    _dramatic_pill(d, width // 2, int(height * 0.924), "Deslize para o lado  →",
-                   load_light_font(int(30 * width / 1080.0)))
+    if swipe_pill:
+        _dramatic_pill(d, width // 2, int(height * 0.924), "Deslize para o lado  →",
+                       load_light_font(int(30 * width / 1080.0)))
     return base.convert("RGB")
 
 
@@ -1730,7 +1734,8 @@ def render_tweet_overlay(args: dict, width: int, height: int, palette: dict) -> 
                                     pura estilo modocaverna (sem avatar/nome)
     """
     s = width / 1080.0
-    author_name = (args.get("author_name") or "").strip()
+    # M-113 — mesmo nome limpo do gabarito em todo card com identidade.
+    author_name = _clean_author_name((args.get("author_name") or "").strip())
     handle = args.get("instagram_handle")
     avatar_path = args.get("avatar_path")
     phrase = " ".join(str(args.get("phrase") or args.get("text") or "").split())
@@ -1895,6 +1900,28 @@ def main():
     if str(args.get("template", "default")).lower() == "dramatic":
         img = render_dramatic(args, width, height, palette)
         img = apply_grain(img)  # M-100 — textura de filme (tira a cara de "gerado")
+        buf = io.BytesIO()
+        img.save(buf, format="PNG", optimize=True)
+        print(base64.b64encode(buf.getvalue()).decode("utf-8"), flush=True)
+        return
+
+    # --- M-113 — IDENTIDADE ÚNICA DA MARCA (pedido do fundador ao ver o grid
+    # com 3 tipografias): a imagem ÚNICA (formato image e capa de talking-head)
+    # usa o MESMO gabarito da capa do carrossel — Archivo condensada CAPS +
+    # stroke de tabloide + tarja densa + chip de identidade + selo de logo —
+    # SEM a pill "Deslize" (nada pra deslizar). Só a FOTO muda por conteúdo.
+    # O render default antigo (letra mista, mais leve) fica só como fallback
+    # de carrossel legado sem template.
+    if not is_carousel:
+        handle_norm = (instagram_handle or "").lstrip("@") or None
+        img = _dramatic_cover(
+            width, height, text, background_path, handle_norm, palette,
+            logo_path=args.get("logo_path"),
+            avatar_path=args.get("avatar_path"),
+            author_name=_clean_author_name((args.get("author_name") or "").strip()) or None,
+            swipe_pill=False,
+        )
+        img = apply_grain(img)
         buf = io.BytesIO()
         img.save(buf, format="PNG", optimize=True)
         print(base64.b64encode(buf.getvalue()).decode("utf-8"), flush=True)

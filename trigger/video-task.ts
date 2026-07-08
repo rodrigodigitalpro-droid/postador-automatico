@@ -31,6 +31,16 @@ import { iconForText } from "../src/media/reel-icons.js";
 import { uploadToR2 } from "../src/r2-client.js";
 import { makeR2Key } from "../src/media/r2-keys.js";
 import { randomUUID } from "crypto";
+import { writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+// M-112 #degradação-dura — marcador do erro de PROVA VISUAL insuficiente do reel V5.
+// O catch do render animado re-lança QUALQUER erro que comece com este prefixo (em
+// vez de degradar pro slideshow), pra o produce-media.ts (M-86) trocar o post por
+// imagem com o mesmo roteiro. Falhas de render (Chrome ausente etc.) NÃO têm o
+// prefixo → o catch as absorve e cai no slideshow (comportamento M-95.1 preservado).
+const PROOF_FAIL_PREFIX = "reelv5-proof-fail: ";
 
 /**
  * video-task — Phase 3 Plan 3 task.
@@ -86,6 +96,13 @@ export const videoTask = task({
      */
     brollQueries?: string[];
     brollDomains?: string[];
+    /**
+     * M-112 #rótulos-dinâmicos — RÓTULO (kicker) POR CENA, alinhado por índice
+     * aos slides: 2-4 palavras ESPECÍFICAS do conteúdo da fala daquela cena
+     * (ex.: "VAZAMENTO NA ANTHROPIC"). "" / genérico → cena SEM kicker (o
+     * planner descarta rótulo genérico). Ausente → todas as cenas sem kicker.
+     */
+    sceneLabels?: string[];
     /**
      * M-66 — mood da trilha de fundo casado ao TOM deste vídeo (escolhido pela
      * IA que gerou o roteiro). 1ª preferência na busca da música; ausente/
@@ -270,39 +287,81 @@ export const videoTask = task({
     // (b-roll/slideshow) — o reel nunca deixa de sair.
     const animEnabled =
       (process.env.VIDEO_STYLE ?? "").toLowerCase() === "animated";
+    // M-112 #video-de-fundo — CLIPES de b-roll baixados pro temp nesta run
+    // (scene.video = caminho absoluto). Guardados aqui pra CLEANUP no finally,
+    // aconteça o que acontecer (sucesso, exceção do render, ou degradação).
+    const tempBrollPaths: string[] = [];
     if (animEnabled && resolveChromePath()) {
       try {
         console.log("[video-task] modo ANIMADO (M-95): planejando cenas...");
         // O planner usa os MESMOS slides da narração → cenas alinhadas 1:1 com
         // narrationSegments (cada cena fala a frase completa; a tela mostra a
         // manchete distilada — mata a parede de texto).
-        const scenes = planAnimScenes(slides, { hookFrase: payload.hookFrase });
+        // M-112 #rótulos-dinâmicos — os RÓTULOS por cena (kickers específicos da
+        // IA) fluem pro planner; cena sem label bom → sem kicker (nada de lista fixa).
+        const scenes = planAnimScenes(slides, {
+          hookFrase: payload.hookFrase,
+          labels: payload.sceneLabels,
+        });
         // M-99 — accent VIOLETA da marca (Nebula) por padrão; ROXO/ciano casa com
         // o gradiente do template, não o laranja antigo.
         const accent = (process.env.REEL_ANIM_ACCENT || "#7c5cff").trim();
         const handle = config.instagramHandle
           ? "@" + config.instagramHandle.replace(/^@+/, "")
           : "";
-        // M-102 (reel v2) — ROTEADOR DE VISUAL POR CENA: cada cena ganha uma imagem
-        // que ILUSTRA a fala (mata o "só texto sobre gradiente" — queixa do fundador
-        // "não tem cenas de acordo com o roteiro"). Cascata por cena, o 1º que
-        // funciona vence, tudo em try/catch → qualquer falha/429 cai no gradiente:
+        // M-112 (reel v5) — ROTEADOR DE VISUAL POR CENA, arquitetura INVERTIDA:
+        // a régua agora é "um claim = um visual de PROVA a cada cena". A cascata
+        // por cena põe o 1º visual que funciona (o 1º nível é VÍDEO REAL de fundo,
+        // full-bleed — mata o "texto sobre gradiente" vetado pelo fundador); tudo
+        // em try/catch → qualquer falha/429 degrada UM nível sem quebrar o reel:
+        //   0) VÍDEO de b-roll (Pexels/Pixabay, grátis) pela query da cena → scene.video
+        //      (roda full-bleed atrás do texto — CONTRATO V5 da Leva 1);
         //   1) UI REAL (screenshot Microlink) quando a cena cita ferramenta nomeada
         //      (brollDomains) — mostra o ChatGPT/Canva de verdade;
         //   2) imagem Gemini SOB MEDIDA (grátis, on-brand via buildScenePrompt) pro
         //      conceito da fala (brollQueries) — não é stock genérico;
-        //   3) senão → gradiente da marca (piso já aprovado).
-        // Cota Gemini (500/dia, 10/min) protegida: cap por reel + a CAPA (cena 0) tem
-        // prioridade (é a 1ª do loop). Kill-switch REEL_ANIM_VISUALS=off = gradiente puro.
+        //   3) WORDMARK (nome da ferramenta) ou ÍCONE Lucide → piso sem cota;
+        //   4) senão → cena "plana" (gradiente da marca).
+        // Orçamento: vídeo é GRÁTIS mas tem teto de REEL_BROLL_MAX clipes/reel
+        // (default 5) — protege tempo de download/render. Cota Gemini protegida por
+        // cap. Kill-switch REEL_ANIM_VISUALS=off = gradiente puro.
         if ((process.env.REEL_ANIM_VISUALS ?? "on").toLowerCase() !== "off") {
+          let clipsUsed = 0;
           let shotsUsed = 0;
           let geminiUsed = 0;
           const MAX_SHOTS = 3;
           const MAX_GEMINI = Number(process.env.REEL_ANIM_GEMINI_MAX ?? 3);
+          // M-112 — teto de clipes de VÍDEO por reel (grátis, mas download/seek
+          // custam tempo). Env REEL_BROLL_MAX, default 5.
+          const MAX_BROLL = Number(process.env.REEL_BROLL_MAX ?? 5);
           // M-106 #4 — ícones já usados neste reel (sem repetir entre cenas).
           const usedIcons = new Set<string>();
           for (let i = 0; i < scenes.length; i++) {
             try {
+              // (0) VÍDEO de b-roll da CENA (prioridade máxima no V5). Reusa o
+              // fetchBrollClip do caminho talking-head (Pexels/Pixabay, relevância
+              // + denylist animal/natureza já embutidas). Baixa o Buffer, grava no
+              // temp e aponta scene.video pro caminho ABSOLUTO (o builder copia e
+              // reescreve pro nome relativo — contrato V5 da Leva 1).
+              const clipQuery = payload.brollQueries?.[i] || payload.imageQuery;
+              if (clipsUsed < MAX_BROLL) {
+                const durSec = narrationSegments[i]
+                  ? Math.min(8, Math.max(3, Math.ceil(narrationSegments[i].durationMs / 1000)))
+                  : 4;
+                const clip = await fetchBrollClip(config.nicho, {
+                  index: i,
+                  minDurationSec: durSec,
+                  query: clipQuery,
+                });
+                if (clip) {
+                  const clipPath = join(tmpdir(), `reel-broll-${jobId}-${i}.mp4`);
+                  await writeFile(clipPath, clip);
+                  tempBrollPaths.push(clipPath);
+                  scenes[i].video = clipPath;
+                  clipsUsed++;
+                  continue;
+                }
+              }
               const domain = payload.brollDomains?.[i];
               if (domain && shotsUsed < MAX_SHOTS && toolScreenshotEnabled()) {
                 const shot = await fetchToolScreenshot(domain, { vertical: true });
@@ -325,18 +384,18 @@ export const videoTask = task({
               console.warn(
                 `[video-task] visual da cena ${i} falhou (${
                   e instanceof Error ? e.message.slice(0, 60) : String(e)
-                }) — gradiente`
+                }) — piso`
               );
             }
-            // M-102 — PISO CONFIÁVEL: sem imagem/screenshot (cota esgotada, sem
-            // domínio/query), a cena ganha um ÍCONE Lucide on-brand derivado da fala.
-            // Nunca gasta cota, sempre ilustra o conceito.
-            if (!scenes[i].image) {
+            // M-102 — PISO CONFIÁVEL: sem vídeo/imagem/screenshot (teto batido,
+            // cota esgotada, sem domínio/query), a cena ganha um WORDMARK ou um
+            // ÍCONE Lucide on-brand derivado da fala. Nunca gasta cota, sempre ilustra.
+            if (!scenes[i].video && !scenes[i].image) {
               // M-107 #4 — WORDMARK como prova visual (versão sem-cota): se a fala
               // desta cena CITA uma ferramenta (brollDomains[i] preenchido) mas não
-              // houve screenshot nem imagem Gemini, o NOME da ferramenta vira o
-              // visual central (âncora de reconhecimento > ícone genérico). O
-              // wordmark é PURO (deriva do domínio, não busca nada na rede).
+              // houve vídeo/screenshot/imagem, o NOME da ferramenta vira o visual
+              // central (âncora de reconhecimento > ícone genérico). O wordmark é
+              // PURO (deriva do domínio, não busca nada na rede).
               const wmDomain = payload.brollDomains?.[i];
               const wordmark = wmDomain ? toolWordmarkFromDomain(wmDomain) : "";
               if (wordmark) {
@@ -352,20 +411,62 @@ export const videoTask = task({
               }
             }
           }
-          const iconsUsed = scenes.filter((s) => s.icon && !s.image).length;
-          const wmUsed = scenes.filter((s) => s.wordmark && !s.image).length;
+          const clipsInScenes = scenes.filter((s) => s.video).length;
+          const iconsUsed = scenes.filter((s) => s.icon && !s.image && !s.video).length;
+          const wmUsed = scenes.filter((s) => s.wordmark && !s.image && !s.video).length;
           console.log(
-            `[video-task] reel v2: ${shotsUsed} screenshots + ${geminiUsed} imagens Gemini + ${wmUsed} wordmarks + ${iconsUsed} ícones de ${scenes.length} cenas`
+            `[video-task] reel v5: ${clipsInScenes} vídeos + ${shotsUsed} screenshots + ${geminiUsed} imagens Gemini + ${wmUsed} wordmarks + ${iconsUsed} ícones de ${scenes.length} cenas`
           );
+
+          // M-112 #degradação-dura — REGRA DE PROVA VISUAL: a régua V5 exige que a
+          // MAIORIA das cenas de CONTEÚDO (excluindo capa=cena 0 e CTA=última) tenha
+          // um visual REAL (vídeo OU imagem/screenshot OU wordmark — o ícone genérico
+          // NÃO conta como prova). Se MENOS da metade tiver, o reel V5 seria de novo
+          // "texto sobre gradiente" (o que o fundador vetou) — ABORTA a task com erro
+          // claro (AbortTaskRunError, prefixo PROOF_FAIL). Diferente de uma falha de
+          // render (Chrome ausente), que o catch abaixo degrada pro slideshow: aqui
+          // NÃO queremos slideshow — queremos que o produce-media.ts (M-86) troque o
+          // post por uma IMAGEM com o MESMO roteiro (grep produce-media: o videoTask
+          // retorna !ok → linha vira 'image', fallback REEL_IMAGE_FALLBACK, visível no
+          // painel, nunca post vazio). Por isso o catch RE-LANÇA este erro específico.
+          // n<=2 (só capa+CTA): não há cena de conteúdo/claim a provar — a regra de
+      // prova visual NÃO se aplica (review M-112: antes o slice vazio pulava a
+      // checagem em silêncio; agora o caso é explícito e documentado).
+      const contentScenes = scenes.slice(1, Math.max(1, scenes.length - 1));
+          if (contentScenes.length > 0) {
+            const withProof = contentScenes.filter(
+              (s) => s.video || s.image || s.wordmark
+            ).length;
+            if (withProof * 2 < contentScenes.length) {
+              throw new AbortTaskRunError(
+                `${PROOF_FAIL_PREFIX}reel v5: prova visual insuficiente (${withProof}/${contentScenes.length} cenas de conteúdo com vídeo/imagem/wordmark) — degradando pra imagem (M-86)`
+              );
+            }
+          }
         }
         // M-107 #5 — NAME-REVEAL no frame final: nome da PRIMEIRA ferramenta citada
         // (primeiro domínio não-vazio → wordmark); sem domínio, cai no @handle. O
         // template renderiza esse texto GIGANTE acima da pill de CTA (memorização).
+        // M-112d (feedback do fundador no demo) — o reveal só faz sentido pra
+        // ferramenta de DESCOBERTA (Dreamina/Medeo, que o público não conhece).
+        // Revelar MEGA-MARCA ("OPENAI" gigante num reel de notícia) é ruído sem
+        // conexão com o CTA — nesses casos o que se memoriza é o PERFIL (@handle),
+        // que é exatamente o que o CTA pede.
+        const MEGA_BRANDS = new Set([
+          "openai", "chatgpt", "sora", "google", "gemini", "anthropic",
+          "claude", "meta", "microsoft", "copilot", "apple", "amazon",
+          "nvidia", "youtube", "instagram", "tiktok", "x", "grok",
+        ]);
         const firstDomain = (payload.brollDomains || []).find(
           (d) => !!d && d.trim().length > 0
         );
+        const toolName = firstDomain ? toolWordmarkFromDomain(firstDomain) : "";
         const reveal =
-          (firstDomain && toolWordmarkFromDomain(firstDomain)) || handle || "";
+          toolName && !MEGA_BRANDS.has(toolName.toLowerCase())
+            ? toolName
+            : handle
+              ? `@${handle.replace(/^@/, "")}`
+              : "";
         videoBuffer = await buildAnimatedReel({
           scenes,
           narrationSegments,
@@ -379,12 +480,27 @@ export const videoTask = task({
           `[video-task] reel ANIMADO gerado: ${(videoBuffer.length / 1024 / 1024).toFixed(1)}MB`
         );
       } catch (err) {
+        // M-112 #degradação-dura — PROVA VISUAL insuficiente NÃO degrada pro
+        // slideshow: RE-LANÇA (o finally abaixo ainda limpa os temps) pra o
+        // produce-media (M-86) trocar o post por imagem. Demais falhas
+        // (render/Chrome) caem no slideshow como antes (M-95.1).
+        const msg = err instanceof Error ? err.message : String(err);
+        if (msg.startsWith(PROOF_FAIL_PREFIX)) {
+          console.warn(`[video-task] ${msg}`);
+          throw err;
+        }
         console.warn(
-          `[video-task] reel animado falhou, caindo pro caminho padrão: ${
-            err instanceof Error ? err.message : String(err)
-          }`
+          `[video-task] reel animado falhou, caindo pro caminho padrão: ${msg}`
         );
         videoBuffer = undefined;
+      } finally {
+        // M-112 #video-de-fundo — CLEANUP dos clipes de b-roll baixados pro temp
+        // nesta run (o builder já os COPIOU pro próprio dir antes do render, então
+        // apagar aqui é seguro). Roda em QUALQUER saída (sucesso, exceção, ou
+        // degradação por prova insuficiente). Falha ao apagar nunca quebra a task.
+        for (const p of tempBrollPaths) {
+          await rm(p, { force: true }).catch(() => {});
+        }
       }
     }
 

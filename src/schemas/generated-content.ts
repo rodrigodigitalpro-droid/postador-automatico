@@ -89,6 +89,13 @@ export const GeneratedContentSchema = z.discriminatedUnion("format", [
     // (ex.: "canva.com"), p/ a UI REAL (screenshot via Microlink, gated F-22).
     // "" nas cenas sem ferramenta. Espelha slideDomains do carrossel.
     brollDomains: z.array(z.string()).optional(),
+    // M-112 #rótulos-dinâmicos — RÓTULO por cena (kicker do reel V5), alinhado por
+    // índice às frases do script (espelha brollQueries): 2-4 palavras em CAPS
+    // ESPECÍFICAS do conteúdo daquela frase (ex.: "VAZAMENTO NA ANTHROPIC",
+    // "3 FERRAMENTAS GRÁTIS"). "" quando não houver rótulo bom (a cena vai SEM
+    // pill — proibido rótulo genérico tipo "O PROBLEMA"). O planner ainda aplica
+    // uma denylist local (defesa em profundidade). Ausente → todas sem rótulo.
+    sceneLabels: z.array(z.string().max(60)).optional(),
   }),
   z.object({
     // Post de TEXTO PURO nativo do Threads (text-first): UMA frase/ideia curta de

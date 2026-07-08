@@ -50,6 +50,18 @@ export const normalizeSlideDomains = normalizeToCount;
  * entrada da fração equivalente no array de origem. Quando as contagens batem
  * (caso comum) é identidade. undefined/vazio → undefined (cai pro nicho).
  */
+/** M-112 (review) — o remap PROPORCIONAL pode duplicar um label em cenas
+ * vizinhas ("VAZAMENTO NA ANTHROPIC" 2x seguidas = cara de template). Zera a
+ * repetição consecutiva (cena fica sem pill, que é o comportamento correto). */
+function dedupeConsecutive(arr: string[] | undefined): string[] | undefined {
+  if (!arr) return arr;
+  const out = arr.slice();
+  for (let i = 1; i < out.length; i++) {
+    if (out[i] && out[i] === out[i - 1]) out[i] = "";
+  }
+  return out;
+}
+
 export function remapToCount(
   arr: string[] | undefined,
   count: number
@@ -110,6 +122,8 @@ export interface ProduceMediaTasks {
     brollQueries?: string[];
     /** M-75 — domínio oficial por cena (ferramenta nomeada) p/ UI real, alinhado. */
     brollDomains?: string[];
+    /** M-112 — rótulo (kicker) POR CENA, específico do conteúdo, alinhado aos slides. */
+    sceneLabels?: string[];
   }) => Promise<TaskInvocationResult<{ url: string; durationMs: number }>>;
 }
 
@@ -259,6 +273,13 @@ export async function produceMedia(
         // contagem de frases → mata o "UI aparece antes da narração falar dela".
         brollQueries: remapToCount(generatedContent.brollQueries, slides.length),
         brollDomains: remapToCount(generatedContent.brollDomains, slides.length),
+        // M-112 #rótulos-dinâmicos — RÓTULO por cena alinhado ao nº de cenas
+        // pós-split (mesmo remap PROPORCIONAL das queries/domínios: o kicker tem
+        // que casar com a fala daquela cena, não deslizar). Ausente → undefined
+        // (o planner deixa TODAS as cenas sem kicker — nunca cai numa lista fixa).
+        sceneLabels: dedupeConsecutive(
+          remapToCount(generatedContent.sceneLabels, slides.length)
+        ),
       });
 
       if (!videoResult.ok) {

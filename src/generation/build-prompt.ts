@@ -233,6 +233,7 @@ You must decide the format: "image", "carousel", or "video".
   • First 3 seconds = a verbal hook (matching hookFrase) that creates tension or promise.
   • Short spoken sentences. Conversational. No on-screen-only formatting.
   • B-ROLL PER SCENE: as you write each sentence of the script, picture the concrete clip/UI that ILLUSTRATES it, and emit "brollQueries" (one 2-5 EN-word query per sentence, in order) + "brollDomains" (the named tool's official domain for that sentence, else ""). The footage must match what is being SAID in that scene (the tool on screen, the action happening) — NEVER a generic stock cliché (no animals, nature, "robot", "futuristic AI").
+  • SCENE LABELS (kickers): also emit "sceneLabels" — one entry per sentence, in the SAME order as brollQueries. Each is a 2-4 word ALL-CAPS label SPECIFIC TO THAT SENTENCE'S CONTENT (the concrete fact/tool/number that scene is about: "VAZAMENTO NA ANTHROPIC", "3 FERRAMENTAS GRÁTIS", "R$ 0 POR MÊS", "SEM CARTÃO"). It must carry real information — if a scene has no strong specific label, use "" (an empty label is correct; that scene simply shows no kicker). NEVER a generic template label ("O PROBLEMA", "A VERDADE", "A VIRADA", "ATENÇÃO", "OLHA ISSO", "O SEGREDO", "RESUMINDO", …) — those are BANNED because they fit any reel and read as slop. Brazilian Portuguese, same anglicism rule as hookFrase.
 Choose the format that best serves THIS idea, and vary it — do not pick the same format every time. Each format serves different content goals and audience behaviors.
 </format_playbook>
 

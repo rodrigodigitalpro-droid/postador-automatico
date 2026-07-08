@@ -45,6 +45,15 @@ export interface AnimScene {
   pill?: string;
   /** imagem de fundo (data URI) — opcional, posta pelo builder. */
   image?: string;
+  /**
+   * M-112 #video-de-fundo — CONTRATO V5: vídeo de fundo REAL da cena (b-roll
+   * Pexels/Pixabay grátis). Aqui no template é o NOME DE ARQUIVO RELATIVO ao HTML
+   * (ex.: "scene_0.mp4"); o builder recebe o CAMINHO ABSOLUTO do chamador, copia o
+   * mp4 pro dir temp como scene_<i>.mp4 e reescreve este campo pro nome relativo
+   * ANTES do render. Presente → o <video> roda full-bleed atrás de TUDO (prioridade
+   * sobre image/wordmark/ícone); ausente → comportamento atual (imagem/ícone/gradiente).
+   */
+  video?: string;
   /** M-102 — nome do ícone Lucide (piso quando não há imagem/screenshot). */
   icon?: string;
   /**
@@ -107,7 +116,25 @@ export const REEL_TEMPLATE_HTML = `<!doctype html>
   .imgwrap img { width: 100%; height: 100%; object-fit: cover; will-change: transform; }
   .imgveil { position: absolute; inset: 0;
              background: linear-gradient(180deg, rgba(7,7,12,.48) 0%, rgba(7,7,12,.72) 55%, rgba(7,7,12,.90) 100%); }
-  .scene > *:not(.imgwrap) { position: relative; z-index: 1; }
+  /* M-112 #video-de-fundo — VÍDEO REAL full-bleed atrás da cena (b-roll grátis).
+     object-fit:cover pra preencher 9:16 sem barra. muted+preload pra seek rápido. */
+  .vidwrap { position: absolute; inset: 0; overflow: hidden; z-index: 0; }
+  .vidwrap video { width: 100%; height: 100%; object-fit: cover; }
+  /* SCRIM de legibilidade sobre o vídeo: mais escuro embaixo (~55% legenda/CTA) e
+     leve em cima (~25% hook), pra o karaokê amarelo e a tarja lerem sobre qualquer
+     clipe. Duas camadas separadas = controle fino do topo x base. */
+  .vidscrim { position: absolute; inset: 0;
+              background:
+                linear-gradient(180deg, rgba(7,7,12,.30) 0%, rgba(7,7,12,.12) 22%,
+                                        rgba(7,7,12,.34) 38%, rgba(7,7,12,.34) 62%,
+                                        rgba(7,7,12,.58) 82%, rgba(7,7,12,.75) 100%); }
+  .scene > *:not(.imgwrap):not(.vidwrap) { position: relative; z-index: 1; }
+  /* M-112 — cena com vídeo de fundo: sombra dura em todo texto (prova com
+     clipes saturados mostrou kicker/título sem contraste; com footage real o
+     scrim ajuda, a sombra GARANTE). */
+  .scene.has-video .kicker, .scene.has-video .title, .scene.has-video .stext,
+  .scene.has-video .item, .scene.has-video .bignum, .scene.has-video .reveal-name {
+    text-shadow: 0 2px 14px rgba(0,0,0,.85), 0 0 3px rgba(0,0,0,.9); }
   .kicker { font-size: 38px; font-weight: 800; letter-spacing: 6px; text-transform: uppercase;
             color: var(--accent,#ff9a3c); margin-bottom: 26px; }
   .bignum { font-size: 340px; font-weight: 900; line-height: .9; letter-spacing: -8px;
@@ -163,7 +190,7 @@ export const REEL_TEMPLATE_HTML = `<!doctype html>
             margin-bottom: 40px; opacity: 0; will-change: transform;
             text-shadow: 0 0 44px color-mix(in srgb, var(--accent,#7c5cff) 75%, transparent),
                          0 0 90px color-mix(in srgb, var(--accent,#7c5cff) 45%, transparent);
-            max-width: 900px; word-break: break-word; }
+            max-width: 960px; white-space: nowrap; }
 </style>
 </head>
 <body>
@@ -200,7 +227,7 @@ ${REEL_DATA_MARKER}
   DATA.scenes.forEach(function(sc, i){
     var a = t, b = t + (sc.durationMs || 2500); t = b; WIN.push([a,b]);
     var isLast = (i === DATA.scenes.length - 1);
-    var el = document.createElement('div'); el.className = 'scene'; el.dataset.type = sc.type;
+    var el = document.createElement('div'); el.className = sc.video ? 'scene has-video' : 'scene'; el.dataset.type = sc.type;
     if (sc.type === 'stat') {
       el.innerHTML = '<div class="kicker">'+(sc.kicker||'')+'</div>'
         + '<div class="bignum" data-num="'+(sc.number||'')+'">0</div>'
@@ -212,8 +239,13 @@ ${REEL_DATA_MARKER}
     } else if (sc.type === 'cta') {
       // M-107 #5 — NAME-REVEAL gigante ACIMA da pill quando DATA.reveal existe
       // (só na última cena, que é a de CTA). Cartão de memorização da keyword.
+      // M-112d — tamanho auto-ajustado pra UMA linha (168px até ~9 chars;
+      // handles longos tipo "@inteligenciafelix" encolhem proporcionalmente,
+      // com piso de 64px). Determinístico: função só do comprimento.
+      var rvTxt = String(DATA.reveal || '');
+      var rvSize = Math.max(64, Math.min(168, Math.floor(1500 / Math.max(1, rvTxt.length))));
       var revealHtml = (isLast && DATA.reveal)
-        ? '<div class="reveal">'+String(DATA.reveal)+'</div>' : '';
+        ? '<div class="reveal" style="font-size:'+rvSize+'px">'+rvTxt+'</div>' : '';
       el.innerHTML = revealHtml
         + '<div class="pill">'+(sc.pill||'')+'</div>'
         + '<div class="line" style="margin-top:40px">'+hl(sc.text)+'</div>';
@@ -225,8 +257,14 @@ ${REEL_DATA_MARKER}
     if (i === 0 && DATA.redHook !== false) {
       var kk = el.querySelector('.kicker'); if (kk) kk.classList.add('redkick');
     }
+    // M-112 #video-de-fundo — VÍDEO REAL de fundo tem PRIORIDADE ABSOLUTA (a arquitetura
+    // V5 inverte: cada cena é um clipe de PROVA, texto por cima). muted+playsinline+
+    // preload=auto pra o seek local ser instantâneo; o scrim garante legibilidade.
+    // window.seek posiciona o currentTime deste <video> por cena ATIVA (com loop).
+    if (sc.video) el.insertAdjacentHTML('afterbegin',
+      '<div class="vidwrap"><video muted playsinline preload="auto" src="'+sc.video+'"></video><div class="vidscrim"></div></div>');
     // imagem de fundo gratis (opcional) ATRAS do conteudo + veu escuro
-    if (sc.image) el.insertAdjacentHTML('afterbegin',
+    else if (sc.image) el.insertAdjacentHTML('afterbegin',
       '<div class="imgwrap"><img src="'+sc.image+'" alt=""><div class="imgveil"></div></div>');
     // M-107 #4 — WORDMARK (a fala cita ferramenta e nao houve screenshot/imagem):
     // o NOME grande vira o visual central, no lugar do icone abstrato. Prioridade
@@ -286,6 +324,8 @@ ${REEL_DATA_MARKER}
     // legenda karaokê: acha a cena ativa e acende a palavra corrente (chunks de 6)
     var ci = -1;
     for (var q=0;q<WIN.length;q++){ if (tt>=WIN[q][0] && tt<WIN[q][1]) { ci=q; break; } }
+    // review M-112 — publica a cena ativa pro __seeking() checar SÓ o vídeo dela.
+    window.__currentScene = ci;
     var words = (ci>=0) ? CAPS[ci] : null;
     if (words && words.length) {
       var wi = 0;
@@ -328,6 +368,21 @@ ${REEL_DATA_MARKER}
       var dir = (beat%2===0)?1:-1;
       var bg = el.querySelector('.imgwrap img'); // Ken Burns + pan por beat
       if (bg) bg.style.transform = 'scale('+(1.02 + 0.08*cl((tt-a)/Math.max(1,(b-a))))+') translateX('+(dir*14*pb)+'px)';
+      // M-112 #video-de-fundo — SEEK DETERMINÍSTICO do clipe de fundo: posiciona o
+      // currentTime = (t - início da cena)/1000, com LOOP (modulo pela duração do
+      // clipe) se o vídeo for mais curto que a cena. Só na cena ATIVA (i===ci) —
+      // as outras ficam pausadas no frame 0 (barato e evita seeks fantasmas). O
+      // builder aguarda !__seeking() antes do screenshot pra o frame já estar pronto.
+      var vid = el.querySelector('.vidwrap video');
+      if (vid) {
+        if (i === ci && vid.readyState >= 1 && vid.duration > 0) {
+          var want = Math.max(0, (tt - a) / 1000);
+          var vd = vid.duration; // isFinite garantido por readyState>=1 + duration>0
+          if (isFinite(vd) && vd > 0.05) want = want % vd; // LOOP
+          // só re-seeka se moveu o bastante (evita spam de seeks idênticos entre frames)
+          if (Math.abs(vid.currentTime - want) > 0.008) vid.currentTime = want;
+        }
+      }
       if (el.dataset.type === 'stat') {
         var num = el.querySelector('.bignum'); var target = num.dataset.num;
         var m = String(target).match(/^(\\D*)(\\d+(?:[.,]\\d+)?)(\\D*)$/);
@@ -363,6 +418,29 @@ ${REEL_DATA_MARKER}
         wm.style.opacity = ease(pw);
         wm.style.transform = 'scale('+(0.6+0.4*spring(pw))+') translateY('+(4*Math.sin(tt/1200))+'px) translateX('+(dir*10*pb)+'px)'; }
     });
+  };
+  // M-112 #video-de-fundo — SINCRONIA com o builder (captura frame a frame):
+  //  • __videosReady(): TODAS as <video> têm readyState>=2 (HAVE_CURRENT_DATA) —
+  //    o builder espera isso ANTES do loop (teto 10s) pra o 1º frame já ter pixel;
+  //  • __seeking(): ALGUMA <video> está com seeking===true — o builder aguarda
+  //    !__seeking() (poll ~10ms, teto 500ms/frame) DEPOIS de seek(t) e ANTES do
+  //    screenshot, garantindo que o frame capturado reflete o currentTime pedido.
+  var __vids = Array.prototype.slice.call(document.querySelectorAll('.vidwrap video'));
+  window.__videosReady = function(){
+    return __vids.every(function(v){ return v.readyState >= 2; });
+  };
+  window.__seeking = function(){
+    // review M-112 — só o vídeo da CENA ATIVA importa: esperar seek de vídeo
+    // invisível desperdiçava até 500ms/frame. Sem cena ativa → checa todos
+    // (estado inicial, antes do 1º seek).
+    var ci = window.__currentScene;
+    if (ci == null || ci < 0) {
+      return __vids.some(function(v){ return v.seeking === true; });
+    }
+    var sc = document.querySelectorAll('.scene')[ci];
+    if (!sc) return false;
+    var v = sc.querySelector('.vidwrap video');
+    return v ? v.seeking === true : false;
   };
   window.__TOTAL_MS__ = TOTAL;
   window.seek(0); window.__ready = true;

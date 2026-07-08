@@ -16,25 +16,59 @@
  *   - final (i=último, se n>1): "cta" (pílula + frase curta).
  *   - miolo: número logo no início → "stat"; enumeração clara → "list"; senão
  *     "statement". "statement" é o default seguro (sempre legível).
+ *
+ * M-112 #rótulos-dinâmicos — RÓTULO ESPECÍFICO OU NADA: o fundador VETOU a lista
+ * FIXA de kickers ("A VERDADE"/"O PROBLEMA"/…) — rótulo genérico é cara de
+ * template. Agora o kicker de cada cena vem de `opts.labels[i]` (rótulo de 2-4
+ * palavras ESPECÍFICO do conteúdo daquela frase, gerado pela IA — ex.: "VAZAMENTO
+ * NA ANTHROPIC", "3 FERRAMENTAS GRÁTIS"). Cena SEM label bom → SEM kicker (nada de
+ * pill). Uma denylist local descarta rótulos genéricos que a IA porventura emita
+ * (defesa em profundidade — o prompt já os proíbe).
  */
 import type { AnimScene } from "../media/reel-template.js";
 
 export type { AnimScene };
 
-/** Rótulos curtos (kicker) por posição — evita cena "careca", determinístico. */
-const KICKERS = [
-  "A VERDADE",
-  "O PROBLEMA",
-  "A VIRADA",
-  "NA PRÁTICA",
-  "O PULO DO GATO",
-  "O QUE MUDA",
-  "RESUMINDO",
-];
+/**
+ * M-112 #rótulos-dinâmicos — DENYLIST de rótulos GENÉRICOS (defesa em profundidade).
+ * Se a IA desobedecer o prompt e emitir um rótulo careca de template ("O PROBLEMA",
+ * "A VERDADE", "ATENÇÃO"), o planner o DESCARTA (cena fica sem kicker) — nunca cai
+ * na antiga lista fixa vetada pelo fundador. Comparação normalizada (sem acento,
+ * minúsculo). Mesma família da lista fixa que foi REMOVIDA daqui.
+ */
+const GENERIC_LABEL_DENY = new Set([
+  "a verdade", "o problema", "a virada", "na pratica", "o pulo do gato",
+  "o que muda", "resumindo", "atencao", "importante", "olha isso", "veja isso",
+  "a solucao", "o segredo", "o pulo", "a real", "o ponto", "a dica",
+  "fica ligado", "presta atencao", "spoiler", "plot twist", "a chave",
+  "o detalhe", "o resumo", "conclusao", "moral da historia", "o alerta",
+]);
+
+/**
+ * M-112 #rótulos-dinâmicos — um rótulo é USÁVEL como kicker? Precisa existir, ter
+ * 1-4 palavras (rótulo curto, não uma frase), e NÃO cair na denylist genérica.
+ * Normaliza pra comparar (sem acento, minúsculo, sem pontuação de borda). PURA.
+ */
+export function isUsableLabel(label: string | undefined): boolean {
+  const raw = (label ?? "").trim();
+  if (!raw) return false;
+  const words = raw.split(/\s+/).filter(Boolean);
+  if (words.length < 1 || words.length > 4) return false;
+  const norm = normForCompare(raw);
+  if (!norm) return false;
+  return !GENERIC_LABEL_DENY.has(norm);
+}
 
 export interface PlanAnimOptions {
   /** Frase-gancho ALL-CAPS (5-9 palavras) — vira a capa. Ausente → 1º slide. */
   hookFrase?: string;
+  /**
+   * M-112 #rótulos-dinâmicos — RÓTULOS por cena (alinhados por índice às cenas),
+   * cada um um kicker ESPECÍFICO do conteúdo da frase (2-4 palavras, CAPS). Cena
+   * com label usável → kicker = label (em CAPS); sem label / genérico → SEM kicker.
+   * Ausente → todas as cenas ficam sem kicker (nunca cai numa lista fixa).
+   */
+  labels?: string[];
 }
 
 /**
@@ -53,7 +87,15 @@ export function planAnimScenes(
 
   for (let i = 0; i < clean.length; i++) {
     const slide = clean[i];
-    const kicker = KICKERS[i % KICKERS.length];
+    // M-112 #rótulos-dinâmicos — kicker ESPECÍFICO da cena vindo da IA (labels[i]),
+    // em CAPS, ou `undefined` quando não há label bom (rótulo genérico/ausente é
+    // DESCARTADO — cena vai SEM pill, nunca cai numa lista fixa). `kicker`
+    // undefined desativa o dedupeKickerTitle daquela cena (sem rótulo → sem
+    // colisão a resolver).
+    const rawLabel = opts.labels?.[i];
+    const kicker = isUsableLabel(rawLabel)
+      ? (rawLabel as string).trim().toUpperCase()
+      : undefined;
 
     // ── CAPA (i=0): a frase-gancho manda; é a "thumbnail" do reel. ──
     if (i === 0) {
@@ -93,16 +135,23 @@ export function planAnimScenes(
     }
 
     // ── MIOLO: stat > list > statement. ──
+    // M-112 #rótulos-dinâmicos — o dedupeKickerTitle SÓ vale quando HÁ kicker
+    // (label específico); sem kicker não há colisão a resolver, então o título
+    // é só o destilado do slide (o helper trata kicker vazio como no-op, mas
+    // ser explícito deixa a intenção clara e evita re-destilar à toa).
     const stat = extractStat(slide);
     if (stat) {
       scenes.push({
         type: "stat",
         kicker,
         number: stat.number,
-        // M-107 #3 — dedupe também no STAT: slide "O problema: você paga 5
-        // apps..." caía com kicker "O PROBLEMA" E texto "O problema" (visto na
-        // prova do reel v4). Mesmo resgate do ramo list.
-        text: emphasize(dedupeKickerTitle(kicker, stat.rest, slide, 9)),
+        // M-107 #3 — dedupe também no STAT (só se houver kicker): slide "O
+        // problema: você paga 5 apps..." caía com kicker E texto duplicados.
+        text: emphasize(
+          kicker
+            ? dedupeKickerTitle(kicker, stat.rest, slide, 9)
+            : distillHeadline(stat.rest, 9)
+        ),
       });
       continue;
     }
@@ -116,9 +165,13 @@ export function planAnimScenes(
       scenes.push({
         type: "list",
         kicker,
-        // M-107 #3 — mata kicker==título: se o título destilado repetir o kicker,
-        // re-destila do CONTEÚDO do slide (texto após o separador forte).
-        title: emphasize(dedupeKickerTitle(kicker, lt || slide, slide, 7)),
+        // M-107 #3 — mata kicker==título (só quando há kicker): se o título
+        // destilado repetir o label, re-destila do CONTEÚDO após o separador forte.
+        title: emphasize(
+          kicker
+            ? dedupeKickerTitle(kicker, lt || slide, slide, 7)
+            : distillHeadline(lt || slide, 7)
+        ),
         items: items.slice(0, 4).map((it) => distillHeadline(it, 6)),
       });
       continue;
@@ -127,9 +180,13 @@ export function planAnimScenes(
     scenes.push({
       type: "statement",
       kicker,
-      // M-107 #3 — idem para statement: o espaço nobre central carrega o
-      // CONTEÚDO, nunca repete o rótulo da pílula ("O PROBLEMA" + "O problema").
-      title: emphasize(dedupeKickerTitle(kicker, slide, slide, 9)),
+      // M-107 #3 — idem para statement (só quando há kicker): o espaço nobre
+      // central carrega o CONTEÚDO, nunca repete o label da pílula.
+      title: emphasize(
+        kicker
+          ? dedupeKickerTitle(kicker, slide, slide, 9)
+          : distillHeadline(slide, 9)
+      ),
     });
   }
 

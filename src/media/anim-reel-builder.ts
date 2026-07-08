@@ -24,6 +24,7 @@ import fs from "fs/promises";
 import { existsSync } from "fs";
 import path from "path";
 import os from "os";
+import { pathToFileURL } from "node:url";
 import {
   renderTemplateWithData,
   type AnimScene,
@@ -139,6 +140,28 @@ export async function buildAnimatedReel(
   await fs.rm(dir, { recursive: true, force: true });
   await fs.mkdir(framesDir, { recursive: true });
 
+  // M-112 #video-de-fundo — CONTRATO V5: o chamador passa scene.video como CAMINHO
+  // ABSOLUTO local de um mp4 de b-roll. O <video src> no HTML precisa ser RELATIVO
+  // ao próprio HTML (senão o Chrome não acha o arquivo via file://), então copiamos
+  // cada clipe pro dir temp como scene_<i>.mp4 e reescrevemos o campo pro nome
+  // relativo. Clipe ausente/inexistente → cena cai no comportamento atual (imagem/
+  // ícone) sem quebrar o render (mesma doutrina de fallback gracioso do motor).
+  let hasBgVideo = false;
+  for (let i = 0; i < data.scenes.length; i++) {
+    const abs = data.scenes[i].video;
+    if (!abs) continue;
+    if (!existsSync(abs)) {
+      console.warn(`[anim-reel] clipe de fundo ausente na cena ${i}: ${abs} — sem vídeo nessa cena`);
+      data.scenes[i] = { ...data.scenes[i], video: undefined };
+      continue;
+    }
+    const rel = `scene_${i}.mp4`;
+    await fs.copyFile(abs, path.join(dir, rel));
+    // reescreve pro nome RELATIVO (o HTML vive no mesmo dir → file:// resolve)
+    data.scenes[i] = { ...data.scenes[i], video: rel };
+    hasBgVideo = true;
+  }
+
   let browser: PptrBrowser | null = null;
   try {
     // 1) narração concatenada (cada cena → na_i.mp3 → concat demuxer copy)
@@ -174,16 +197,43 @@ export async function buildAnimatedReel(
         "--single-process",
         "--hide-scrollbars",
         "--force-device-scale-factor=1",
+        // M-112 #video-de-fundo — o <video> de fundo precisa poder tocar sem gesto
+        // do usuário (headless não tem clique) e carregar mp4 via file:// relativo.
+        "--autoplay-policy=no-user-gesture-required",
+        "--allow-file-access-from-files",
       ],
     });
     const page = await browser.newPage();
     await page.setViewport({ width: W, height: H, deviceScaleFactor: 1 });
-    await page.setContent(renderTemplateWithData(data), { waitUntil: "load" });
+    // M-112 #video-de-fundo — escreve o HTML em <tmp>/reel.html e navega via
+    // file:// (NÃO page.setContent): com setContent a origem é "about:blank" e o
+    // <video src="scene_0.mp4"> relativo NÃO resolve. Com file:// o mesmo dir do
+    // HTML tem os scene_<i>.mp4 copiados, então o vídeo carrega.
+    const htmlPath = path.join(dir, "reel.html");
+    await fs.writeFile(htmlPath, renderTemplateWithData(data), "utf8");
+    const fileUrl = pathToFileURL(htmlPath).href;
+    await page.goto(fileUrl, { waitUntil: "load" });
     // fontes prontas + script do template executado. (globalThis evita exigir a
     // lib DOM no typecheck — o callback roda no contexto do browser.)
     await page.evaluate(
       () => (globalThis as any).document && (globalThis as any).document.fonts && (globalThis as any).document.fonts.ready
     );
+    // M-112 #video-de-fundo — quando há clipe(s) de fundo, aguarda TODAS as <video>
+    // com readyState>=2 (HAVE_CURRENT_DATA) antes do 1º frame — senão o começo do
+    // reel sai com fundo preto/parcial. Teto de 10s (b-roll local carrega rápido);
+    // estourou → segue mesmo assim (frames iniciais podem ficar levemente crus, mas
+    // nunca trava a geração — doutrina de fallback gracioso).
+    if (hasBgVideo) {
+      const readyDeadline = Date.now() + 10_000;
+      // eslint-disable-next-line no-constant-condition
+      while (true) {
+        const ready = await page.evaluate(
+          () => (globalThis as any).__videosReady && (globalThis as any).__videosReady()
+        );
+        if (ready || Date.now() > readyDeadline) break;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+    }
     const total: number = await page.evaluate(
       () => (globalThis as any).__TOTAL_MS__ as number
     );
@@ -194,6 +244,28 @@ export async function buildAnimatedReel(
     for (let i = 0; i < n; i++) {
       const t = (i / FPS) * 1000;
       await page.evaluate((tt: number) => (globalThis as any).seek(tt), t);
+      // M-112 #video-de-fundo — DEPOIS de seek(t): aguarda o <video> da cena ativa
+      // terminar de seekar (!__seeking()) pra o screenshot capturar o frame CERTO do
+      // clipe. Poll de ~10ms com teto de 500ms/frame (vídeo local seeka em ~1-2 polls);
+      // sem clipe de fundo, __seeking() é sempre false → loop cai no 1º check (sem custo).
+      if (hasBgVideo) {
+        const seekDeadline = Date.now() + 500;
+        // eslint-disable-next-line no-constant-condition
+        while (true) {
+          const seeking = await page.evaluate(
+            () => (globalThis as any).__seeking && (globalThis as any).__seeking()
+          );
+          if (!seeking) break;
+          if (Date.now() > seekDeadline) {
+            // review M-112 — timeout silencioso escondia frame borrado/atrasado.
+            console.warn(
+              `[anim-reel] seek timeout (500ms) no frame ${i} — frame pode estar atrasado`
+            );
+            break;
+          }
+          await new Promise((r) => setTimeout(r, 10));
+        }
+      }
       await page.screenshot({
         path: path.join(framesDir, `f_${String(i).padStart(5, "0")}.jpg`),
         type: "jpeg",

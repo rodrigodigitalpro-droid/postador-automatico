@@ -7,6 +7,7 @@ import {
   emphasize,
   dedupeKickerTitle,
   toolWordmarkFromDomain,
+  isUsableLabel,
 } from "../anim-scene-planner.js";
 
 describe("anim-scene-planner — extractStat", () => {
@@ -151,6 +152,95 @@ describe("anim-scene-planner — planAnimScenes", () => {
   });
 });
 
+// M-112 #rótulos-dinâmicos — RÓTULO ESPECÍFICO OU NADA (lista fixa vetada).
+describe("isUsableLabel — só rótulo específico e curto passa (M-112)", () => {
+  it("rótulo específico de 2-4 palavras é usável", () => {
+    expect(isUsableLabel("VAZAMENTO NA ANTHROPIC")).toBe(true);
+    expect(isUsableLabel("3 FERRAMENTAS GRÁTIS")).toBe(true);
+    expect(isUsableLabel("R$ 0 POR MÊS")).toBe(true);
+  });
+
+  it("rótulo GENÉRICO da denylist é descartado", () => {
+    expect(isUsableLabel("O PROBLEMA")).toBe(false);
+    expect(isUsableLabel("A VERDADE")).toBe(false);
+    expect(isUsableLabel("A VIRADA")).toBe(false);
+    expect(isUsableLabel("ATENÇÃO")).toBe(false);
+    expect(isUsableLabel("olha isso")).toBe(false); // ignora caixa
+    expect(isUsableLabel("Resumindo")).toBe(false);
+  });
+
+  it("vazio / só espaços → não usável", () => {
+    expect(isUsableLabel("")).toBe(false);
+    expect(isUsableLabel("   ")).toBe(false);
+    expect(isUsableLabel(undefined)).toBe(false);
+  });
+
+  it("frase longa (>4 palavras) não é um rótulo → descartada", () => {
+    expect(isUsableLabel("isso aqui é um rótulo longo demais mesmo")).toBe(false);
+  });
+});
+
+describe("planAnimScenes — labels dinâmicos (M-112)", () => {
+  const slides = [
+    "80% do seu tempo criando conteúdo é desperdiçado",
+    "a Anthropic vazou o próximo modelo em documentos internos",
+    "comece agora seguindo o perfil para não perder nada",
+  ];
+
+  it("cena com label específico → kicker = label em CAPS", () => {
+    const scenes = planAnimScenes(slides, {
+      hookFrase: "80% DO SEU TEMPO É DESPERDIÇADO",
+      labels: ["", "vazamento na anthropic", ""],
+    });
+    expect(scenes[1].kicker).toBe("VAZAMENTO NA ANTHROPIC");
+  });
+
+  it("cena SEM label → SEM kicker (nada de pill)", () => {
+    const scenes = planAnimScenes(slides, {
+      hookFrase: "80% DO SEU TEMPO É DESPERDIÇADO",
+      labels: ["", "", ""],
+    });
+    expect(scenes[1].kicker).toBeUndefined();
+  });
+
+  it("SEM opts.labels → NENHUMA cena tem kicker (sem lista fixa)", () => {
+    const scenes = planAnimScenes(slides, {
+      hookFrase: "80% DO SEU TEMPO É DESPERDIÇADO",
+    });
+    for (const s of scenes) expect(s.kicker).toBeUndefined();
+  });
+
+  it("label GENÉRICO vindo da IA é DESCARTADO (denylist local)", () => {
+    const scenes = planAnimScenes(slides, {
+      hookFrase: "80% DO SEU TEMPO É DESPERDIÇADO",
+      labels: ["", "O PROBLEMA", ""],
+    });
+    // rótulo genérico → cena sem kicker, nunca cai na lista fixa antiga
+    expect(scenes[1].kicker).toBeUndefined();
+  });
+
+  it("sem kicker, o título/texto ainda é o CONTEÚDO destilado (não vazio)", () => {
+    const scenes = planAnimScenes(slides, {
+      hookFrase: "80% DO SEU TEMPO É DESPERDIÇADO",
+    });
+    const mid = scenes[1];
+    const content = (mid.title || mid.text || "").replace(/\*/g, "").trim();
+    expect(content.length).toBeGreaterThan(0);
+  });
+
+  it("labels desalinhados por índice: cada cena pega o SEU label", () => {
+    const scenes = planAnimScenes(slides, {
+      hookFrase: "80% DO SEU TEMPO É DESPERDIÇADO",
+      labels: ["ECONOMIA DE TEMPO", "MODELO VAZADO", "SIGA O PERFIL"],
+    });
+    // capa (0) recebe seu label; miolo (1) o dele; CTA (último) NÃO usa kicker
+    expect(scenes[0].kicker).toBe("ECONOMIA DE TEMPO");
+    expect(scenes[1].kicker).toBe("MODELO VAZADO");
+    // a cena CTA (última) não renderiza kicker no template — mas o campo pode vir
+    expect(scenes[2].type).toBe("cta");
+  });
+});
+
 // M-107 #3 — o título central do beat nunca repete o rótulo da pílula (kicker).
 describe("dedupeKickerTitle — mata kicker==título (M-107 #3)", () => {
   it("duplicação EXATA: re-destila do conteúdo após o separador forte", () => {
@@ -214,19 +304,23 @@ describe("dedupeKickerTitle — mata kicker==título (M-107 #3)", () => {
 });
 
 describe("planAnimScenes — título não repete o kicker (M-107 #3 integração)", () => {
-  it("slide 'O problema: ...' produz título de CONTEÚDO, não 'O problema'", () => {
+  it("com label específico igual ao início do slide, o título é de CONTEÚDO", () => {
+    // M-112 — quando a IA fornece um label específico ("PROBLEMA REAL") que
+    // colide com o início do slide ("O problema: ..."), o dedupe re-destila do
+    // conteúdo. O label vem da IA agora — não há mais kicker fixo automático.
     const scenes = planAnimScenes(
       [
         "Você paga por IA que é grátis.",
         "O problema: todo mundo assina primeiro e testa depois, e o boleto chega.",
         "Salva esse e me segue que todo dia eu posto uma ferramenta.",
       ],
-      { hookFrase: "VOCÊ PAGA POR IA QUE É GRÁTIS" }
+      {
+        hookFrase: "VOCÊ PAGA POR IA QUE É GRÁTIS",
+        labels: ["", "O PROBLEMA REAL", ""],
+      }
     );
-    // cena 1 (miolo) — kicker "O PROBLEMA"; título NÃO pode ser "O problema"
     const mid = scenes[1];
     const title = (mid.title || mid.text || "").toLowerCase().replace(/\*/g, "");
-    expect(title).not.toBe("o problema");
     expect(title).toContain("todo mundo");
   });
 });
