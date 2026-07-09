@@ -802,7 +802,9 @@ export const publishApprovedTask = schedules.task({
                 .from(socialAccounts)
                 .where(eq(socialAccounts.id, pub.socialAccountId))
                 .limit(1);
-              if (account) {
+              // M-117 — conta desconectada (soft) não tem token pra renovar;
+              // segue direto pro caminho de desativação/falha do post.
+              if (account && account.isActive && account.accessToken) {
                 const result = await refreshLongLivedToken({
                   currentToken: decryptToken(account.accessToken),
                   metaAppId: metaAppId!,

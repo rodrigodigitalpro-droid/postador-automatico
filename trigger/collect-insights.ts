@@ -78,6 +78,11 @@ export const collectInsightsTask = schedules.task({
         if (!account) {
           throw new Error(`conta social ${pub.socialAccountId} não encontrada`);
         }
+        // M-117 — conta desconectada (soft): sem credenciais, não há o que
+        // coletar; pula em silêncio (o post e o histórico continuam guardados).
+        if (!account.isActive || !account.accessToken) {
+          continue;
+        }
 
         const token = decryptToken(account.accessToken);
         const metrics = await fetchMediaInsights(pub.platformMediaId!, token);

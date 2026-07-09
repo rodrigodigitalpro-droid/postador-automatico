@@ -14,9 +14,14 @@ import { isKnownNiche } from '@/lib/niche-windows';
 
 // ============================================================
 // W-32 — Desconectar uma rede social (controle do usuário).
-// Remove a conexão da rede (ownership embutido no WHERE — sem IDOR);
-// o cascade leva publicações/dados ligados. Depois o botão "Conectar"
-// reaparece, permitindo (re)conectar a conta correta.
+// M-117 — desconexão SUAVE: apaga as credenciais (tokens) e desativa a
+// conta (isActive=false), PRESERVANDO o histórico de posts/métricas. O
+// DELETE físico original disparava o ON DELETE CASCADE de publications e
+// apagava todo o histórico da conta — e como reconectar é o caminho pra
+// conceder escopos novos, o custo era o histórico inteiro (incidente
+// real em 2026-07-09). Reconectar reativa a MESMA linha (upsert por
+// userId+platformAccountId no callback). Apagar tudo de verdade continua
+// disponível na exclusão de conta (LGPD, zona de perigo).
 // ============================================================
 export type DisconnectResult = { success: true } | { success: false; error: string };
 
@@ -33,7 +38,17 @@ export async function disconnectSocialAccount(platform: string): Promise<Disconn
 
   try {
     await db
-      .delete(socialAccounts)
+      .update(socialAccounts)
+      .set({
+        isActive: false,
+        // Credenciais somem de verdade (accessToken é NOT NULL → string vazia).
+        // Todos os caminhos do motor que carregam conta por id checam
+        // isActive/accessToken antes de decifrar (collect-insights e o refresh
+        // pós-190 do publish ganharam a guarda no M-117).
+        accessToken: '',
+        refreshToken: null,
+        tokenExpiresAt: null,
+      })
       .where(and(eq(socialAccounts.userId, userId), eq(socialAccounts.platform, platform)));
     revalidatePath('/settings');
     revalidatePath('/dashboard');
