@@ -3,7 +3,7 @@
 // M-114 #comment-to-DM — o CRON do funil comentário→direct.
 //
 // A cada 15min: para cada conta ativa que OPTOU pelo funil (comment_dm_enabled),
-// varre os posts recentes (7d) que têm dm_keyword + trackedUrl + status
+// varre os posts recentes (janela quente 3d / fria 30d) que têm dm_keyword + trackedUrl + status
 // published, lê os comentários (reuso do comment-replier.fetchComments) e, pra
 // cada comentário que casa a keyword e AINDA não recebeu DM (idempotência via
 // dm_replies), envia o link REAL no direct (Instagram Private Replies) e grava a
@@ -35,9 +35,20 @@ import {
   isRateLimitMetaError,
 } from "../src/publish/error-classifier.js";
 
-/** Posts recentes a varrer por conta (janela de 7 dias). */
-const PUBLICATIONS_PER_ACCOUNT = 10;
-const WINDOW_DAYS = 7;
+/**
+ * Janelas de varredura (M-117b — pedido do fundador: 7d → 30d).
+ *
+ * QUENTE (todo ciclo de 15min): posts dos últimos 3 dias — onde ~90% dos
+ * comentários nascem. FRIA (só no ciclo :00 de cada hora): posts de até 30
+ * dias — comentário NOVO em post antigo ainda é atendível (o limite de 7 dias
+ * da Meta vale pra idade do COMENTÁRIO, não do post; e o cron pega comentário
+ * fresco em minutos). O split existe pra caber no rate limit da Graph:
+ * varrer 30 posts a cada 15min estouraria o orçamento de chamadas da conta.
+ */
+const HOT_WINDOW_DAYS = 3;
+const HOT_PUBLICATIONS_PER_ACCOUNT = 10;
+const COLD_WINDOW_DAYS = 30;
+const COLD_PUBLICATIONS_PER_ACCOUNT = 30;
 /** Teto de DMs por conta POR EXECUÇÃO (parece humano + suaviza rate limit). */
 const MAX_DMS_PER_RUN = 10;
 
@@ -56,8 +67,14 @@ const PERMISSION_ERROR_CODES = new Set([3, 10, 200, 803]);
 export const commentDmTask = schedules.task({
   id: "comment-dm",
   cron: "*/15 * * * *",
-  run: async () => {
-    const since = new Date(Date.now() - WINDOW_DAYS * 24 * 60 * 60 * 1000);
+  run: async (payload) => {
+    // Ciclo :00 de cada hora = varredura FRIA (30d); demais ciclos = QUENTE (3d).
+    const coldSweep = payload.timestamp.getUTCMinutes() < 15;
+    const windowDays = coldSweep ? COLD_WINDOW_DAYS : HOT_WINDOW_DAYS;
+    const pubsPerAccount = coldSweep
+      ? COLD_PUBLICATIONS_PER_ACCOUNT
+      : HOT_PUBLICATIONS_PER_ACCOUNT;
+    const since = new Date(Date.now() - windowDays * 24 * 60 * 60 * 1000);
     // Resposta pública "te chamei no direct" é default ON; desliga com
     // COMMENT_DM_PUBLIC_REPLY=off.
     const publicReplyEnabled = process.env.COMMENT_DM_PUBLIC_REPLY !== "off";
@@ -112,7 +129,7 @@ export const commentDmTask = schedules.task({
             )
           )
           .orderBy(desc(publications.publishedAt))
-          .limit(PUBLICATIONS_PER_ACCOUNT);
+          .limit(pubsPerAccount);
 
         for (const pub of pubs) {
           if (dmsThisRun >= MAX_DMS_PER_RUN) break;
