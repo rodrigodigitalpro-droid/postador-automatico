@@ -29,6 +29,7 @@ import {
   deleteMyAccount,
   setCommentDmEnabled,
 } from '@/app/(dashboard)/settings/actions';
+import { NICHE_SUGGESTIONS, hasTunedProfile } from '@/lib/niche-suggestions';
 
 // ============================================================
 // W-01 — formulário de configurações da conta (pós-onboarding)
@@ -139,6 +140,10 @@ export function SettingsForm({
           <form onSubmit={handleSave} className="space-y-4 max-w-xl">
             <div className="space-y-2">
               <Label htmlFor="nicho">Nicho</Label>
+              {/* Combobox híbrido: datalist sugere os nichos conhecidos, mas o
+                  campo segue TEXTO LIVRE (contrato F3/M-108 — qualquer nicho
+                  gera conteúdo). autoComplete off tira o histórico do navegador
+                  da frente das sugestões do app. */}
               <Input
                 id="nicho"
                 value={nicho}
@@ -146,11 +151,30 @@ export function SettingsForm({
                 minLength={3}
                 maxLength={200}
                 required
+                list="nicho-sugestoes"
+                autoComplete="off"
               />
+              <datalist id="nicho-sugestoes">
+                {NICHE_SUGGESTIONS.map((s) => (
+                  <option key={s} value={s} />
+                ))}
+              </datalist>
               <p className="text-xs text-muted-foreground">
                 Quanto mais específico, melhor o conteúdo (ex.: “emagrecimento
                 e vida saudável com chás naturais”).
               </p>
+              {nicho.trim().length >= 3 &&
+                (hasTunedProfile(nicho) ? (
+                  <p className="text-xs text-emerald-500">
+                    ✓ Nicho com perfil visual afinado: paleta de mídia, música e
+                    horários sob medida.
+                  </p>
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    Nicho fora da lista? Sem problema — o conteúdo sai 100% sob
+                    medida pro seu tema; visual e música usam o perfil padrão.
+                  </p>
+                ))}
             </div>
 
             <div className="grid gap-4 sm:grid-cols-2">
@@ -433,15 +457,39 @@ function SocialSellingCard({
           </p>
         </div>
 
-        {/* (b) Funil comment-to-DM — TOGGLE real (opt-in). */}
+        {/* (b) Funil comment-to-DM — TOGGLE real (opt-in). M-117b: copy em
+            passos simples (feedback do fundador: "qualquer pessoa deve
+            conseguir configurar"). */}
         <div className="rounded-lg border p-4 space-y-4">
           <ToggleRow
             id="commentDm"
-            label="Comment-to-DM: entregar o link no direct de quem comentar"
-            description="Todo post com link real ganha a linha “Comenta LINK que te mando no direct” e o robô entrega em até 15 min. Desligar vale pra POSTS NOVOS — posts já publicados com o convite continuam sendo atendidos por 7 dias (promessa publicada é cumprida)."
+            label="Entregar o link no direct de quem comentar"
+            description="Quem comentar “LINK” nos seus posts recebe o link no direct, automaticamente."
             checked={commentDm}
             onChange={handleToggleDm}
           />
+          <ol className="list-decimal space-y-1 pl-5 text-xs text-muted-foreground">
+            <li>
+              Todo post que tiver um link ganha o convite na legenda:{' '}
+              <span className="text-foreground/80">
+                💬 Comenta “LINK” que eu te mando o link no direct.
+              </span>{' '}
+              (posts sem link ficam sem convite — nada de promessa vazia)
+            </li>
+            <li>
+              Alguém comenta LINK — vale minúscula, com acento ou no meio da
+              frase.
+            </li>
+            <li>
+              Em até 15 minutos o robô manda o link no direct e responde o
+              comentário com “te chamei no direct 📩”. Cada post fica ativo por
+              30 dias.
+            </li>
+          </ol>
+          <p className="text-xs text-muted-foreground">
+            Se desligar, só os posts novos saem sem o convite — convites já
+            publicados continuam sendo atendidos (promessa feita é cumprida).
+          </p>
           {/* (d) Aviso de reconexão — honesto e acionável (só quando ligado). */}
           {commentDm && (
             <div className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/5 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
