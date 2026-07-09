@@ -411,6 +411,50 @@ export function isStrongNewsBrief(brief: MarketBrief): boolean {
   return hasHotNewsAngle(brief) && !looksSeasonalVague(brief);
 }
 
+// ── M-118 — VALIDADOR DE FRESCOR (mata o brief de memória de treino) ──────────
+// Incidente real (2026-07-09): a chamada grounded rodava, mas o modelo NÃO usava
+// a busca e respondia da MEMÓRIA — briefs citando "Paris 2024 Olympics just
+// weeks away", Sora como novidade (URL de fev/2024) e hedging literal no próprio
+// brief ("if one occurred"). Posts publicados viraram chacota nos comentários.
+// Defesa em profundidade: (1) exigir evidência de busca real (groundingMetadata)
+// na síntese; (2) este validador PURO roda em TODO brief (sintetizado, cacheado
+// e reusado) e derruba ângulo com ano-calendário passado ou hedging temporal.
+
+/** Hedging temporal = o modelo admitindo que não sabe (memória, não fato). */
+const STALE_HEDGE_RE =
+  /\b(if (?:one|it|any) (?:occurred|happened)|may have (?:already )?(?:ended|happened|passed)|might have (?:ended|happened)|pode(?:ria)? ter (?:acabado|terminado|encerrado|acontecido)|se (?:tiver|houver) (?:ocorrido|acontecido)|dependendo da fase)\b/i;
+
+/**
+ * Filtra ângulos com cheiro de memória velha: menção a ano-calendário ANTERIOR
+ * ao ano do brief (em texto ou URL — "Euro 2024", "/2024/02/15/") ou hedging
+ * temporal. Regras de saída: nada caiu → brief intacto; sobraram >=2 → brief
+ * aparado; sobrou <2 tendo caído algum → null (contaminação geral: o que sobrou
+ * também não é confiável). PURA e testável.
+ */
+export function validateBriefFreshness(
+  brief: MarketBrief | null | undefined,
+  dateISO: string
+): MarketBrief | null {
+  if (!brief) return null;
+  const currentYear =
+    Number((dateISO || "").slice(0, 4)) || new Date().getUTCFullYear();
+  const fresh = brief.angles.filter((a) => {
+    const text = `${a.hook} ${a.angle} ${a.url ?? ""}`;
+    const years = text.match(/\b20\d{2}\b/g) ?? [];
+    if (years.some((y) => Number(y) < currentYear)) return false;
+    if (STALE_HEDGE_RE.test(text)) return false;
+    return true;
+  });
+  if (fresh.length === brief.angles.length) return brief;
+  // Sobrou pelo menos METADE (arredondando pra cima) → apara e segue (o caso
+  // comum: 1 ângulo de memória misturado a fatos reais). Menos que metade =
+  // contaminação geral — o que sobrou também não é confiável (review M-118).
+  if (fresh.length >= Math.ceil(brief.angles.length / 2)) {
+    return { ...brief, angles: fresh };
+  }
+  return null;
+}
+
 /**
  * Chama o Gemini e devolve um MarketBrief validado. LANÇA em falha (sem chave,
  * erro de rede, JSON inválido). Use `getOrCreateDailyBrief` para o caminho seguro.
@@ -441,27 +485,49 @@ export async function synthesizeMarketBrief(
   );
 
   if (groundingEnabled) {
-    try {
-      const groundedModel = genAI.getGenerativeModel({
-        model: MODEL,
-        tools: [{ google_search: {} } as unknown as Tool],
-        generationConfig: { temperature: 0.7 },
-      });
-      const result = await groundedModel.generateContent(
-        buildMarketIntelPrompt(niche, dateISO, positioning, true)
-      );
-      const brief = parseMarketBrief(result.response.text(), niche, dateISO);
-      if (brief) return brief;
-      console.warn(
-        "[market-intel] resposta grounded inválida — tentando sem grounding"
-      );
-    } catch (err) {
-      console.warn(
-        `[market-intel] grounding falhou (${err instanceof Error ? err.message.slice(0, 120) : "erro"}) — tentando sem grounding`
+    // M-118 — SEM fallback pra memória: quando o grounding deveria valer e não
+    // entrega fato verificado, é MELHOR ficar sem brief (o prompt de geração cai
+    // no modo evergreen) do que publicar "notícia" de 2024 — incidente real.
+    const groundedModel = genAI.getGenerativeModel({
+      model: MODEL,
+      tools: [{ google_search: {} } as unknown as Tool],
+      generationConfig: { temperature: 0.7 },
+    });
+    const result = await groundedModel.generateContent(
+      buildMarketIntelPrompt(niche, dateISO, positioning, true)
+    );
+
+    // M-118 — EVIDÊNCIA DE BUSCA REAL: ter a ferramenta ligada não obriga o
+    // modelo a usá-la. Sem groundingMetadata (chunks/queries da busca), a
+    // resposta veio da memória de treino → descarta. (Campo tipado no SDK —
+    // se o shape mudar, isso vira erro de compilação, não aceite silencioso.)
+    const meta = result.response.candidates?.[0]?.groundingMetadata;
+    const usedSearch = Boolean(
+      (meta?.groundingChunks?.length ?? 0) > 0 ||
+        (meta?.webSearchQueries?.length ?? 0) > 0
+    );
+    if (!usedSearch) {
+      throw new Error(
+        "market-intel: resposta grounded SEM busca real (memória de treino) — descartada"
       );
     }
+
+    const brief = validateBriefFreshness(
+      parseMarketBrief(result.response.text(), niche, dateISO),
+      dateISO
+    );
+    if (!brief) {
+      throw new Error(
+        "market-intel: brief grounded reprovou no validador de frescor — descartado"
+      );
+    }
+    return brief;
   }
 
+  // Caminho SEM grounding (só quando desligado explicitamente por env): a
+  // memória do modelo não tem fonte verificável → URLs são alucinação, então
+  // são REMOVIDAS (M-110 exige URL só do caminho grounded) e o frescor é
+  // validado do mesmo jeito.
   const model = genAI.getGenerativeModel({
     model: MODEL,
     generationConfig: {
@@ -473,9 +539,16 @@ export async function synthesizeMarketBrief(
   const result = await model.generateContent(
     buildMarketIntelPrompt(niche, dateISO, positioning)
   );
-  const brief = parseMarketBrief(result.response.text(), niche, dateISO);
+  const parsed = parseMarketBrief(result.response.text(), niche, dateISO);
+  const stripped = parsed
+    ? {
+        ...parsed,
+        angles: parsed.angles.map(({ url: _url, ...rest }) => rest),
+      }
+    : null;
+  const brief = validateBriefFreshness(stripped, dateISO);
   if (!brief) {
-    throw new Error("market-intel: resposta da IA inválida");
+    throw new Error("market-intel: resposta da IA inválida ou sem frescor");
   }
   return brief;
 }
@@ -499,9 +572,30 @@ export async function getOrCreateDailyBrief(
 
   try {
     // 1) Cache hit (e DENTRO do TTL de 6h)? senão sintetiza e persiste.
-    let brief = await readCachedBrief(normalizedNiche, dateISO);
+    // M-118 — o cache TAMBÉM passa no validador de frescor: um brief contaminado
+    // por memória de treino (caso real: "Paris 2024" cacheado em 2026) é tratado
+    // como MISS e sobrescrito pela síntese nova.
+    let brief = validateBriefFreshness(
+      await readCachedBrief(normalizedNiche, dateISO),
+      dateISO
+    );
     if (!brief) {
-      brief = await synthesizeMarketBrief(normalizedNiche, dateISO, positioning);
+      try {
+        brief = await synthesizeMarketBrief(
+          normalizedNiche,
+          dateISO,
+          positioning
+        );
+      } catch (err) {
+        // M-118 — síntese sem fato VERIFICADO (grounding não buscou / frescor
+        // reprovou) → reusa o brief recente com notícia real (validado); sem
+        // nenhum, a geração segue SEM market_pulse (evergreen honesto) — nunca
+        // com "notícia" da memória do modelo.
+        console.warn(
+          `[market-intel] síntese descartada (${err instanceof Error ? err.message.slice(0, 120) : "erro"}) — tentando reuso de brief recente real`
+        );
+        return await readRecentHotBrief(normalizedNiche, dateISO);
+      }
       const { db } = await import("../db/client.js");
       // AUD-F9 — onConflictDoUpdate (era DoNothing): o MISS pode ser um brief do
       // mesmo dia porém VENCIDO (>6h) que ainda ocupa a linha (niche, briefDate).
@@ -535,9 +629,12 @@ export async function getOrCreateDailyBrief(
     return brief;
   } catch {
     // Em corrida (outra conta inseriu primeiro) ou falha transitória, tenta
-    // reler o cache uma última vez antes de desistir.
+    // reler o cache uma última vez antes de desistir (validando frescor — M-118).
     try {
-      return await readCachedBrief(normalizedNiche, dateISO);
+      return validateBriefFreshness(
+        await readCachedBrief(normalizedNiche, dateISO),
+        dateISO
+      );
     } catch {
       return null;
     }
@@ -628,8 +725,13 @@ async function readRecentHotBrief(
       .orderBy(desc(marketIntel.briefDate))
       .limit(MAX_BRIEF_REUSE_DAYS);
     for (const row of rows) {
-      const b = parseMarketBrief(row.brief, niche, row.briefDate);
-      if (b && isStrongNewsBrief(b)) return b; // quente E não-sazonal
+      // M-118 — frescor validado contra a data do PRÓPRIO brief reusado (um
+      // brief de 05/07 citando 2024 é memória velha do mesmo jeito).
+      const b = validateBriefFreshness(
+        parseMarketBrief(row.brief, niche, row.briefDate),
+        row.briefDate
+      );
+      if (b && isStrongNewsBrief(b)) return b; // quente E não-sazonal E fresco
     }
     return null;
   } catch {

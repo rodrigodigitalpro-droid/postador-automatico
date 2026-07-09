@@ -189,7 +189,9 @@ export const carouselTask = task({
       stockUsed: { n: 0 },
     };
     // M-103 — a IA emite `slideQueries` alinhado a slides ("" = capa/texto/CTA).
-    // Regra por slide: capa (i=0) usa o TEMA global; slide de conteúdo usa a query
+    // Regra por slide: capa (i=0) prefere a query ICÔNICA dela (M-118a: o objeto
+    // que identifica o tema — "world cup trophy", nunca metáfora tipo xadrez) e
+    // cai no TEMA global quando a IA marcou ""; slide de conteúdo usa a query
     // DELE; "" explícito = a IA marcou "sem imagem" (texto/CTA) → gradiente (o
     // renderer já os desenha sem foto → não gasta crédito). Campo AUSENTE (a IA
     // desobedeceu) → cai no tema global (mantém imagem, coerente por vir do Gemini).
@@ -202,7 +204,11 @@ export const carouselTask = task({
         // M-103 — resolve a query de imagem DESTE slide (ver regra acima).
         let slideImageQuery: string | undefined;
         if (i === 0) {
-          slideImageQuery = payload.imageQuery; // capa = tema do post
+          // M-118a — capa com ENTIDADE icônica quando a IA emitiu; senão tema.
+          const coverQ = hasPerSlideQueries
+            ? payload.slideQueries?.[0]?.trim()
+            : undefined;
+          slideImageQuery = coverQ ? coverQ : payload.imageQuery;
         } else if (hasPerSlideQueries) {
           const q = payload.slideQueries?.[i]?.trim();
           slideImageQuery = q ? q : undefined; // "" = sem imagem (texto/CTA)

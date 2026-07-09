@@ -84,6 +84,8 @@ export function buildQualityGatePrompt(
 4. VOZ HUMANA (0-20): soa como uma pessoa falando (frases curtas, ritmo, "você")? Tom de panfleto corporativo = nota baixa.
 5. CTA DE CRESCIMENTO (0-15): a legenda termina com chamada DIRETIVA que gera SALVAMENTO, COMPARTILHAMENTO, COMENTÁRIO ou SEGUIDA? Incentivo vago = nota baixa; virar pitch de venda (sem ser post de fundo de funil) PERDE pontos.
 
+REGRA-TETO DE ATUALIDADE (M-118 — aplica DEPOIS da soma): se o post (a) apresenta um produto/modelo/evento como novidade ou assunto do momento ("todo mundo falando", "acabou de sair", "está bombando") de um jeito que soa datado/requentado, OU (b) demonstra INCERTEZA sobre o estado de um evento real ("pode ter acabado", "dependendo da fase", "se ainda estiver rolando"), a nota final NÃO PODE passar de 55 — e o "notes" deve mandar remover a referência datada/incerta. Conteúdo requentado como novidade vira chacota nos comentários e destrói a credibilidade da conta. ATENÇÃO: post deliberadamente EVERGREEN (técnica, opinião, hábito — sem referência a evento nem claim de novidade) é LEGÍTIMO e NÃO aciona este teto; o teto pune quem TENTA soar atual e falha.
+
 CONTEÚDO A AVALIAR:
 FORMATO: ${content.format}
 ${body}

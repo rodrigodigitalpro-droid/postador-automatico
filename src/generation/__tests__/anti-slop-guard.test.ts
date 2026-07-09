@@ -102,6 +102,35 @@ describe("detectHardSlopInText (M-70 — texto livre: CTA + clichê)", () => {
   });
 });
 
+describe("M-118 — hedging temporal é violação DURA (caso real publicado)", () => {
+  it("pega o caso publicado: 'pode ter acabado (ou não, dependendo da fase)'", () => {
+    const publicado =
+      "A Copa do Mundo pode ter acabado (ou não, dependendo da fase), mas as lições valem ouro.";
+    expect(detectHardSlopInText(publicado)).toContain("slop:hedging-temporal");
+  });
+
+  it("pega variações: 'se ainda estiver rolando' e 'may have already ended'", () => {
+    expect(detectHardSlopInText("aproveita o evento se ainda estiver rolando")).toContain(
+      "slop:hedging-temporal"
+    );
+    expect(detectHardSlopInText("the tournament may have already ended by now")).toContain(
+      "slop:hedging-temporal"
+    );
+  });
+
+  it("afirmação SEGURA sobre evento não acusa (sem hedge, sem violação)", () => {
+    expect(
+      detectHardSlopInText("A final da Copa é domingo e a lição de estratégia vale pra IA.")
+    ).toEqual([]);
+  });
+
+  it("'pode ter' fora de contexto de evento não acusa (regex estreita)", () => {
+    expect(detectHardSlopInText("Seu prompt pode ter mais contexto do que você imagina.")).toEqual(
+      []
+    );
+  });
+});
+
 describe("evaluateAntiSlop (M-70 — post completo)", () => {
   it("abertura-clichê no gancho é violação DURA", () => {
     const r = evaluateAntiSlop({

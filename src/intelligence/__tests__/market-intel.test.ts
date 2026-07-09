@@ -10,6 +10,7 @@ import {
   extractDomain,
   sourceProofMatchesBrief,
   todayUTC,
+  validateBriefFreshness,
   type MarketBrief,
 } from "../market-intel.js";
 
@@ -41,6 +42,78 @@ describe("looksSeasonalVague + isStrongNewsBrief (M-90)", () => {
 
   it("ângulos vazios → tratado como vago (força reuso)", () => {
     expect(looksSeasonalVague(brief([]))).toBe(true);
+  });
+});
+
+describe("validateBriefFreshness (M-118 — mata o brief de memória de treino)", () => {
+  const brief = (angles: MarketBrief["angles"]): MarketBrief => ({
+    niche: "inteligência artificial",
+    date: "2026-07-09",
+    angles,
+  });
+
+  // Casos REAIS do incidente 2026-07-09 (briefs contaminados no banco).
+  it("derruba ângulo com ano-calendário passado no texto ('Paris 2024 Olympics')", () => {
+    const contaminado = brief([
+      { hook: "The Paris 2024 Olympics are just weeks away", angle: "AI powering the games", type: "evento" },
+      { hook: "Novo modelo lidera benchmark", angle: "corrida de modelos", type: "tendência" },
+      { hook: "Regulação de IA avança na UE", angle: "prazo final se aproxima", type: "debate" },
+    ]);
+    const out = validateBriefFreshness(contaminado, "2026-07-09");
+    expect(out).not.toBeNull();
+    expect(out!.angles).toHaveLength(2);
+    expect(out!.angles.some((a) => a.hook.includes("2024"))).toBe(false);
+  });
+
+  it("derruba ângulo com ano passado na URL ('/2024/02/15/')", () => {
+    const contaminado = brief([
+      { hook: "Sora is dropping jaws", angle: "video generation", type: "lançamento", url: "https://www.theverge.com/2024/2/15/sora-explained" },
+      { hook: "Chips novos anunciados", angle: "hardware", type: "lançamento" },
+      { hook: "Debate de agentes autônomos", angle: "autonomia", type: "debate" },
+    ]);
+    const out = validateBriefFreshness(contaminado, "2026-07-09");
+    expect(out!.angles).toHaveLength(2);
+  });
+
+  it("derruba ângulo com hedging temporal ('if one occurred')", () => {
+    const contaminado = brief([
+      { hook: "From Champions League drama to AI", angle: "Drawing parallels with a recent major sporting event (if one occurred), creators can...", type: "tendência" },
+      { hook: "Lançamento real desta semana", angle: "produto nomeado", type: "lançamento" },
+      { hook: "Debate quente de regulação", angle: "posições divididas", type: "debate" },
+    ]);
+    const out = validateBriefFreshness(contaminado, "2026-07-09");
+    expect(out!.angles).toHaveLength(2);
+    expect(out!.angles.some((a) => a.angle.includes("if one occurred"))).toBe(false);
+  });
+
+  it("contaminação geral (sobra <2 tendo caído algum) → brief inteiro rejeitado", () => {
+    const podre = brief([
+      { hook: "Euro 2024 final thrills", angle: "comebacks", type: "evento" },
+      { hook: "Apple Intelligence at WWDC", angle: "on-device AI", type: "lançamento", url: "https://apple.com/newsroom/2024/06/apple-intelligence" },
+      { hook: "Só este sobrou", angle: "genérico", type: "debate" },
+    ]);
+    expect(validateBriefFreshness(podre, "2026-07-09")).toBeNull();
+  });
+
+  it("brief limpo passa INTACTO (mesma referência, nada aparado)", () => {
+    const limpo = brief([
+      { hook: "Claude Opus 4.8 vs GPT-5.5 Pro race heats up", angle: "frontier competition", type: "tendência" },
+      { hook: "EU AI Act fully applies in August", angle: "regulation lands", type: "evento" },
+    ]);
+    expect(validateBriefFreshness(limpo, "2026-07-09")).toBe(limpo);
+  });
+
+  it("ano ATUAL e futuro não derrubam ('World Cup 2026 final')", () => {
+    const atual = brief([
+      { hook: "World Cup 2026 final week rides the wave", angle: "trendjack", type: "evento" },
+      { hook: "Roadmap 2027 anunciado", angle: "planos futuros", type: "lançamento" },
+    ]);
+    expect(validateBriefFreshness(atual, "2026-07-09")).toBe(atual);
+  });
+
+  it("null/undefined → null (gracioso)", () => {
+    expect(validateBriefFreshness(null, "2026-07-09")).toBeNull();
+    expect(validateBriefFreshness(undefined, "2026-07-09")).toBeNull();
   });
 });
 

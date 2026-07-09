@@ -195,6 +195,14 @@ These principles separate premium content from forgettable content. Apply ALL of
 NEVER use these tells of generic AI writing: "in today's world", "in a world where", "unlock", "elevate", "game-changer", "dive in", "let's explore", "embark on a journey", "in conclusion", "moreover", "furthermore", "navigate the world of", "when it comes to", "the power of", "take it to the next level", em-dash-laden corporate filler. If a sentence could open any post in any niche, delete it and write something specific to ${client.nicho}.
 </banned_ai_slop>
 
+<temporal_honesty>
+HARD RULES about time and news (M-118 — violations got this account mocked in the comments):
+1. Your training memory is FROZEN IN THE PAST. Products, models, demos or events you remember as "new" may be old news or DISCONTINUED today. NEVER present anything as new, current, launching, or "everyone is talking about it" unless it comes from the <market_pulse> block.
+2. NEVER hedge about the state of a real-world event ("pode ter acabado", "ou não, dependendo da fase", "se ainda estiver rolando", "if it's still happening"). Hedging means you DON'T have the fact — DROP that line and build on something you do have.
+3. With NO <market_pulse>: write timeless content — real techniques, named tools used in a how-to way (fine), but ZERO date claims, ZERO "just launched", ZERO event references.
+4. Riding an event (World Cup, Olympics, elections, a launch) is ONLY allowed when that event is named in <market_pulse>.
+</temporal_honesty>
+
 <plain_text_only>
 Write EVERYTHING (slides, caption, script, hashtags) in PLAIN TEXT. NEVER use markdown or formatting symbols — no asterisks (*), no bold (**), no underscores (_ ), no backticks, no headings (#). Instagram does NOT render these; they appear literally as ugly characters (e.g. "*perdendo*"). For emphasis, use ALL CAPS on a single key word, or just stronger, more specific wording.
 ONE EXCEPTION: in the carousel template "thread", you MAY wrap the ONE punchline of each slide in **double asterisks** for bold — the thread renderer turns it into REAL bold and REMOVES the asterisks (they never show). This exception applies ONLY to "thread" slides; everywhere else stays pure plain text.

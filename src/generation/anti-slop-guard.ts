@@ -110,6 +110,22 @@ const AI_CLICHES: RegExp[] = [
   /\bo\s+segredo\s+que\s+ningu[ée]m\s+(?:te\s+)?conta\b/i,
 ];
 
+// M-118 — HEDGING TEMPORAL: o modelo admitindo que não sabe em que pé está um
+// evento real ("A Copa pode ter acabado (ou não, dependendo da fase)" — caso
+// publicado e zoado nos comentários). Incerteza sobre fato do mundo real é
+// sinal de memória de treino, nunca de brief — SEMPRE violação dura, em
+// qualquer caminho. Regexes estreitas de propósito (alta precisão, PT+EN).
+const TEMPORAL_HEDGING: RegExp[] = [
+  // Só verbos de EVENTO ENCERRANDO ("pode ter acabado"): 'começado/saído/
+  // passado' foram CORTADOS no review — matavam narrativa legítima ("a empresa
+  // pode ter começado na garagem"). O teto do quality-gate cobre o resto.
+  /\bpode(?:ria)?\s+(?:ter|j[áa]\s+ter)\s+\w*\s*(?:acabado|terminado|encerrado)\b/i,
+  /\bdependendo\s+da\s+fase\b/i,
+  /\bse\s+(?:ainda\s+)?(?:estiver|tiver)\s+(?:acontecendo|rolando|valendo|no\s+ar)\b/i,
+  /\b(?:may|might)\s+have\s+(?:already\s+)?(?:ended|happened|passed)\b/i,
+  /\bif\s+(?:one|it|any)\s+(?:occurred|happened)\b/i,
+];
+
 const NUMBER_RE = /\d/;
 const CAPITALIZED_RE = /^[A-ZÁÉÍÓÚÂÊÔÃÕÇ][\wÀ-ÿ]+/;
 
@@ -156,6 +172,10 @@ export function detectHardSlopInText(text: string): string[] {
   const out: string[] = [];
   for (const v of detectCtaViolationsInText(text)) out.push(`cta:${v}`);
   if (AI_CLICHES.some((re) => re.test(text))) out.push("slop:cliche-de-ia");
+  // M-118 — hedging sobre estado de evento real é violação DURA (ver acima).
+  if (TEMPORAL_HEDGING.some((re) => re.test(text))) {
+    out.push("slop:hedging-temporal");
+  }
   return out;
 }
 
