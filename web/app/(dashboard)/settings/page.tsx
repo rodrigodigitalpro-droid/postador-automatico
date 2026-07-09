@@ -104,6 +104,17 @@ export default async function SettingsPage() {
             primary.platformUsername,
             process.env.NEXT_PUBLIC_APP_URL,
           )}
+          // M-117c — a conexão é POSTERIOR aos escopos de mensagens (08/07/26)?
+          // Heurística sem migration: o token IG dura 60 dias, então
+          // tokenExpiresAt >= 06/09/26 = reconectado em/após 08/07 (quando o
+          // start passou a pedir instagram_manage_messages). Esconde o aviso
+          // amarelo "reconecte o Instagram" — queixa real do fundador: ele
+          // reconectava e o aviso fixo continuava lá.
+          dmScopesGranted={Boolean(
+            primary.tokenExpiresAt &&
+              primary.tokenExpiresAt.getTime() >=
+                new Date('2026-09-06T00:00:00Z').getTime(),
+          )}
           initial={{
             nicho: primary.nicho ?? '',
             tom: primary.tom ?? 'casual',

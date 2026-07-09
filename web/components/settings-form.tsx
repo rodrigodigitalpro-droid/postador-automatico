@@ -74,6 +74,9 @@ interface SettingsFormProps {
   // M-114 #controle-de-marca — URL pública da página de links (/links/{handle}),
   // já montada no server (null quando a conta ainda não tem username salvo).
   linkPageUrl: string | null;
+  // M-117c — a conexão do IG já concedeu os escopos de mensagens? (calculado
+  // no server pela idade do token). Controla o aviso amarelo de reconexão.
+  dmScopesGranted?: boolean;
 }
 
 export function SettingsForm({
@@ -81,6 +84,7 @@ export function SettingsForm({
   username,
   initial,
   linkPageUrl,
+  dmScopesGranted = false,
 }: SettingsFormProps) {
   const [nicho, setNicho] = useState(initial.nicho);
   const [tom, setTom] = useState(initial.tom);
@@ -270,6 +274,7 @@ export function SettingsForm({
         socialAccountId={socialAccountId}
         initialCommentDmEnabled={initial.commentDmEnabled}
         linkPageUrl={linkPageUrl}
+        dmScopesGranted={dmScopesGranted}
       />
 
       {/* W-03 — zona de perigo (LGPD) */}
@@ -390,12 +395,15 @@ interface SocialSellingCardProps {
   socialAccountId: string;
   initialCommentDmEnabled: boolean;
   linkPageUrl: string | null;
+  // M-117c — conexão posterior aos escopos de mensagens (esconde o aviso).
+  dmScopesGranted: boolean;
 }
 
 function SocialSellingCard({
   socialAccountId,
   initialCommentDmEnabled,
   linkPageUrl,
+  dmScopesGranted,
 }: SocialSellingCardProps) {
   const [commentDm, setCommentDm] = useState(initialCommentDmEnabled);
   const [copied, setCopied] = useState(false);
@@ -412,7 +420,9 @@ function SocialSellingCard({
       if (result.success) {
         toast.success(
           next
-            ? 'Funil de DM ligado — reconecte o Instagram pra conceder a permissão de mensagens.'
+            ? dmScopesGranted
+              ? 'Funil de DM ligado — ativo nos próximos posts com link.'
+              : 'Funil de DM ligado — reconecte o Instagram pra conceder a permissão de mensagens.'
             : 'Funil de DM desligado.',
         );
       } else {
@@ -490,8 +500,10 @@ function SocialSellingCard({
             Se desligar, só os posts novos saem sem o convite — convites já
             publicados continuam sendo atendidos (promessa feita é cumprida).
           </p>
-          {/* (d) Aviso de reconexão — honesto e acionável (só quando ligado). */}
-          {commentDm && (
+          {/* (d) Aviso de reconexão — só quando o toggle está ligado E a conexão
+              é ANTERIOR aos escopos de mensagens (M-117c: o aviso era fixo e
+              continuava após reconectar — queixa real do fundador). */}
+          {commentDm && !dmScopesGranted && (
             <div className="flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/5 px-3 py-2 text-xs text-amber-700 dark:text-amber-400">
               <MessageCircle className="mt-0.5 size-3.5 shrink-0" />
               <span>
@@ -499,6 +511,12 @@ function SocialSellingCard({
                 mensagens. Até reconectar, o convite ainda não sai no direct.
               </span>
             </div>
+          )}
+          {commentDm && dmScopesGranted && (
+            <p className="flex items-center gap-1.5 text-xs text-emerald-500">
+              <Check className="size-3.5" /> Permissão de mensagens concedida —
+              o funil está ativo nos próximos posts com link.
+            </p>
           )}
           {isPending && (
             <p className="flex items-center gap-1 text-xs text-muted-foreground">
