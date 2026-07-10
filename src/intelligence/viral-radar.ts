@@ -460,9 +460,13 @@ export async function fetchYouTubeViralShowcases(
     // (shorts em urdu/indonésio de #viral, queixa do fundador). relevanceLanguage
     // + regionCode puxam o pool anglófono onde vivem as showcases de IA; a
     // relevância REAL é garantida depois (heurísticas + juiz Gemini + piso de views).
+    // M-119b (2ª calibração, provada em teste local): surging = MAIS VISTOS
+    // dentro de 48h — order=date trazia uploads de minutos de vida com ~0 views
+    // e o piso matava 100% (3 varreduras reais: inserted=0). viewCount + janela
+    // DESLIZANTE de 48h rotaciona o topo diariamente (o que o proven/7d não faz).
     const modeParams =
       mode === "surging"
-        ? `&order=date&publishedAfter=${encodeURIComponent(publishedAfterISO(2))}`
+        ? `&order=viewCount&publishedAfter=${encodeURIComponent(publishedAfterISO(2))}`
         : `&order=viewCount&publishedAfter=${encodeURIComponent(publishedAfterISO(7))}`;
     const url =
       "https://www.googleapis.com/youtube/v3/search" +
