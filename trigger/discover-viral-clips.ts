@@ -279,23 +279,30 @@ async function fetchYouTubeFromDono(userId: string): Promise<RadarCandidate[]> {
       process.env.VIRAL_YT_QUERIES,
       DEFAULT_YT_QUERIES
     );
-    const out: RadarCandidate[] = [];
+    const proven: RadarCandidate[] = [];
+    const surging: RadarCandidate[] = [];
     for (const q of queries) {
       // M-119b — dois modos por query: "proven" (campeões da semana) tem topo
       // ESTÁVEL que o dedup esgota em 1-2 dias e o radar secava (caso real:
       // varredura achou 7, inseriu 0 — tudo repetido); "surging" (últimas 48h
       // por data, piso de views logo abaixo) é o que traz sangue novo todo dia.
-      out.push(...(await fetchYouTubeViralShowcases(q, accessToken, "proven")));
-      out.push(...(await fetchYouTubeViralShowcases(q, accessToken, "surging")));
+      proven.push(...(await fetchYouTubeViralShowcases(q, accessToken, "proven")));
+      surging.push(...(await fetchYouTubeViralShowcases(q, accessToken, "surging")));
     }
+    const out = [...proven, ...surging];
     // M-111b — "viral" precisa de NÚMERO: a search API não traz views, então
     // 1 chamada videos.list enche o score com as views REAIS e o piso corta o
-    // que não viralizou de verdade (VIRAL_YT_MIN_VIEWS; default 50k em 7 dias).
+    // que não viralizou de verdade. M-119b — PISO POR MODO: 50k em 7 dias
+    // (proven) vs 10k em 48h (surging) — 10k em 2 dias nestas queries de nicho
+    // é decolagem real (varredura provou: com piso único de 50k, o surging
+    // zerava e o radar continuava seco). O juiz Gemini segue filtrando depois.
+    const surgingUrls = new Set(surging.map((c) => c.sourceUrl));
     const ids = out
       .map((c) => youtubeIdFromUrl(c.sourceUrl))
       .filter((x): x is string => Boolean(x));
     const views = await fetchYouTubeViewCounts(ids, accessToken);
     const minViews = envInt("VIRAL_YT_MIN_VIEWS", 50_000);
+    const minViewsSurging = envInt("VIRAL_YT_MIN_VIEWS_SURGING", 10_000);
     const floored = out
       .map((c) => {
         const id = youtubeIdFromUrl(c.sourceUrl);
@@ -303,11 +310,16 @@ async function fetchYouTubeFromDono(userId: string): Promise<RadarCandidate[]> {
         return { ...c, score: v };
       })
       // Sem estatística (Map vazio = falha graciosa do fetch) → não corta.
-      .filter((c) => views.size === 0 || c.score >= minViews);
+      .filter(
+        (c) =>
+          views.size === 0 ||
+          c.score >= (surgingUrls.has(c.sourceUrl) ? minViewsSurging : minViews)
+      );
     logger.info("discover-viral-clips: piso de views do YouTube", {
       antes: out.length,
       depois: floored.length,
       minViews,
+      minViewsSurging,
     });
     return floored;
   } catch (err) {
