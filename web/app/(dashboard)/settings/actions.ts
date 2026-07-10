@@ -81,6 +81,9 @@ const updateSettingsSchema = z.object({
   trendjackingEnabled: z.boolean().optional(),
   followSlideEnabled: z.boolean().optional(),
   reelVoice: z.enum(['', 'masculina', 'feminina']).optional(),
+  // M-119c #radar-no-piloto — reels do radar no piloto automático. Opcional
+  // pelo mesmo motivo dos controles M-109 (payload antigo continua válido).
+  radarAutopilotEnabled: z.boolean().optional(),
 });
 
 export type UpdateSettingsResult =
@@ -107,6 +110,7 @@ export async function updateAccountSettings(
     trendjackingEnabled,
     followSlideEnabled,
     reelVoice,
+    radarAutopilotEnabled,
   } = parsed.data;
 
   // AUD-F7 — validação de nicho NÃO-BLOQUEANTE (WARN). Decisão de produto: o
@@ -130,6 +134,7 @@ export async function updateAccountSettings(
     trendjackingEnabled?: boolean;
     followSlideEnabled?: boolean;
     reelVoice?: string | null;
+    radarAutopilotEnabled?: boolean;
   } = {};
   if (trendjackingEnabled !== undefined)
     brandControls.trendjackingEnabled = trendjackingEnabled;
@@ -137,6 +142,10 @@ export async function updateAccountSettings(
     brandControls.followSlideEnabled = followSlideEnabled;
   if (reelVoice !== undefined)
     brandControls.reelVoice = reelVoice === '' ? null : reelVoice;
+  // M-119c #radar-no-piloto — mesmo padrão dos toggles M-109 (só grava quando
+  // presente no payload).
+  if (radarAutopilotEnabled !== undefined)
+    brandControls.radarAutopilotEnabled = radarAutopilotEnabled;
 
   try {
     // Ownership embutido no WHERE (anti-IDOR, mesmo padrão das demais actions).

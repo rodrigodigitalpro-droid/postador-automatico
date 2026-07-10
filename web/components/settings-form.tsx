@@ -68,6 +68,8 @@ interface SettingsFormProps {
     trendjackingEnabled: boolean;
     followSlideEnabled: boolean;
     reelVoice: string; // '' = padrão do sistema
+    // M-119c #radar-no-piloto — reels do radar no piloto automático.
+    radarAutopilotEnabled: boolean;
     // M-114 #comment-to-DM — opt-in do funil comentário→direct.
     commentDmEnabled: boolean;
   };
@@ -93,6 +95,10 @@ export function SettingsForm({
   const [trendjacking, setTrendjacking] = useState(initial.trendjackingEnabled);
   const [followSlide, setFollowSlide] = useState(initial.followSlideEnabled);
   const [reelVoice, setReelVoice] = useState(initial.reelVoice);
+  // M-119c — reels do radar no piloto automático.
+  const [radarAutopilot, setRadarAutopilot] = useState(
+    initial.radarAutopilotEnabled,
+  );
   const [isPending, startTransition] = useTransition();
   const [isDeleting, startDeleting] = useTransition();
 
@@ -108,6 +114,8 @@ export function SettingsForm({
         trendjackingEnabled: trendjacking,
         followSlideEnabled: followSlide,
         reelVoice,
+        // M-119c — reels do radar no piloto automático.
+        radarAutopilotEnabled: radarAutopilot,
       });
       if (result.success) {
         toast.success('Configurações salvas — valem a partir da próxima geração.');
@@ -230,6 +238,14 @@ export function SettingsForm({
                 description="Adiciona um último slide convidando a seguir o perfil no fim de cada carrossel."
                 checked={followSlide}
                 onChange={setFollowSlide}
+              />
+              {/* M-119c #radar-no-piloto — reels do radar no piloto automático. */}
+              <ToggleRow
+                id="radarAutopilot"
+                label="Reels do radar no piloto automático"
+                description="Quando o radar acha um vídeo viral do seu nicho com download disponível, o dia de reel usa ele (com crédito ao autor na legenda) em vez de gerar um reel do zero. Desligado, o radar fica só manual."
+                checked={radarAutopilot}
+                onChange={setRadarAutopilot}
               />
               <div className="space-y-2">
                 <Label htmlFor="reelVoice">Voz dos reels</Label>

@@ -420,15 +420,24 @@ export function publishedAfterISO(days: number, now: Date = new Date()): string 
   return new Date(now.getTime() - days * 24 * 60 * 60 * 1000).toISOString();
 }
 
+/** M-119b — modos de busca do radar: "proven" = campeões da semana (viewCount/
+ * 7d — topo ESTÁVEL: devolve os mesmos vídeos dia após dia, e o descartado
+ * nunca volta, então o radar secava); "surging" = enviados nas últimas 48h
+ * ordenados por data — combinado com o piso de views (videos.list depois),
+ * sobra só vídeo NOVO que já explodiu = viralizando AGORA. As duas buscas
+ * rodam por query em toda varredura; o dedup mata a sobreposição. */
+export type YtSearchMode = "proven" | "surging";
+
 /**
  * Busca showcases virais no YouTube pra UMA query. GRÁTIS via YouTube Data API
  * com o Bearer do token EXISTENTE do canal (reusa o refresh do youtube-client no
- * cron — aqui recebemos o access token já pronto). Ordena por viewCount, curtos,
- * últimos 7 dias. Falha (rede/quota/403) é ISOLADA: loga e devolve [].
+ * cron — aqui recebemos o access token já pronto). Curtos, no modo escolhido
+ * (M-119b). Falha (rede/quota/403) é ISOLADA: loga e devolve [].
  */
 export async function fetchYouTubeViralShowcases(
   query: string,
-  accessToken: string
+  accessToken: string,
+  mode: YtSearchMode = "proven"
 ): Promise<RadarCandidate[]> {
   const q = query.trim();
   if (!q || !accessToken) return [];
@@ -437,11 +446,15 @@ export async function fetchYouTubeViralShowcases(
     // (shorts em urdu/indonésio de #viral, queixa do fundador). relevanceLanguage
     // + regionCode puxam o pool anglófono onde vivem as showcases de IA; a
     // relevância REAL é garantida depois (heurísticas + juiz Gemini + piso de views).
+    const modeParams =
+      mode === "surging"
+        ? `&order=date&publishedAfter=${encodeURIComponent(publishedAfterISO(2))}`
+        : `&order=viewCount&publishedAfter=${encodeURIComponent(publishedAfterISO(7))}`;
     const url =
       "https://www.googleapis.com/youtube/v3/search" +
-      "?part=snippet&type=video&videoDuration=short&order=viewCount" +
+      "?part=snippet&type=video&videoDuration=short" +
       "&relevanceLanguage=en&regionCode=US" +
-      `&publishedAfter=${encodeURIComponent(publishedAfterISO(7))}` +
+      modeParams +
       `&q=${encodeURIComponent(q)}&maxResults=10`;
     const res = await fetch(url, {
       headers: { Authorization: `Bearer ${accessToken}` },

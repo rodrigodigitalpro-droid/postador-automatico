@@ -1,0 +1,120 @@
+// src/intelligence/radar-phrase.ts
+//
+// M-119c — JUIZ + FRASE do radar de virais, extraído de trigger/discover-viral-
+// clips.ts SEM mudança de comportamento. PORQUÊ do move: o radar-autopilot
+// (slot de reel do piloto automático) precisa gerar a MESMA frase de
+// recontextualização quando o candidato entrou sem ela (429 na varredura), e
+// duplicar o prompt criaria duas vozes editoriais divergindo em silêncio. O
+// cron de descoberta e o autopilot agora chamam ESTE módulo.
+//
+// Fica em src/intelligence (não em viral-radar.ts) de propósito: viral-radar.ts
+// é fetchers + funções puras testáveis SEM SDK de IA; este arquivo é o único do
+// radar que puxa o cliente Gemini.
+import { GoogleGenerativeAI } from "@google/generative-ai";
+import { withModelFallback } from "../generation/gemini-client.js";
+
+/** Subconjunto do candidato que o juiz/fraseador usa (título + contexto). */
+export interface PhraseCandidateInput {
+  sourcePlatform: string;
+  title: string | null;
+  author: string | null;
+}
+
+/**
+ * Gera as frases de recontextualização PT-BR em UM ÚNICO lote (1 chamada). Usa
+ * withModelFallback (free tier resiliente — flash → flash-lite sob 429). Retorna
+ * um array ALINHADO por índice com `candidates` (null onde o modelo não devolveu
+ * frase). LANÇA em falha dura (sem chave / 429 persistente / JSON inválido) — o
+ * chamador trata (candidatos entram sem frase). NÃO inventa fato além do título.
+ */
+export async function judgeAndPhraseBatch(
+  candidates: readonly PhraseCandidateInput[]
+): Promise<Array<{ relevant: boolean; phrase: string | null }>> {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    throw new Error("GEMINI_API_KEY ausente — sem geração de frases");
+  }
+  const genAI = new GoogleGenerativeAI(apiKey);
+
+  // Lista numerada com título + contexto mínimo (plataforma + autor). NUNCA
+  // passamos "fatos" além do título — a frase não pode alegar nada sobre o vídeo.
+  const list = candidates
+    .map((c, i) => {
+      const ctx = [c.title ?? "(sem título)", c.author ? `— ${c.author}` : ""]
+        .filter(Boolean)
+        .join(" ");
+      return `${i + 1}. [${c.sourcePlatform}] ${ctx}`;
+    })
+    .join("\n");
+
+  // M-111b/c — o lote JULGA a relevância ANTES de frasear. Endurecido após a
+  // 2ª varredura (fazendas de conteúdo "história emocional de IA" passaram):
+  // critérios com exemplos explícitos e NA DÚVIDA → IRRELEVANTE.
+  const systemInstruction =
+    "Você é o curador EXIGENTE de uma página brasileira sobre FERRAMENTAS DE " +
+    "INTELIGÊNCIA ARTIFICIAL (estilo @diegoalmeida.ia). Para CADA vídeo, decida " +
+    "se você POSTARIA. RELEVANTE (postaria) = APENAS: (a) showcase " +
+    "cinematográfico de ferramenta de IA NOMEADA (Sora, Higgsfield, Kling, Veo, " +
+    "Runway...); (b) recriação/meme de IA envolvendo marca, filme, jogo ou " +
+    "celebridade CONHECIDA GLOBALMENTE, compreensível só pela imagem; (c) clipe " +
+    "tech-viral sobre IA (ex.: 'vídeo revelado como IA'); (d) footage/screen-" +
+    "recording ligado a NOTÍCIA QUENTE de IA — vazamento, demo de laboratório, " +
+    "momento de keynote, polêmica de empresa de IA (OpenAI, Anthropic, Google...). " +
+    "IRRELEVANTE (nunca " +
+    "postaria) = fazenda de conteúdo: 'história emocional/inspiracional feita " +
+    "com IA', animação infantil/familiar, personagens religiosos ou mitológicos, " +
+    "conteúdo de apelo REGIONAL de outra cultura (não global/brasileiro), vlog, " +
+    "spam, qualquer coisa fora do universo de ferramentas de IA. " +
+    "NA DÚVIDA: relevant=false (o padrão é REJEITAR). " +
+    "Se relevante, escreva UMA frase em português do Brasil, de 15 a 25 " +
+    "palavras, que RECONTEXTUALIZA o vídeo pro nicho: OU a tradução/leitura da " +
+    "piada, OU um reframe motivacional sobre IA. " +
+    "REGRA DURA: NUNCA invente um fato além do que o título diz. " +
+    "Responda APENAS JSON válido, sem markdown, EXATAMENTE: " +
+    '{"items":[{"i":<número>,"relevant":<true|false>,"phrase":"<frase pt-BR ou vazio>"}]}';
+
+  const prompt = `Vídeos:\n${list}`;
+
+  const result = await withModelFallback((modelName) =>
+    genAI
+      .getGenerativeModel({
+        model: modelName,
+        systemInstruction,
+        generationConfig: {
+          responseMimeType: "application/json",
+          temperature: 0.9,
+        },
+      })
+      .generateContent(prompt)
+  );
+
+  const raw = result.response
+    .text()
+    .trim()
+    .replace(/^```(?:json)?\n?/, "")
+    .replace(/\n?```$/, "");
+  const parsed = JSON.parse(raw) as {
+    items?: Array<{ i?: number; relevant?: boolean; phrase?: string }>;
+  };
+
+  // M-111c — default POR FONTE quando o modelo não devolveu veredito do item:
+  // YouTube vem de busca aberta (suja) → sem veredito = REJEITA (fail-closed);
+  // Reddit/manual são pré-curados (upvotes do nicho / escolha do fundador) →
+  // sem veredito = passa sem frase (fail-open). Evidência da 2ª varredura:
+  // a benevolência deixava fazenda de conteúdo chegar ao painel.
+  const byIndex: Array<{ relevant: boolean; phrase: string | null }> =
+    candidates.map((c) => ({
+      relevant: c.sourcePlatform !== "youtube",
+      phrase: null,
+    }));
+  for (const p of parsed.items ?? []) {
+    const idx = Number(p.i) - 1; // itens são 1-based no prompt
+    if (!Number.isInteger(idx) || idx < 0 || idx >= candidates.length) continue;
+    const phrase = typeof p.phrase === "string" ? p.phrase.trim() : "";
+    byIndex[idx] = {
+      relevant: p.relevant === true,
+      phrase: phrase || null,
+    };
+  }
+  return byIndex;
+}

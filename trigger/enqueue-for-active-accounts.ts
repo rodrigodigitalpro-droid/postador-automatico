@@ -18,7 +18,19 @@ import {
   resolveNicheProfile,
   DEFAULT_PROFILE,
 } from "../src/niches/niche-profile.js";
+import { parseAutoPublishMode } from "../src/orchestration/auto-publish-mode.js";
+// M-119c — o radar abastece o autopilot: no slot de reel, candidato viral
+// baixável vira tweet-reel automático (helpers com o claim/frase isolados em
+// src/intelligence pra este cron não ganhar queries difíceis de testar).
+import {
+  fetchAutoRadarCandidate,
+  resolveRadarPhrase,
+  claimRadarCandidate,
+  releaseRadarCandidate,
+  radarStatusForMode,
+} from "../src/intelligence/radar-autopilot.js";
 import { enqueueContentTask } from "./enqueue-content.js";
+import { assembleTweetReel } from "./assemble-tweet-reel.js";
 
 /**
  * AUD-F7 — o nicho casa com uma chave do registro do motor (perfil dedicado)
@@ -65,6 +77,11 @@ const FORMAT_ROTATION_ON = !["off", "0", "false"].includes(
  *
  * Segurança: o accessToken NUNCA é lido nem logado aqui; o bloco instagram do
  * ClientConfig é sintético (ver account-to-config.ts).
+ *
+ * M-119c — RADAR NO PILOTO: quando o rodízio escolhe REEL e existe candidato
+ * viral 'new' baixável (radar M-111), o slot vira tweet-reel automático via
+ * assemble-tweet-reel (crédito da fonte na legenda; status respeita o
+ * autoPublishMode). Ver tryRadarAutopilotSlot no fim deste arquivo.
  *
  * Returns: { accountsProcessed, enqueued, skipped }
  */
@@ -266,6 +283,12 @@ export const enqueueForActiveAccountsTask = schedules.task({
         // v4.3 — redes-padrão do autopilot (seleção automática por post).
         const targetPlatforms = parseDefaultPlatforms(account.defaultPlatforms);
 
+        // M-119c (review) — TETO de 1 reel do radar POR CONTA POR DIA: com
+        // postsPerDay alto, dois slots de reel no mesmo dia consumiriam dois
+        // candidatos — em modo auto, dois clipes de TERCEIROS publicados sem
+        // revisão no mesmo dia. Conteúdo de terceiro é tempero, não prato.
+        let radarUsedThisAccount = false;
+
         for (const scheduledFor of publishTimes) {
           // M-69 — decide o formato deste post (rodízio que garante reels) e
           // avança o histórico local pra o próximo horário do dia se alternar.
@@ -274,6 +297,34 @@ export const enqueueForActiveAccountsTask = schedules.task({
             // M-109 — o rodízio respeita a escada do plano (allowedFormats).
             forceFormat = pickNextFormat(rotationHistory, allowedFormats);
             rotationHistory.push(forceFormat === "video" ? "reel" : forceFormat);
+          }
+
+          // M-119c — RADAR NO PILOTO: no slot de REEL, se houver candidato
+          // viral 'new' com vídeo BAIXÁVEL, o motor monta o tweet-reel (frase
+          // de recontextualização + crédito da fonte na legenda) EM VEZ do reel
+          // animado gerado do zero. Guarda-corpos: kill-switch global (env
+          // RADAR_AUTOPILOT, default on) e gate por conta (coluna
+          // radar_autopilot_enabled, default true). QUALQUER falha/ausência →
+          // fallback pro fluxo atual logo abaixo (o slot nunca fica vazio).
+          // O push de "reel" no rotationHistory acima vale igual: tweet-reel É
+          // um reel pro rodízio. Curadoria manual em /radar segue existindo.
+          if (
+            forceFormat === "video" &&
+            !radarUsedThisAccount &&
+            envFlag("RADAR_AUTOPILOT", true) &&
+            account.radarAutopilotEnabled !== false
+          ) {
+            const usedRadar = await tryRadarAutopilotSlot({
+              userId: account.userId,
+              socialAccountId: account.id,
+              autoPublishMode: account.autoPublishMode,
+              scheduledFor,
+            });
+            if (usedRadar) {
+              radarUsedThisAccount = true;
+              enqueued++;
+              continue;
+            }
           }
 
           await enqueueContentTask.trigger({
@@ -312,3 +363,99 @@ export const enqueueForActiveAccountsTask = schedules.task({
     return result;
   },
 });
+
+/**
+ * M-119c — tenta preencher UM slot de reel do autopilot com um candidato do
+ * radar. Retorna true quando o tweet-reel foi DISPARADO (slot servido); false =
+ * o chamador segue o fluxo atual (reel animado v5). NUNCA lança: qualquer erro
+ * vira fallback logado — o radar não pode derrubar a geração da conta.
+ *
+ * Ordem deliberada: frase ANTES do claim — se a frase falhar, o candidato
+ * continua 'new' pra curadoria manual no painel (nada pra desfazer).
+ */
+async function tryRadarAutopilotSlot(input: {
+  userId: string;
+  socialAccountId: string;
+  autoPublishMode: string | null;
+  scheduledFor: Date;
+}): Promise<boolean> {
+  try {
+    const candidate = await fetchAutoRadarCandidate(input.userId);
+    if (!candidate) {
+      logger.info("radar-autopilot: sem candidato utilizável — reel animado", {
+        socialAccountId: input.socialAccountId,
+      });
+      return false;
+    }
+
+    // Frase = a sugerida da varredura; ausente (429 na descoberta) → gera UMA
+    // agora com o MESMO juiz/prompt (withModelFallback por dentro). Sem frase
+    // NUNCA publica clipe de terceiro (a recontextualização é o post).
+    const phrase = await resolveRadarPhrase(candidate);
+    if (!phrase) {
+      logger.warn(
+        "radar-autopilot: candidato sem frase de recontextualização — reel animado",
+        { candidateId: candidate.id }
+      );
+      return false;
+    }
+
+    // Claim atômico 'new'→'building' (mesmo lock otimista do painel /radar):
+    // corrida com clique manual ou outro slot do dia nunca monta 2x.
+    const claimed = await claimRadarCandidate(candidate.id, input.userId);
+    if (!claimed) {
+      logger.info(
+        "radar-autopilot: candidato já reivindicado por outro fluxo — reel animado",
+        { candidateId: candidate.id }
+      );
+      return false;
+    }
+
+    // O STATUS da publication respeita o autoPublishMode da conta: auto →
+    // 'approved'; manual/gate → 'pending' (ver radarStatusForMode — o
+    // quality-gate pontua conteúdo GERADO, não clipe de terceiro).
+    const requestedStatus = radarStatusForMode(
+      parseAutoPublishMode(input.autoPublishMode)
+    );
+
+    try {
+      await assembleTweetReel.trigger({
+        candidateId: candidate.id,
+        phrase,
+        socialAccountId: input.socialAccountId,
+        userId: input.userId,
+        requestedStatus,
+        scheduledFor: input.scheduledFor.toISOString(),
+      });
+    } catch (err) {
+      // Rollback do claim (o motor nem chegou a rodar) — mesmo padrão do painel.
+      await releaseRadarCandidate(candidate.id, input.userId);
+      logger.warn(
+        "radar-autopilot: disparo da montagem falhou — candidato devolvido, reel animado",
+        {
+          candidateId: candidate.id,
+          error: err instanceof Error ? err.message : String(err),
+        }
+      );
+      return false;
+    }
+
+    logger.info(
+      `radar-autopilot: candidato ${candidate.id} usado no slot de reel`,
+      {
+        candidateId: candidate.id,
+        socialAccountId: input.socialAccountId,
+        requestedStatus,
+        scheduledFor: input.scheduledFor.toISOString(),
+      }
+    );
+    return true;
+  } catch (err) {
+    // Falha inesperada (query do radar etc.) → fallback, nunca derruba a conta.
+    logger.warn("radar-autopilot: falha inesperada — reel animado", {
+      socialAccountId: input.socialAccountId,
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return false;
+  }
+}

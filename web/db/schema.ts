@@ -169,6 +169,15 @@ export const socialAccounts = pgTable(
     // Exige a permissão instagram_manage_messages no OAuth do Instagram — se
     // faltar, o cron loga e segue (falha graciosa), sem quebrar o resto.
     commentDmEnabled: boolean('comment_dm_enabled').default(false).notNull(),
+    // ── M-119c #radar-no-piloto — reels do radar no piloto automático ──
+    // Quando true, no dia em que o rodízio escolhe reel e existe candidato 'new'
+    // do Radar de Virais (M-111) com vídeo BAIXÁVEL, o motor monta o tweet-reel
+    // sozinho (recontextualização por IA + crédito da fonte na legenda) em vez
+    // de gerar o reel animado. false = radar só manual (página /radar).
+    // Default TRUE (diferente do opt-in do comment-dm): o radar já é restrito ao
+    // fundador via env VIRAL_RADAR_USER_ID — sem candidato a coluna é inerte,
+    // blast radius mínimo. Kill-switch global por env RADAR_AUTOPILOT no motor.
+    radarAutopilotEnabled: boolean('radar_autopilot_enabled').default(true).notNull(),
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at')
       .defaultNow()

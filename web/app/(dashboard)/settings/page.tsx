@@ -124,6 +124,9 @@ export default async function SettingsPage() {
             trendjackingEnabled: primary.trendjackingEnabled ?? true,
             followSlideEnabled: primary.followSlideEnabled ?? true,
             reelVoice: primary.reelVoice ?? '',
+            // M-119c #radar-no-piloto — reels do radar no piloto (default true
+            // no schema: radar restrito ao fundador, coluna inerte sem candidato).
+            radarAutopilotEnabled: primary.radarAutopilotEnabled ?? true,
             // M-114 #comment-to-DM — opt-in do funil (default false no schema).
             commentDmEnabled: primary.commentDmEnabled ?? false,
           }}

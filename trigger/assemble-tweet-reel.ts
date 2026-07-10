@@ -3,14 +3,18 @@
 // M-111 — MONTADOR do "reel modo tweet". Pega um candidato viral (Reddit/YouTube)
 // já descoberto pelo radar (tabela viral_candidates), baixa o clipe, renderiza o
 // overlay de tweet (card + frase PT-BR recontextualizada), monta o reel
-// letterboxed com áudio original e ENFILEIRA uma publicação 'pending' (NUNCA
-// publica automático — conteúdo de terceiro exige aprovação humana; a fonte é
-// creditada na legenda quando identificável).
+// letterboxed com áudio original e ENFILEIRA uma publicação (default 'pending' —
+// aprovação humana; a fonte é creditada na legenda quando identificável).
 //
-// Contrato do payload (FIXO): { candidateId, phrase, socialAccountId, userId }.
+// Contrato do payload: { candidateId, phrase, socialAccountId, userId } +
+// opcionais do M-119c (requestedStatus, scheduledFor — ver o run abaixo). O
+// shape base segue FIXO: o painel /radar chama sem os opcionais e nada muda.
 //
 // SEGURANÇA EDITORIAL (inegociável):
-//   • a publicação entra como 'pending' — o operador aprova no painel antes de ir;
+//   • DEFAULT: a publicação entra como 'pending' — o operador aprova no painel;
+//     M-119c: o radar-autopilot pode pedir 'approved' SOMENTE quando o
+//     autoPublishMode da conta é 'auto' (piloto total, escolha explícita do
+//     dono; kill-switch RADAR_AUTOPILOT + radar_autopilot_enabled por conta);
 //   • a legenda credita a fonte ("🎥 via <author> — <plataforma>") quando há autor;
 //   • CTA aponta pra legenda (nunca promete DM/link na bio).
 //
@@ -40,6 +44,14 @@ import { buildTweetReelCaption } from "../src/media/tweet-reel-caption.js";
 /** Teto de download do clipe (anti-abuso; DASH/mp4 de reels/short cabem folgados). */
 const MAX_VIDEO_BYTES = 200 * 1024 * 1024;
 const DOWNLOAD_TIMEOUT_MS = 60_000;
+
+/** M-119c (review) — ISO válido → Date; ausente/ilegível → null (o publish
+ * pega no próximo ciclo, igual ao fluxo manual). PURA. */
+function parseScheduledFor(raw: string | undefined): Date | null {
+  if (!raw) return null;
+  const d = new Date(raw);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
 
 /**
  * Baixa uma URL de mídia para um arquivo temp, com timeout e TETO de bytes.
@@ -155,6 +167,23 @@ export const assembleTweetReel = task({
     phrase: string;
     socialAccountId: string;
     userId: string;
+    /**
+     * M-119c — status inicial da publication. AUSENTE → 'pending' (fluxo
+     * MANUAL do painel /radar: aprovação humana obrigatória — compat total).
+     * O radar-autopilot passa 'approved' SOMENTE quando o autoPublishMode da
+     * conta é 'auto' (o dono pediu piloto total; ver radarStatusForMode em
+     * src/intelligence/radar-autopilot.ts). O crédito da fonte na legenda é
+     * inegociável nos DOIS caminhos (buildTweetReelCaption, mais abaixo).
+     */
+    requestedStatus?: "pending" | "approved";
+    /**
+     * M-119c — horário do slot do autopilot (ISO 8601). Preenche scheduled_for
+     * da publication pra o reel sair no horário planejado do dia (o
+     * publish-approved só publica quando scheduledFor <= agora). Ausente
+     * (painel manual) → null: comportamento atual (sai no próximo ciclo
+     * após aprovação).
+     */
+    scheduledFor?: string;
   }) => {
     const { candidateId, phrase, socialAccountId, userId } = payload;
 
@@ -287,7 +316,7 @@ export const assembleTweetReel = task({
       const key = makeR2Key(clientId, "mp4");
       const mediaUrl = await uploadToR2(key, mp4, "video/mp4");
 
-      // ── Publicação 'pending' (revisão humana; nunca publica automático) ────
+      // ── Publicação na fila (default 'pending' — revisão humana) ───────────
       const caption = buildTweetReelCaption({
         phrase,
         author: candidate.author,
@@ -310,7 +339,13 @@ export const assembleTweetReel = task({
         caption,
         hashtags,
         mediaUrl,
-        status: "pending", // SEGURANÇA EDITORIAL: aprovação humana obrigatória
+        // SEGURANÇA EDITORIAL: default 'pending' (aprovação humana). 'approved'
+        // só chega via radar-autopilot com a conta em modo 'auto' (M-119c).
+        status: payload.requestedStatus ?? "pending",
+        // M-119c — slot do autopilot (quando há); manual → null (fluxo atual).
+        // ISO inválido → null (review: Invalid Date estouraria só no INSERT,
+        // com erro opaco); null = publica no próximo ciclo, comportamento manual.
+        scheduledFor: parseScheduledFor(payload.scheduledFor),
         // v4.2 — alvo padrão: só Instagram (JSON; o publish resolve).
         targetPlatforms: JSON.stringify(["instagram"]),
         createdAt: now,
@@ -324,7 +359,9 @@ export const assembleTweetReel = task({
         .where(and(eq(viralCandidates.id, candidateId), eq(viralCandidates.userId, userId)));
 
       console.log(
-        `[assemble-tweet-reel] candidato ${candidateId} → publicação pending ${publicationId} (${mediaUrl})`
+        `[assemble-tweet-reel] candidato ${candidateId} → publicação ${
+          payload.requestedStatus ?? "pending"
+        } ${publicationId} (${mediaUrl})`
       );
       return { ok: true as const, publicationId, mediaUrl };
     } catch (e) {

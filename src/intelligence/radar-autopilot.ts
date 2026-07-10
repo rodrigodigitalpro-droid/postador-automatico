@@ -1,0 +1,197 @@
+// src/intelligence/radar-autopilot.ts
+//
+// M-119c — O RADAR ABASTECE O PILOTO AUTOMÁTICO.
+//
+// O Radar de Virais (M-111) era só manual: o fundador triava candidatos na
+// página /radar e clicava "Montar reel". Este módulo dá ao MOTOR o mesmo poder,
+// no lugar certo: no dia em que o rodízio de formatos (M-69/M-109) escolhe
+// reel, se existir candidato 'new' com vídeo BAIXÁVEL, o slot vira um
+// tweet-reel automático (frase de recontextualização + crédito da fonte na
+// legenda) em vez do reel animado gerado do zero.
+//
+// GUARDA-CORPOS (inegociáveis):
+//   • kill-switch global por env RADAR_AUTOPILOT (default ON — lido no enqueue);
+//   • gate por conta via coluna radar_autopilot_enabled (default true; o radar
+//     já é restrito ao fundador via VIRAL_RADAR_USER_ID — blast radius mínimo);
+//   • SEM frase de recontextualização NUNCA publica (a frase É o post);
+//   • crédito da fonte na legenda é do buildTweetReelCaption (caminho único);
+//   • qualquer falha → fallback pro fluxo atual (reel animado), nunca slot vazio.
+//
+// As funções PURAS (pickAutoRadarCandidate, radarStatusForMode) são testáveis
+// sem rede/DB; as com I/O (fetch/claim/release/resolve) isolam o acesso a banco
+// pra o cron de enqueue não ganhar queries novas difíceis de mockar.
+import { and, eq } from "drizzle-orm";
+import { db } from "../db/client.js";
+import { viralCandidates } from "../db/schema.js";
+import { judgeAndPhraseBatch } from "./radar-phrase.js";
+import type { AutoPublishMode } from "../orchestration/auto-publish-mode.js";
+
+/** Subconjunto de viral_candidates que o autopilot usa (shape do fetch). */
+export interface AutoRadarCandidate {
+  id: string;
+  status: string;
+  /** MP4 direto (hoje só Reddit tem). null = não baixável → INUTILIZÁVEL aqui. */
+  videoUrl: string | null;
+  /** Upvotes (Reddit) / views (YouTube) — critério de desempate do picker. */
+  score: number | null;
+  /** Frase PT-BR da varredura; null sob 429 → o autopilot gera uma na hora. */
+  suggestedPhrase: string | null;
+  sourcePlatform: string;
+  title: string | null;
+  author: string | null;
+}
+
+/**
+ * PURA — escolhe o melhor candidato UTILIZÁVEL do lote: status 'new' (aguardando
+ * triagem; 'building'/'used'/'dismissed'/'failed' nunca entram), videoUrl
+ * presente (baixável — YouTube/manual sem resolução ficam pra curadoria manual)
+ * e MAIOR score. Empate → o primeiro na ordem recebida (ordem de descoberta).
+ * Retorna null quando nada serve (o chamador cai no reel animado).
+ */
+export function pickAutoRadarCandidate<
+  T extends Pick<AutoRadarCandidate, "status" | "videoUrl" | "score">,
+>(candidates: readonly T[]): T | null {
+  let best: T | null = null;
+  for (const c of candidates ?? []) {
+    if (c.status !== "new") continue;
+    if (!c.videoUrl) continue;
+    if (best === null || (c.score ?? 0) > (best.score ?? 0)) best = c;
+  }
+  return best;
+}
+
+/**
+ * PURA — status inicial da publication do tweet-reel automático, respeitando o
+ * autoPublishMode da conta (M-119c):
+ *   • 'auto'   → 'approved' (o dono pediu piloto total; kill-switch + gate por
+ *     conta continuam valendo por fora);
+ *   • 'manual' → 'pending' (revisão humana, default do produto);
+ *   • 'gate'   → 'pending': o quality-gate (M-65) pontua CONTEÚDO GERADO pela
+ *     IA (legenda/roteiro autorais) — não se aplica a clipe de terceiro + frase
+ *     curta. Sem nota aplicável, o caminho SEGURO do modo gate é revisão humana.
+ */
+export function radarStatusForMode(
+  mode: AutoPublishMode
+): "pending" | "approved" {
+  return mode === "auto" ? "approved" : "pending";
+}
+
+/**
+ * Busca os candidatos 'new' do usuário e aplica o picker puro. O cap de 30
+ * 'new' vivos por usuário (NEW_CANDIDATES_CAP, aplicado na descoberta) limita
+ * o resultado — sem necessidade de LIMIT aqui, e o ranking fica em UM lugar
+ * testado (pickAutoRadarCandidate). Retorna null quando nada é utilizável.
+ */
+export async function fetchAutoRadarCandidate(
+  userId: string
+): Promise<AutoRadarCandidate | null> {
+  const rows = await db
+    .select({
+      id: viralCandidates.id,
+      status: viralCandidates.status,
+      videoUrl: viralCandidates.videoUrl,
+      score: viralCandidates.score,
+      suggestedPhrase: viralCandidates.suggestedPhrase,
+      sourcePlatform: viralCandidates.sourcePlatform,
+      title: viralCandidates.title,
+      author: viralCandidates.author,
+    })
+    .from(viralCandidates)
+    .where(
+      and(
+        eq(viralCandidates.userId, userId),
+        eq(viralCandidates.status, "new")
+      )
+    );
+  return pickAutoRadarCandidate(rows);
+}
+
+/**
+ * Resolve a frase de recontextualização do candidato:
+ *   1. a suggested_phrase da varredura (caminho normal);
+ *   2. ausente (429 na descoberta) → gera UMA agora com o MESMO juiz/prompt da
+ *      varredura (judgeAndPhraseBatch com lote de 1, withModelFallback por
+ *      dentro). Se o juiz reprovar a relevância OU não devolver frase OU
+ *      falhar (quota/JSON), retorna null — o candidato NÃO é usado (nunca
+ *      publicamos clipe de terceiro sem recontextualização; ele segue 'new'
+ *      pra curadoria manual no painel).
+ */
+/** Frase publicável tem corpo: o contrato do juiz pede 15-25 palavras; abaixo
+ * de 5 é lixo de parse/modelo desobediente — melhor não usar o candidato
+ * (review M-119c). PURA. */
+export function isUsablePhrase(phrase: string): boolean {
+  return phrase.trim().split(/\s+/).filter(Boolean).length >= 5;
+}
+
+export async function resolveRadarPhrase(
+  candidate: Pick<
+    AutoRadarCandidate,
+    "suggestedPhrase" | "sourcePlatform" | "title" | "author"
+  >
+): Promise<string | null> {
+  const existing = candidate.suggestedPhrase?.trim();
+  if (existing && isUsablePhrase(existing)) return existing;
+  try {
+    const [verdict] = await judgeAndPhraseBatch([candidate]);
+    const phrase = verdict?.phrase?.trim() ?? "";
+    return verdict?.relevant && isUsablePhrase(phrase) ? phrase : null;
+  } catch {
+    // Falha do juiz (429 duplo / sem chave / JSON inválido) → sem frase, sem
+    // candidato. O chamador loga e cai no reel animado.
+    return null;
+  }
+}
+
+/**
+ * Claim atômico 'new' → 'building' (MESMO lock otimista da action buildViralReel
+ * do painel /radar): o WHERE status='new' garante que uma corrida — clique
+ * manual simultâneo ou dois slots de reel no mesmo dia — nunca monta o mesmo
+ * candidato duas vezes. false = outro fluxo ganhou (o chamador cai no fallback).
+ */
+export async function claimRadarCandidate(
+  candidateId: string,
+  userId: string
+): Promise<boolean> {
+  const claimed = await db
+    .update(viralCandidates)
+    .set({ status: "building" })
+    .where(
+      and(
+        eq(viralCandidates.id, candidateId),
+        eq(viralCandidates.userId, userId),
+        eq(viralCandidates.status, "new")
+      )
+    )
+    .returning({ id: viralCandidates.id });
+  return claimed.length > 0;
+}
+
+/**
+ * Rollback do claim quando o DISPARO da montagem falhou (o motor nem rodou):
+ * devolve o candidato pra triagem. WHERE status='building' pra não sobrescrever
+ * estado alheio (mesmo padrão do rollback do painel). Best-effort: falha aqui é
+ * engolida (o pior caso é um candidato preso em 'building', visível no painel).
+ */
+export async function releaseRadarCandidate(
+  candidateId: string,
+  userId: string
+): Promise<void> {
+  try {
+    await db
+      .update(viralCandidates)
+      .set({ status: "new" })
+      .where(
+        and(
+          eq(viralCandidates.id, candidateId),
+          eq(viralCandidates.userId, userId),
+          eq(viralCandidates.status, "building")
+        )
+      );
+  } catch (err) {
+    console.warn(
+      `[radar-autopilot] rollback do claim falhou (candidato ${candidateId} pode ficar 'building'): ${
+        err instanceof Error ? err.message : String(err)
+      }`
+    );
+  }
+}

@@ -5,8 +5,10 @@ import { db } from "../src/db/client.js";
 import { socialAccounts, viralCandidates } from "../src/db/schema.js";
 import { decryptToken } from "../src/crypto/token-crypto.js";
 import { envInt } from "../src/config/env.js";
-import { withModelFallback } from "../src/generation/gemini-client.js";
-import { GoogleGenerativeAI } from "@google/generative-ai";
+// M-119c — o juiz+fraseador virou módulo compartilhado (src/intelligence/
+// radar-phrase.ts): o radar-autopilot gera a MESMA frase quando o candidato
+// entrou sem ela. Comportamento idêntico ao local antigo.
+import { judgeAndPhraseBatch } from "../src/intelligence/radar-phrase.js";
 import {
   passesHeuristicQuality,
   fetchYouTubeViewCounts,
@@ -279,7 +281,12 @@ async function fetchYouTubeFromDono(userId: string): Promise<RadarCandidate[]> {
     );
     const out: RadarCandidate[] = [];
     for (const q of queries) {
-      out.push(...(await fetchYouTubeViralShowcases(q, accessToken)));
+      // M-119b — dois modos por query: "proven" (campeões da semana) tem topo
+      // ESTÁVEL que o dedup esgota em 1-2 dias e o radar secava (caso real:
+      // varredura achou 7, inseriu 0 — tudo repetido); "surging" (últimas 48h
+      // por data, piso de views logo abaixo) é o que traz sangue novo todo dia.
+      out.push(...(await fetchYouTubeViralShowcases(q, accessToken, "proven")));
+      out.push(...(await fetchYouTubeViralShowcases(q, accessToken, "surging")));
     }
     // M-111b — "viral" precisa de NÚMERO: a search API não traz views, então
     // 1 chamada videos.list enche o score com as views REAIS e o piso corta o
@@ -343,101 +350,6 @@ async function youtubeAccessToken(refreshToken: string): Promise<string | null> 
   return res.ok && data.access_token ? data.access_token : null;
 }
 
-/**
- * Gera as frases de recontextualização PT-BR em UM ÚNICO lote (1 chamada). Usa
- * withModelFallback (free tier resiliente — flash → flash-lite sob 429). Retorna
- * um array ALINHADO por índice com `candidates` (null onde o modelo não devolveu
- * frase). LANÇA em falha dura (sem chave / 429 persistente / JSON inválido) — o
- * chamador trata (candidatos entram sem frase). NÃO inventa fato além do título.
- */
-async function judgeAndPhraseBatch(
-  candidates: RadarCandidate[]
-): Promise<Array<{ relevant: boolean; phrase: string | null }>> {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    throw new Error("GEMINI_API_KEY ausente — sem geração de frases");
-  }
-  const genAI = new GoogleGenerativeAI(apiKey);
-
-  // Lista numerada com título + contexto mínimo (plataforma + autor). NUNCA
-  // passamos "fatos" além do título — a frase não pode alegar nada sobre o vídeo.
-  const list = candidates
-    .map((c, i) => {
-      const ctx = [c.title ?? "(sem título)", c.author ? `— ${c.author}` : ""]
-        .filter(Boolean)
-        .join(" ");
-      return `${i + 1}. [${c.sourcePlatform}] ${ctx}`;
-    })
-    .join("\n");
-
-  // M-111b/c — o lote JULGA a relevância ANTES de frasear. Endurecido após a
-  // 2ª varredura (fazendas de conteúdo "história emocional de IA" passaram):
-  // critérios com exemplos explícitos e NA DÚVIDA → IRRELEVANTE.
-  const systemInstruction =
-    "Você é o curador EXIGENTE de uma página brasileira sobre FERRAMENTAS DE " +
-    "INTELIGÊNCIA ARTIFICIAL (estilo @diegoalmeida.ia). Para CADA vídeo, decida " +
-    "se você POSTARIA. RELEVANTE (postaria) = APENAS: (a) showcase " +
-    "cinematográfico de ferramenta de IA NOMEADA (Sora, Higgsfield, Kling, Veo, " +
-    "Runway...); (b) recriação/meme de IA envolvendo marca, filme, jogo ou " +
-    "celebridade CONHECIDA GLOBALMENTE, compreensível só pela imagem; (c) clipe " +
-    "tech-viral sobre IA (ex.: 'vídeo revelado como IA'); (d) footage/screen-" +
-    "recording ligado a NOTÍCIA QUENTE de IA — vazamento, demo de laboratório, " +
-    "momento de keynote, polêmica de empresa de IA (OpenAI, Anthropic, Google...). " +
-    "IRRELEVANTE (nunca " +
-    "postaria) = fazenda de conteúdo: 'história emocional/inspiracional feita " +
-    "com IA', animação infantil/familiar, personagens religiosos ou mitológicos, " +
-    "conteúdo de apelo REGIONAL de outra cultura (não global/brasileiro), vlog, " +
-    "spam, qualquer coisa fora do universo de ferramentas de IA. " +
-    "NA DÚVIDA: relevant=false (o padrão é REJEITAR). " +
-    "Se relevante, escreva UMA frase em português do Brasil, de 15 a 25 " +
-    "palavras, que RECONTEXTUALIZA o vídeo pro nicho: OU a tradução/leitura da " +
-    "piada, OU um reframe motivacional sobre IA. " +
-    "REGRA DURA: NUNCA invente um fato além do que o título diz. " +
-    "Responda APENAS JSON válido, sem markdown, EXATAMENTE: " +
-    '{"items":[{"i":<número>,"relevant":<true|false>,"phrase":"<frase pt-BR ou vazio>"}]}';
-
-  const prompt = `Vídeos:\n${list}`;
-
-  const result = await withModelFallback((modelName) =>
-    genAI
-      .getGenerativeModel({
-        model: modelName,
-        systemInstruction,
-        generationConfig: {
-          responseMimeType: "application/json",
-          temperature: 0.9,
-        },
-      })
-      .generateContent(prompt)
-  );
-
-  const raw = result.response
-    .text()
-    .trim()
-    .replace(/^```(?:json)?\n?/, "")
-    .replace(/\n?```$/, "");
-  const parsed = JSON.parse(raw) as {
-    items?: Array<{ i?: number; relevant?: boolean; phrase?: string }>;
-  };
-
-  // M-111c — default POR FONTE quando o modelo não devolveu veredito do item:
-  // YouTube vem de busca aberta (suja) → sem veredito = REJEITA (fail-closed);
-  // Reddit/manual são pré-curados (upvotes do nicho / escolha do fundador) →
-  // sem veredito = passa sem frase (fail-open). Evidência da 2ª varredura:
-  // a benevolência deixava fazenda de conteúdo chegar ao painel.
-  const byIndex: Array<{ relevant: boolean; phrase: string | null }> =
-    candidates.map((c) => ({
-      relevant: c.sourcePlatform !== "youtube",
-      phrase: null,
-    }));
-  for (const p of parsed.items ?? []) {
-    const idx = Number(p.i) - 1; // itens são 1-based no prompt
-    if (!Number.isInteger(idx) || idx < 0 || idx >= candidates.length) continue;
-    const phrase = typeof p.phrase === "string" ? p.phrase.trim() : "";
-    byIndex[idx] = {
-      relevant: p.relevant === true,
-      phrase: phrase || null,
-    };
-  }
-  return byIndex;
-}
+// judgeAndPhraseBatch morava aqui; movido SEM mudança de comportamento para
+// src/intelligence/radar-phrase.ts (M-119c — o radar-autopilot reusa o mesmo
+// juiz/prompt pra gerar a frase que faltou na varredura).

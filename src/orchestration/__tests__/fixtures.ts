@@ -42,6 +42,8 @@ export function makeAccount(
     reelVoice: null,
     // M-114 — comment-to-DM é OPT-IN (default desligado).
     commentDmEnabled: false,
+    // M-119c — radar no piloto (default LIGADO, espelha o default do schema).
+    radarAutopilotEnabled: true,
     isActive: true,
     regenerationsUsedThisMonth: 0,
     regenerationsResetAt: null,

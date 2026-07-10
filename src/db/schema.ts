@@ -129,6 +129,14 @@ export const socialAccounts = pgTable(
     // rastreável e o cron comment-dm responde no direct quem comenta a keyword.
     // Default FALSE: conta existente não entra no funil sem ação do cliente.
     commentDmEnabled: boolean("comment_dm_enabled").default(false).notNull(),
+    // M-119c #radar-no-piloto — reels do radar no piloto (espelha web/db).
+    // true = no dia de reel, candidato 'new' do radar com vídeo baixável vira
+    // tweet-reel automático (crédito da fonte na legenda); false = radar só
+    // manual. Default TRUE: radar restrito ao fundador (VIRAL_RADAR_USER_ID),
+    // coluna inerte sem candidato. Kill-switch global: env RADAR_AUTOPILOT.
+    radarAutopilotEnabled: boolean("radar_autopilot_enabled")
+      .default(true)
+      .notNull(),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at")
       .defaultNow()
