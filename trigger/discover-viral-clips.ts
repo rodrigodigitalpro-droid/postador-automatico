@@ -279,14 +279,22 @@ async function fetchYouTubeFromDono(userId: string): Promise<RadarCandidate[]> {
       process.env.VIRAL_YT_QUERIES,
       DEFAULT_YT_QUERIES
     );
+    // M-119b — o surging usa a PRÓPRIA lista (curta): a matriz de teste real
+    // provou que as queries ancoradas longas retornam ZERO em 48h/order=date.
+    const surgingQueries = parseCsvEnv(
+      process.env.VIRAL_YT_QUERIES_SURGING,
+      DEFAULT_YT_QUERIES_SURGING
+    );
     const proven: RadarCandidate[] = [];
     const surging: RadarCandidate[] = [];
+    // M-119b — dois modos: "proven" (campeões da semana, queries ancoradas) tem
+    // topo ESTÁVEL que o dedup esgota em 1-2 dias e o radar secava (caso real:
+    // varredura achou 7, inseriu 0 — tudo repetido); "surging" (últimas 48h por
+    // data, queries curtas, piso de 10k logo abaixo) traz sangue novo todo dia.
     for (const q of queries) {
-      // M-119b — dois modos por query: "proven" (campeões da semana) tem topo
-      // ESTÁVEL que o dedup esgota em 1-2 dias e o radar secava (caso real:
-      // varredura achou 7, inseriu 0 — tudo repetido); "surging" (últimas 48h
-      // por data, piso de views logo abaixo) é o que traz sangue novo todo dia.
       proven.push(...(await fetchYouTubeViralShowcases(q, accessToken, "proven")));
+    }
+    for (const q of surgingQueries) {
       surging.push(...(await fetchYouTubeViralShowcases(q, accessToken, "surging")));
     }
     const out = [...proven, ...surging];

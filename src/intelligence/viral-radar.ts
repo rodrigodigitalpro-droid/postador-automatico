@@ -41,6 +41,20 @@ export const DEFAULT_YT_QUERIES = [
   "AI generated short film",
 ];
 
+/** Queries do modo SURGING (M-119b; env VIRAL_YT_QUERIES_SURGING sobrepõe, CSV).
+ * CURTAS de propósito: a matriz de teste real (2026-07-10) mostrou que as
+ * queries longas/ancoradas retornam ZERO numa janela de 48h com order=date —
+ * o pool recente só aparece com o nome cru da ferramenta. O lixo que a query
+ * curta pesca junto morre nas camadas seguintes (heurísticas de idioma/
+ * hashtag, piso de 10k views em 48h e juiz Gemini fail-closed). */
+export const DEFAULT_YT_QUERIES_SURGING = [
+  "Sora 2",
+  "Kling AI",
+  "Veo 3",
+  "Higgsfield",
+  "AI short film",
+];
+
 /** Um candidato descoberto — espelha o subconjunto do contrato viral_candidates
  * que o fetcher preenche. userId/status/discoveredAt são carimbados no cron. */
 export interface RadarCandidate {
