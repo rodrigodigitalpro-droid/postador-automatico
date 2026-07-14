@@ -661,5 +661,9 @@ function buildBackgroundPrompt(params: ImageParams): string {
     "Enquadramento: assunto na METADE DE CIMA; base mais escura e limpa reservada para um título grande sobreposto.",
     "SEM nenhum texto, letra, número, logo ou marca-d'água.",
     "EVITE clichês de IA: nada de robô humanoide, cérebro de circuito, mãos com dedos a mais, pele plástica, render 3D liso, céu estrelado genérico ou pilha de código verde.",
+    // M-121 — caso real publicado: retrato artístico de mulher com respingos de
+    // tinta numa capa sobre "processo bagunçado". Pessoa só aparece FAZENDO a
+    // ação do assunto; retrato-arte descolado do tema é proibido.
+    "PROIBIDO retrato artístico de pessoa aleatória (respingos de tinta, dupla exposição, splash art, colagem abstrata): se houver pessoa, ela está EXECUTANDO a ação do assunto na cena, nunca posando.",
   ].join(" ");
 }
