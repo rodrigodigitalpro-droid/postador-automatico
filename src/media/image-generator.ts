@@ -234,6 +234,11 @@ export async function generateImage(params: ImageParams): Promise<Buffer> {
       // valioso); stock só se a capa não vier do Gemini.
       await tryGemini();
       if (!backgroundPath) backgroundPath = await tryStock();
+    } else if (params.logoDomain && toolImageEnabled() && !backgroundPath) {
+      // M-124 (regra do fundador: UM visual âncora por slide) — slide de
+      // FERRAMENTA sem screenshot fica reservado pro LOGO sobre o gradiente
+      // limpo: pular stock/Gemini aqui evita foto aleatória atrás do selo
+      // (caso real: foto do WordPress sob o selo da OpenAI) e poupa cota.
     } else {
       // MIOLO: STOCK antes do Gemini — cobertura garantida mesmo em 429-storm.
       backgroundPath = await tryStock();
@@ -273,11 +278,16 @@ export async function generateImage(params: ImageParams): Promise<Buffer> {
   // Logo REAL da ferramenta (logo.dev) — só no template "dramatic", quando o
   // slide traz um domínio de ferramenta e o LOGO_DEV_TOKEN está configurado.
   // 100% automático, gated, fallback gracioso (sem logo → slide normal).
+  // M-124 — logo e imagem NUNCA dividem o slide (regra do fundador: um visual
+  // âncora por slide; selo sobre foto que não conversa com ele é ruído). O selo
+  // só entra quando o fundo ficou no GRADIENTE da marca — screenshot/foto
+  // presentes já são a âncora visual e seguem sem selo por cima.
   let logoPath: string | undefined;
   if (
     params.template === "dramatic" &&
     params.logoDomain &&
-    toolImageEnabled()
+    toolImageEnabled() &&
+    !backgroundPath
   ) {
     logoPath = await tryFetchToolLogo(params.logoDomain);
   }

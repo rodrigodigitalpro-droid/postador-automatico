@@ -59,6 +59,12 @@ const BROLL_DENY = [
   // stock apesar de o prompt proibi-los. "android" fica fora (celular legítimo).
   "robot", "robots", "cyborg", "humanoid", "brain", "matrix", "binary",
   "hologram",
+  // M-122 — logo/marca de terceiro como visual (espelha STOCK_DENY; caso real:
+  // logo gigante do WordPress numa capa sobre ferramentas de IA). Mídia cujo
+  // ASSUNTO é um logo alheio nunca é o visual certo — e estampa marca de
+  // terceiro no post.
+  "logo", "logos", "trademark", "emblem", "wordpress", "woocommerce",
+  "facebook", "twitter", "signage",
 ];
 
 /** Alguma tag do clipe bate na denylist? (palavra inteira, minúsculo). */

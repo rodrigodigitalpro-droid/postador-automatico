@@ -10,6 +10,7 @@ import { viralCandidates, socialAccounts } from '@/db/schema';
 import { eq, and } from 'drizzle-orm';
 import { getUserAccess, PAYWALL_MESSAGE } from '@/lib/access';
 import { triggerTask } from '@/lib/trigger';
+import { resolveXVideo } from '@/lib/x-video';
 
 // ============================================================
 // M-111 — RADAR DE VIRAIS (actions do painel).
@@ -241,13 +242,15 @@ export async function dismissCandidate(
 // ============================================================
 // ACTION 3: addManualCandidate — o fundador cola um link que encontrou
 //
-// Cria um candidato source_platform 'manual' com video_url NULL (precisa
-// resolver) e title = a própria URL (o fundador reconhece o que colou).
+// M-123 — link do X/TWITTER é resolvido NA HORA (fxtwitter, grátis, sem
+// chave): entra com video_url (MP4 do CDN do X), texto do tweet como title,
+// @autor e views como score — destrava o "Montar reel" E o piloto automático
+// (M-119c) no slot de reel. O X virou a fonte PRIMÁRIA do radar (decisão do
+// fundador: é onde os virais do nicho circulam, e o formato tweet-reel é
+// nativamente um post do X).
 //
-// FORA DO V1 (explícito): o download automático de IG/TikTok NÃO é feito aqui —
-// o candidato manual entra sem video_url e o botão "Montar reel" fica
-// desabilitado até uma resolução futura existir. Colar o link é só para
-// PARQUEAR a descoberta humana ao lado das automáticas.
+// IG/TikTok seguem FORA (sem download viável grátis): candidato entra com
+// video_url NULL, botão travado — colar só PARQUEIA a descoberta humana.
 // ============================================================
 
 const addManualCandidateSchema = z.object({
@@ -263,7 +266,7 @@ const addManualCandidateSchema = z.object({
 });
 
 export type AddManualCandidateResult =
-  | { success: true }
+  | { success: true; resolved: boolean }
   | { success: false; error: string };
 
 export async function addManualCandidate(
@@ -281,14 +284,21 @@ export async function addManualCandidate(
   }
 
   try {
+    // M-123 — link do X? Resolve o MP4 + texto + autor na hora (fxtwitter).
+    // Falha graciosa: null → parqueia como antes (sem vídeo, botão travado).
+    const xVideo = await resolveXVideo(parsed.data.url);
+
     await db.insert(viralCandidates).values({
       userId,
-      sourcePlatform: 'manual',
+      sourcePlatform: xVideo ? 'x' : 'manual',
       sourceUrl: parsed.data.url,
-      // v1: sem download automático de IG/TikTok — entra sem vídeo, o botão
-      // "Montar reel" fica travado até uma resolução futura preencher video_url.
-      videoUrl: null,
-      title: parsed.data.url,
+      // X resolvido → MP4 do CDN oficial (destrava Montar reel + autopilot);
+      // IG/TikTok → sem vídeo, o botão fica travado (parqueia a descoberta).
+      videoUrl: xVideo?.videoUrl ?? null,
+      thumbnailUrl: xVideo?.thumbnailUrl ?? null,
+      title: xVideo?.text ?? parsed.data.url,
+      author: xVideo?.author ?? null,
+      score: xVideo?.views ?? 0,
       status: 'new',
     })
       // Dedup no banco (UNIQUE user_id+source_url): colar o mesmo link 2x não
@@ -296,7 +306,7 @@ export async function addManualCandidate(
       .onConflictDoNothing();
 
     revalidatePath('/radar');
-    return { success: true };
+    return { success: true, resolved: Boolean(xVideo) };
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Erro desconhecido';
     return { success: false, error: message };

@@ -33,6 +33,12 @@ export const STOCK_DENY: string[] = [
   // cérebro. "android" fica FORA de propósito (casaria foto legítima de celular).
   "robot", "robots", "cyborg", "humanoid", "brain", "matrix", "binary",
   "hologram",
+  // M-122 — foto de LOGO/MARCA DE TERCEIRO como fundo (caso real: logo gigante
+  // do WordPress numa capa sobre ferramentas de IA). Foto de banco cujo assunto
+  // é um logo/marca quase nunca é o fundo certo — e estampa marca alheia no
+  // post. As tags dessas fotos carregam esses termos.
+  "logo", "logos", "trademark", "emblem", "wordpress", "woocommerce",
+  "facebook", "twitter", "signage",
 ];
 
 /**

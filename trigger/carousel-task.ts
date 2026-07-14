@@ -1,5 +1,5 @@
 // trigger/carousel-task.ts
-import { task, AbortTaskRunError } from "@trigger.dev/sdk";
+import { task, AbortTaskRunError, logger } from "@trigger.dev/sdk";
 import { unlink } from "node:fs/promises";
 import { eq } from "drizzle-orm";
 import { ClientConfigSchema } from "../src/schemas/client-config.js";
@@ -198,6 +198,25 @@ export const carouselTask = task({
     const hasPerSlideQueries =
       Array.isArray(payload.slideQueries) && payload.slideQueries.length > 0;
 
+    // M-122 — TRAVA do selo de logo na CAPA: post-ROUNDUP (2+ ferramentas
+    // distintas no miolo) não tem marca central única, então a capa NÃO ganha
+    // selo — caso real: post "o erro é usar SÓ o ChatGPT" saiu com o selo da
+    // OpenAI (a marca que o texto critica). Determinístico, vale mesmo quando
+    // a IA desobedece o contrato do slideDomains[0].
+    const distinctContentDomains = new Set(
+      (payload.slideDomains ?? [])
+        .slice(1)
+        .map((d) => (d ?? "").trim().toLowerCase())
+        .filter(Boolean)
+    );
+    const coverLogoBlocked = distinctContentDomains.size >= 2;
+    if (coverLogoBlocked && payload.slideDomains?.[0]?.trim()) {
+      logger.info(
+        "carousel-task: selo da capa SUPRIMIDO (roundup com 2+ ferramentas — sem marca central)",
+        { domains: [...distinctContentDomains] }
+      );
+    }
+
     try {
       // Gerar cada slide sequencialmente (evitar sobrecarga de memória, per threat model)
       for (let i = 0; i < payload.slides.length; i++) {
@@ -230,7 +249,9 @@ export const carouselTask = task({
           // M-103 — query casada com o PRÓPRIO slide (capa=tema; miolo=sua query).
           imageQuery: slideImageQuery,
           // Logo real da ferramenta deste slide (domínio alinhado por índice).
-          logoDomain: payload.slideDomains?.[i],
+          // M-122 — capa de roundup nunca leva selo (ver trava acima).
+          logoDomain:
+            i === 0 && coverLogoBlocked ? undefined : payload.slideDomains?.[i],
           // M-103 — orçamento compartilhado do carrossel (SEMPRE definido → a
           // cascata respeita o teto; os caps já embutem o kill-switch slideImagesOn).
           carouselBudget,

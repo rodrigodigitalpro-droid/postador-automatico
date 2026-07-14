@@ -46,14 +46,16 @@ const SOURCE_META: Record<
   reddit: { label: 'Reddit', icon: Flame, variant: 'secondary' },
   youtube: { label: 'YouTube', icon: MonitorPlay, variant: 'destructive' },
   manual: { label: 'Manual', icon: Link2, variant: 'outline' },
+  // M-123 — link do X colado pelo fundador e resolvido na hora (vídeo pronto).
+  x: { label: 'X', icon: Link2, variant: 'secondary' },
 };
 
 /**
  * Formata o score em pt-BR compacto: ⬆ 12,4 mil (Reddit/upvotes) ou 👁 1,2 mi
- * (YouTube/views). Abaixo de 1000 mostra o número cru. Sempre um sinal claro.
+ * (YouTube e X/views). Abaixo de 1000 mostra o número cru. Sempre um sinal claro.
  */
 function formatScore(score: number, platform: string): string {
-  const prefix = platform === 'youtube' ? '👁' : '⬆';
+  const prefix = platform === 'youtube' || platform === 'x' ? '👁' : '⬆';
   const compact = new Intl.NumberFormat('pt-BR', {
     notation: 'compact',
     compactDisplay: 'long',
@@ -402,7 +404,12 @@ export function AddManualCandidateForm() {
         toast.error(result.error);
       } else {
         setUrl('');
-        toast.success('Link adicionado ao radar.');
+        // M-123 — link do X resolvido = vídeo pronto pra montar na hora.
+        toast.success(
+          result.resolved
+            ? 'Vídeo do X resolvido — pronto pra montar o reel! 🎬'
+            : 'Link adicionado ao radar (sem download automático pra essa rede — fica parqueado).',
+        );
         router.refresh();
       }
     });
@@ -418,7 +425,7 @@ export function AddManualCandidateForm() {
           type="url"
           value={url}
           onChange={(e) => setUrl(e.target.value)}
-          placeholder="Cole um link (Instagram, TikTok, etc.) que você achou…"
+          placeholder="Cole um link do X (ou Instagram/TikTok) que você achou…"
           disabled={isPending}
           aria-label="Link do candidato manual"
           inputMode="url"
@@ -427,8 +434,10 @@ export function AddManualCandidateForm() {
           <p className="mt-1 text-xs text-destructive">{error}</p>
         ) : (
           <p className="mt-1 text-xs text-muted-foreground">
-            Entra no radar pra triagem. O download automático de Instagram/TikTok
-            ainda não é feito — por enquanto o link fica parqueado aqui.
+            Link do <strong className="text-foreground/80">X</strong>: o vídeo é
+            baixado na hora e fica pronto pra montar (e entra no piloto
+            automático do dia de reel). Instagram/TikTok ainda não têm download —
+            o link fica parqueado pra referência.
           </p>
         )}
       </div>

@@ -63,7 +63,9 @@ function parseScheduledFor(raw: string | undefined): Date | null {
 // protocolo só http(s). Sem isto, um url tipo http://169.254.169.254/ viraria
 // download interno subido pro R2.
 const SAFE_MEDIA_HOSTS =
-  /(^|\.)(v\.redd\.it|redd\.it|reddit\.com|redditmedia\.com|googlevideo\.com|ytimg\.com)$/i;
+  // M-123 — twimg.com = CDN oficial de vídeo do X (candidatos colados pelo
+  // fundador e resolvidos via fxtwitter no painel).
+  /(^|\.)(v\.redd\.it|redd\.it|reddit\.com|redditmedia\.com|googlevideo\.com|ytimg\.com|twimg\.com)$/i;
 
 function assertSafeMediaUrl(raw: string): void {
   let parsed: URL;
