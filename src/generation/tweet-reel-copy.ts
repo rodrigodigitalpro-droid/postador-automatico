@@ -64,7 +64,12 @@ const TWEET_REEL_COPY_SYSTEM =
   "notícia, com 2 a 4 linhas curtas: GANCHO forte na primeira linha + o que " +
   "aconteceu. GROUNDING DURO: use SOMENTE fatos que estão no texto do tweet. " +
   "NUNCA invente nada — nenhum número, data, nome, valor ou detalhe que não " +
-  "esteja literalmente lá; na dúvida, omita. Feche com UM ÚNICO CTA de " +
+  "esteja literalmente lá; na dúvida, omita. O texto do tweet pode conter uma " +
+  "seção '[post citado]' — ela também é parte da notícia e costuma dizer O QUE " +
+  "a ferramenta/novidade faz: seja ESPECÍFICO (nomeie a feature/ferramenta em " +
+  "vez de dizer 'uma função'). Escreva nomes de marca/autor de forma NATURAL, " +
+  "sem @ nem underscore (escreva 'Higgsfield', nunca 'Higgsfield_ai'). " +
+  "Feche com UM ÚNICO CTA de " +
   "engajamento: OU uma pergunta pro leitor, OU um convite pra salvar/" +
   "compartilhar — nunca os dois. PROIBIDO (regra da casa): prometer 'link na " +
   "bio'/'link no perfil', prometer envio por DM/direct/comentário, prometer " +

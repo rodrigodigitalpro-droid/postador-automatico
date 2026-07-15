@@ -88,10 +88,20 @@ export async function resolveXVideo(
     }
     if (!TWIMG_RE.test(host)) return null;
 
+    // M-134 — o tweet CITADO carrega o ASSUNTO (caso real: o comentário de
+    // fora dizia "our Chief Motion Designer built this feature" sem nomear a
+    // feature — o citado dizia O QUE ela faz). Combinar os dois dá à IA o
+    // contexto completo pra frase/legenda serem ESPECÍFICAS, não genéricas.
+    const outerText = tweet?.text?.trim() ?? "";
+    const quoteText = tweet?.quote?.text?.trim() ?? "";
+    const combined =
+      outerText && quoteText && outerText !== quoteText
+        ? `${outerText}\n\n[post citado] ${quoteText}`
+        : outerText || quoteText;
     return {
       videoUrl: video.url,
       thumbnailUrl: video.thumbnail_url ?? null,
-      text: tweet?.text?.trim() ? tweet.text.trim().slice(0, 300) : null,
+      text: combined ? combined.slice(0, 500) : null,
       author: tweet?.author?.screen_name ? `@${tweet.author.screen_name}` : null,
       views: Number.isFinite(tweet?.views) ? Number(tweet?.views) : 0,
     };

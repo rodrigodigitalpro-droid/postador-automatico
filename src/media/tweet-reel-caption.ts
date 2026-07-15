@@ -12,6 +12,7 @@ import { stripMarkdown } from "../orchestration/publication-row.js";
 
 /** Rótulo humano da plataforma de origem pra legenda do crédito. */
 export function platformLabel(p: string): string {
+  if (p === "x") return "X"; // M-134 — "via @autor — x" minúsculo ficava torto na legenda
   if (p === "reddit") return "Reddit";
   if (p === "youtube") return "YouTube";
   return p || "fonte";

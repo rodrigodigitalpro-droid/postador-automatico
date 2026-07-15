@@ -14,6 +14,8 @@ describe("platformLabel", () => {
   it("mapeia as plataformas conhecidas", () => {
     expect(platformLabel("reddit")).toBe("Reddit");
     expect(platformLabel("youtube")).toBe("YouTube");
+    // M-134 — "x" minúsculo no crédito ficava torto ("via @autor — x").
+    expect(platformLabel("x")).toBe("X");
   });
   it("cai num rótulo genérico pra desconhecido/vazio", () => {
     expect(platformLabel("tiktok")).toBe("tiktok");
@@ -81,7 +83,7 @@ describe("buildSourceCreditBlock (M-129)", () => {
       sourcePlatform: "x",
       sourceUrl: "https://x.com/fulano/status/123",
     });
-    expect(block).toContain("🎥 via @fulano — x");
+    expect(block).toContain("🎥 via @fulano — X");
     expect(block).toContain("Fonte original: https://x.com/fulano/status/123");
   });
 
@@ -121,8 +123,8 @@ describe("composeTweetReelCaption (M-129)", () => {
       base
     );
     expect(cap).toContain("O Sora ficou grátis.");
-    // platformLabel não mapeia 'x' (rótulo cru) — mesmo comportamento de hoje.
-    expect(cap).toContain("🎥 via @rowancheung — x");
+    // M-134 — platformLabel mapeia 'x' → 'X' no crédito.
+    expect(cap).toContain("🎥 via @rowancheung — X");
     expect(cap).toContain("Fonte original: https://x.com/rowancheung/status/123");
     // A copy gerada traz o próprio CTA — a CTA fixa do fallback NÃO entra.
     expect(cap).not.toContain("Curtiu? Salva e compartilha.");

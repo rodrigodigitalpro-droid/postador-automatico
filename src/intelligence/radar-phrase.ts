@@ -70,6 +70,12 @@ export async function judgeAndPhraseBatch(
     "palavras, que RECONTEXTUALIZA o vídeo pro nicho: OU a tradução/leitura da " +
     "piada, OU um reframe motivacional sobre IA. " +
     "REGRA DURA: NUNCA invente um fato além do que o título diz. " +
+    // M-134 — caso real: a frase saiu "A Higgsfield_ai, ferramenta criada..."
+    // com o handle cru. Nome de marca/autor sempre em forma natural.
+    "Escreva nomes de marca/autor de forma NATURAL, sem @ nem underscore " +
+    "(escreva 'Higgsfield', nunca 'Higgsfield_ai' nem '@higgsfield_ai'). " +
+    "O título pode conter uma seção '[post citado]' — ela também é parte da " +
+    "notícia e diz O QUE a ferramenta/novidade faz: seja ESPECÍFICO usando-a. " +
     "Responda APENAS JSON válido, sem markdown, EXATAMENTE: " +
     '{"items":[{"i":<número>,"relevant":<true|false>,"phrase":"<frase pt-BR ou vazio>"}]}';
 

@@ -106,7 +106,21 @@ describe('resolveXVideo (M-123 — fetch mockado)', () => {
     // Contexto/autoria vêm do tweet DE FORA (o comentário é a notícia).
     expect(out!.author).toBe('@higgsfield_ai');
     expect(out!.text).toContain('Chief Motion Designer');
+    // M-134 — o texto do CITADO também entra (é ele que nomeia a feature;
+    // sem isso a frase/legenda saem genéricas: "construiu uma função").
+    expect(out!.text).toContain('[post citado]');
+    expect(out!.text).toContain('Kling 3.0');
     expect(out!.views).toBe(53196);
+  });
+
+  it('M-134: sem quote, o texto é só o de fora (comportamento de sempre)', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify(tweetJson()), { status: 200 })),
+    );
+    const out = await resolveXVideo('https://x.com/a/status/123456789');
+    expect(out!.text).toBe('Kling 3.0 acabou de mudar o jogo dos vídeos por IA');
+    expect(out!.text).not.toContain('[post citado]');
   });
 
   it('tweet sem vídeo → null (parqueia)', async () => {
