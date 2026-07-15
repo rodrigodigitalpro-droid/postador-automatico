@@ -83,6 +83,32 @@ describe('resolveXVideo (M-123 — fetch mockado)', () => {
     expect(await resolveXVideo('https://x.com/a/status/123456789')).toBeNull();
   });
 
+  it('QUOTE-TWEET: vídeo no tweet citado é resolvido (M-132 — caso Higgsfield)', async () => {
+    const quote = tweetJson();
+    // Tweet de fora: só texto/comentário, SEM mídia; o vídeo vive no citado.
+    const outer = {
+      code: 200,
+      tweet: {
+        text: 'Our Chief Motion Designer built this feature for himself first.',
+        views: 53196,
+        author: { screen_name: 'higgsfield_ai', name: 'Higgsfield AI' },
+        media: {},
+        quote: quote.tweet,
+      },
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify(outer), { status: 200 })),
+    );
+    const out = await resolveXVideo('https://x.com/i/status/2077060205603639759');
+    expect(out).not.toBeNull();
+    expect(out!.videoUrl).toContain('video.twimg.com');
+    // Contexto/autoria vêm do tweet DE FORA (o comentário é a notícia).
+    expect(out!.author).toBe('@higgsfield_ai');
+    expect(out!.text).toContain('Chief Motion Designer');
+    expect(out!.views).toBe(53196);
+  });
+
   it('tweet sem vídeo → null (parqueia)', async () => {
     vi.stubGlobal(
       'fetch',

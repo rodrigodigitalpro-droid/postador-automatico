@@ -61,19 +61,23 @@ export async function resolveXVideo(
       headers: { 'User-Agent': 'PostadorAutomatico/1.0 (radar de virais)' },
     });
     if (!res.ok) return null;
-    const json = (await res.json()) as {
-      code?: number;
-      tweet?: {
-        text?: string;
-        views?: number;
-        author?: { screen_name?: string; name?: string };
-        media?: {
-          videos?: Array<{ url?: string; thumbnail_url?: string; type?: string }>;
-        };
+    interface FxTweet {
+      text?: string;
+      views?: number;
+      author?: { screen_name?: string; name?: string };
+      media?: {
+        videos?: Array<{ url?: string; thumbnail_url?: string; type?: string }>;
       };
-    };
+      quote?: FxTweet;
+    }
+    const json = (await res.json()) as { code?: number; tweet?: FxTweet };
     const tweet = json.tweet;
-    const video = tweet?.media?.videos?.find((v) => Boolean(v.url));
+    const pickVideo = (t: FxTweet | undefined) =>
+      t?.media?.videos?.find((v) => Boolean(v.url));
+    // M-132 — QUOTE-TWEET (caso real: @higgsfield_ai comentando por cima do
+    // post com o vídeo): o texto/contexto vive no tweet DE FORA e o vídeo no
+    // CITADO. Sem este fallback o link parqueava sem vídeo e sem frase.
+    const video = pickVideo(tweet) ?? pickVideo(tweet?.quote);
     if (!video?.url) return null;
     // Anti-SSRF: só MP4 do CDN oficial do X.
     let host = '';
