@@ -1,7 +1,7 @@
 // trigger/collect-insights.ts
 import { schedules, logger } from "@trigger.dev/sdk";
 import { randomUUID } from "node:crypto";
-import { and, eq, gte, isNotNull, isNull, desc } from "drizzle-orm";
+import { and, eq, gte, inArray, isNotNull, isNull, desc } from "drizzle-orm";
 import { db } from "../src/db/client.js";
 import {
   publications,
@@ -16,6 +16,7 @@ import {
 } from "../src/intelligence/post-insights.js";
 import {
   fetchThreadsMetrics,
+  fetchThreadsFollowersCount,
   ThreadsInsightsScopeError,
 } from "../src/intelligence/threads-insights.js";
 import { decryptToken } from "../src/crypto/token-crypto.js";
@@ -260,6 +261,8 @@ export const collectInsightsTask = schedules.task({
     // ── v4.5 (M-40): snapshot diário de seguidores por conta ativa ──
     // 1 chamada leve por conta; uniqueIndex (conta, dia) torna idempotente
     // entre as execuções de 6h. Falha por conta não derruba a task.
+    // M-135: agora TAMBÉM as contas do Threads (a melhoria contínua do texto
+    // mira seguidores; sem snapshot não há como medir o salto pós-post).
     let followersTracked = 0;
     const today = new Date().toISOString().slice(0, 10);
     try {
@@ -269,16 +272,19 @@ export const collectInsightsTask = schedules.task({
         .where(
           and(
             eq(socialAccounts.isActive, true),
-            eq(socialAccounts.platform, "instagram")
+            inArray(socialAccounts.platform, ["instagram", "threads"])
           )
         );
       for (const account of accounts) {
         try {
           const token = decryptToken(account.accessToken);
-          const followers = await fetchFollowersCount(
-            account.platformAccountId,
-            token
-          );
+          const followers =
+            account.platform === "threads"
+              ? await fetchThreadsFollowersCount(
+                  account.platformAccountId,
+                  token
+                )
+              : await fetchFollowersCount(account.platformAccountId, token);
           if (followers !== null) {
             await db
               .insert(followerSnapshots)

@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   parseThreadsInsights,
   parseThreadsMediaFields,
+  parseThreadsFollowersCount,
 } from "../threads-insights.js";
 
 describe("parseThreadsInsights", () => {
@@ -52,6 +53,30 @@ describe("parseThreadsInsights", () => {
 
   it("tolera data ausente", () => {
     expect(parseThreadsInsights({}).reach).toBeNull();
+  });
+});
+
+// M-135 — seguidores da CONTA do Threads (user insights, snapshot diário).
+describe("parseThreadsFollowersCount (M-135)", () => {
+  it("lê followers_count no formato total_value (o usual em user insights)", () => {
+    const raw = {
+      data: [{ name: "followers_count", total_value: { value: 1234 } }],
+    };
+    expect(parseThreadsFollowersCount(raw)).toBe(1234);
+  });
+
+  it("tolera o formato values[]", () => {
+    const raw = { data: [{ name: "followers_count", values: [{ value: 87 }] }] };
+    expect(parseThreadsFollowersCount(raw)).toBe(87);
+  });
+
+  it("métrica ausente / resposta vazia → null (nunca 0 falso no snapshot)", () => {
+    expect(parseThreadsFollowersCount({ data: [] })).toBeNull();
+    expect(parseThreadsFollowersCount({})).toBeNull();
+    // outra métrica presente não confunde
+    expect(
+      parseThreadsFollowersCount({ data: [{ name: "views", values: [{ value: 9 }] }] })
+    ).toBeNull();
   });
 });
 

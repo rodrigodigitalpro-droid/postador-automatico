@@ -21,7 +21,11 @@ import {
 import {
   scoreContentQuality,
   QUALITY_GATE_THRESHOLD,
+  type QualityVerdict,
 } from "../src/generation/quality-gate.js";
+import { loadThreadsTextPerformance } from "../src/orchestration/performance-loader.js";
+import { findNearClonedWinner } from "../src/intelligence/threads-performance.js";
+import { decideThreadsTextStatus } from "../src/orchestration/threads-text-gatekeeper.js";
 import {
   evaluateGeneratedContent,
   hasHardSlop,
@@ -50,12 +54,21 @@ import { isScheduledDay } from "../src/scheduling/schedule-plan.js";
  * post entra com targetPlatforms=["threads"]; o fan-out (publish-approved) já
  * PULA redes que não aceitam "text" e resolve a conta Threads do dono.
  *
- * Status segue o autoPublishMode da conta (auto→approved, gate→nota, manual→
- * pending), igual ao enqueue-content. Erros são isolados POR CONTA.
+ * Status segue o autoPublishMode da conta com o PORTEIRO M-135 por cima: o
+ * quality-gate roda em auto E gate (manual = humano revisa tudo); reprovado
+ * ganha 1 auto-conserto dirigido e, se continuar abaixo do teto, NUNCA publica
+ * sozinho (pending com notas "[Editor de texto]"). O prompt recebe o bloco
+ * <threads_performance> (ganchos reais de melhor/pior engajamento da conta —
+ * loop de melhoria contínua). Erros são isolados POR CONTA.
  */
 export const enqueueThreadsTextTask = schedules.task({
   id: "enqueue-threads-text",
   cron: "0 * * * *", // toda hora; o intervalo real vem da conta (painel) + env + último post
+  // M-135 (review) — o pior caso do porteiro (gera → julga → reescreve →
+  // re-julga) sob backoff de 429 (até ~165s por chamada) estoura os 300s
+  // default e mataria o run com as chamadas já gastas. Mesmo teto do
+  // generate-content.
+  maxDuration: 600,
   run: async () => {
     const envInterval = Number(process.env.THREADS_TEXT_INTERVAL_HOURS ?? 0);
 
@@ -167,6 +180,28 @@ export const enqueueThreadsTextTask = schedules.task({
           continue;
         }
 
+        // M-135 (review, achado ALTO) — post de texto CRIADO recentemente
+        // também conta pro intervalo, qualquer que seja o status. Sem isto, um
+        // post SEGURADO pelo porteiro (pending, nunca publica → publishedAt
+        // null) re-armava o cron TODA hora: até 4 chamadas Gemini/hora/conta
+        // (~19% da cota/dia) + fila inundada de pendings. 1 SELECT, custo zero
+        // de IA. A âncora de publishedAt (AUD-F7) segue valendo por cima.
+        const [lastCreated] = await db
+          .select({ createdAt: publications.createdAt })
+          .from(publications)
+          .where(
+            and(
+              eq(publications.socialAccountId, account.id),
+              eq(publications.format, "text")
+            )
+          )
+          .orderBy(desc(publications.createdAt))
+          .limit(1);
+        if (!isThreadsTextDue(lastCreated?.createdAt, intervalHours, now)) {
+          skipped++;
+          continue;
+        }
+
         const { config, skipReason } = accountToClientConfig(account);
         if (!config) {
           skipped++;
@@ -215,47 +250,154 @@ export const enqueueThreadsTextTask = schedules.task({
           // pulso nunca derruba o cron — sem ele, o prompt cai no modo "sem data/sem número inventado"
         }
 
-        // Geração do post de texto (1 chamada, sem refino — cadência alta). M-72:
-        // dateISO mata o ano de memória; variationSeed varia ângulo+molde entre posts/dia.
+        // M-135 — LOOP DE ENGAJAMENTO: ganchos REAIS de melhor/pior desempenho
+        // da conta calibram o próximo post (bloco <threads_performance>). Só
+        // emite com amostra suficiente; nunca lança (null = sem bloco).
+        const threadsPerformance = await loadThreadsTextPerformance(account.id);
+
+        // Geração do post de texto (1 chamada; o refino só acontece se o
+        // porteiro reprovar — auto-conserto abaixo). M-72: dateISO mata o ano
+        // de memória; variationSeed varia ângulo+molde entre posts/dia.
         // M-90: newsMode liga o <news_directive> (notícia = tema).
-        const content = await generateThreadsTextPost(
+        let content = await generateThreadsTextPost(
           parsed.data,
           marketPulse,
           recentContent || undefined,
           { dateISO: todayUTC(now), variationSeed: now.getTime() },
-          newsMode
+          newsMode,
+          threadsPerformance?.block
         );
 
-        // M-70 — TRAVA ANTI-SLOP: o texto puro é 1 chamada SEM otimizador e é a
-        // cadência MAIS ALTA → o piso determinístico é ainda mais importante aqui.
-        // Violação dura (CTA desonesta / clichê) nunca auto-publica.
-        const slop = evaluateGeneratedContent(content);
+        // M-70 — TRAVA ANTI-SLOP: o texto puro é a cadência MAIS ALTA → o piso
+        // determinístico é ainda mais importante aqui. Violação dura (CTA
+        // desonesta / clichê) nunca auto-publica.
+        let slop = evaluateGeneratedContent(content);
 
-        // Status: respeita o autoPublishMode da conta (igual ao enqueue-content).
-        let status: "pending" | "approved" = "pending";
-        let qualityScore: number | null = null;
-        let qualityNotes: string | null = null;
         const mode = account.autoPublishMode ?? "manual";
-        if (mode === "auto") {
-          // M-93 — piloto automático NÃO enfileira post com violação DURA
-          // (oferta/material/URL inventados): DESCARTA (o fundador não revisa
-          // no piloto total e não quer post falso na fila). Manual/gate → pending.
-          if (hasHardSlop(slop)) {
-            logger.warn(
-              "enqueue-threads-text: post DESCARTADO (slop duro no piloto automático)",
-              { socialAccountId: account.id, violations: slop.hardViolations }
-            );
-            skipped++;
-            continue;
+
+        // M-93 — piloto automático NÃO enfileira post com violação DURA
+        // (oferta/material/URL inventados): DESCARTA antes de gastar o juiz (o
+        // fundador não revisa no piloto total e não quer post falso na fila).
+        if (mode === "auto" && hasHardSlop(slop)) {
+          logger.warn(
+            "enqueue-threads-text: post DESCARTADO (slop duro no piloto automático)",
+            { socialAccountId: account.id, violations: slop.hardViolations }
+          );
+          skipped++;
+          continue;
+        }
+
+        // M-135 — PORTEIRO UNIVERSAL: o quality-gate agora roda em auto E gate
+        // (antes: só gate — em auto NENHUM juiz de IA olhava o post que ia pro
+        // ar sozinho). Manual segue sem juiz (humano revisa tudo, poupa cota).
+        let verdict: QualityVerdict | null = null;
+        if (mode === "auto" || mode === "gate") {
+          verdict = await scoreContentQuality(content, parsed.data.nicho);
+
+          // M-135 — AUTO-CONSERTO 1x (espelho do retry dirigido do Editor
+          // Visual): reprovou → UMA reescrita com o texto reprovado + as notas
+          // acionáveis do juiz → re-julga → fica com a MELHOR versão. Falha em
+          // qualquer passo mantém a original (a reescrita é bônus, nunca risco).
+          // Sem notas acionáveis (parse tolerante pode devolver ""), a
+          // reescrita seria um regen às cegas — pula e poupa 2 chamadas (review).
+          if (
+            verdict &&
+            verdict.score < QUALITY_GATE_THRESHOLD &&
+            verdict.notes.trim().length > 0
+          ) {
+            try {
+              const rewritten = await generateThreadsTextPost(
+                parsed.data,
+                marketPulse,
+                recentContent || undefined,
+                {
+                  dateISO: todayUTC(now),
+                  variationSeed: now.getTime() + 1,
+                  critique: {
+                    notes: verdict.notes,
+                    previousCaption: content.caption,
+                  },
+                },
+                newsMode,
+                threadsPerformance?.block
+              );
+              const rewrittenSlop = evaluateGeneratedContent(rewritten);
+              // Reescrita com slop duro nunca substitui (piso determinístico);
+              // reescrita IDÊNTICA à original não merece re-julgamento (review).
+              if (
+                !hasHardSlop(rewrittenSlop) &&
+                rewritten.caption.trim() !== content.caption.trim()
+              ) {
+                const second = await scoreContentQuality(
+                  rewritten,
+                  parsed.data.nicho
+                );
+                if (second && second.score > verdict.score) {
+                  logger.info(
+                    "enqueue-threads-text: auto-conserto MELHOROU a nota",
+                    {
+                      socialAccountId: account.id,
+                      before: verdict.score,
+                      after: second.score,
+                    }
+                  );
+                  content = rewritten;
+                  slop = rewrittenSlop;
+                  verdict = second;
+                }
+              }
+            } catch (err) {
+              logger.warn(
+                "enqueue-threads-text: auto-conserto falhou (mantém a versão original)",
+                {
+                  socialAccountId: account.id,
+                  error: err instanceof Error ? err.message : String(err),
+                }
+              );
+            }
           }
-          status = "approved";
-        } else if (mode === "gate") {
-          const verdict = await scoreContentQuality(content, parsed.data.nicho);
-          if (verdict) {
-            qualityScore = verdict.score;
-            qualityNotes = verdict.notes;
-            if (verdict.score >= QUALITY_GATE_THRESHOLD && !hasHardSlop(slop))
-              status = "approved";
+        }
+
+        // Decisão de status PURA (testável) — reprovado nunca publica sozinho;
+        // juiz indisponível: fail-open no auto, fail-closed no gate.
+        const decision = decideThreadsTextStatus({
+          mode,
+          verdictScore: verdict?.score ?? null,
+          threshold: QUALITY_GATE_THRESHOLD,
+          hardSlop: hasHardSlop(slop),
+        });
+        let status = decision.status;
+        const qualityScore = verdict?.score ?? null;
+        let qualityNotes = verdict
+          ? decision.heldByEditor
+            ? `[Editor de texto] ${verdict.notes}`
+            : verdict.notes
+          : null;
+        if (decision.heldByEditor) {
+          logger.warn(
+            "enqueue-threads-text: post SEGURADO pelo porteiro (reprovado no piloto automático)",
+            { socialAccountId: account.id, score: verdict?.score ?? null }
+          );
+        }
+
+        // M-135 (review) — GUARDA ANTI-CLONE determinística: os vencedores do
+        // <threads_performance> são re-injetados em TODA geração (alvo
+        // permanente de cópia, e o <recent_content> só cobre os ~10 últimos
+        // por recência). Se o modelo desobedecer o "NEVER copy" e devolver um
+        // quase-clone de vencedor, o post nunca sobe sozinho — fila humana.
+        if (status === "approved" && threadsPerformance) {
+          const cloned = findNearClonedWinner(
+            content.caption,
+            threadsPerformance.winnerCaptions
+          );
+          if (cloned) {
+            status = "pending";
+            qualityNotes =
+              `[Editor de texto] quase-clone de um post vencedor anterior — reformule o ângulo. ${qualityNotes ?? ""}`.trim();
+            logger.warn(
+              "enqueue-threads-text: post SEGURADO (quase-clone de post vencedor)",
+              { socialAccountId: account.id }
+            );
           }
         }
 

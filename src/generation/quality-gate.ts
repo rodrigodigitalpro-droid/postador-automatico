@@ -26,10 +26,14 @@ export interface QualityVerdict {
   notes: string;
 }
 
-/** Nota mínima para auto-aprovação no modo 'gate'. Override via env. */
-export const QUALITY_GATE_THRESHOLD = Number(
-  process.env.QUALITY_GATE_THRESHOLD ?? "75"
-);
+/** Nota mínima para auto-aprovação no modo 'gate'. Override via env.
+ *  M-135 (review) — parse guardado: um typo no env ("75%") virava NaN e, com o
+ *  porteiro universal, `score >= NaN` (sempre false) transformaria o piloto
+ *  automático inteiro em fila manual sem nenhum log apontando a causa. */
+const rawThreshold = Number(process.env.QUALITY_GATE_THRESHOLD ?? "75");
+export const QUALITY_GATE_THRESHOLD = Number.isFinite(rawThreshold)
+  ? rawThreshold
+  : 75;
 
 const GATE_MODEL = process.env.GEMINI_MODEL ?? "gemini-2.5-flash";
 
@@ -76,13 +80,28 @@ export function buildQualityGatePrompt(
         `- NEWSJACKING: está ancorado em algo novo/atual (lançamento, notícia, tendência)?\n`
       : "";
 
-  return `Você é um EDITOR-CHEFE rigoroso de uma agência premium de social media, obcecado por CRESCIMENTO de audiência (alcance vem de salvamentos, compartilhamentos e comentários — não de venda). Avalie o post de Instagram abaixo (nicho: ${niche}) e atribua uma NOTA DE 0 A 100, somando os critérios:
+  // M-135 (review) — o juiz virou o PORTEIRO UNIVERSAL do texto do Threads,
+  // mas a rubrica era calibrada pro Instagram: exigia CTA DIRETIVA (15 pts)
+  // enquanto o contrato do texto nativo do Threads é NO MÁXIMO um convite leve
+  // e opcional (buildThreadsTextUserPrompt) — post afiado SEM CTA é legítimo.
+  // Sem o ajuste, o porteiro reprovaria posts corretos em série (cada falsa
+  // reprovação = +2 chamadas de auto-conserto na cota). Demais formatos: byte
+  // a byte o prompt de sempre.
+  const isThreadsText = content.format === "text";
+  const target = isThreadsText
+    ? "post de TEXTO NATIVO do Threads (text-first, opinião que gera debate)"
+    : "post de Instagram";
+  const ctaCriterion = isThreadsText
+    ? `5. FECHO DE ENGAJAMENTO (0-15): no Threads o contrato é NO MÁXIMO UM convite LEVE de engajamento, e SÓ quando couber natural (pergunta que faz o leitor escolher lado — 'concorda?', 'qual lado você tá?'). Um take afiado SEM CTA nenhuma é LEGÍTIMO e pontua alto (12-15) quando o próprio take provoca resposta; pergunta natural que divide a sala = 15; CTA diretiva de Instagram ('salva esse post', 'compartilha com alguém') soa deslocada no Threads = nota baixa; empilhar convites = nota baixa.`
+    : `5. CTA DE CRESCIMENTO (0-15): a legenda termina com chamada DIRETIVA que gera SALVAMENTO, COMPARTILHAMENTO, COMENTÁRIO ou SEGUIDA? Incentivo vago = nota baixa; virar pitch de venda (sem ser post de fundo de funil) PERDE pontos.`;
+
+  return `Você é um EDITOR-CHEFE rigoroso de uma agência premium de social media, obcecado por CRESCIMENTO de audiência (alcance vem de salvamentos, compartilhamentos e comentários — não de venda). Avalie o ${target} abaixo (nicho: ${niche}) e atribua uma NOTA DE 0 A 100, somando os critérios:
 
 1. HOOK (0-30): a primeira linha/slide para o scroll? Aplique o TESTE DO HOOK — precisa acertar pelo menos 2 de 4: (a) número específico, (b) coisa concreta nomeada (ferramenta, app, lugar, pessoa, marca), (c) tensão/curiosidade real que puxa a próxima linha, (d) detalhe tão específico do nicho que não serviria em outro. Acertou 0 ou 1, ou é anúncio genérico de tópico = nota baixa.
 2. ESPECIFICIDADE (0-20): tem ao menos UM artefato concreto (número real, ferramenta/exemplo nomeado, passo preciso)? Conselho genérico que serviria em qualquer nicho = nota baixa.
 3. ANTI-SLOP (0-15): livre de clichês de IA ("desbloqueie", "eleve", "no mundo de hoje", "mergulhe")? Cada clichê derruba pontos.
 4. VOZ HUMANA (0-20): soa como uma pessoa falando (frases curtas, ritmo, "você")? Tom de panfleto corporativo = nota baixa.
-5. CTA DE CRESCIMENTO (0-15): a legenda termina com chamada DIRETIVA que gera SALVAMENTO, COMPARTILHAMENTO, COMENTÁRIO ou SEGUIDA? Incentivo vago = nota baixa; virar pitch de venda (sem ser post de fundo de funil) PERDE pontos.
+${ctaCriterion}
 
 REGRA-TETO DE ATUALIDADE (M-118 — aplica DEPOIS da soma): se o post (a) apresenta um produto/modelo/evento como novidade ou assunto do momento ("todo mundo falando", "acabou de sair", "está bombando") de um jeito que soa datado/requentado, OU (b) demonstra INCERTEZA sobre o estado de um evento real ("pode ter acabado", "dependendo da fase", "se ainda estiver rolando"), a nota final NÃO PODE passar de 55 — e o "notes" deve mandar remover a referência datada/incerta. Conteúdo requentado como novidade vira chacota nos comentários e destrói a credibilidade da conta. ATENÇÃO: post deliberadamente EVERGREEN (técnica, opinião, hábito — sem referência a evento nem claim de novidade) é LEGÍTIMO e NÃO aciona este teto; o teto pune quem TENTA soar atual e falha.
 

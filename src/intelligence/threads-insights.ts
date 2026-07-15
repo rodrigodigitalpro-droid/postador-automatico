@@ -91,6 +91,57 @@ export function parseThreadsInsights(
   };
 }
 
+/**
+ * M-135 — Parse PURO da resposta de user-insights do Threads → total de
+ * seguidores. A métrica `followers_count` vem no MESMO envelope das métricas
+ * de mídia (data[].values/total_value — toleramos ambos). null = ausente.
+ */
+export function parseThreadsFollowersCount(
+  raw: ThreadsInsightsResponse
+): number | null {
+  return readThreadsMetric(raw, "followers_count");
+}
+
+/**
+ * M-135 — Seguidores TOTAIS da conta do Threads (user insights,
+ * GET /{threads-user-id}/threads_insights?metric=followers_count). Alimenta o
+ * snapshot diário de follower_snapshots (antes só o Instagram era medido — o
+ * fundador pediu melhoria contínua "em seguidores" também no Threads).
+ * TOLERANTE A FALHA: qualquer erro/negativa → null (snapshot é bônus, nunca
+ * derruba a coleta). Mesmo escopo do /insights de mídia
+ * (threads_manage_insights, exigido desde o M-110). Token NUNCA logado.
+ */
+export async function fetchThreadsFollowersCount(
+  threadsUserId: string,
+  accessToken: string
+): Promise<number | null> {
+  try {
+    const url =
+      `${THREADS_API_BASE}/${threadsUserId}/threads_insights` +
+      `?metric=followers_count&access_token=${encodeURIComponent(accessToken)}`;
+    const res = await fetch(url, { signal: AbortSignal.timeout(15_000) });
+    // Mesmo em !res.ok o body traz o erro estruturado da Meta — lemos pra
+    // distinguir a negativa de ESCOPO (permanente, acionável) de falha
+    // transitória. Review M-135: sem isto, conta com token pré-M-110 (sem
+    // threads_manage_insights) falharia TODO dia em silêncio, pra sempre.
+    const data = (await res.json().catch(() => null)) as
+      | ThreadsInsightsResponse
+      | null;
+    if (data?.error) {
+      if (isScopeDeniedError(data.error)) {
+        console.warn(
+          `[threads-insights] followers_count NEGADO por permissão (conta ${threadsUserId}) — dono precisa RECONECTAR o Threads (escopo threads_manage_insights)`
+        );
+      }
+      return null;
+    }
+    if (!res.ok || !data) return null;
+    return parseThreadsFollowersCount(data);
+  } catch {
+    return null;
+  }
+}
+
 interface ThreadsMediaFieldsResponse {
   permalink?: string;
   error?: { code?: number; message?: string };

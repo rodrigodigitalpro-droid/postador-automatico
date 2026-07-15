@@ -685,6 +685,10 @@ export function buildThreadsTextUserPrompt(params?: {
    *  memória (review): trocamos por modo evergreen explícito. Default true
    *  (compat com chamadas antigas). */
   hasMarketPulse?: boolean;
+  /** M-135 — auto-conserto: o porteiro (quality-gate) reprovou a versão
+   *  anterior; a reescrita recebe o texto reprovado + as notas ACIONÁVEIS do
+   *  juiz e corrige EXATAMENTE aquilo (1 tentativa, decidida pelo caller). */
+  critique?: { notes: string; previousCaption: string };
 }): string {
   const today = params?.dateISO ?? new Date().toISOString().slice(0, 10);
   const year = today.slice(0, 4);
@@ -700,8 +704,18 @@ export function buildThreadsTextUserPrompt(params?: {
       ? `PICK YOUR ANGLE: from the <market_pulse> angles, choose the ONE that is most DEBATABLE right now (a real launch people are divided on, a contested claim, a hype-vs-reality tension). Prefer angle types [debate], [lançamento], [evento], [tendência] over neutral ones. Then take a clear, defensible STANCE on it — agree hard, push back hard, or reframe it provocatively — but the underlying fact MUST stay exactly as given.`
       : `NO NEWS TODAY (no <market_pulse>): write an EVERGREEN opinion post — a strong, defensible stance on a LASTING question of the niche (craft, habits, hype-vs-reality, how people misuse the tools). ZERO event references, ZERO launches, ZERO "everyone is talking about it", ZERO date claims. The edge comes from your viewpoint, not from pretend-news.`;
 
+  // M-135 — bloco de reescrita dirigida: entra ANTES das regras (o modelo lê a
+  // crítica com as regras ainda frescas por vir). Só existe no retry do
+  // porteiro. Delimitação por TAGS (convenção da casa) — aspas triplas eram
+  // frágeis contra conteúdo com aspas (review); e a pressão do juiz por
+  // "especificidade" NUNCA pode virar licença pra inventar número (review).
+  const critiqueBlock = params?.critique
+    ? `REWRITE TASK (the in-house editor REJECTED the previous version — fix it): <previous_post>${params.critique.previousCaption}</previous_post> <editor_notes>${params.critique.notes}</editor_notes> Write a NEW post that fixes EXACTLY what the notes point out. Keep the angle only if the notes don't object to it; everything else (rules below) still applies in full. If the notes ask for a specific number/statistic and you do NOT have one from <market_pulse>, satisfy specificity with a NAMED tool/step instead — NEVER invent a number.`
+    : "";
+
   return [
     `TODAY IS ${today}. This is a LIVE, native Threads post for RIGHT NOW — for this AI account.`,
+    critiqueBlock,
     `HARD RULE — RECENCY: The current year is ${year}. Anchor everything in the present. NEVER write 'in 2024'/'em 2024' or frame any past year as if it were now, NEVER default to a year earlier than ${year}, and NEVER state a fact, number, date or quote you are not sure is still true today. If a line could have been posted on any random day of any year, REWRITE it until it could ONLY have been posted THIS week.`,
     `SOURCE OF TRUTH: If the <market_pulse> block is present, it is your ONLY source of current facts — build the post on ONE concrete item from it (a real, NAMED, recent launch/announcement/debate/decision). Do NOT add any number, statistic, date, or quote that is not in that block. If <market_pulse> is ABSENT, do NOT invent news: speak to the ongoing AI debate in general terms with NO date claim, NO fabricated number, and NO invented launch.`,
     `HARD RULE — NO STALE MEMORY AS NEWS (M-118): your training memory is FROZEN IN THE PAST — products you remember as "new" (a model launch, a viral demo, an event "coming up") may be OLD or even DISCONTINUED today. NEVER present anything as new/current/"everyone is talking about it" unless it is IN <market_pulse>. NEVER hedge about the state of a real-world event ("pode ter acabado", "dependendo da fase", "se ainda estiver rolando") — hedging means you DON'T have the fact, so DROP that line entirely and write about something you do have. Readers WILL call out stale takes in the comments and that destroys the account's credibility.`,
@@ -715,7 +729,9 @@ export function buildThreadsTextUserPrompt(params?: {
     `NO VAGUE PHILOSOPHY: banned — abstract fortune-cookie lines like 'o segredo da IA é pensar como humano curioso'. If a line has no real, current, named anchor, delete it.`,
     `End with AT MOST ONE light engagement nudge — ideally a question that makes people pick a side ('concorda?', 'tô viajando?', 'qual lado você tá?') or 'comenta o seu lado' — ONLY if it fits naturally. Occasionally (NOT every post) you MAY add one honest follow line like 'sigo trazendo o que tá pegando em IA todo dia'. NEVER promise 'link na bio'/'link no perfil', NEVER promise to send anything via DM or comment, NEVER invent a URL or downloadable.`,
     `Write in Brazilian Portuguese. Sound like a real person with a strong opinion typing fast in the feed — not a brochure, not an essay, not a caption under an image.`,
-  ].join(" ");
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
 
 /**
@@ -728,10 +744,20 @@ export async function generateThreadsTextPost(
   clientConfig: ClientConfig,
   marketPulse?: string,
   recentContent?: string,
-  promptOpts?: { dateISO?: string; variationSeed?: number; controversyLevel?: string },
+  promptOpts?: {
+    dateISO?: string;
+    variationSeed?: number;
+    controversyLevel?: string;
+    /** M-135 — reescrita dirigida pelo porteiro (texto reprovado + notas). */
+    critique?: { notes: string; previousCaption: string };
+  },
   /** M-90 — notícia REAL do dia é o TEMA do post (não tempero). Liga o
    *  <news_directive> no systemPrompt. Decidido pelo caller (hasHotNewsAngle). */
-  newsMode?: boolean
+  newsMode?: boolean,
+  /** M-135 — bloco <threads_performance> já formatado (ganchos REAIS de melhor/
+   *  pior engajamento da conta — ver formatThreadsPerformanceForPrompt). Entra
+   *  na posição performancePulse do buildSystemPrompt. Opcional. */
+  performancePulse?: string
 ): Promise<GeneratedContent> {
   const genAI = getGeminiClient();
   const systemPrompt = buildSystemPrompt(
@@ -739,7 +765,7 @@ export async function generateThreadsTextPost(
     undefined,
     undefined,
     marketPulse,
-    undefined,
+    performancePulse,
     recentContent,
     newsMode
   );

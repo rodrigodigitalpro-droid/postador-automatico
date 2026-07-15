@@ -67,4 +67,25 @@ describe("buildThreadsTextUserPrompt (post de texto puro do Threads)", () => {
   it("proíbe filosofia vaga (fortune-cookie)", () => {
     expect(buildThreadsTextUserPrompt()).toMatch(/NO VAGUE PHILOSOPHY/);
   });
+
+  // ── M-135 — auto-conserto: reescrita dirigida pela crítica do porteiro ──
+
+  it("com critique, injeta o texto reprovado + as notas do editor (reescrita dirigida)", () => {
+    const p = buildThreadsTextUserPrompt({
+      critique: {
+        notes: "Gancho fraco; nomeie a ferramenta e tome partido.",
+        previousCaption: "IA está mudando tudo. O que você acha?",
+      },
+    });
+    expect(p).toContain("REWRITE TASK");
+    expect(p).toContain("IA está mudando tudo. O que você acha?");
+    expect(p).toContain("Gancho fraco; nomeie a ferramenta e tome partido.");
+    // As regras da casa continuam valendo por inteiro na reescrita.
+    expect(p).toMatch(/rules below.*still applies in full/i);
+    expect(p).toContain("HOOK TEST");
+  });
+
+  it("sem critique, o prompt não tem bloco de reescrita (caminho de sempre intacto)", () => {
+    expect(buildThreadsTextUserPrompt()).not.toContain("REWRITE TASK");
+  });
 });
