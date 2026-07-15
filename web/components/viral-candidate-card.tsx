@@ -13,13 +13,6 @@ import { Textarea } from '@/components/ui/textarea';
 import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from '@/components/ui/tooltip';
 import { Input } from '@/components/ui/input';
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select';
-import {
   buildViralReel,
   dismissCandidate,
   addManualCandidate,
@@ -76,32 +69,17 @@ function safeHref(url: string | null | undefined): string | null {
   }
 }
 
-// M-111 #2 — conta ativa exibida no seletor de destino (shape serializável
-// vindo do server component; só o que a UI precisa, nunca tokens).
-export interface RadarAccount {
-  id: string;
-  platform: string;
-  platformUsername: string | null;
-}
-
-/** Rótulo humano da conta: @handle quando existe, senão a plataforma. */
-function accountLabel(account: RadarAccount): string {
-  return account.platformUsername
-    ? `@${account.platformUsername}`
-    : account.platform;
-}
-
+// M-128 — o seletor de conta de destino foi REMOVIDO (regra do fundador:
+// "sempre simplificar pro usuário"): o reel publica nas redes conectadas/
+// padrão da conta, igual ao post diário — a âncora (Instagram ativo) é
+// resolvida no server e o fan-out do publish cuida do resto.
 interface ViralCandidateCardProps {
   candidate: ViralCandidate;
-  accounts: RadarAccount[];
 }
 
-export function ViralCandidateCard({ candidate, accounts }: ViralCandidateCardProps) {
+export function ViralCandidateCard({ candidate }: ViralCandidateCardProps) {
   const router = useRouter();
   const [phrase, setPhrase] = useState(candidate.suggestedPhrase ?? '');
-  // M-111 #2 — destino do reel: o usuário escolhe entre as contas ativas
-  // (default = a primeira, cobrindo o caso comum de conta única sem fricção).
-  const [accountId, setAccountId] = useState(accounts[0]?.id ?? '');
   const [error, setError] = useState<string | null>(null);
   // Confirmação inline (2 cliques) do Descartar — evita descarte acidental.
   const [dismissConfirming, setDismissConfirming] = useState(false);
@@ -131,13 +109,11 @@ export function ViralCandidateCard({ candidate, accounts }: ViralCandidateCardPr
       setError('A frase é muito longa (máx. 280 caracteres).');
       return;
     }
-    if (!accountId) {
-      setError('Escolha a conta que vai receber o reel.');
-      return;
-    }
     setError(null);
     startTransition(async () => {
-      const result = await buildViralReel(candidate.id, trimmed, accountId);
+      // M-128 — sem seletor de conta: o server resolve a âncora (Instagram
+      // ativo) e o reel publica nas redes-padrão, igual ao post diário.
+      const result = await buildViralReel(candidate.id, trimmed);
       if (!result.success) {
         setError(result.error);
         toast.error(result.error);
@@ -281,55 +257,16 @@ export function ViralCandidateCard({ candidate, accounts }: ViralCandidateCardPr
 
           {/* ---- AÇÕES ---- */}
           <div className="mt-auto flex flex-wrap items-center gap-2 pt-1">
-            {/* M-111 #2 — destino do reel: seletor de conta ativa. Sempre
-                visível quando dá pra montar (mesmo com 1 conta — mostrar ONDE
-                o reel entra na fila é parte da honestidade do fluxo). */}
-            {!isFailed && canBuild && accounts.length > 0 && (
-              <Select
-                value={accountId}
-                // Base UI pode emitir null (clear) — conta de destino é
-                // obrigatória, então null vira no-op (mantém a seleção atual).
-                onValueChange={(value) => {
-                  if (value) setAccountId(value);
-                }}
-                disabled={isPending}
-              >
-                <SelectTrigger
-                  className="h-8 w-auto min-w-[130px] text-xs"
-                  aria-label="Conta que vai receber o reel"
-                >
-                  <SelectValue placeholder="Conta de destino" />
-                </SelectTrigger>
-                <SelectContent>
-                  {accounts.map((account) => (
-                    <SelectItem key={account.id} value={account.id}>
-                      {accountLabel(account)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            )}
-
+            {/* M-128 — SEM seletor de conta (regra do fundador: "sempre
+                simplificar"): o reel publica nas redes conectadas/padrão da
+                conta, igual ao post diário — o fan-out do publish resolve. */}
             {!isFailed &&
-              (canBuild && accounts.length === 0 ? (
-                // Sem conta ativa: não há fila pra onde mandar o reel. Botão
-                // travado com o PORQUÊ — conectar a conta resolve.
-                <Tooltip>
-                  <TooltipTrigger>
-                    <Button variant="default" size="sm" disabled className="cursor-not-allowed">
-                      <Check className="mr-1 size-3" />Montar reel
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>
-                    Conecte uma conta do Instagram primeiro.
-                  </TooltipContent>
-                </Tooltip>
-              ) : canBuild ? (
+              (canBuild ? (
                 <Button
                   variant="default"
                   size="sm"
                   onClick={handleBuild}
-                  disabled={isPending || phraseTooShort || phraseTooLong || !accountId}
+                  disabled={isPending || phraseTooShort || phraseTooLong}
                 >
                   {isPending ? (
                     <><Loader2 className="mr-1 size-3 animate-spin" />Montando...</>

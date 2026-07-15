@@ -54,9 +54,9 @@ const buildViralReelSchema = z.object({
     .trim()
     .min(10, 'Escreva uma frase de recontextualização (mín. 10 caracteres).')
     .max(280, 'A frase é muito longa (máx. 280 caracteres).'),
-  // M-111 #2 — a conta de destino é ESCOLHA do usuário (não "a primeira ativa"):
-  // quem tem 2+ contas decide onde o reel entra na fila.
-  socialAccountId: z.string().min(1, 'Escolha a conta que vai receber o reel.'),
+  // M-128 — a conta NÃO é mais escolha da UI (regra do fundador: "sempre
+  // simplificar"): a âncora é o Instagram ativo do usuário e o reel publica
+  // nas redes-padrão da conta (fan-out do publish), igual ao post diário.
 });
 
 export type BuildViralReelResult =
@@ -66,7 +66,6 @@ export type BuildViralReelResult =
 export async function buildViralReel(
   candidateId: string,
   phrase: string,
-  socialAccountId: string,
 ): Promise<BuildViralReelResult> {
   const session = await auth.api.getSession({ headers: await headers() });
   if (!session?.user?.id) {
@@ -74,7 +73,7 @@ export async function buildViralReel(
   }
   const userId = session.user.id;
 
-  const parsed = buildViralReelSchema.safeParse({ candidateId, phrase, socialAccountId });
+  const parsed = buildViralReelSchema.safeParse({ candidateId, phrase });
   if (!parsed.success) {
     return { success: false, error: parsed.error.errors[0]?.message ?? 'Dados inválidos' };
   }
@@ -116,22 +115,22 @@ export async function buildViralReel(
       return { success: false, error: PAYWALL_MESSAGE };
     }
 
-    // M-111 #2 — a conta veio da UI, mas a fronteira REAL é aqui: tem que
-    // pertencer ao usuário logado (IDOR) e estar ativa. Id de conta alheia ou
-    // desativada = mesmo erro genérico (não vaza existência).
+    // M-128 — âncora resolvida no SERVER (mesmo padrão do post diário): o
+    // Instagram ativo do usuário. As redes de publicação vêm das redes-padrão
+    // dessa conta (a task resolve; o publish faz o fan-out).
     const [account] = await db
       .select({ id: socialAccounts.id })
       .from(socialAccounts)
       .where(
         and(
-          eq(socialAccounts.id, parsed.data.socialAccountId),
           eq(socialAccounts.userId, userId),
+          eq(socialAccounts.platform, 'instagram'),
           eq(socialAccounts.isActive, true),
         ),
       )
       .limit(1);
     if (!account) {
-      return { success: false, error: 'Conta não encontrada ou inativa. Conecte uma conta do Instagram primeiro.' };
+      return { success: false, error: 'Conecte uma conta do Instagram primeiro.' };
     }
 
     // M-111 #2 — claim atômico: marca 'building' AQUI, antes do disparo, com

@@ -40,6 +40,7 @@ import { uploadToR2 } from "../src/r2-client.js";
 import { makeR2Key } from "../src/media/r2-keys.js";
 import { formatHashtags } from "../src/orchestration/publication-row.js";
 import { buildTweetReelCaption } from "../src/media/tweet-reel-caption.js";
+import { parseDefaultPlatforms } from "../src/scheduling/schedule-plan.js";
 
 /** Teto de download do clipe (anti-abuso; DASH/mp4 de reels/short cabem folgados). */
 const MAX_VIDEO_BYTES = 200 * 1024 * 1024;
@@ -249,6 +250,9 @@ export const assembleTweetReel = task({
           platformAccountId: socialAccounts.platformAccountId,
           platformUsername: socialAccounts.platformUsername,
           nicho: socialAccounts.nicho,
+          // M-128 — redes-padrão da conta: o reel do radar publica nas MESMAS
+          // redes do post diário (fan-out do publish), sem seletor manual.
+          defaultPlatforms: socialAccounts.defaultPlatforms,
         })
         .from(socialAccounts)
         .where(and(eq(socialAccounts.id, socialAccountId), eq(socialAccounts.userId, userId)))
@@ -278,6 +282,12 @@ export const assembleTweetReel = task({
         }
       }
       if (!authorName) authorName = instagramHandle;
+
+      // M-128 — o reel do radar segue o PADRÃO DO POSTADOR (pedido do fundador:
+      // "sempre simplificar para o usuário"): publica nas redes-padrão da conta
+      // (as mesmas do post diário; o fan-out do publish resolve compatibilidade
+      // por rede e mostra "Publicado em X de Y"). Sem seletor manual.
+      const targetPlatforms = parseDefaultPlatforms(acc?.defaultPlatforms ?? null);
 
       // ── Download do clipe (teto 200MB + timeout) ──────────────────────────
       videoPath = await downloadToTemp(candidate.videoUrl, "mp4");
@@ -348,8 +358,9 @@ export const assembleTweetReel = task({
         // ISO inválido → null (review: Invalid Date estouraria só no INSERT,
         // com erro opaco); null = publica no próximo ciclo, comportamento manual.
         scheduledFor: parseScheduledFor(payload.scheduledFor),
-        // v4.2 — alvo padrão: só Instagram (JSON; o publish resolve).
-        targetPlatforms: JSON.stringify(["instagram"]),
+        // M-128 — redes-padrão da conta (mesmo contrato do post diário; o
+        // publish faz o fan-out por rede e pula incompatíveis com aviso).
+        targetPlatforms: JSON.stringify(targetPlatforms),
         createdAt: now,
         updatedAt: now,
       });

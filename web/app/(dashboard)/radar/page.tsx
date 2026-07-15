@@ -42,7 +42,9 @@ export default async function RadarPage() {
   // prazo de validade: o que o radar achou HOJE vale mais que o recorde de
   // ontem). Falhos entram junto — o card mostra o fail_reason e só deixa
   // descartar.
-  const [newCandidates, sentToQueue, activeAccounts] = await Promise.all([
+  // M-128 — a query de contas ativas saiu junto com o seletor de destino: o
+  // reel publica nas redes-padrão da conta âncora, resolvidas no server.
+  const [newCandidates, sentToQueue] = await Promise.all([
     db
       .select()
       .from(viralCandidates)
@@ -67,16 +69,6 @@ export default async function RadarPage() {
       )
       .orderBy(desc(viralCandidates.discoveredAt))
       .limit(20),
-    // M-111 #2 — contas ativas pro seletor de destino do card (o usuário
-    // escolhe onde o reel entra na fila; a action revalida ownership).
-    db
-      .select({
-        id: socialAccounts.id,
-        platform: socialAccounts.platform,
-        platformUsername: socialAccounts.platformUsername,
-      })
-      .from(socialAccounts)
-      .where(and(eq(socialAccounts.userId, userId), eq(socialAccounts.isActive, true))),
   ]);
 
   const hasCandidates = newCandidates.length > 0;
@@ -154,11 +146,9 @@ export default async function RadarPage() {
       {hasCandidates && (
         <div className="space-y-3">
           {newCandidates.map((candidate) => (
-            <ViralCandidateCard
-              key={candidate.id}
-              candidate={candidate}
-              accounts={activeAccounts}
-            />
+            // M-128 — sem seletor de conta: o reel publica nas redes
+            // conectadas/padrão, igual ao post diário (server resolve).
+            <ViralCandidateCard key={candidate.id} candidate={candidate} />
           ))}
         </div>
       )}
