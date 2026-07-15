@@ -5,6 +5,8 @@
 import { describe, it, expect } from "vitest";
 import {
   buildTweetReelCaption,
+  buildSourceCreditBlock,
+  composeTweetReelCaption,
   platformLabel,
 } from "../tweet-reel-caption.js";
 
@@ -65,6 +67,73 @@ describe("buildTweetReelCaption", () => {
       author: null,
     });
     expect(cap).toContain("isso é muito importante");
+    expect(cap).not.toContain("**");
+  });
+});
+
+// M-129 — bloco de crédito extraído (reusado pela legenda GERADA) e o composer
+// da legenda final: com copy da IA usa caption gerada + crédito determinístico;
+// sem copy o fallback é BYTE A BYTE a legenda de hoje.
+describe("buildSourceCreditBlock (M-129)", () => {
+  it("com autor: 'via autor — Plataforma' + fonte original", () => {
+    const block = buildSourceCreditBlock({
+      author: "@fulano",
+      sourcePlatform: "x",
+      sourceUrl: "https://x.com/fulano/status/123",
+    });
+    expect(block).toContain("🎥 via @fulano — x");
+    expect(block).toContain("Fonte original: https://x.com/fulano/status/123");
+  });
+
+  it("sem autor: credita só a plataforma", () => {
+    const block = buildSourceCreditBlock({
+      author: null,
+      sourcePlatform: "reddit",
+      sourceUrl: "https://reddit.com/r/x/abc",
+    });
+    expect(block).toContain("🎥 via Reddit");
+    expect(block).not.toContain(" — Reddit");
+  });
+});
+
+describe("composeTweetReelCaption (M-129)", () => {
+  const base = {
+    phrase: "A OpenAI liberou o Sora de graça pra todo mundo.",
+    author: "@rowancheung",
+    sourcePlatform: "x",
+    sourceUrl: "https://x.com/rowancheung/status/123",
+  };
+
+  it("copy null → fallback EXATO (byte a byte) pra buildTweetReelCaption", () => {
+    expect(composeTweetReelCaption(null, base)).toBe(
+      buildTweetReelCaption(base)
+    );
+    // Também sem autor (o outro braço do crédito).
+    const semAutor = { ...base, author: null };
+    expect(composeTweetReelCaption(null, semAutor)).toBe(
+      buildTweetReelCaption(semAutor)
+    );
+  });
+
+  it("copy gerada → caption da IA + crédito DETERMINÍSTICO (nunca da IA), sem a CTA fixa", () => {
+    const cap = composeTweetReelCaption(
+      { caption: "O Sora ficou grátis.\nSem fila, sem assinatura.\nVocê vai testar?" },
+      base
+    );
+    expect(cap).toContain("O Sora ficou grátis.");
+    // platformLabel não mapeia 'x' (rótulo cru) — mesmo comportamento de hoje.
+    expect(cap).toContain("🎥 via @rowancheung — x");
+    expect(cap).toContain("Fonte original: https://x.com/rowancheung/status/123");
+    // A copy gerada traz o próprio CTA — a CTA fixa do fallback NÃO entra.
+    expect(cap).not.toContain("Curtiu? Salva e compartilha.");
+  });
+
+  it("copy gerada com markdown → limpa (belt determinístico também na IA)", () => {
+    const cap = composeTweetReelCaption(
+      { caption: "O **Sora** ficou grátis hoje. Salva esse post." },
+      base
+    );
+    expect(cap).toContain("O Sora ficou grátis hoje.");
     expect(cap).not.toContain("**");
   });
 });

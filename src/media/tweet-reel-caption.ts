@@ -24,19 +24,54 @@ export interface TweetReelCaptionInput {
   sourceUrl: string;
 }
 
+/** Subconjunto do input que o bloco de CRÉDITO usa (M-129). */
+export type TweetReelCreditInput = Omit<TweetReelCaptionInput, "phrase">;
+
+/**
+ * M-129 — bloco de CRÉDITO da fonte ("🎥 via <autor> — <rede>" + "Fonte
+ * original: <url>"), extraído de buildTweetReelCaption pra legenda GERADA
+ * (tweet-reel-copy) reusar o MESMO formato sem duplicar. O crédito NUNCA vem
+ * da IA — o motor appenda este bloco deterministicamente. PURA.
+ */
+export function buildSourceCreditBlock(input: TweetReelCreditInput): string {
+  const author = (input.author || "").trim();
+  const via = author
+    ? `🎥 via ${author} — ${platformLabel(input.sourcePlatform)}`
+    : `🎥 via ${platformLabel(input.sourcePlatform)}`;
+  return `${via}\n\nFonte original: ${input.sourceUrl}`;
+}
+
 /**
  * Monta a legenda: frase + crédito da fonte (autor quando há, senão só a
  * plataforma) + link da fonte original + CTA honesta. PURA.
  */
 export function buildTweetReelCaption(input: TweetReelCaptionInput): string {
-  const parts: string[] = [stripMarkdown(input.phrase).trim()];
-  const author = (input.author || "").trim();
-  const via = author
-    ? `🎥 via ${author} — ${platformLabel(input.sourcePlatform)}`
-    : `🎥 via ${platformLabel(input.sourcePlatform)}`;
-  parts.push(via);
-  parts.push("Fonte original: " + input.sourceUrl);
-  // CTA honesta — nunca promete DM/link na bio; aponta pra legenda/engajamento.
-  parts.push("Curtiu? Salva e compartilha. 👇");
-  return parts.join("\n\n");
+  return [
+    stripMarkdown(input.phrase).trim(),
+    buildSourceCreditBlock(input),
+    // CTA honesta — nunca promete DM/link na bio; aponta pra legenda/engajamento.
+    "Curtiu? Salva e compartilha. 👇",
+  ].join("\n\n");
+}
+
+/**
+ * M-129 — legenda FINAL do tweet-reel:
+ *   • com copy GERADA (legenda específica da notícia, já validada pelo
+ *     tweet-reel-copy — traz o próprio CTA): caption da IA + bloco de crédito
+ *     determinístico (o crédito NUNCA vem da IA, inegociável);
+ *   • sem copy (null — IA indisponível/reprovada): fallback EXATO pra
+ *     buildTweetReelCaption — byte a byte o comportamento de hoje.
+ * PURA.
+ */
+export function composeTweetReelCaption(
+  generated: { caption: string } | null,
+  input: TweetReelCaptionInput
+): string {
+  if (!generated) return buildTweetReelCaption(input);
+  return [
+    // Belt determinístico do markdown também na copy gerada (o IG mostra os
+    // símbolos literalmente) — mesma razão do stripMarkdown na frase.
+    stripMarkdown(generated.caption).trim(),
+    buildSourceCreditBlock(input),
+  ].join("\n\n");
 }

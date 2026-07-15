@@ -287,22 +287,45 @@ export async function addManualCandidate(
     // Falha graciosa: null → parqueia como antes (sem vídeo, botão travado).
     const xVideo = await resolveXVideo(parsed.data.url);
 
-    await db.insert(viralCandidates).values({
-      userId,
-      sourcePlatform: xVideo ? 'x' : 'manual',
-      sourceUrl: parsed.data.url,
-      // X resolvido → MP4 do CDN oficial (destrava Montar reel + autopilot);
-      // IG/TikTok → sem vídeo, o botão fica travado (parqueia a descoberta).
-      videoUrl: xVideo?.videoUrl ?? null,
-      thumbnailUrl: xVideo?.thumbnailUrl ?? null,
-      title: xVideo?.text ?? parsed.data.url,
-      author: xVideo?.author ?? null,
-      score: xVideo?.views ?? 0,
-      status: 'new',
-    })
+    const inserted = await db
+      .insert(viralCandidates)
+      .values({
+        userId,
+        sourcePlatform: xVideo ? 'x' : 'manual',
+        sourceUrl: parsed.data.url,
+        // X resolvido → MP4 do CDN oficial (destrava Montar reel + autopilot);
+        // IG/TikTok → sem vídeo, o botão fica travado (parqueia a descoberta).
+        videoUrl: xVideo?.videoUrl ?? null,
+        thumbnailUrl: xVideo?.thumbnailUrl ?? null,
+        title: xVideo?.text ?? parsed.data.url,
+        author: xVideo?.author ?? null,
+        score: xVideo?.views ?? 0,
+        status: 'new',
+      })
       // Dedup no banco (UNIQUE user_id+source_url): colar o mesmo link 2x não
       // duplica — vira no-op e a mensagem avisa (review M-111).
-      .onConflictDoNothing();
+      .onConflictDoNothing()
+      // M-129 — o id da linha nova alimenta o disparo do enriquecimento abaixo.
+      // Conflito (dedup) → array vazio → não dispara (a linha antiga já foi
+      // enriquecida/triada no paste original).
+      .returning({ id: viralCandidates.id });
+
+    // M-129 — candidato do X RESOLVIDO: o texto do tweet É a notícia — dispara
+    // a geração da frase de recontextualização no motor (enrich-radar-candidate)
+    // pro campo já vir preenchido no card (o AutoRefresh do /radar traz a frase
+    // quando pronta). BEST-EFFORT: falha do disparo NUNCA falha o paste — o
+    // fluxo de hoje (campo vazio, o humano escreve) segue valendo.
+    if (xVideo && inserted.length > 0) {
+      const trigger = await triggerTask('enrich-radar-candidate', {
+        candidateId: inserted[0].id,
+        userId,
+      });
+      if (!trigger.ok) {
+        console.warn(
+          `[radar] enrich-radar-candidate não disparou (paste segue normal): ${trigger.error}`,
+        );
+      }
+    }
 
     revalidatePath('/radar');
     return { success: true, resolved: Boolean(xVideo) };

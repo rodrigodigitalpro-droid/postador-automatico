@@ -39,7 +39,8 @@ import { buildTweetReel } from "../src/media/tweet-reel-builder.js";
 import { uploadToR2 } from "../src/r2-client.js";
 import { makeR2Key } from "../src/media/r2-keys.js";
 import { formatHashtags } from "../src/orchestration/publication-row.js";
-import { buildTweetReelCaption } from "../src/media/tweet-reel-caption.js";
+import { composeTweetReelCaption } from "../src/media/tweet-reel-caption.js";
+import { generateTweetReelCopy } from "../src/generation/tweet-reel-copy.js";
 import { parseDefaultPlatforms } from "../src/scheduling/schedule-plan.js";
 
 /** Teto de download do clipe (anti-abuso; DASH/mp4 de reels/short cabem folgados). */
@@ -329,17 +330,35 @@ export const assembleTweetReel = task({
       const mediaUrl = await uploadToR2(key, mp4, "video/mp4");
 
       // ── Publicação na fila (default 'pending' — revisão humana) ───────────
-      const caption = buildTweetReelCaption({
+      // M-129 — LEGENDA ESPECÍFICA DA NOTÍCIA: o texto do tweet (candidate.title)
+      // É a notícia — 1 chamada Gemini gera copy própria (gancho + o que
+      // aconteceu + CTA de engajamento) + hashtags do assunto. generateTweetReelCopy
+      // NUNCA lança: qualquer falha/quota/slop → null → fallback EXATO pra
+      // legenda determinística de hoje (a montagem jamais trava pela copy). O
+      // CRÉDITO da fonte NUNCA vem da IA — o composeTweetReelCaption appenda o
+      // bloco determinístico (buildSourceCreditBlock) nos DOIS caminhos.
+      const generatedCopy = await generateTweetReelCopy({
+        tweetText: candidate.title ?? "",
+        phrase,
+        author: candidate.author,
+        niche,
+      });
+      const caption = composeTweetReelCaption(generatedCopy, {
         phrase,
         author: candidate.author,
         sourcePlatform: candidate.sourcePlatform,
         sourceUrl: candidate.sourceUrl,
       });
-      // Hashtags do nicho (poucas, honestas) — deriva do nicho da conta quando há.
+      // Hashtags: as GERADAS (específicas da notícia, já sanitizadas — denylist
+      // + teto de 8 no tweet-reel-copy) quando a copy veio E sobrou tag após a
+      // limpeza; senão o trio do nicho (comportamento de hoje, byte a byte).
       const nicheTag = (niche || "").trim().toLowerCase().replace(/[^a-z0-9]/g, "");
-      const hashtags = formatHashtags(
-        [nicheTag, "viral", "reels"].filter((t) => t.length > 0)
-      );
+      const hashtags =
+        generatedCopy && generatedCopy.hashtags.length > 0
+          ? formatHashtags(generatedCopy.hashtags)
+          : formatHashtags(
+              [nicheTag, "viral", "reels"].filter((t) => t.length > 0)
+            );
 
       const publicationId = randomUUID();
       const now = new Date();

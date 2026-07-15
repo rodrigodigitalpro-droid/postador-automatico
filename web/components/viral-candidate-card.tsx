@@ -342,9 +342,12 @@ export function AddManualCandidateForm() {
       } else {
         setUrl('');
         // M-123 — link do X resolvido = vídeo pronto pra montar na hora.
+        // M-129 — o motor já está gerando a frase de recontextualização (o
+        // AutoRefresh traz quando pronta); se a IA falhar, o campo fica vazio
+        // e o humano escreve — por isso o toast diz "se demorar, escreva a sua".
         toast.success(
           result.resolved
-            ? 'Vídeo do X resolvido — pronto pra montar o reel! 🎬'
+            ? 'Vídeo do X resolvido — gerando a frase da notícia, ela aparece no card em instantes (se demorar, escreva a sua). 🎬'
             : 'Link adicionado ao radar (sem download automático pra essa rede — fica parqueado).',
         );
         router.refresh();
