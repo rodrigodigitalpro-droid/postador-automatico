@@ -2,7 +2,7 @@
 import { schedules, logger, runs } from "@trigger.dev/sdk";
 import { asc, eq } from "drizzle-orm";
 import { db } from "../src/db/client.js";
-import { users } from "../src/db/schema.js";
+import { users, viralCandidates } from "../src/db/schema.js";
 import { sendEmail } from "../src/notifications/resend.js";
 
 /** Janela de varredura. Cron 30min + janela 40min = sobreposição proposital
@@ -91,6 +91,44 @@ export const watchdogTask = schedules.task({
         task: "(api de runs indisponível)",
         status: err instanceof Error ? err.message.slice(0, 120) : "erro",
         id: "-",
+      });
+    }
+
+    // ── 1.5 M-130 — solta candidatos do radar PRESOS em 'building' ──
+    // Um crash duro (caso real: TASK_PROCESS_OOM_KILLED na montagem do
+    // tweet-reel) mata o processo ANTES do catch marcar 'failed' — o candidato
+    // fica em 'building' pra sempre e o card congela em "montando". Sinal
+    // PRECISO de órfão: existe candidato 'building' mas NENHUM run de
+    // assemble-tweet-reel ativo nas últimas 2h (discovered_at não serve de
+    // idade — marca a DESCOBERTA, não o início da montagem). Com montagem
+    // ativa, pula o ciclo inteiro (não arriscar soltar montagem legítima).
+    try {
+      const assembleRuns = await runs.list({
+        taskIdentifier: "assemble-tweet-reel",
+        period: "2h",
+        limit: 50,
+      });
+      const assemblyActive = assembleRuns.data.some((r) =>
+        ["EXECUTING", "QUEUED", "REATTEMPTING", "WAITING_FOR_DEPLOY", "DELAYED"].includes(
+          String(r.status)
+        )
+      );
+      if (!assemblyActive) {
+        const released = await db
+          .update(viralCandidates)
+          .set({ status: "new" })
+          .where(eq(viralCandidates.status, "building"))
+          .returning({ id: viralCandidates.id });
+        if (released.length > 0) {
+          logger.warn(
+            "watchdog: candidatos do radar órfãos em 'building' SOLTOS (crash na montagem)",
+            { released: released.map((r) => r.id) }
+          );
+        }
+      }
+    } catch (err) {
+      logger.warn("watchdog: release de candidatos presos falhou (segue)", {
+        error: err instanceof Error ? err.message : String(err),
       });
     }
 

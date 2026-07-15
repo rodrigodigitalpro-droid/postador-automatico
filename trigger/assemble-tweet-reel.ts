@@ -163,6 +163,12 @@ async function renderTweetOverlay(input: {
 
 export const assembleTweetReel = task({
   id: "assemble-tweet-reel",
+  // M-130 — MESMA máquina do video-task: esta task também processa VÍDEO
+  // (download do MP4 + ffmpeg + overlay). Sem isso rodava na máquina default e
+  // morreu com TASK_PROCESS_OOM_KILLED (caso real: reel do Fable, 2026-07-15) —
+  // e o kill de OOM não passa pelo catch, deixando o candidato preso em
+  // 'building' (o watchdog agora solta, mas a máquina certa evita o crash).
+  machine: "large-1x",
   // Retry conservador: os passos de rede já tratam falha graciosamente marcando
   // 'failed'; um retry cobre só flakes transitórios de infra (não relança).
   retry: { maxAttempts: 2, factor: 2, minTimeoutInMs: 1000, maxTimeoutInMs: 8000 },
