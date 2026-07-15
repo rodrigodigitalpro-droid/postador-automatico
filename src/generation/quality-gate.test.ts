@@ -103,6 +103,31 @@ describe("buildQualityGatePrompt", () => {
     const pCarousel = buildQualityGatePrompt(carousel, "x");
     expect(pCarousel).not.toContain("CHECKLIST DA DOUTRINA");
   });
+
+  it("injeta a REGRA-TETO DE COMPLETUDE (M-125 — promete e não entrega o COMO → máx 50)", () => {
+    const p = buildQualityGatePrompt(carousel, "ia");
+    expect(p).toContain("REGRA-TETO DE COMPLETUDE");
+    expect(p).toContain("NÃO PODE passar de 50");
+    // O caso real que motivou a regra fica documentado no prompt do juiz.
+    expect(p).toContain("truque com o Gemini");
+  });
+
+  it("injeta a REGRA-TETO DE CTA ÚNICA (M-125 — 2+ CTAs empilhadas → máx 65)", () => {
+    const p = buildQualityGatePrompt(carousel, "ia");
+    expect(p).toContain("REGRA-TETO DE CTA ÚNICA");
+    expect(p).toContain("NÃO PODE passar de 65");
+    // A CTA final legítima de reel (seguir + "links na legenda") NÃO conta.
+    expect(p).toContain("NÃO aciona este teto");
+  });
+
+  it("M-125 NÃO mexe na soma dos 5 critérios (30+20+15+20+15 = 100)", () => {
+    const p = buildQualityGatePrompt(carousel, "ia");
+    expect(p).toContain("HOOK (0-30)");
+    expect(p).toContain("ESPECIFICIDADE (0-20)");
+    expect(p).toContain("ANTI-SLOP (0-15)");
+    expect(p).toContain("VOZ HUMANA (0-20)");
+    expect(p).toContain("CTA DE CRESCIMENTO (0-15)");
+  });
 });
 
 describe("detectCtaViolations — integridade da CTA (programática)", () => {

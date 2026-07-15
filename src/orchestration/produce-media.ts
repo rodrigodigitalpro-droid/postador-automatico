@@ -20,6 +20,7 @@ import type { GeneratedContent } from "../schemas/generated-content.js";
 import type { ClientConfig } from "../schemas/client-config.js";
 import { scriptToSlides } from "./script-to-slides.js";
 import { fixHookAnglicisms } from "../generation/anti-slop-guard.js";
+import type { VisualQaVerdict } from "../generation/visual-qa.js";
 
 /**
  * M-65 #3 — alinha os domínios de logo ao número de slides. A IA deve devolver
@@ -89,7 +90,11 @@ export interface ProduceMediaTasks {
     clientConfig: unknown;
     /** M-45 — query da foto de fundo derivada do tema do post. */
     imageQuery?: string;
-  }) => Promise<TaskInvocationResult<{ url: string }>>;
+    /** M-126 — legenda do post: o juiz visual julga imagem+texto MONTADOS. */
+    caption?: string;
+  }) => Promise<
+    TaskInvocationResult<{ url: string; visualQa?: VisualQaVerdict | null }>
+  >;
   carouselTask: (payload: {
     slides: string[];
     clientConfig: unknown;
@@ -108,7 +113,11 @@ export interface ProduceMediaTasks {
       dateISO?: string;
       url: string;
     };
-  }) => Promise<TaskInvocationResult<{ urls: string[] }>>;
+    /** M-126 — legenda do post: o juiz visual julga imagem+texto MONTADOS. */
+    caption?: string;
+  }) => Promise<
+    TaskInvocationResult<{ urls: string[]; visualQa?: VisualQaVerdict | null }>
+  >;
   videoTask: (payload: {
     slides: string[];
     clientConfig: unknown;
@@ -124,14 +133,36 @@ export interface ProduceMediaTasks {
     brollDomains?: string[];
     /** M-112 — rótulo (kicker) POR CENA, específico do conteúdo, alinhado aos slides. */
     sceneLabels?: string[];
-  }) => Promise<TaskInvocationResult<{ url: string; durationMs: number }>>;
+    /** M-127 — legenda do post: o juiz visual julga frames+roteiro+legenda MONTADOS. */
+    caption?: string;
+  }) => Promise<
+    TaskInvocationResult<{
+      url: string;
+      durationMs: number;
+      /** M-127 — veredito do editor-chefe visual do REEL (null/ausente = juiz indisponível). */
+      visualQa?: VisualQaVerdict | null;
+    }>
+  >;
 }
 
-/** Mídia produzida, normalizada por formato. */
+/** Mídia produzida, normalizada por formato.
+ * M-126/M-127 — image/carousel/reel carregam o veredito do EDITOR-CHEFE VISUAL
+ * (visualQa): o enqueue-content o usa pra forçar 'pending' + notas quando o
+ * juiz reprova. undefined/null = juiz indisponível/desligado (fluxo intacto). */
 export type ProducedMedia =
-  | { format: "image"; mediaUrl: string }
-  | { format: "carousel"; mediaUrls: string[]; slides: string[] }
-  | { format: "reel"; mediaUrl: string; durationMs: number }
+  | { format: "image"; mediaUrl: string; visualQa?: VisualQaVerdict | null }
+  | {
+      format: "carousel";
+      mediaUrls: string[];
+      slides: string[];
+      visualQa?: VisualQaVerdict | null;
+    }
+  | {
+      format: "reel";
+      mediaUrl: string;
+      durationMs: number;
+      visualQa?: VisualQaVerdict | null;
+    }
   // Post de texto puro (Threads): sem mídia — o corpo é a caption.
   | { format: "text" };
 
@@ -163,6 +194,8 @@ export async function produceMedia(
         script: generatedContent.script,
         clientConfig: rawClientConfig,
         imageQuery: generatedContent.imageQuery,
+        // M-126 — o juiz visual precisa da legenda pra julgar o post MONTADO.
+        caption: generatedContent.caption,
       });
 
       if (!imageResult.ok) {
@@ -175,8 +208,12 @@ export async function produceMedia(
         );
       }
 
-      // Contract 3: url → mediaUrl
-      return { format: "image", mediaUrl: imageResult.output.url };
+      // Contract 3: url → mediaUrl. M-126: veredito do juiz visual acompanha.
+      return {
+        format: "image",
+        mediaUrl: imageResult.output.url,
+        visualQa: imageResult.output.visualQa,
+      };
     }
 
     case "carousel": {
@@ -209,6 +246,8 @@ export async function produceMedia(
         // M-110 — prova documental já validada pelo motor (generate-content). O
         // carousel-task decide se insere o slide (só template dramatic + kill-switch).
         sourceProof: generatedContent.sourceProof,
+        // M-126 — o juiz visual precisa da legenda pra julgar o post MONTADO.
+        caption: generatedContent.caption,
       });
 
       if (!carouselResult.ok) {
@@ -222,10 +261,12 @@ export async function produceMedia(
       }
 
       // Contract 3: urls → mediaUrls. slides guarda os textos (preview/db).
+      // M-126: veredito do juiz visual acompanha.
       return {
         format: "carousel",
         mediaUrls: carouselResult.output.urls,
         slides: generatedContent.slides,
+        visualQa: carouselResult.output.visualQa,
       };
     }
 
@@ -280,6 +321,9 @@ export async function produceMedia(
         sceneLabels: dedupeConsecutive(
           remapToCount(generatedContent.sceneLabels, slides.length)
         ),
+        // M-127 — o juiz visual do reel precisa da legenda pra julgar o post
+        // MONTADO (frames + roteiro + legenda juntos).
+        caption: generatedContent.caption,
       });
 
       if (!videoResult.ok) {
@@ -311,9 +355,15 @@ export async function produceMedia(
               : generatedContent.script,
             clientConfig: rawClientConfig,
             imageQuery: generatedContent.imageQuery,
+            // M-126 — o juiz visual também cobre o fallback reel→imagem.
+            caption: generatedContent.caption,
           });
           if (imageFallback.ok) {
-            return { format: "image", mediaUrl: imageFallback.output.url };
+            return {
+              format: "image",
+              mediaUrl: imageFallback.output.url,
+              visualQa: imageFallback.output.visualQa,
+            };
           }
           logger?.error(
             "produce-media: fallback de imagem TAMBÉM falhou — slot perdido",
@@ -326,10 +376,12 @@ export async function produceMedia(
       }
 
       // Contract 1: "video" → "reel" + Contract 3: url → mediaUrl
+      // M-127: veredito do juiz visual do reel acompanha (Step 3.7 o aplica).
       return {
         format: "reel",
         mediaUrl: videoResult.output.url,
         durationMs: videoResult.output.durationMs,
+        visualQa: videoResult.output.visualQa,
       };
     }
 

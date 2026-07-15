@@ -3,6 +3,8 @@
 // M-119c — radar no piloto automático: picker puro do candidato utilizável,
 // mapeamento status↔autoPublishMode e resolução da frase (sugerida da varredura
 // OU gerada na hora; sem frase → null, o autopilot cai no reel animado).
+// M-127 — escada do fundador no picker: PRIORIDADE DE FONTE antes do score
+// ('x' > 'manual' > 'reddit' > 'youtube'); score só desempata na MESMA fonte.
 // Determinístico e SEM rede: db e juiz Gemini são mockados.
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -46,17 +48,64 @@ function cand(
 }
 
 describe("pickAutoRadarCandidate", () => {
-  it("escolhe o candidato de MAIOR score entre os que têm videoUrl", () => {
+  it("dentro da MESMA fonte, escolhe o candidato de MAIOR score", () => {
     const low = cand({ id: "low", score: 50 });
     const high = cand({ id: "high", score: 900 });
     const mid = cand({ id: "mid", score: 300 });
     expect(pickAutoRadarCandidate([low, high, mid])?.id).toBe("high");
   });
 
+  it("M-127 — candidato do X de score MENOR vence YouTube de score maior (fonte antes do score)", () => {
+    const yt = cand({ id: "yt", sourcePlatform: "youtube", score: 999_999 });
+    const x = cand({ id: "x", sourcePlatform: "x", score: 3 });
+    // Ordem de descoberta não importa: X primeiro na escada nas duas ordens.
+    expect(pickAutoRadarCandidate([yt, x])?.id).toBe("x");
+    expect(pickAutoRadarCandidate([x, yt])?.id).toBe("x");
+  });
+
+  it("M-127 — escada completa de fontes: x > manual > reddit > youtube", () => {
+    const yt = cand({ id: "yt", sourcePlatform: "youtube", score: 900 });
+    const rd = cand({ id: "rd", sourcePlatform: "reddit", score: 700 });
+    const mn = cand({ id: "mn", sourcePlatform: "manual", score: 500 });
+    const x = cand({ id: "x", sourcePlatform: "x", score: 1 });
+    expect(pickAutoRadarCandidate([yt, rd, mn, x])?.id).toBe("x");
+    expect(pickAutoRadarCandidate([yt, rd, mn])?.id).toBe("mn");
+    expect(pickAutoRadarCandidate([yt, rd])?.id).toBe("rd");
+    expect(pickAutoRadarCandidate([yt])?.id).toBe("yt");
+  });
+
+  it("M-127 — empate de fonte decide por score", () => {
+    const xLow = cand({ id: "x-low", sourcePlatform: "x", score: 10 });
+    const xHigh = cand({ id: "x-high", sourcePlatform: "x", score: 800 });
+    // YouTube de score astronômico não fura a fila do X.
+    const yt = cand({ id: "yt", sourcePlatform: "youtube", score: 999_999 });
+    expect(pickAutoRadarCandidate([xLow, yt, xHigh])?.id).toBe("x-high");
+  });
+
+  it("M-127 — fonte desconhecida fica acima SÓ do youtube (o mandato rebaixa o YouTube por último)", () => {
+    const unknown = cand({ id: "un", sourcePlatform: "tiktok", score: 1 });
+    const yt = cand({ id: "yt", sourcePlatform: "youtube", score: 900 });
+    const rd = cand({ id: "rd", sourcePlatform: "reddit", score: 1 });
+    expect(pickAutoRadarCandidate([yt, unknown])?.id).toBe("un");
+    expect(pickAutoRadarCandidate([unknown, rd])?.id).toBe("rd");
+  });
+
   it("ignora candidato SEM videoUrl (YouTube/manual não baixável), mesmo com score maior", () => {
     const unusable = cand({ id: "yt", videoUrl: null, score: 999_999 });
     const usable = cand({ id: "reddit", score: 10 });
     expect(pickAutoRadarCandidate([unusable, usable])?.id).toBe("reddit");
+  });
+
+  it("M-127 — fonte prioritária ('x') SEM videoUrl segue ignorada (prioridade não fura o requisito de baixável)", () => {
+    const xNoVideo = cand({
+      id: "x-sem-video",
+      sourcePlatform: "x",
+      videoUrl: null,
+      score: 999_999,
+    });
+    const reddit = cand({ id: "rd", sourcePlatform: "reddit", score: 5 });
+    expect(pickAutoRadarCandidate([xNoVideo, reddit])?.id).toBe("rd");
+    expect(pickAutoRadarCandidate([xNoVideo])).toBeNull();
   });
 
   it("ignora status != 'new' (building/used/dismissed/failed nunca entram)", () => {

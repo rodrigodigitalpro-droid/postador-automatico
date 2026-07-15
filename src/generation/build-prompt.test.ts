@@ -1,5 +1,9 @@
 import { describe, it, expect } from "vitest";
-import { buildSystemPrompt, buildUserPrompt } from "./build-prompt.js";
+import {
+  buildSystemPrompt,
+  buildUserPrompt,
+  buildRefineSystemPrompt,
+} from "./build-prompt.js";
 import type { ClientConfig } from "../schemas/client-config.js";
 import type {
   Strategy,
@@ -83,6 +87,43 @@ describe("buildSystemPrompt", () => {
     expect(prompt).not.toContain("DOUBLE FINAL CTA");
     // regra ANTERIOR (links na legenda) continua intacta no beat final
     expect(prompt).toContain("os links estão na legenda");
+  });
+});
+
+describe("M-125 — completude, CTA única e hashtags enxutas", () => {
+  it("injeta o bloco <deliver_the_how> com a regra dura valendo pra TODOS os formatos", () => {
+    const prompt = buildSystemPrompt(baseConfig);
+    expect(prompt).toContain("<deliver_the_how>");
+    // vale pra legenda, slides E roteiro — não só vídeo (o gap do M-112c)
+    expect(prompt).toContain("caption, slides, AND script");
+    // o caso real que motivou a regra fica documentado no prompt
+    expect(prompt).toContain("truque com o Gemini");
+    // tease sem entrega é proibido
+    expect(prompt).toContain("teases without delivering is FORBIDDEN");
+  });
+
+  it("caption_rules exige EXATAMENTE UMA CTA — nunca empilhada (caso real: 'comenta!' + 'me segue')", () => {
+    const prompt = buildSystemPrompt(baseConfig);
+    expect(prompt).toContain("EXACTLY ONE CTA");
+    expect(prompt).toContain("NEVER STACK CTAs");
+    // a pergunta de comentário É a CTA — sem follow/save depois dela
+    expect(prompt).toContain("that question IS the CTA");
+  });
+
+  it("hashtag_rules pede 3–6 específicas, nunca parede (o 15–25 antigo saiu)", () => {
+    const prompt = buildSystemPrompt(baseConfig);
+    expect(prompt).toContain("Generate 3–6 hashtags");
+    expect(prompt).toContain("MOST SPECIFIC FIRST");
+    expect(prompt).not.toContain("15–25");
+    // âncora antiga preservada (denylist de genéricas segue valendo)
+    expect(prompt).toContain("no generic tags");
+  });
+
+  it("o refino (M-42) também cobra completude e CTA única — defesa nos dois passes", () => {
+    const prompt = buildRefineSystemPrompt(baseConfig);
+    expect(prompt).toContain("COMPLETENESS");
+    expect(prompt).toContain("EXACTLY ONE directive growth CTA");
+    expect(prompt).not.toContain("15–25");
   });
 });
 

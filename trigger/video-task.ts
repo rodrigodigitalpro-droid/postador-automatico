@@ -1,4 +1,4 @@
-import { task, AbortTaskRunError } from "@trigger.dev/sdk";
+import { task, AbortTaskRunError, logger } from "@trigger.dev/sdk";
 import { ClientConfigSchema } from "../src/schemas/client-config.js";
 import { generateImage } from "../src/media/image-generator.js";
 import {
@@ -7,7 +7,15 @@ import {
   fitSegmentCount,
 } from "../src/media/tts-generator.js";
 import { fetchBackgroundMusic } from "../src/media/music-fetcher.js";
-import { fetchBrollClip } from "../src/media/broll-fetcher.js";
+import {
+  fetchBrollClip,
+  fetchBrollClipCascade,
+  buildBrollQueryCascade,
+} from "../src/media/broll-fetcher.js";
+import {
+  assessReelCoverage,
+  requireFullCoverage,
+} from "../src/media/reel-coverage.js";
 import {
   fetchToolScreenshot,
   toolScreenshotEnabled,
@@ -30,6 +38,12 @@ import { tryGeminiImage, buildScenePrompt } from "../src/media/image-generator.j
 import { iconForText } from "../src/media/reel-icons.js";
 import { uploadToR2 } from "../src/r2-client.js";
 import { makeR2Key } from "../src/media/r2-keys.js";
+import { extractReelFrames } from "../src/media/reel-frames.js";
+import {
+  reviewRenderedReel,
+  visualQaEnabled,
+  type VisualQaVerdict,
+} from "../src/generation/visual-qa.js";
 import { randomUUID } from "crypto";
 import { writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -109,6 +123,12 @@ export const videoTask = task({
      * inválido → cai na tendência do nicho (comportamento atual).
      */
     musicMood?: string;
+    /**
+     * M-127 — LEGENDA do post (opcional, vinda do produce-media). O editor-chefe
+     * visual julga o REEL MONTADO (frames do MP4 + roteiro + legenda juntos):
+     * promessa entregue? CTA única? Ausente → o juiz avalia com legenda vazia.
+     */
+    caption?: string;
   }) => {
     // === Validacao ===
 
@@ -332,8 +352,12 @@ export const videoTask = task({
           const MAX_SHOTS = 3;
           const MAX_GEMINI = Number(process.env.REEL_ANIM_GEMINI_MAX ?? 3);
           // M-112 — teto de clipes de VÍDEO por reel (grátis, mas download/seek
-          // custam tempo). Env REEL_BROLL_MAX, default 5.
-          const MAX_BROLL = Number(process.env.REEL_BROLL_MAX ?? 5);
+          // custam tempo). Env REEL_BROLL_MAX. M-127 #cobertura-total: default
+          // sobe de 5 → 8 — com a régua exigindo vídeo/imagem em TODA cena de
+          // conteúdo, o teto antigo estrangulava reels de 7+ cenas (capa e CTA
+          // também consomem do teto) e forçava degradação desnecessária. O
+          // fetch é grátis (Pixabay/Pexels); o custo é só tempo de download.
+          const MAX_BROLL = Number(process.env.REEL_BROLL_MAX ?? 8);
           // M-106 #4 — ícones já usados neste reel (sem repetir entre cenas).
           const usedIcons = new Set<string>();
           for (let i = 0; i < scenes.length; i++) {
@@ -343,15 +367,23 @@ export const videoTask = task({
               // + denylist animal/natureza já embutidas). Baixa o Buffer, grava no
               // temp e aponta scene.video pro caminho ABSOLUTO (o builder copia e
               // reescreve pro nome relativo — contrato V5 da Leva 1).
-              const clipQuery = payload.brollQueries?.[i] || payload.imageQuery;
+              // M-127 #fallback-por-cena — antes de desistir do VÍDEO, a cena
+              // tenta a CADEIA: query da cena → variação simplificada (2 palavras
+              // principais) → query do tema do post. Uma query específica demais
+              // pro acervo do Pixabay não pode mais condenar a cena ao gradiente
+              // (com a cobertura total, cada cena sem vídeo/imagem degrada o reel
+              // inteiro pra imagem — o fallback fundo evita degradar à toa).
               if (clipsUsed < MAX_BROLL) {
                 const durSec = narrationSegments[i]
                   ? Math.min(8, Math.max(3, Math.ceil(narrationSegments[i].durationMs / 1000)))
                   : 4;
-                const clip = await fetchBrollClip(config.nicho, {
+                const clip = await fetchBrollClipCascade(config.nicho, {
                   index: i,
                   minDurationSec: durSec,
-                  query: clipQuery,
+                  queries: buildBrollQueryCascade(
+                    payload.brollQueries?.[i],
+                    payload.imageQuery
+                  ),
                 });
                 if (clip) {
                   const clipPath = join(tmpdir(), `reel-broll-${jobId}-${i}.mp4`);
@@ -418,30 +450,42 @@ export const videoTask = task({
             `[video-task] reel v5: ${clipsInScenes} vídeos + ${shotsUsed} screenshots + ${geminiUsed} imagens Gemini + ${wmUsed} wordmarks + ${iconsUsed} ícones de ${scenes.length} cenas`
           );
 
-          // M-112 #degradação-dura — REGRA DE PROVA VISUAL: a régua V5 exige que a
-          // MAIORIA das cenas de CONTEÚDO (excluindo capa=cena 0 e CTA=última) tenha
-          // um visual REAL (vídeo OU imagem/screenshot OU wordmark — o ícone genérico
-          // NÃO conta como prova). Se MENOS da metade tiver, o reel V5 seria de novo
-          // "texto sobre gradiente" (o que o fundador vetou) — ABORTA a task com erro
-          // claro (AbortTaskRunError, prefixo PROOF_FAIL). Diferente de uma falha de
-          // render (Chrome ausente), que o catch abaixo degrada pro slideshow: aqui
-          // NÃO queremos slideshow — queremos que o produce-media.ts (M-86) troque o
-          // post por uma IMAGEM com o MESMO roteiro (grep produce-media: o videoTask
-          // retorna !ok → linha vira 'image', fallback REEL_IMAGE_FALLBACK, visível no
-          // painel, nunca post vazio). Por isso o catch RE-LANÇA este erro específico.
-          // n<=2 (só capa+CTA): não há cena de conteúdo/claim a provar — a regra de
-      // prova visual NÃO se aplica (review M-112: antes o slice vazio pulava a
-      // checagem em silêncio; agora o caso é explícito e documentado).
-      const contentScenes = scenes.slice(1, Math.max(1, scenes.length - 1));
-          if (contentScenes.length > 0) {
-            const withProof = contentScenes.filter(
-              (s) => s.video || s.image || s.wordmark
-            ).length;
-            if (withProof * 2 < contentScenes.length) {
-              throw new AbortTaskRunError(
-                `${PROOF_FAIL_PREFIX}reel v5: prova visual insuficiente (${withProof}/${contentScenes.length} cenas de conteúdo com vídeo/imagem/wordmark) — degradando pra imagem (M-86)`
-              );
-            }
+          // M-127 #cobertura-total (endurece o M-112 #degradação-dura) — REGRA DE
+          // PROVA VISUAL: a régua agora exige que TODA cena de CONTEÚDO (excluindo
+          // capa=cena 0 e CTA=última) tenha mídia REAL (vídeo de b-roll OU imagem/
+          // screenshot). Wordmark e ícone NÃO contam mais — texto sobre gradiente é
+          // exatamente o "slide de carrossel virando vídeo" que o fundador vetou
+          // (mandato 2026-07-15: reel fraco não publica; imagem boa > reel de
+          // slides). QUALQUER cena sem prova → ABORTA com PROOF_FAIL. Diferente de
+          // uma falha de render (Chrome ausente), que o catch abaixo degrada pro
+          // slideshow: aqui NÃO queremos slideshow — queremos que o produce-media.ts
+          // (M-86) troque o post por uma IMAGEM com o MESMO roteiro (o videoTask
+          // retorna !ok → linha vira 'image', fallback REEL_IMAGE_FALLBACK, visível
+          // no painel, nunca post vazio). Por isso o catch RE-LANÇA este erro.
+          // n<=2 (só capa+CTA): não há claim a provar — régua não se aplica.
+          // Kill-switch REEL_REQUIRE_FULL_COVERAGE=off religa a régua antiga
+          // (< metade, wordmark contando) pra recuo rápido sem deploy.
+          // Lógica pura e testada em src/media/reel-coverage.ts.
+          const coverage = assessReelCoverage(scenes, requireFullCoverage());
+          // M-127 (review) — log ESTRUTURADO em todo run (passou ou não): é a
+          // métrica de calibração da régua total — se a taxa de degradação
+          // reel→imagem subir demais, o fundador vê aqui antes de perder o
+          // formato (e o recuo é 1 env: REEL_REQUIRE_FULL_COVERAGE=off).
+          logger.info("reel-coverage", {
+            ok: coverage.ok,
+            withProof: coverage.withProof,
+            total: coverage.total,
+            rule: coverage.rule,
+            missing: coverage.missing,
+          });
+          if (!coverage.ok) {
+            const gaps =
+              coverage.missing.length > 0
+                ? `; sem visual real: cena(s) ${coverage.missing.join(", ")}`
+                : "";
+            throw new AbortTaskRunError(
+              `${PROOF_FAIL_PREFIX}reel v5: cobertura visual insuficiente (${coverage.withProof}/${coverage.total} cenas de conteúdo com vídeo/imagem, régua=${coverage.rule}${gaps}) — degradando pra imagem (M-86)`
+            );
           }
         }
         // M-107 #5 — NAME-REVEAL no frame final: nome da PRIMEIRA ferramenta citada
@@ -604,6 +648,43 @@ export const videoTask = task({
       `[video-task] video gerado: ${(videoBuffer.length / 1024 / 1024).toFixed(1)}MB`
     );
 
+    // === M-127: EDITOR-CHEFE VISUAL do REEL — frames do MP4 + roteiro + legenda ===
+    // PONTO EXATO: depois do MP4 FINAL existir (qualquer caminho: animado,
+    // b-roll ou slideshow) e ANTES do upload — o juiz vê exatamente o que o
+    // seguidor veria. Mesmo kill-switch VISUAL_QA do M-126; desligado → nem
+    // extrai frame (ffmpeg é trabalho à toa sem juiz). SEM retry dirigido no
+    // v1 (re-render de vídeo é caro): reprovou → o veredito viaja no retorno,
+    // o produce-media o anexa ao ProducedMedia e o enqueue-content força a
+    // publication pra 'pending' com as notas. Extração/juiz indisponíveis →
+    // null e o reel segue o fluxo atual intacto (NUNCA derruba a produção).
+    let visualQa: VisualQaVerdict | null = null;
+    if (visualQaEnabled()) {
+      const frames = await extractReelFrames(videoBuffer, totalMs);
+      if (frames.length > 0) {
+        visualQa = await reviewRenderedReel({
+          frames,
+          script: slides.join("\n"),
+          caption: payload.caption ?? "",
+          niche: config.nicho,
+        });
+        if (visualQa && !visualQa.pass) {
+          console.warn(
+            `[video-task] visual-qa: reel REPROVADO (scroll-stopper ${
+              visualQa.scrollStopper
+            }/10) ${JSON.stringify(visualQa.issues)}`
+          );
+        } else if (visualQa) {
+          console.log(
+            `[video-task] visual-qa: reel aprovado (scroll-stopper ${visualQa.scrollStopper}/10)`
+          );
+        }
+      } else {
+        console.warn(
+          "[video-task] visual-qa: sem frames extraídos — reel segue sem juiz visual"
+        );
+      }
+    }
+
     // === Upload para R2 ===
 
     const key = makeR2Key(config.clientId, "mp4");
@@ -611,6 +692,8 @@ export const videoTask = task({
 
     console.log(`[video-task] upload completo: ${url}`);
 
-    return { url, durationMs: totalMs };
+    // M-127 — o veredito viaja no retorno: produce-media anexa ao ProducedMedia
+    // do reel e o enqueue-content (Step 3.7) decide status/notas da publication.
+    return { url, durationMs: totalMs, visualQa: visualQa ?? undefined };
   },
 });

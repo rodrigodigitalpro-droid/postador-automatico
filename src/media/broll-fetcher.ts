@@ -101,6 +101,84 @@ export function rankByRelevance(
 }
 
 /**
+ * M-127 #fallback-por-cena — variação SIMPLIFICADA da query da cena: as 2
+ * palavras de conteúdo mais LONGAS (proxy grátis de especificidade), na ordem
+ * original. Queries da IA às vezes são específicas demais pro acervo do
+ * Pixabay ("dashboard de agendamento de posts com IA" → 0 hits); reduzir às 2
+ * palavras principais recupera o pool sem pular direto pro genérico do tema.
+ * Palavra de conteúdo = token com ≥4 letras (unicode, aceita acento — diferente
+ * do contentWords do ranking, que é ASCII de tags do Pixabay). PURA.
+ * Sem nenhuma palavra de conteúdo → "" (o chamador descarta o nível).
+ */
+export function simplifyBrollQuery(query: string | undefined): string {
+  const tokens = (query ?? "")
+    .toLowerCase()
+    .split(/\s+/)
+    .map((t) => t.replace(/[^\p{L}\p{N}]/gu, ""))
+    .filter((t) => t.length >= 4);
+  if (tokens.length === 0) return "";
+  // 2 mais longas, preservando a ordem em que aparecem na query.
+  const top = [...tokens]
+    .map((t, i) => ({ t, i }))
+    .sort((a, b) => b.t.length - a.t.length || a.i - b.i)
+    .slice(0, 2)
+    .sort((a, b) => a.i - b.i)
+    .map((x) => x.t);
+  return top.join(" ");
+}
+
+/**
+ * M-127 #fallback-por-cena — CADEIA de queries de b-roll de uma cena, na ordem
+ * de tentativa: query da cena → variação simplificada (2 palavras principais)
+ * → query do tema do post. Deduplicada (case-insensitive) e sem vazios; cadeia
+ * vazia = sem query nenhuma (o fetch cai na query do nicho). PURA.
+ */
+export function buildBrollQueryCascade(
+  sceneQuery: string | undefined,
+  themeQuery: string | undefined
+): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const push = (q: string | undefined) => {
+    const t = (q ?? "").trim();
+    if (!t || seen.has(t.toLowerCase())) return;
+    seen.add(t.toLowerCase());
+    out.push(t);
+  };
+  push(sceneQuery);
+  push(simplifyBrollQuery(sceneQuery));
+  push(themeQuery);
+  return out;
+}
+
+/**
+ * M-127 #fallback-por-cena — busca um clipe tentando as queries NA ORDEM da
+ * cadeia (buildBrollQueryCascade); a 1ª que devolver clipe vence (short-
+ * circuit). Cadeia vazia → 1 tentativa sem query (fetchBrollClip cai na query
+ * do nicho — comportamento M-75 preservado). REUSA o fetchBrollClip (denylist,
+ * relevância, anti-repetição — nada duplicado); `fetcher` é injetável só pra
+ * teste determinístico. Nunca lança — null se todos os níveis falharem.
+ */
+export async function fetchBrollClipCascade(
+  niche: string,
+  opts: { index?: number; minDurationSec?: number; queries?: string[] } = {},
+  fetcher: typeof fetchBrollClip = fetchBrollClip
+): Promise<Buffer | null> {
+  const queries = (opts.queries ?? []).map((q) => q.trim()).filter(Boolean);
+  const attempts: (string | undefined)[] =
+    queries.length > 0 ? queries : [undefined];
+  for (const query of attempts) {
+    const clip = await fetcher(niche, {
+      index: opts.index,
+      minDurationSec: opts.minDurationSec,
+      query,
+    });
+    if (clip) return clip;
+  }
+  return null;
+}
+
+/**
  * Busca um clipe de b-roll para o nicho.
  *
  * @param niche nicho do cliente (query vinda do perfil único — M-16)

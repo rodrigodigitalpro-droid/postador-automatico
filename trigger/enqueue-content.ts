@@ -16,7 +16,9 @@ import {
 import {
   evaluateGeneratedContent,
   hasHardSlop,
+  sanitizeHashtags,
 } from "../src/generation/anti-slop-guard.js";
+import { applyVisualQaToPublication } from "../src/generation/visual-qa.js";
 import { db } from "../src/db/client.js";
 import { publications, socialAccounts, users } from "../src/db/schema.js";
 import { sendEmail } from "../src/notifications/resend.js";
@@ -361,6 +363,55 @@ export const enqueueContentTask = task({
         });
       }
     }
+
+    // === Step 3.6 (M-125): HASHTAGS SANEADAS NA PUBLICAÇÃO ===
+    // O report anti-slop SEMPRE calculou cleanedHashtags, mas ninguém as
+    // aplicava: buildPublicationRow gravava as hashtags CRUAS da IA — foi assim
+    // que uma parede de ~20 tags genéricas chegou ao feed. Sanitiza em TODOS os
+    // caminhos (autopilot, manual, regeneração, sob demanda): denylist de
+    // genéricas + teto duro de 8, mantendo as primeiras (mais específicas por
+    // contrato do prompt). Log do que caiu pra auditoria.
+    const tagReport = sanitizeHashtags(generatedContent.hashtags ?? []);
+    if (tagReport.removedGeneric.length > 0 || tagReport.overflow.length > 0) {
+      logger.info("enqueue-content: hashtags saneadas (M-125)", {
+        kept: tagReport.hashtags.length,
+        removedGeneric: tagReport.removedGeneric,
+        overflow: tagReport.overflow,
+      });
+      generatedContent = { ...generatedContent, hashtags: tagReport.hashtags };
+    }
+
+    // === Step 3.7 (M-126/M-127): VETO DO EDITOR-CHEFE VISUAL ===
+    // O juiz multimodal (src/generation/visual-qa) viu o post MONTADO — os
+    // PIXELS renderizados + a legenda juntos — coisa que o quality-gate (só
+    // texto) e o anti-slop (determinístico) não enxergam. Foi essa cegueira que
+    // deixou passar a foto de LIVRO físico no post "pare de ler PDF gigante".
+    // M-127: REELS também chegam julgados (frames do MP4 + roteiro + legenda,
+    // reviewRenderedReel no video-task) — o "reel-estatico" (slides de carrossel
+    // virando vídeo, mandato 2026-07-15) reprova aqui pelo MESMO caminho.
+    // Reprovado → NUNCA publica sozinho: força 'pending' (vale sobre 'auto' e
+    // 'gate') e anexa as notas do juiz em qualityNotes (prefixo
+    // "[Editor visual] ") pro humano saber O QUE corrigir na fila. pass ou
+    // null/ausente (juiz indisponível ou formato sem juiz: text) → fluxo
+    // intacto. A decisão é pura e testada (applyVisualQaToPublication).
+    const visualQa = "visualQa" in produced ? produced.visualQa : undefined;
+    if (visualQa && !visualQa.pass) {
+      logger.warn(
+        "enqueue-content: editor visual reprovou o post montado — forçando revisão humana",
+        {
+          publicationFormat: produced.format,
+          scrollStopper: visualQa.scrollStopper,
+          issues: visualQa.issues,
+        }
+      );
+    }
+    const visualApplied = applyVisualQaToPublication({
+      status,
+      qualityNotes,
+      verdict: visualQa,
+    });
+    status = visualApplied.status;
+    qualityNotes = visualApplied.qualityNotes;
 
     const row = buildPublicationRow({
       id: publicationId,

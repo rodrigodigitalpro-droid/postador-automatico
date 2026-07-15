@@ -219,14 +219,24 @@ describe("GeneratedContentSchema", () => {
   });
 
   describe("common validation", () => {
-    it("rejects any variant with fewer than 5 hashtags", () => {
+    it("rejects any variant with fewer than 3 hashtags (M-125: piso desceu de 5 → 3 junto com o prompt 3-6)", () => {
       const result = GeneratedContentSchema.safeParse({
         format: "image",
         script: "Short script here.",
         caption: "Caption here.",
-        hashtags: ["#tag1", "#tag2", "#tag3"],
+        hashtags: ["#tag1", "#tag2"],
       });
       expect(result.success).toBe(false);
+    });
+
+    it("aceita 3-4 hashtags (M-125: o prompt agora pede 3-6 específicas — min(5) derrubaria geração legítima)", () => {
+      const result = GeneratedContentSchema.safeParse({
+        format: "image",
+        script: "Short script here.",
+        caption: "Caption here.",
+        hashtags: ["#promptengineering", "#iaparanegocios", "#chatgptbrasil"],
+      });
+      expect(result.success).toBe(true);
     });
 
     it("rejects any variant with empty caption", () => {

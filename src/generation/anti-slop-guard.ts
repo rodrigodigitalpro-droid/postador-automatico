@@ -27,10 +27,12 @@ export interface AntiSlopReport {
   softViolations: string[];
   /** Promessas de CTA desonesta encontradas (subconjunto de hard). */
   ctaViolations: CtaViolation[];
-  /** Hashtags sem as genéricas (#fyp/#viral/...). */
+  /** Hashtags prontas p/ publicar: sem genéricas E dentro do teto de 8 (M-125). */
   cleanedHashtags: string[];
   /** Hashtags genéricas removidas. */
   removedHashtags: string[];
+  /** M-125 — hashtags específicas cortadas pelo teto (da 9ª em diante). */
+  overflowHashtags: string[];
 }
 
 // Hashtags genéricas que não geram descoberta de NICHO (denylist, normalizada).
@@ -164,6 +166,40 @@ export function stripGenericHashtags(tags: string[]): {
   return { cleaned, removed };
 }
 
+// M-125 — TETO DURO de hashtags. Caso real publicado: ~20 hashtags genéricas
+// (parede de tags = cara de spam, zero descoberta, zero seguidores). Defesa
+// dupla: o prompt agora pede 3-6 específicas (<hashtag_rules>), e este cap
+// determinístico garante que NUNCA mais de 8 chegam à publicação, mesmo quando
+// o modelo desobedece. 8 (não 6) dá folga pro modelo variar sem cortar post
+// bom; acima disso é parede.
+export const HASHTAG_CAP = 8;
+
+export interface HashtagSanitation {
+  /** Hashtags finais para publicar: sem genéricas e no máximo HASHTAG_CAP. */
+  hashtags: string[];
+  /** Genéricas removidas pela denylist (#fyp/#viral/...). */
+  removedGeneric: string[];
+  /** Específicas cortadas pelo teto (da 9ª em diante) — pro log de auditoria. */
+  overflow: string[];
+}
+
+/**
+ * M-125 — sanitiza hashtags para PUBLICAÇÃO: remove as genéricas (denylist) e
+ * aplica o teto duro de HASHTAG_CAP APÓS a limpeza, mantendo as primeiras (o
+ * prompt manda a IA listar as mais específicas primeiro, então são elas que
+ * sobrevivem). PURA. Ponto ÚNICO da política de hashtags — os enqueues aplicam
+ * o resultado na linha publicada (antes o report era só consultivo e a parede
+ * de tags crua da IA chegava ao feed).
+ */
+export function sanitizeHashtags(tags: string[]): HashtagSanitation {
+  const { cleaned, removed } = stripGenericHashtags(tags);
+  return {
+    hashtags: cleaned.slice(0, HASHTAG_CAP),
+    removedGeneric: removed,
+    overflow: cleaned.slice(HASHTAG_CAP),
+  };
+}
+
 /**
  * Violações DURAS em TEXTO LIVRE (CTA desonesta + clichê de IA). Sem hook/hashtag.
  * Ideal pra respostas a comentários e qualquer string solta.
@@ -216,8 +252,11 @@ export function evaluateAntiSlop(input: {
     softViolations.push("sem-especificidade");
   }
 
-  // 4. Hashtags: limpa as genéricas; se ≥40% eram genéricas, sinaliza (soft).
-  const { cleaned, removed } = stripGenericHashtags(input.hashtags ?? []);
+  // 4. Hashtags: limpa as genéricas + teto duro de 8 (M-125). O sinal soft usa
+  // só a proporção de GENÉRICAS — excesso de tag específica não é slop de
+  // conteúdo, é só parede (o cap resolve sozinho, sem mandar pra revisão).
+  const { hashtags: cleaned, removedGeneric: removed, overflow } =
+    sanitizeHashtags(input.hashtags ?? []);
   const totalTags = (input.hashtags ?? []).length;
   if (totalTags > 0 && removed.length / totalTags >= 0.4) {
     softViolations.push("hashtags-genericas");
@@ -229,6 +268,7 @@ export function evaluateAntiSlop(input: {
     ctaViolations,
     cleanedHashtags: cleaned,
     removedHashtags: removed,
+    overflowHashtags: overflow,
   };
 }
 

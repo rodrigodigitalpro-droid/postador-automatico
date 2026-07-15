@@ -15,6 +15,11 @@ import {
   fetchInstagramProfile,
   downloadAvatarToTemp,
 } from "../src/publish/instagram-profile.js";
+import {
+  reviewRenderedPost,
+  selectImageRetryTargets,
+  type VisualQaVerdict,
+} from "../src/generation/visual-qa.js";
 
 /**
  * carousel-task — Phase 3 Plan 2 task.
@@ -77,6 +82,12 @@ export const carouselTask = task({
       dateISO?: string;
       url: string;
     };
+    /**
+     * M-126 — LEGENDA do post (opcional, vinda do produce-media). O editor-chefe
+     * visual julga o POST MONTADO (imagem+texto juntos): promessa entregue? CTA
+     * única? Ausente → o juiz avalia só as imagens (legenda vazia).
+     */
+    caption?: string;
   }) => {
     // Validar slides — mínimo 2, máximo 10 (threat model: memory exhaustion)
     if (!Array.isArray(payload.slides) || payload.slides.length < 2) {
@@ -157,6 +168,14 @@ export const carouselTask = task({
 
     const urls: string[] = [];
     const buffers: Buffer[] = [];
+    // M-126 — buffers dos slides de CONTEÚDO mantidos pro juiz visual (sempre,
+    // independente de returnBuffers): é o único momento em que os pixels ainda
+    // existem em memória. Índices alinhados 1:1 com payload.slides (o juiz roda
+    // ANTES dos slides sintéticos de prova/follow).
+    const qaBuffers: Buffer[] = [];
+    // M-126 — veredito do editor-chefe visual (null = juiz indisponível/desligado).
+    // Declarado aqui pra sobreviver ao finally e viajar no retorno da task.
+    let visualQa: VisualQaVerdict | null = null;
 
     // M-103 — ORÇAMENTO de imagem COMPARTILHADO pelo carrossel inteiro (protege a
     // cota Gemini free, apertada e compartilhada com texto/TTS/reels). Espelha o
@@ -217,6 +236,32 @@ export const carouselTask = task({
       );
     }
 
+    // M-126 — render de UM slide de conteúdo, reutilizado pelo loop principal e
+    // pelo RETRY DIRIGIDO do juiz visual (mesmos parâmetros; só a imageQuery
+    // muda no retry — o fix do juiz substitui a query condenada).
+    const renderContentSlide = (i: number, imageQuery: string | undefined) =>
+      generateImage({
+        text: payload.slides[i],
+        width: 1080,
+        height: 1080,
+        niche: config.nicho,
+        instagramHandle: config.instagramHandle,
+        slideNumber: i + 1,
+        totalSlides: payload.slides.length,
+        template: payload.template,
+        authorName,
+        avatarPath,
+        // M-103 — query casada com o PRÓPRIO slide (capa=tema; miolo=sua query).
+        imageQuery,
+        // Logo real da ferramenta deste slide (domínio alinhado por índice).
+        // M-122 — capa de roundup nunca leva selo (ver trava acima).
+        logoDomain:
+          i === 0 && coverLogoBlocked ? undefined : payload.slideDomains?.[i],
+        // M-103 — orçamento compartilhado do carrossel (SEMPRE definido → a
+        // cascata respeita o teto; os caps já embutem o kill-switch slideImagesOn).
+        carouselBudget,
+      });
+
     try {
       // Gerar cada slide sequencialmente (evitar sobrecarga de memória, per threat model)
       for (let i = 0; i < payload.slides.length; i++) {
@@ -235,27 +280,7 @@ export const carouselTask = task({
           slideImageQuery = payload.imageQuery; // sem sinal por-slide → tema global
         }
 
-        const slideBuffer = await generateImage({
-          text: payload.slides[i],
-          width: 1080,
-          height: 1080,
-          niche: config.nicho,
-          instagramHandle: config.instagramHandle,
-          slideNumber: i + 1,
-          totalSlides: payload.slides.length,
-          template: payload.template,
-          authorName,
-          avatarPath,
-          // M-103 — query casada com o PRÓPRIO slide (capa=tema; miolo=sua query).
-          imageQuery: slideImageQuery,
-          // Logo real da ferramenta deste slide (domínio alinhado por índice).
-          // M-122 — capa de roundup nunca leva selo (ver trava acima).
-          logoDomain:
-            i === 0 && coverLogoBlocked ? undefined : payload.slideDomains?.[i],
-          // M-103 — orçamento compartilhado do carrossel (SEMPRE definido → a
-          // cascata respeita o teto; os caps já embutem o kill-switch slideImagesOn).
-          carouselBudget,
-        });
+        const slideBuffer = await renderContentSlide(i, slideImageQuery);
 
         // M-12: falha LOCAL e clara se a imagem estourar o limite da Meta —
         // antes de gastar upload e chamada de API.
@@ -265,6 +290,7 @@ export const carouselTask = task({
         const key = makeR2Key(config.clientId, "png");
         const url = await uploadToR2(key, slideBuffer, "image/png");
         urls.push(url);
+        qaBuffers.push(slideBuffer);
 
         if (payload.returnBuffers) {
           buffers.push(slideBuffer);
@@ -272,6 +298,94 @@ export const carouselTask = task({
 
         console.log(
           `[carousel-task] slide ${i + 1}/${payload.slides.length} uploaded: ${url}`
+        );
+      }
+
+      // === M-126: EDITOR-CHEFE VISUAL — revisão multimodal do carrossel MONTADO ===
+      // PONTO EXATO: depois do loop de conteúdo (os buffers ainda existem) e ANTES
+      // dos slides sintéticos de prova/follow — assim o slideIndex do juiz fica
+      // alinhado 1:1 com payload.slides, e os cards sintéticos (arte determinística
+      // da marca, sem foto pra errar) ficam fora do julgamento.
+      // FAIL com fix de imagem → UMA retentativa dirigida: re-renderiza SÓ os
+      // slides apontados com a query do fix (respeitando o carouselBudget — se os
+      // tetos já estouraram, o retry só produziria gradiente: pula) e re-julga UMA
+      // vez. FAIL persistente NÃO derruba a produção: o veredito viaja no retorno
+      // e o enqueue-content força a publication pra 'pending' com as notas.
+      visualQa = await reviewRenderedPost({
+        images: qaBuffers,
+        caption: payload.caption ?? "",
+        format: "carousel",
+        niche: config.nicho,
+      });
+      if (visualQa && !visualQa.pass) {
+        logger.warn("carousel-task: visual-qa: reprovado", {
+          scrollStopper: visualQa.scrollStopper,
+          issues: visualQa.issues,
+        });
+        const targets = selectImageRetryTargets(visualQa, payload.slides.length);
+        // Orçamento esgotado em TODOS os degraus (stock/Gemini/screenshot) → o
+        // re-render cairia no gradiente e não consertaria nada: pula o retry.
+        const budgetExhausted =
+          carouselBudget.stockUsed.n >= carouselBudget.maxStock &&
+          carouselBudget.geminiUsed.n >= carouselBudget.maxGemini &&
+          carouselBudget.shotsUsed.n >= carouselBudget.maxShots;
+        if (targets.length === 0) {
+          logger.info(
+            "[carousel-task] visual-qa: sem fix acionável de imagem — veredito segue pro chamador"
+          );
+        } else if (budgetExhausted) {
+          logger.info(
+            "[carousel-task] visual-qa: orçamento de imagem esgotado — pulando retry dirigido"
+          );
+        } else {
+          for (const t of targets) {
+            try {
+              const retryBuffer = await renderContentSlide(t.slideIndex, t.query);
+              assertImageWithinMetaLimits(
+                retryBuffer,
+                `slide ${t.slideIndex + 1} (retry visual)`
+              );
+              const retryKey = makeR2Key(config.clientId, "png");
+              const retryUrl = await uploadToR2(retryKey, retryBuffer, "image/png");
+              urls[t.slideIndex] = retryUrl;
+              qaBuffers[t.slideIndex] = retryBuffer;
+              if (payload.returnBuffers) buffers[t.slideIndex] = retryBuffer;
+              logger.info(
+                `[carousel-task] visual-qa: slide ${t.slideIndex + 1} re-renderizado com query do juiz ("${t.query}"): ${retryUrl}`
+              );
+            } catch (e) {
+              // Retry é best-effort: falhou → o slide original permanece.
+              logger.warn(
+                `[carousel-task] visual-qa: retry do slide ${t.slideIndex + 1} falhou (mantendo original): ${
+                  e instanceof Error ? e.message : String(e)
+                }`
+              );
+            }
+          }
+          // Re-julga UMA vez o carrossel corrigido. Juiz indisponível no re-julgamento
+          // → mantém o veredito REPROVADO original (caminho seguro: vira 'pending').
+          const reJudge = await reviewRenderedPost({
+            images: qaBuffers,
+            caption: payload.caption ?? "",
+            format: "carousel",
+            niche: config.nicho,
+          });
+          if (reJudge) {
+            visualQa = reJudge;
+            logger.info(
+              `[carousel-task] visual-qa: re-julgamento pós-retry: ${
+                reJudge.pass ? "aprovado" : "reprovado"
+              } (scroll-stopper ${reJudge.scrollStopper}/10)`
+            );
+          } else {
+            logger.info(
+              "[carousel-task] visual-qa: re-julgamento indisponível — mantendo veredito reprovado"
+            );
+          }
+        }
+      } else if (visualQa) {
+        logger.info(
+          `[carousel-task] visual-qa: aprovado (scroll-stopper ${visualQa.scrollStopper}/10)`
         );
       }
 
@@ -405,7 +519,16 @@ export const carouselTask = task({
     }
 
     // Montar resultado
-    const result: { urls: string[]; slideBuffers?: string[] } = { urls };
+    // M-126 — o veredito do juiz visual viaja no retorno: produce-media o anexa
+    // ao ProducedMedia e o enqueue-content decide status/notas da publication.
+    const result: {
+      urls: string[];
+      slideBuffers?: string[];
+      visualQa?: VisualQaVerdict;
+    } = { urls };
+    if (visualQa) {
+      result.visualQa = visualQa;
+    }
 
     // Buffers convertidos para base64 — JSON não suporta Buffer diretamente
     // video-task reconverte: Buffer.from(base64, "base64") (per D-09)

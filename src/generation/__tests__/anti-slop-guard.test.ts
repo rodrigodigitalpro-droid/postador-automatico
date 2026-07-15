@@ -5,6 +5,8 @@ import {
   evaluateGeneratedContent,
   fixHookAnglicisms,
   hasHardSlop,
+  HASHTAG_CAP,
+  sanitizeHashtags,
   stripGenericHashtags,
 } from "../anti-slop-guard.js";
 
@@ -195,5 +197,52 @@ describe("stripGenericHashtags (M-70)", () => {
 
   it("lista vazia → vazio", () => {
     expect(stripGenericHashtags([])).toEqual({ cleaned: [], removed: [] });
+  });
+});
+
+describe("M-125 — teto duro de hashtags (cap de 8 após a limpeza)", () => {
+  // Tags claramente de nicho (nenhuma na denylist de genéricas).
+  const niche = (i: number) => `#promptengineering${i}`;
+
+  it("sanitizeHashtags corta no teto de 8 mantendo as PRIMEIRAS (mais específicas, por contrato do prompt)", () => {
+    const twelve = Array.from({ length: 12 }, (_, i) => niche(i + 1));
+    const r = sanitizeHashtags(twelve);
+    expect(r.hashtags).toEqual(twelve.slice(0, HASHTAG_CAP));
+    expect(r.overflow).toEqual(twelve.slice(HASHTAG_CAP));
+    expect(r.removedGeneric).toEqual([]);
+  });
+
+  it("remove as genéricas ANTES do cap — genérica não gasta vaga do teto", () => {
+    const specifics = Array.from({ length: 9 }, (_, i) => niche(i + 1));
+    const r = sanitizeHashtags(["#fyp", "#viral", ...specifics]);
+    expect(r.removedGeneric).toEqual(["#fyp", "#viral"]);
+    // 9 específicas sobram → 8 publicam, a 9ª vai pro overflow (não some mudo).
+    expect(r.hashtags).toEqual(specifics.slice(0, 8));
+    expect(r.overflow).toEqual([specifics[8]]);
+  });
+
+  it("lista dentro do teto passa intacta (overflow vazio)", () => {
+    const five = Array.from({ length: 5 }, (_, i) => niche(i + 1));
+    expect(sanitizeHashtags(five)).toEqual({
+      hashtags: five,
+      removedGeneric: [],
+      overflow: [],
+    });
+  });
+
+  it("caso real (~20 tags publicadas): evaluateGeneratedContent entrega no máx 8 e reporta o corte", () => {
+    const twenty = Array.from({ length: 20 }, (_, i) => niche(i + 1));
+    const report = evaluateGeneratedContent({
+      format: "image" as const,
+      script: "O Gemini resume qualquer PDF em 3 passos.",
+      caption:
+        "Abre o Gemini, anexa o PDF e pede 'resuma em 10 pontos'. Salva pra usar depois.",
+      hashtags: twenty,
+    });
+    expect(report.cleanedHashtags).toEqual(twenty.slice(0, HASHTAG_CAP));
+    expect(report.overflowHashtags).toEqual(twenty.slice(HASHTAG_CAP));
+    // Parede de tag ESPECÍFICA não é slop de conteúdo: o cap resolve sozinho,
+    // sem mandar o post pra revisão humana por causa disso.
+    expect(hasHardSlop(report)).toBe(false);
   });
 });

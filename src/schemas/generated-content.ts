@@ -5,13 +5,18 @@ import { z } from "zod";
  * - image/video: has `script` (string), no `slides`
  * - carousel:    has `slides` (string[]), no `script`
  * Downstream tasks (Phase 3) can narrow with switch(content.format) for full type safety.
+ *
+ * hashtags min(3): o prompt pede 3-6 específicas (M-125 — antes pedia 15-25 e
+ * um post real saiu com ~20 genéricas). min(5) rejeitaria uma saída legítima de
+ * 3-4 tags e derrubaria a geração inteira. max(30) fica: excesso NÃO derruba —
+ * o teto duro de 8 é aplicado depois, deterministicamente (sanitizeHashtags).
  */
 export const GeneratedContentSchema = z.discriminatedUnion("format", [
   z.object({
     format: z.literal("image"),
     script: z.string().min(1, "script é obrigatório para image"),
     caption: z.string().min(1, "caption é obrigatório"),
-    hashtags: z.array(z.string().min(1)).min(5).max(30),
+    hashtags: z.array(z.string().min(1)).min(3).max(30),
     // M-45 — palavras-chave (EN, 2-4) do TEMA do post para buscar a foto de
     // fundo no Pixabay. Opcional; ausente → cai para a query do nicho.
     imageQuery: z.string().max(120).optional(),
@@ -20,7 +25,7 @@ export const GeneratedContentSchema = z.discriminatedUnion("format", [
     format: z.literal("carousel"),
     slides: z.array(z.string().min(1)).min(2).max(10),
     caption: z.string().min(1, "caption é obrigatório"),
-    hashtags: z.array(z.string().min(1)).min(5).max(30),
+    hashtags: z.array(z.string().min(1)).min(3).max(30),
     // W-28 — molde visual do carrossel: "default" (texto sobre foto),
     // "thread" (card estilo tweet, formato fio) ou "dramatic" (estilo
     // @modocaverna: capa com manchete gigante, slides numerados, CTA com
@@ -68,7 +73,7 @@ export const GeneratedContentSchema = z.discriminatedUnion("format", [
     format: z.literal("video"),
     script: z.string().min(1, "script é obrigatório para video"),
     caption: z.string().min(1, "caption é obrigatório"),
-    hashtags: z.array(z.string().min(1)).min(5).max(30),
+    hashtags: z.array(z.string().min(1)).min(3).max(30),
     // M-45 — palavras-chave do tema p/ a foto de fundo (ver variant image).
     imageQuery: z.string().max(120).optional(),
     // M-54 — doutrina @odanilogato: frase-âncora do HOOK (5-9 palavras, caixa

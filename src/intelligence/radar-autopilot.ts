@@ -9,6 +9,17 @@
 // tweet-reel automático (frase de recontextualização + crédito da fonte na
 // legenda) em vez do reel animado gerado do zero.
 //
+// M-127 — ESCADA DE PRIORIDADE DO SLOT DE REEL (mandato do fundador,
+// 2026-07-15: "os mesmos slides dos carrosséis formando um vídeo" não têm
+// fundamento de engajamento):
+//   1º tweet-reel de viral do X — este módulo, com a fonte X PRIMEIRO no
+//      picker (X > notícias/manual > Reddit > YouTube);
+//   2º reel b-roll DE VERDADE (vídeo em todas as cenas de conteúdo, voz
+//      masculina, música; senão degrada pra imagem) — fluxo do enqueue;
+//   3º avatar UGC (futuro, M-80).
+// O degrau 1º>2º já está wired no enqueue-for-active-accounts: o branch do
+// radar roda ANTES do enqueueContentTask que gera o reel animado.
+//
 // GUARDA-CORPOS (inegociáveis):
 //   • kill-switch global por env RADAR_AUTOPILOT (default ON — lido no enqueue);
 //   • gate por conta via coluna radar_autopilot_enabled (default true; o radar
@@ -41,21 +52,51 @@ export interface AutoRadarCandidate {
   author: string | null;
 }
 
+// M-127 — ordem de fonte do mandato (menor = mais prioritário): X > manual
+// (curadoria/notícias do fundador) > Reddit > YouTube por último. Fonte nova
+// ainda não ranqueada fica acima SÓ do YouTube: o mandato rebaixa o YouTube
+// explicitamente, então nada desconhecido deve cair abaixo dele.
+const SOURCE_PRIORITY: Record<string, number> = {
+  x: 0,
+  manual: 1,
+  reddit: 2,
+  youtube: 4,
+};
+const UNKNOWN_SOURCE_PRIORITY = 3;
+
+/** PURA — rank da fonte pro picker (M-127). Exportada só pra clareza de teste. */
+export function radarSourcePriority(sourcePlatform: string): number {
+  return SOURCE_PRIORITY[sourcePlatform] ?? UNKNOWN_SOURCE_PRIORITY;
+}
+
 /**
  * PURA — escolhe o melhor candidato UTILIZÁVEL do lote: status 'new' (aguardando
- * triagem; 'building'/'used'/'dismissed'/'failed' nunca entram), videoUrl
- * presente (baixável — YouTube/manual sem resolução ficam pra curadoria manual)
- * e MAIOR score. Empate → o primeiro na ordem recebida (ordem de descoberta).
- * Retorna null quando nada serve (o chamador cai no reel animado).
+ * triagem; 'building'/'used'/'dismissed'/'failed' nunca entram) e videoUrl
+ * presente (baixável — fonte sem resolução fica pra curadoria manual).
+ * Ordenação (M-127): PRIORIDADE DE FONTE antes do score — 'x' > 'manual' >
+ * 'reddit' > 'youtube' (mandato do fundador: tweet-reel do X é o 1º degrau da
+ * escada; score alto no YouTube NÃO fura a fila). Dentro da mesma fonte, MAIOR
+ * score; empate total → o primeiro na ordem recebida (ordem de descoberta).
+ * Retorna null quando nada serve (o chamador desce pro 2º degrau: reel b-roll).
  */
 export function pickAutoRadarCandidate<
-  T extends Pick<AutoRadarCandidate, "status" | "videoUrl" | "score">,
+  T extends Pick<
+    AutoRadarCandidate,
+    "status" | "videoUrl" | "score" | "sourcePlatform"
+  >,
 >(candidates: readonly T[]): T | null {
   let best: T | null = null;
   for (const c of candidates ?? []) {
     if (c.status !== "new") continue;
     if (!c.videoUrl) continue;
-    if (best === null || (c.score ?? 0) > (best.score ?? 0)) best = c;
+    if (best === null) {
+      best = c;
+      continue;
+    }
+    const cRank = radarSourcePriority(c.sourcePlatform);
+    const bestRank = radarSourcePriority(best.sourcePlatform);
+    if (cRank < bestRank) best = c;
+    else if (cRank === bestRank && (c.score ?? 0) > (best.score ?? 0)) best = c;
   }
   return best;
 }

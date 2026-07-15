@@ -260,4 +260,136 @@ describe("produceMedia", () => {
       produceMedia(content, baseConfig, baseConfig, tasks)
     ).rejects.toThrow(/image-task falhou/);
   });
+
+  // M-126 — EDITOR-CHEFE VISUAL: a legenda desce até a task (o juiz julga o
+  // post MONTADO) e o veredito sobe no ProducedMedia (o enqueue-content decide
+  // status/notas com ele).
+  it("M-126: carousel — caption desce pra task e visualQa reprovado sobe no resultado", async () => {
+    const verdict = {
+      pass: false,
+      scrollStopper: 3,
+      issues: [
+        {
+          slideIndex: 0,
+          type: "imagem-incoerente" as const,
+          detail: "livro físico num post sobre PDF",
+          fix: "pdf document laptop screen",
+        },
+      ],
+    };
+    const tasks = makeTasks({
+      carouselTask: vi.fn<ProduceMediaTasks["carouselTask"]>(async () => ({
+        ok: true,
+        output: { urls: ["https://r2.example.com/1.png"], visualQa: verdict },
+      })),
+    });
+    const content: GeneratedContent = {
+      format: "carousel",
+      slides: ["s1", "s2"],
+      caption: "PARE de ler PDF gigante — o truque tá aqui.",
+      hashtags: ["h1", "h2", "h3", "h4", "h5"],
+    };
+
+    const result = await produceMedia(content, baseConfig, baseConfig, tasks);
+
+    expect(tasks.carouselTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        caption: "PARE de ler PDF gigante — o truque tá aqui.",
+      })
+    );
+    expect(result).toMatchObject({ format: "carousel", visualQa: verdict });
+  });
+
+  it("M-126: image — caption desce pra task e visualQa aprovado sobe no resultado", async () => {
+    const verdict = { pass: true, scrollStopper: 8, issues: [] };
+    const tasks = makeTasks({
+      imageTask: vi.fn<ProduceMediaTasks["imageTask"]>(async () => ({
+        ok: true,
+        output: { url: "https://r2.example.com/img.png", visualQa: verdict },
+      })),
+    });
+    const content: GeneratedContent = {
+      format: "image",
+      script: "texto",
+      caption: "cap com CTA único",
+      hashtags: ["h1", "h2", "h3", "h4", "h5"],
+    };
+
+    const result = await produceMedia(content, baseConfig, baseConfig, tasks);
+
+    expect(tasks.imageTask).toHaveBeenCalledWith(
+      expect.objectContaining({ caption: "cap com CTA único" })
+    );
+    expect(result).toMatchObject({ format: "image", visualQa: verdict });
+  });
+
+  it("M-126: task sem visualQa (juiz indisponível) → resultado sem veredito (fluxo intacto)", async () => {
+    const tasks = makeTasks();
+    const content: GeneratedContent = {
+      format: "image",
+      script: "texto",
+      caption: "cap",
+      hashtags: ["h1", "h2", "h3", "h4", "h5"],
+    };
+    const result = await produceMedia(content, baseConfig, baseConfig, tasks);
+    expect(
+      result.format === "image" ? result.visualQa : "wrong-format"
+    ).toBeUndefined();
+  });
+
+  // M-127 — EDITOR-CHEFE VISUAL do REEL: a legenda desce até o video-task (o
+  // juiz julga frames+roteiro+legenda MONTADOS) e o veredito sobe no
+  // ProducedMedia do reel — o enqueue-content (Step 3.7) força 'pending' com
+  // as notas quando reprova (applyVisualQaToPublication é agnóstico).
+  it("M-127: video — caption desce pro video-task e visualQa reprovado sobe no reel", async () => {
+    const verdict = {
+      pass: false,
+      scrollStopper: 2,
+      issues: [
+        {
+          slideIndex: null,
+          type: "reel-estatico" as const,
+          detail: "frames são slides estáticos de carrossel formando vídeo",
+          fix: "regravar com b-roll real em todas as cenas",
+        },
+      ],
+    };
+    const tasks = makeTasks({
+      videoTask: vi.fn<ProduceMediaTasks["videoTask"]>(async () => ({
+        ok: true,
+        output: {
+          url: "https://r2.example.com/vid.mp4",
+          durationMs: 30000,
+          visualQa: verdict,
+        },
+      })),
+    });
+    const content: GeneratedContent = {
+      format: "video",
+      script: "Frase um. Frase dois.",
+      caption: "Legenda do reel com CTA único.",
+      hashtags: ["h1", "h2", "h3", "h4", "h5"],
+    };
+
+    const result = await produceMedia(content, baseConfig, baseConfig, tasks);
+
+    expect(tasks.videoTask).toHaveBeenCalledWith(
+      expect.objectContaining({ caption: "Legenda do reel com CTA único." })
+    );
+    expect(result).toMatchObject({ format: "reel", visualQa: verdict });
+  });
+
+  it("M-127: video-task sem visualQa (juiz indisponível) → reel sem veredito (fluxo intacto)", async () => {
+    const tasks = makeTasks();
+    const content: GeneratedContent = {
+      format: "video",
+      script: "Uma frase.",
+      caption: "cap",
+      hashtags: ["h1", "h2", "h3", "h4", "h5"],
+    };
+    const result = await produceMedia(content, baseConfig, baseConfig, tasks);
+    expect(
+      result.format === "reel" ? result.visualQa : "wrong-format"
+    ).toBeUndefined();
+  });
 });

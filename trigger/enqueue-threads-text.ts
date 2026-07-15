@@ -259,11 +259,20 @@ export const enqueueThreadsTextTask = schedules.task({
           }
         }
 
+        // M-125 — aplica as hashtags saneadas (genéricas fora + teto de 8) na
+        // linha publicada. O report sempre as calculou, mas era só consultivo:
+        // a linha gravava as tags CRUAS da IA. Texto do Threads raramente tem
+        // hashtag, mas quando tem, a mesma política vale.
+        const publishContent =
+          slop.removedHashtags.length > 0 || slop.overflowHashtags.length > 0
+            ? { ...content, hashtags: slop.cleanedHashtags }
+            : content;
+
         const row = buildPublicationRow({
           id: randomUUID(),
           userId: parsed.data.userId!,
           socialAccountId: parsed.data.socialAccountId!,
-          generatedContent: content,
+          generatedContent: publishContent,
           produced: { format: "text" },
           status,
           qualityScore,
