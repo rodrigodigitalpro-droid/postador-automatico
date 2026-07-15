@@ -31,6 +31,7 @@ import { TargetSummary } from '@/components/target-summary';
 import { CarouselImagePreview } from '@/components/carousel-image-preview';
 import { ImagePreview } from '@/components/image-preview';
 import { VideoPreview } from '@/components/video-preview';
+import { PublicationPreviewDialog } from '@/components/publication-preview-dialog';
 import type { Publication, PublicationStatus } from '@/db/schema';
 
 // Faz o parse seguro do JSON de slides (coluna text). Retorna [] em caso de
@@ -612,7 +613,7 @@ export function PublicationCard({
               {/* M-63 — editar a legenda "com antecedência", antes do horário
                   agendado. O servidor (updateCaption) só valida posse, então
                   um aprovado-ainda-não-publicado pode ser ajustado. */}
-              <div>
+              <div className="flex items-center gap-2 flex-wrap">
                 <Button
                   variant="outline"
                   size="sm"
@@ -622,6 +623,14 @@ export function PublicationCard({
                   <Pencil className="size-3 mr-1" />
                   Editar legenda
                 </Button>
+                {/* M-133 #prévia-exata — "Ver como vai sair" também no aprovado:
+                    dá pra conferir a legenda final por rede ANTES do horário
+                    agendado (e editar acima se algo desagradar). Só leitura. */}
+                <PublicationPreviewDialog
+                  publication={publication}
+                  caption={optimistic.caption}
+                  connectedPlatforms={connectedPlatforms}
+                />
               </div>
             </div>
           ) : optimistic.status === 'publishing' ? (
@@ -720,6 +729,15 @@ export function PublicationCard({
                     <Pencil className="size-3 mr-1" />Editar
                   </Button>
                 )}
+
+                {/* M-133 #prévia-exata — "Ver como vai sair" ANTES de aprovar:
+                    mídia real + a legenda FINAL exata de cada rede (espelho do
+                    dispatcher do motor). Botão discreto; não altera nada. */}
+                <PublicationPreviewDialog
+                  publication={publication}
+                  caption={optimistic.caption}
+                  connectedPlatforms={connectedPlatforms}
+                />
 
                 {/* Regenerate button */}
                 {isAtLimit ? (

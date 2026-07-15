@@ -1,0 +1,146 @@
+// web/lib/caption-preview.ts
+//
+// M-133 #prévia-exata — composição da LEGENDA FINAL por rede, para o painel
+// mostrar EXATAMENTE o que o publicador do motor vai mandar ("Ver como vai
+// sair") antes de o fundador aprovar.
+//
+// FIDELIDADE ABSOLUTA: cada função aqui é um ESPELHO byte a byte da função
+// canônica do MOTOR — se o espelho divergir, a prévia MENTE e o fundador
+// aprova uma coisa e publica outra. Por isso:
+//   1. cada função aponta o arquivo canônico ("mudam JUNTOS");
+//   2. a suíte web/lib/caption-preview.test.ts trava o formato com os MESMOS
+//      fixtures dos testes do motor.
+// O web NÃO importa de src/ (convenção da casa) — daí o espelho, igual a
+// web/lib/platforms.ts ↔ src/publish/platforms.ts e web/db/schema.ts ↔
+// src/db/schema.ts.
+//
+// Tudo aqui é função PURA (sem I/O, sem banco) — a prévia é só LEITURA.
+
+/**
+ * ESPELHO de src/orchestration/publish-approved-core.ts (buildFullCaption) —
+ * mudam JUNTOS.
+ *
+ * Legenda final do INSTAGRAM (image/carousel/reel) e BASE do YouTube Shorts:
+ * caption + "\n\n" + hashtags (quando há hashtags). hashtags já vem como
+ * string única do banco; usada como está (só trim).
+ */
+export function buildFullCaption(
+  caption: string | null,
+  hashtags: string | null,
+): string {
+  const base = caption ?? '';
+  const tags = (hashtags ?? '').trim();
+  return base + (tags ? '\n\n' + tags : '');
+}
+
+/**
+ * ESPELHO de src/publish/threads-client.ts (fitThreadsText) — mudam JUNTOS.
+ * Threads corta em 500 chars — trunca preservando palavras + reticências.
+ */
+export function fitThreadsText(text: string, max = 500): string {
+  const clean = text.trim();
+  if (clean.length <= max) return clean;
+  const cut = clean.slice(0, max - 1);
+  const lastSpace = cut.lastIndexOf(' ');
+  return `${cut.slice(0, lastSpace > max * 0.6 ? lastSpace : max - 1).trimEnd()}…`;
+}
+
+/**
+ * ESPELHO de src/publish/threads-client.ts (buildThreadsCaption) — mudam
+ * JUNTOS.
+ *
+ * Legenda final do THREADS (todo formato: text/image/carousel/reel) —
+ * text-first, ENXUTA: HOOK (1º parágrafo) + CTA (último parágrafo, se
+ * distinto), SEM o miolo que duplica os slides e SEM o bloco de hashtags do
+ * IG. PRESERVA links reais da legenda. Teto de 500 chars (fitThreadsText).
+ */
+export function buildThreadsCaption(
+  caption: string | null,
+  hashtags: string | null,
+): string {
+  const raw = (caption ?? '').trim();
+  if (!raw) {
+    // Sem legenda: usa as hashtags só como último recurso (raro).
+    return fitThreadsText((hashtags ?? '').trim());
+  }
+  const paras = raw
+    .split(/\n\s*\n/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const hook = paras[0] ?? raw;
+  const cta = paras.length > 1 ? paras[paras.length - 1] : '';
+  const parts = [hook];
+  if (cta && cta !== hook) parts.push(cta);
+  // Garante que nenhum LINK real se perca (pode estar no miolo que cortamos).
+  const links = raw.match(/https?:\/\/\S+/g) ?? [];
+  for (const link of links) {
+    if (!parts.some((p) => p.includes(link))) parts.push(link);
+  }
+  return fitThreadsText(parts.join('\n\n'));
+}
+
+/**
+ * ESPELHO de src/publish/youtube-client.ts (buildShortTitle) — mudam JUNTOS.
+ *
+ * TÍTULO do YouTube Short a partir da legenda COMPLETA (caption+hashtags —
+ * o dispatcher passa buildFullCaption): 1ª linha não-vazia, ≤95 chars, com
+ * #Shorts anexado.
+ */
+export function buildShortTitle(caption: string | null): string {
+  const firstLine =
+    (caption ?? '').split('\n').map((l) => l.trim()).find(Boolean) ??
+    'Novo vídeo';
+  const base =
+    firstLine.length > 86 ? `${firstLine.slice(0, 85).trimEnd()}…` : firstLine;
+  return `${base} #Shorts`;
+}
+
+/**
+ * ESPELHO de src/publish/youtube-client.ts (publishShort →
+ * metadata.snippet.description) — mudam JUNTOS.
+ *
+ * DESCRIÇÃO do YouTube Short: a legenda COMPLETA (caption+hashtags, via
+ * buildFullCaption) + "\n\n#Shorts", cortada no teto de 4900 chars.
+ */
+export function buildShortDescription(fullCaption: string): string {
+  return `${fullCaption}\n\n#Shorts`.slice(0, 4900);
+}
+
+/** Prévia de UMA rede: legenda única OU título+descrição (YouTube). */
+export type CaptionPreview =
+  | { kind: 'single'; text: string }
+  | { kind: 'youtube'; title: string; description: string };
+
+/**
+ * ESPELHO de src/publish/multi-publisher.ts (publishToPlatform) — mudam
+ * JUNTOS. O switch abaixo reproduz o que o dispatcher do motor entrega a cada
+ * rede:
+ *   instagram → buildFullCaption (caption + "\n\n" + hashtags)
+ *   threads   → buildThreadsCaption (hook + CTA, sem hashtags, ≤500)
+ *   youtube   → título (buildShortTitle da legenda completa) + descrição
+ *               (legenda completa + "\n\n#Shorts", teto 4900)
+ * Redes SEM publicador automático (tiktok/linkedin/kwai) → null: não há
+ * composição a espelhar, e a prévia nunca inventa formato.
+ */
+export function previewCaptionForPlatform(
+  platform: string,
+  caption: string | null,
+  hashtags: string | null,
+): CaptionPreview | null {
+  switch (platform) {
+    case 'instagram':
+      return { kind: 'single', text: buildFullCaption(caption, hashtags) };
+    case 'threads':
+      return { kind: 'single', text: buildThreadsCaption(caption, hashtags) };
+    case 'youtube': {
+      const full = buildFullCaption(caption, hashtags);
+      return {
+        kind: 'youtube',
+        title: buildShortTitle(full),
+        description: buildShortDescription(full),
+      };
+    }
+    default:
+      return null;
+  }
+}
