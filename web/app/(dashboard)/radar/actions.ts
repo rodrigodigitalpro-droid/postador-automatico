@@ -283,41 +283,97 @@ export async function addManualCandidate(
   }
 
   try {
+    // M-131 — DEDUP HONESTO (caso real do fundador: colou um link já
+    // descartado e ele "sumiu" — o onConflictDoNothing engolia em silêncio e o
+    // card antigo, descartado, não aparece na lista). Regra nova: colar de novo
+    // é INTENÇÃO — descartado/falho REVIVE como 'new'; ativo avisa onde está.
+    const [existing] = await db
+      .select({ id: viralCandidates.id, status: viralCandidates.status })
+      .from(viralCandidates)
+      .where(
+        and(
+          eq(viralCandidates.userId, userId),
+          eq(viralCandidates.sourceUrl, parsed.data.url),
+        ),
+      )
+      .limit(1);
+
+    if (existing && (existing.status === 'new' || existing.status === 'building')) {
+      return {
+        success: false,
+        error:
+          existing.status === 'building'
+            ? 'Esse link já está no radar e o reel dele está sendo montado.'
+            : 'Esse link já está no radar — o card dele está logo abaixo.',
+      };
+    }
+    if (existing && existing.status === 'used') {
+      return {
+        success: false,
+        error: 'Esse link já virou reel — procure na fila do dashboard.',
+      };
+    }
+
     // M-123 — link do X? Resolve o MP4 + texto + autor na hora (fxtwitter).
     // Falha graciosa: null → parqueia como antes (sem vídeo, botão travado).
     const xVideo = await resolveXVideo(parsed.data.url);
 
-    const inserted = await db
-      .insert(viralCandidates)
-      .values({
-        userId,
-        sourcePlatform: xVideo ? 'x' : 'manual',
-        sourceUrl: parsed.data.url,
-        // X resolvido → MP4 do CDN oficial (destrava Montar reel + autopilot);
-        // IG/TikTok → sem vídeo, o botão fica travado (parqueia a descoberta).
-        videoUrl: xVideo?.videoUrl ?? null,
-        thumbnailUrl: xVideo?.thumbnailUrl ?? null,
-        title: xVideo?.text ?? parsed.data.url,
-        author: xVideo?.author ?? null,
-        score: xVideo?.views ?? 0,
-        status: 'new',
-      })
-      // Dedup no banco (UNIQUE user_id+source_url): colar o mesmo link 2x não
-      // duplica — vira no-op e a mensagem avisa (review M-111).
-      .onConflictDoNothing()
-      // M-129 — o id da linha nova alimenta o disparo do enriquecimento abaixo.
-      // Conflito (dedup) → array vazio → não dispara (a linha antiga já foi
-      // enriquecida/triada no paste original).
-      .returning({ id: viralCandidates.id });
+    let candidateId: string | null = null;
+    if (existing) {
+      // M-131 — REVIVE (status era 'dismissed'/'failed'): volta pra 'new' e
+      // re-resolve os campos do X (um link parqueado antes do M-123, ou cuja
+      // resolução falhou na época, ganha o vídeo agora se o fxtwitter entregar).
+      const [revived] = await db
+        .update(viralCandidates)
+        .set({
+          status: 'new',
+          failReason: null,
+          ...(xVideo
+            ? {
+                sourcePlatform: 'x',
+                videoUrl: xVideo.videoUrl,
+                thumbnailUrl: xVideo.thumbnailUrl,
+                title: xVideo.text ?? parsed.data.url,
+                author: xVideo.author,
+                score: xVideo.views,
+              }
+            : {}),
+        })
+        .where(
+          and(eq(viralCandidates.id, existing.id), eq(viralCandidates.userId, userId)),
+        )
+        .returning({ id: viralCandidates.id });
+      candidateId = revived?.id ?? null;
+    } else {
+      const inserted = await db
+        .insert(viralCandidates)
+        .values({
+          userId,
+          sourcePlatform: xVideo ? 'x' : 'manual',
+          sourceUrl: parsed.data.url,
+          // X resolvido → MP4 do CDN oficial (destrava Montar reel + autopilot);
+          // IG/TikTok → sem vídeo, o botão fica travado (parqueia a descoberta).
+          videoUrl: xVideo?.videoUrl ?? null,
+          thumbnailUrl: xVideo?.thumbnailUrl ?? null,
+          title: xVideo?.text ?? parsed.data.url,
+          author: xVideo?.author ?? null,
+          score: xVideo?.views ?? 0,
+          status: 'new',
+        })
+        // Corrida entre duas abas: o SELECT acima não viu, o UNIQUE segura.
+        .onConflictDoNothing()
+        .returning({ id: viralCandidates.id });
+      candidateId = inserted[0]?.id ?? null;
+    }
 
     // M-129 — candidato do X RESOLVIDO: o texto do tweet É a notícia — dispara
     // a geração da frase de recontextualização no motor (enrich-radar-candidate)
     // pro campo já vir preenchido no card (o AutoRefresh do /radar traz a frase
     // quando pronta). BEST-EFFORT: falha do disparo NUNCA falha o paste — o
     // fluxo de hoje (campo vazio, o humano escreve) segue valendo.
-    if (xVideo && inserted.length > 0) {
+    if (xVideo && candidateId) {
       const trigger = await triggerTask('enrich-radar-candidate', {
-        candidateId: inserted[0].id,
+        candidateId,
         userId,
       });
       if (!trigger.ok) {
