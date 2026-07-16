@@ -1,7 +1,7 @@
 // trigger/enqueue-content.ts
 import { task, logger, AbortTaskRunError } from "@trigger.dev/sdk";
-import { randomUUID } from "crypto";
-import { and, eq } from "drizzle-orm";
+import { randomUUID, createHash } from "crypto";
+import { and, eq, sql } from "drizzle-orm";
 import { ClientConfigSchema } from "../src/schemas/client-config.js";
 import { GeneratedContentSchema } from "../src/schemas/generated-content.js";
 import { produceMedia } from "../src/orchestration/produce-media.js";
@@ -18,7 +18,10 @@ import {
   hasHardSlop,
   sanitizeHashtags,
 } from "../src/generation/anti-slop-guard.js";
-import { applyVisualQaToPublication } from "../src/generation/visual-qa.js";
+import {
+  applyVisualQaToPublication,
+  verdictHasBlockingIssue,
+} from "../src/generation/visual-qa.js";
 import { db } from "../src/db/client.js";
 import { publications, socialAccounts, users } from "../src/db/schema.js";
 import { sendEmail } from "../src/notifications/resend.js";
@@ -46,8 +49,69 @@ import { videoTask } from "./video-task.js";
  *
  * Returns: { publicationId, format }
  */
+/**
+ * review M-137 — id determinístico por RUN (estável entre attempts do retry do
+ * Trigger.dev): um crash pós-INSERT re-executa o run inteiro e o randomUUID()
+ * por attempt criava uma SEGUNDA linha pro mesmo slot (que em modo auto podia
+ * virar publicação DUPLICADA). sha1(run id) no formato UUID +
+ * onConflictDoNothing no INSERT = no máximo 1 linha por run, por construção.
+ */
+function stableUuidFromRunId(runId: string): string {
+  const h = createHash("sha1").update(`publication:${runId}`).digest("hex");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-8${h.slice(17, 20)}-${h.slice(20, 32)}`;
+}
+
+/**
+ * review M-137 — flip GUARDADO da 1ª tentativa do slot pra 'approved':
+ *   • só se ainda 'pending' (decisão humana NUNCA é sobrescrita);
+ *   • só se a linha ainda é a MESMA da 1ª tentativa (fence por triggerRunId —
+ *     o "Regenerar" in-place W-36 sobrescreve a coluna e o flip vira no-op,
+ *     nunca aprovando conteúdo que o usuário pediu pra revisar).
+ * Nunca lança (falha → a 1ª segue na fila humana, caminho seguro).
+ */
+async function flipFirstAttemptToApproved(
+  first: { firstPublicationId: string; firstTriggerRunId: string },
+  userId: string,
+  why: string
+): Promise<void> {
+  try {
+    const flipped = await db
+      .update(publications)
+      .set({
+        status: "approved",
+        qualityNotes: sql`COALESCE(${publications.qualityNotes}, '') || ' [Agenda nunca fura] aprovada como a melhor tentativa do slot.'`,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(publications.id, first.firstPublicationId),
+          eq(publications.userId, userId),
+          eq(publications.status, "pending"),
+          eq(publications.triggerRunId, first.firstTriggerRunId)
+        )
+      )
+      .returning({ id: publications.id });
+    logger.warn(
+      `enqueue-content: M-137 — 1ª tentativa do slot aprovada (${why})`,
+      {
+        firstPublicationId: first.firstPublicationId,
+        flipped: flipped.length > 0,
+      }
+    );
+  } catch (err) {
+    logger.error(
+      "enqueue-content: M-137 — flip da 1ª tentativa falhou (fica na fila humana)",
+      { error: err instanceof Error ? err.message : String(err) }
+    );
+  }
+}
+
 export const enqueueContentTask = task({
   id: "enqueue-content",
+  // M-136/M-137 (review) — o juiz agora tem escada de quota (45-165s de
+  // backoff) e o run pode conter gate + juiz visual: o default de 300s ficou
+  // borderline. Mesmo teto do generate-content.
+  maxDuration: 600,
   retry: {
     maxAttempts: 2,
     factor: 2,
@@ -88,6 +152,25 @@ export const enqueueContentTask = task({
        * e vai pra fila. Combina com forcePending (sempre 'pending' pra revisão).
        */
       providedContent?: unknown;
+      /**
+       * M-137 — RETRY DE SLOT (regra "agenda nunca fura"): presente quando este
+       * run é a 2ª tentativa do MESMO slot do dia, disparada após o Editor
+       * Visual reprovar a 1ª em modo auto. Carrega o contexto da 1ª pro
+       * desempate terminal (melhor-de-2 por scroll-stopper). A retentativa
+       * NUNCA dispara outra (bounded por construção).
+       */
+      visualRetry?: {
+        firstPublicationId: string;
+        firstScrollStopper: number;
+        firstHadBlocking: boolean;
+        /** review M-137 — a 1ª foi retida TAMBÉM pelo piso anti-slop (M-70)?
+         *  Tratado como bloqueante no flip: slop duro nunca publica sozinho. */
+        firstHadHardSlop: boolean;
+        /** review M-137 — fence anti-corrida com o "Regenerar" (W-36): o flip
+         *  só acontece se a linha ainda carrega o triggerRunId da 1ª tentativa
+         *  (a regeneração in-place sobrescreve a coluna → flip vira no-op). */
+        firstTriggerRunId: string;
+      };
     },
     { ctx }
   ) => {
@@ -192,12 +275,31 @@ export const enqueueContentTask = task({
             "enqueue-content: conteúdo DESCARTADO (slop duro no piloto automático) — não enfileira post falso",
             { clientId: clientConfig.clientId, violations: earlySlop.hardViolations }
           );
+          // review M-137 — o descarte da RETENTATIVA não pode zerar o slot:
+          // se a 1ª tentativa é elegível (sem issue bloqueante nem slop duro),
+          // ela publica no lugar (mesmo flip guardado do desempate terminal).
+          if (
+            payload.visualRetry &&
+            !payload.visualRetry.firstHadBlocking &&
+            !payload.visualRetry.firstHadHardSlop
+          ) {
+            await flipFirstAttemptToApproved(
+              payload.visualRetry,
+              clientConfig.userId,
+              "retentativa descartada por slop duro"
+            );
+          }
           return { skipped: true as const, reason: "hard-slop" };
         }
       }
     }
 
     // === Step 2: Produção de mídia (helper reutilizável — Parte 4) ===
+    // M-139 — post que mira o YouTube: reel SEM trilha de biblioteca (música
+    // do Pixabay é reivindicada no Content ID e Short >60s com claim é
+    // BLOQUEADO no mundo todo — caso real 15/07). Trade-off temporário: o IG
+    // também sai sem música nesses posts, até a variante por rede (M-140).
+    const muteMusic = (payload.targetPlatforms ?? []).includes("youtube");
     const produced = await produceMedia(
       generatedContent,
       clientConfig,
@@ -207,7 +309,8 @@ export const enqueueContentTask = task({
         carouselTask: (p) => carouselTask.triggerAndWait(p),
         videoTask: (p) => videoTask.triggerAndWait(p),
       },
-      logger
+      logger,
+      { muteMusic }
     );
 
     // === Step 3: INSERT na fila (status='pending') ===
@@ -216,7 +319,10 @@ export const enqueueContentTask = task({
       : null;
 
     // W-36 — na regeneração in-place reaproveitamos o id do post existente.
-    const publicationId = payload.replacePublicationId ?? randomUUID();
+    // review M-137 — id DETERMINÍSTICO por run (não por attempt): crash
+    // pós-INSERT re-executa o run e o randomUUID() duplicava a linha do slot.
+    const publicationId =
+      payload.replacePublicationId ?? stableUuidFromRunId(ctx.run.id);
 
     // Fase 4: se a estratégia tem URL de destino, gera link rastreável (UTMs +
     // short code) para medir conversão. best-effort — nunca derruba o enqueue.
@@ -301,6 +407,11 @@ export const enqueueContentTask = task({
     let status: "pending" | "approved" = "pending";
     let qualityScore: number | null = null;
     let qualityNotes: string | null = null;
+    // M-137 — o modo fica visível pro Step 3.7 (retry de slot só em 'auto').
+    let mode: "manual" | "auto" | "gate" = "manual";
+    // review M-137 — o piso anti-slop do conteúdo ATUAL fica visível pro
+    // desempate terminal: melhor-de-2 NUNCA aprova conteúdo com slop duro.
+    let hardSlopCurrent = false;
 
     // M-49/W-39 — regeneração (replacePublicationId) e geração sob demanda
     // (forcePending) SEMPRE voltam como 'pending': o usuário pediu pra REVISAR,
@@ -312,7 +423,7 @@ export const enqueueContentTask = task({
         .where(eq(socialAccounts.id, clientConfig.socialAccountId))
         .limit(1);
       // AUD-F8 — parser tipado: modo desconhecido na coluna → 'manual' + warn.
-      const mode = parseAutoPublishMode(account?.autoPublishMode);
+      mode = parseAutoPublishMode(account?.autoPublishMode);
 
       // M-70 — TRAVA ANTI-SLOP determinística: roda em TODO caminho de
       // auto-publicação (auto E gate). Violação DURA (CTA desonesta, clichê de
@@ -323,7 +434,8 @@ export const enqueueContentTask = task({
           ? { ...generatedContent, caption: captionBeforeDmAppend }
           : generatedContent
       );
-      if (hasHardSlop(slop)) {
+      hardSlopCurrent = hasHardSlop(slop);
+      if (hardSlopCurrent) {
         logger.warn("enqueue-content: anti-slop bloqueou auto-publicação", {
           publicationFormat: generatedContent.format,
           violations: slop.hardViolations,
@@ -413,6 +525,82 @@ export const enqueueContentTask = task({
     status = visualApplied.status;
     qualityNotes = visualApplied.qualityNotes;
 
+    // === Step 3.8 (M-137): REGRA "AGENDA NUNCA FURA" (mandato do fundador) ===
+    // No piloto automático, reprovação do Editor Visual não pode zerar o slot
+    // do dia: "obrigatoriamente deve produzir algo novo para que seja
+    // publicado". 1ª tentativa reprovada → esta linha fica pending (humano
+    // ainda vê o diagnóstico) E disparamos UMA regeneração completa do slot
+    // (bounded: a retentativa nunca dispara outra). 2ª também reprovada →
+    // desempate terminal MELHOR-DE-2 por scroll-stopper — mas a LINHA DA
+    // HONESTIDADE é absoluta: tentativa com issue BLOQUEANTE (marca de
+    // terceiro/imagem incoerente/tease sem entrega/reel estático) NUNCA
+    // publica sozinha; se AMBAS bloqueiam, o slot fica retido (raro, logado).
+    let scheduleSlotRetry = false;
+    if (
+      visualQa &&
+      !visualQa.pass &&
+      mode === "auto" &&
+      !payload.replacePublicationId &&
+      !payload.forcePending
+    ) {
+      const secondBlocking = verdictHasBlockingIssue(visualQa);
+      if (!payload.visualRetry) {
+        scheduleSlotRetry = true; // dispara APÓS persistir esta linha
+      } else {
+        const first = payload.visualRetry;
+        // review M-137 — se o humano JÁ aprovou a 1ª durante o voo da
+        // retentativa, o slot está servido: esta linha fica pending (nunca
+        // 2 posts auto-aprovados no mesmo slot).
+        const [firstRow] = await db
+          .select({ status: publications.status })
+          .from(publications)
+          .where(eq(publications.id, first.firstPublicationId))
+          .limit(1);
+        const firstAlreadyServed =
+          firstRow?.status === "approved" ||
+          firstRow?.status === "publishing" ||
+          firstRow?.status === "published";
+        const firstEligible =
+          !first.firstHadBlocking &&
+          !first.firstHadHardSlop &&
+          firstRow?.status === "pending";
+        // review M-137 — o desempate NUNCA aprova conteúdo com slop duro
+        // (o piso M-70 vale por cima do melhor-de-2).
+        const bestIsSecond =
+          !secondBlocking &&
+          !hardSlopCurrent &&
+          !firstAlreadyServed &&
+          (!firstEligible ||
+            visualQa.scrollStopper >= first.firstScrollStopper);
+        if (bestIsSecond) {
+          status = "approved";
+          qualityNotes =
+            `${qualityNotes ?? ""} [Agenda nunca fura] publicada como a melhor das 2 tentativas do slot (scroll-stopper ${visualQa.scrollStopper}/10, sem issue bloqueante).`.trim();
+          logger.warn(
+            "enqueue-content: M-137 — 2ª tentativa reprovada SEM issue bloqueante; publicando a melhor (esta)",
+            {
+              scrollStopper: visualQa.scrollStopper,
+              firstScrollStopper: first.firstScrollStopper,
+            }
+          );
+        } else if (firstEligible && !firstAlreadyServed) {
+          // A 1ª tentativa (reprovada só por scroll-stopper) é a melhor → ela
+          // publica; esta linha fica pending. O flip é guardado por status
+          // 'pending' E pelo fence de triggerRunId (corrida com "Regenerar").
+          await flipFirstAttemptToApproved(
+            first,
+            clientConfig.userId,
+            "2ª tentativa pior que a 1ª"
+          );
+        } else if (!firstAlreadyServed) {
+          logger.error(
+            "enqueue-content: M-137 — nenhuma tentativa elegível (issues bloqueantes/slop duro); slot retido pra revisão humana (linha da honestidade)",
+            { issues: visualQa.issues.map((i) => i.type) }
+          );
+        }
+      }
+    }
+
     const row = buildPublicationRow({
       id: publicationId,
       userId: clientConfig.userId,
@@ -465,7 +653,56 @@ export const enqueueContentTask = task({
           )
         );
     } else {
-      await db.insert(publications).values(row);
+      // review M-137 — id determinístico por run + onConflictDoNothing: o
+      // attempt-retry do Trigger nunca cria uma 2ª linha pro mesmo slot.
+      await db.insert(publications).values(row).onConflictDoNothing();
+    }
+
+    // M-137 — dispara a RETENTATIVA ÚNICA do slot (após persistir a 1ª, cujo
+    // id vai no contexto do desempate). Fire-and-forget: falha no disparo
+    // nunca derruba este run (a 1ª já está segura na fila humana).
+    if (scheduleSlotRetry && visualQa) {
+      try {
+        // Mantém o formato do slot (rodízio M-69 preservado): o forceFormat
+        // original quando houver, senão o formato que acabou de ser produzido
+        // (produced 'reel' → força "video", nome do formato de geração).
+        const retryFormat =
+          payload.forceFormat ??
+          (produced.format === "reel"
+            ? "video"
+            : produced.format === "text"
+              ? undefined
+              : produced.format);
+        await enqueueContentTask.trigger(
+          {
+            clientConfig: payload.clientConfig,
+            recentFormats: payload.recentFormats,
+            scheduledFor: payload.scheduledFor,
+            targetPlatforms: payload.targetPlatforms,
+            forceFormat: retryFormat,
+            visualRetry: {
+              firstPublicationId: publicationId,
+              firstScrollStopper: visualQa.scrollStopper,
+              firstHadBlocking: verdictHasBlockingIssue(visualQa),
+              firstHadHardSlop: hardSlopCurrent,
+              firstTriggerRunId: ctx.run.id,
+            },
+          },
+          // review M-137 — idempotência entre ATTEMPTS do retry do Trigger:
+          // um crash pós-disparo re-executa o run e dispararia um 2º filho
+          // (2 retentativas → possível slot duplicado). A chave colapsa.
+          { idempotencyKey: `${ctx.run.id}:slot-retry` }
+        );
+        logger.warn(
+          "enqueue-content: M-137 — Editor Visual reprovou a 1ª tentativa; regeneração ÚNICA do slot disparada (agenda nunca fura)",
+          { firstPublicationId: publicationId, retryFormat: retryFormat ?? "(livre)" }
+        );
+      } catch (err) {
+        logger.error(
+          "enqueue-content: M-137 — falha ao disparar a retentativa do slot (1ª segue na fila humana)",
+          { error: err instanceof Error ? err.message : String(err) }
+        );
+      }
     }
 
     logger.info("enqueue-content: publicação enfileirada", {

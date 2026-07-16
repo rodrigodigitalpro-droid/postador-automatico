@@ -10,6 +10,9 @@
 // null e o chamador usa o caminho SEGURO ('pending'). O gate nunca aprova
 // por acidente nem derruba o enqueue.
 import { GoogleGenerativeAI } from "@google/generative-ai";
+// M-136 — módulo-FOLHA (não importa nada do projeto): usar o fallback daqui
+// não cria ciclo com gemini-client (que importa scoreContentQuality daqui).
+import { withModelFallback } from "./model-fallback.js";
 import type { GeneratedContent } from "../schemas/generated-content.js";
 import {
   selectLensesForPost,
@@ -331,13 +334,6 @@ export async function scoreContentQuality(
 
   try {
     const genAI = new GoogleGenerativeAI(apiKey);
-    const model = genAI.getGenerativeModel({
-      model: GATE_MODEL,
-      generationConfig: {
-        responseMimeType: "application/json",
-        temperature: 0, // avaliação consistente entre execuções
-      },
-    });
 
     // M-46 — lentes relevantes ao formato (carrossel "fio" pesa storytelling).
     const lenses = lensesEnabled()
@@ -347,8 +343,22 @@ export async function scoreContentQuality(
         )
       : [];
 
-    const result = await model.generateContent(
-      buildQualityGatePrompt(content, niche, lenses)
+    // M-136 — o JUIZ com a MESMA resiliência de quota do gerador (429 →
+    // backoff + flash-lite). Provado em produção no 1º dia do porteiro M-135:
+    // o gerador sobreviveu à saturação via fallback e o juiz morreu na
+    // primeira chamada — todo post noturno passava sem nota (fail-open).
+    const result = await withModelFallback(
+      (modelName) =>
+        genAI
+          .getGenerativeModel({
+            model: modelName,
+            generationConfig: {
+              responseMimeType: "application/json",
+              temperature: 0, // avaliação consistente entre execuções
+            },
+          })
+          .generateContent(buildQualityGatePrompt(content, niche, lenses)),
+      GATE_MODEL
     );
     return parseQualityVerdict(result.response.text());
   } catch (err) {

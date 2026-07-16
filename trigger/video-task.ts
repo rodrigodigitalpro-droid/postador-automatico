@@ -129,6 +129,13 @@ export const videoTask = task({
      * promessa entregue? CTA única? Ausente → o juiz avalia com legenda vazia.
      */
     caption?: string;
+    /**
+     * M-139 — SEM trilha de fundo. Ligado quando o post mira o YouTube:
+     * música de biblioteca (Pixabay) é frequentemente reivindicada no
+     * Content ID e Short >60s com claim ativa é BLOQUEADO no mundo todo
+     * (caso real 2026-07-15: 2 de 3 Shorts bloqueados). Voz + SFX ficam.
+     */
+    muteMusic?: boolean;
   }) => {
     // === Validacao ===
 
@@ -265,12 +272,17 @@ export const videoTask = task({
     if (trendMood) {
       console.log(`[video-task] mood de trilha em alta hoje: ${trendMood}`);
     }
-    const musicBuffer = await fetchBackgroundMusic(
-      config.nicho,
-      trendMood,
-      payload.musicMood
-    );
-    if (musicBuffer) {
+    // M-139 — alvo inclui YouTube → SEM trilha de biblioteca (Content ID
+    // bloqueia Short >60s com claim; caso real 2026-07-15). O ramo "sem
+    // música" já existe em todos os builders (só narração + loudnorm).
+    const musicBuffer = payload.muteMusic
+      ? null
+      : await fetchBackgroundMusic(config.nicho, trendMood, payload.musicMood);
+    if (payload.muteMusic) {
+      console.log(
+        "[video-task] M-139: trilha de fundo DESLIGADA (alvo inclui YouTube — anti-Content ID)"
+      );
+    } else if (musicBuffer) {
       console.log(
         `[video-task] musica encontrada: ${musicBuffer.length} bytes`
       );

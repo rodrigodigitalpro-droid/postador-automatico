@@ -78,11 +78,36 @@ export function buildFullCaption(
  * Publica a publicação aprovada conforme o formato e retorna o platformMediaId.
  * Lança erro com mensagem clara em caso de dados inválidos ou falha de API.
  */
+/** Teto oficial da legenda na Content Publishing API do Instagram. */
+const IG_CAPTION_MAX_CHARS = 2200;
+
+/**
+ * M-139 — clamp DEFENSIVO da legenda pro Instagram (teto oficial 2200 chars;
+ * acima a API rejeita com o código 2207010). Clamp de fronteira de API — a
+ * prévia do painel (caption-preview) mostra a legenda completa de propósito:
+ * este corte só existe pro caso raro de estouro, preservando palavras. PURA.
+ */
+export function clampInstagramCaption(caption: string): string {
+  if (caption.length <= IG_CAPTION_MAX_CHARS) return caption;
+  let cut = caption.slice(0, IG_CAPTION_MAX_CHARS - 1);
+  const lastSpace = cut.lastIndexOf(" ");
+  cut = cut.slice(
+    0,
+    lastSpace > IG_CAPTION_MAX_CHARS - 60 ? lastSpace : cut.length
+  );
+  // review M-139 — o slice pode partir um par substituto (emoji): remove o
+  // high surrogate órfão pra nunca mandar UTF-16 inválido pra Graph API.
+  cut = cut.replace(/[\uD800-\uDBFF]$/, "");
+  return `${cut.trimEnd()}…`;
+}
+
 export async function publishApprovedPublication(
   pub: PublishablePublication,
   client: MetaPublisher
 ): Promise<string> {
-  const fullCaption = buildFullCaption(pub.caption, pub.hashtags);
+  const fullCaption = clampInstagramCaption(
+    buildFullCaption(pub.caption, pub.hashtags)
+  );
 
   switch (pub.format) {
     case "image": {

@@ -1,6 +1,6 @@
 // trigger/enqueue-for-active-accounts.ts
 import { schedules, logger } from "@trigger.dev/sdk";
-import { and, eq, ne, desc, inArray } from "drizzle-orm";
+import { and, eq, gte, ne, desc, inArray, isNotNull } from "drizzle-orm";
 import { db } from "../src/db/client.js";
 import { publications, socialAccounts, subscriptions } from "../src/db/schema.js";
 import { hasActiveAccess } from "../src/billing/access.js";
@@ -158,7 +158,16 @@ export const enqueueForActiveAccountsTask = schedules.task({
         .where(
           and(
             inArray(publications.socialAccountId, accountIds),
-            ne(publications.format, "text")
+            ne(publications.format, "text"),
+            // review M-137 — o rodízio reflete o que SAIU/vai sair: as linhas
+            // pending das tentativas reprovadas pelo Editor Visual (1ª + retry
+            // do slot) não contam — antes elas consumiam a vez do formato sem
+            // nenhum post publicado.
+            inArray(publications.status, [
+              "approved",
+              "publishing",
+              "published",
+            ])
           )
         )
         .orderBy(desc(publications.createdAt))
@@ -283,6 +292,32 @@ export const enqueueForActiveAccountsTask = schedules.task({
         // v4.3 — redes-padrão do autopilot (seleção automática por post).
         const targetPlatforms = parseDefaultPlatforms(account.defaultPlatforms);
 
+        // review M-138 — RESERVA BIDIRECIONAL: o radar (M-138) agenda reels
+        // pra janelas futuras; sem esta checagem o cron da manhã agendaria o
+        // post diário NA MESMA janela (2 posts colados). Slot planejado a
+        // <30min de um post pending/approved existente é PULADO — a vaga do
+        // dia já está ocupada (a quantidade configurada se mantém).
+        const SLOT_GAP_MS = 30 * 60 * 1000;
+        let occupied: Date[] = [];
+        try {
+          const occupiedRows = await db
+            .select({ scheduledFor: publications.scheduledFor })
+            .from(publications)
+            .where(
+              and(
+                eq(publications.socialAccountId, account.id),
+                inArray(publications.status, ["pending", "approved"]),
+                isNotNull(publications.scheduledFor),
+                gte(publications.scheduledFor, new Date())
+              )
+            );
+          occupied = occupiedRows
+            .map((r) => r.scheduledFor)
+            .filter((d): d is Date => d instanceof Date);
+        } catch {
+          // falha na consulta nunca derruba o planejamento do dia
+        }
+
         // M-119c (review) — TETO de 1 reel do radar POR CONTA POR DIA: com
         // postsPerDay alto, dois slots de reel no mesmo dia consumiriam dois
         // candidatos — em modo auto, dois clipes de TERCEIROS publicados sem
@@ -290,6 +325,22 @@ export const enqueueForActiveAccountsTask = schedules.task({
         let radarUsedThisAccount = false;
 
         for (const scheduledFor of publishTimes) {
+          // review M-138 — janela já ocupada (ex.: reel do radar agendado) →
+          // pula o slot; a vaga do dia está servida.
+          const slotTaken = occupied.some(
+            (t) => Math.abs(t.getTime() - scheduledFor.getTime()) < SLOT_GAP_MS
+          );
+          if (slotTaken) {
+            logger.info(
+              "enqueue-for-active-accounts: slot do dia já ocupado (radar/post agendado) — pulando",
+              {
+                socialAccountId: account.id,
+                scheduledFor: scheduledFor.toISOString(),
+              }
+            );
+            continue;
+          }
+
           // M-69 — decide o formato deste post (rodízio que garante reels) e
           // avança o histórico local pra o próximo horário do dia se alternar.
           let forceFormat: string | undefined;

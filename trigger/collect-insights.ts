@@ -8,7 +8,10 @@ import {
   socialAccounts,
   publicationTargets,
   followerSnapshots,
+  users,
 } from "../src/db/schema.js";
+import { fetchYouTubeComplianceStatuses } from "../src/publish/youtube-client.js";
+import { sendEmail } from "../src/notifications/resend.js";
 import {
   fetchMediaInsights,
   computeEngagementRate,
@@ -258,6 +261,138 @@ export const collectInsightsTask = schedules.task({
       });
     }
 
+    // ── M-139: BLOQUEIO pós-publicação no YouTube (Content ID) ──
+    // Caso real (2026-07-15): 2 de 3 Shorts publicados foram bloqueados no
+    // mundo todo por claim na trilha e o Postador achava que tinha publicado.
+    // A cada run: videos.list (1 chamada por dono, até 50 vídeos) nos Shorts
+    // 'published' da janela; bloqueado → target vira 'failed' com motivo
+    // (aparece no "Publicado em X de Y" do painel) + e-mail ao dono. Marcado
+    // como failed, o alvo sai do filtro e não é re-checado (idempotente).
+    let youtubeChecked = 0;
+    let youtubeBlocked = 0;
+    try {
+      const ytTargets = await db
+        .select({
+          targetId: publicationTargets.id,
+          publicationId: publicationTargets.publicationId,
+          videoId: publicationTargets.platformMediaId,
+          userId: publications.userId,
+        })
+        .from(publicationTargets)
+        .innerJoin(
+          publications,
+          eq(publicationTargets.publicationId, publications.id)
+        )
+        .where(
+          and(
+            eq(publicationTargets.platform, "youtube"),
+            eq(publicationTargets.status, "published"),
+            isNotNull(publicationTargets.platformMediaId),
+            gte(publicationTargets.publishedAt, cutoff)
+          )
+        )
+        // review M-139 — mais recente primeiro: com LIMIT, são os Shorts novos
+        // (onde claims surgem) que entram na varredura.
+        .orderBy(desc(publicationTargets.publishedAt))
+        .limit(BATCH_LIMIT);
+
+      const byUser = new Map<string, typeof ytTargets>();
+      for (const t of ytTargets) {
+        const list = byUser.get(t.userId) ?? [];
+        list.push(t);
+        byUser.set(t.userId, list);
+      }
+
+      for (const [userId, targets] of byUser) {
+        try {
+          const [ytAccount] = await db
+            .select({ refreshToken: socialAccounts.refreshToken })
+            .from(socialAccounts)
+            .where(
+              and(
+                eq(socialAccounts.userId, userId),
+                eq(socialAccounts.platform, "youtube"),
+                eq(socialAccounts.isActive, true)
+              )
+            )
+            .limit(1);
+          if (!ytAccount?.refreshToken) {
+            logger.warn(
+              "collect-insights: M-139 — dono com Shorts publicados mas SEM canal YouTube ativo/refresh token (verificação pulada)",
+              { userId }
+            );
+            continue;
+          }
+          const refresh = decryptToken(ytAccount.refreshToken);
+          const statuses = await fetchYouTubeComplianceStatuses(
+            targets.map((t) => t.videoId as string),
+            refresh
+          );
+          youtubeChecked += statuses.length;
+
+          const blockedNow: string[] = [];
+          for (const s of statuses) {
+            if (!s.blocked) continue;
+            const target = targets.find((t) => t.videoId === s.videoId);
+            if (!target) continue;
+            youtubeBlocked++;
+            await db
+              .update(publicationTargets)
+              .set({
+                status: "failed",
+                failureReason: `Bloqueado PÓS-publicação pelo YouTube: ${s.reason}`,
+              })
+              .where(eq(publicationTargets.id, target.targetId));
+            blockedNow.push(`vídeo ${s.videoId}: ${s.reason}`);
+            logger.error(
+              "collect-insights: M-139 — Short BLOQUEADO pós-publicação (Content ID)",
+              {
+                publicationId: target.publicationId,
+                videoId: s.videoId,
+                reason: s.reason,
+              }
+            );
+          }
+
+          // Alerta o dono por e-mail (best-effort; nunca derruba a coleta).
+          if (blockedNow.length > 0) {
+            const apiKey = process.env.RESEND_API_KEY;
+            const [owner] = await db
+              .select({ email: users.email })
+              .from(users)
+              .where(eq(users.id, userId))
+              .limit(1);
+            if (apiKey && owner?.email) {
+              await sendEmail(apiKey, {
+                to: owner.email,
+                subject: `⚠️ Postador: ${blockedNow.length} Short(s) bloqueado(s) pelo YouTube`,
+                html:
+                  `<div style="font-family:sans-serif;font-size:14px;color:#111">` +
+                  `<p>O YouTube bloqueou Short(s) publicados (Content ID — em geral, música reivindicada):</p>` +
+                  `<ul>${blockedNow.map((b) => `<li>${b}</li>`).join("")}</ul>` +
+                  `<p>O status no painel foi atualizado para "falhou" nessas redes. ` +
+                  `Você pode contestar a claim no YouTube Studio com o certificado da licença da faixa.</p></div>`,
+              }).catch((e) => {
+                logger.warn(
+                  "collect-insights: M-139 — e-mail de bloqueio falhou (segue)",
+                  { error: e instanceof Error ? e.message : String(e) }
+                );
+              });
+            }
+          }
+        } catch (err) {
+          logger.warn(
+            "collect-insights: M-139 — verificação do YouTube falhou pra um dono (segue)",
+            { error: err instanceof Error ? err.message : String(err) }
+          );
+        }
+      }
+    } catch (err) {
+      logger.error("collect-insights: varredura de bloqueio do YouTube falhou", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+
     // ── v4.5 (M-40): snapshot diário de seguidores por conta ativa ──
     // 1 chamada leve por conta; uniqueIndex (conta, dia) torna idempotente
     // entre as execuções de 6h. Falha por conta não derruba a task.
@@ -318,6 +453,9 @@ export const collectInsightsTask = schedules.task({
       threadsFailed,
       threadsScopeDenied,
       followersTracked,
+      // M-139 — verificação de bloqueio pós-publicação no YouTube.
+      youtubeChecked,
+      youtubeBlocked,
     };
     logger.info("collect-insights: concluído", result);
     return result;

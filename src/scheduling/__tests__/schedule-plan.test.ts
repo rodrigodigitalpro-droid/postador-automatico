@@ -5,6 +5,7 @@ import {
   planPublishTimes,
   parseDefaultPlatforms,
   brtWeekday,
+  nextFreeSlot,
 } from "../schedule-plan.js";
 
 const noJitter = () => 0.5;
@@ -126,5 +127,104 @@ describe("parseDefaultPlatforms", () => {
       "instagram",
       "threads",
     ]);
+  });
+});
+
+// ── M-138 — próximo slot LIVRE da agenda (radar entra na fila, nunca "agora") ──
+describe("nextFreeSlot (M-138)", () => {
+  const FIXED = '["09:00","15:00","20:00"]'; // BRT → 12/18/23 UTC
+
+  it("sem posts agendados → primeira janela viável de HOJE", () => {
+    const slot = nextFreeSlot({
+      niche: "qualquer",
+      scheduleTimes: FIXED,
+      taken: [],
+      now: WED_MORNING,
+      random: noJitter,
+    });
+    expect(slot?.toISOString()).toBe("2026-06-10T12:00:00.000Z");
+  });
+
+  it("janela ocupada (post a <30min dela) → pula pra próxima do dia", () => {
+    const slot = nextFreeSlot({
+      niche: "qualquer",
+      scheduleTimes: FIXED,
+      taken: [new Date("2026-06-10T12:10:00Z")], // conflita com 12:00
+      now: WED_MORNING,
+      random: noJitter,
+    });
+    expect(slot?.toISOString()).toBe("2026-06-10T18:00:00.000Z");
+  });
+
+  it("dia inteiro ocupado → primeira janela de AMANHÃ", () => {
+    const slot = nextFreeSlot({
+      niche: "qualquer",
+      scheduleTimes: FIXED,
+      taken: [
+        new Date("2026-06-10T12:00:00Z"),
+        new Date("2026-06-10T18:00:00Z"),
+        new Date("2026-06-10T23:00:00Z"),
+      ],
+      now: WED_MORNING,
+      random: noJitter,
+    });
+    expect(slot?.toISOString()).toBe("2026-06-11T12:00:00.000Z");
+  });
+
+  it("respeita scheduleDays: amanhã (qui=4) fora da agenda → pula pra sexta", () => {
+    const slot = nextFreeSlot({
+      niche: "qualquer",
+      scheduleTimes: FIXED,
+      scheduleDays: "[3,5]", // qua e sex
+      taken: [
+        new Date("2026-06-10T12:00:00Z"),
+        new Date("2026-06-10T18:00:00Z"),
+        new Date("2026-06-10T23:00:00Z"),
+      ],
+      now: WED_MORNING,
+      random: noJitter,
+    });
+    expect(slot?.toISOString()).toBe("2026-06-12T12:00:00.000Z");
+  });
+
+  it("modo picos respeita a QUANTIDADE (postsPerDay=1): pico do dia ocupado → pico de amanhã", () => {
+    // nicho tech: janelas [12.0, 19.5] BRT → 15:00/22:30 UTC; postsPerDay=1 →
+    // só a 1ª janela conta por dia (a quantidade estipulada não é furada).
+    const slot = nextFreeSlot({
+      niche: "tech",
+      postsPerDay: 1,
+      taken: [new Date("2026-06-10T15:00:00Z")],
+      now: WED_MORNING,
+      random: noJitter,
+    });
+    expect(slot?.toISOString()).toBe("2026-06-11T15:00:00.000Z");
+  });
+
+  it("nada livre no horizonte de 7 dias → null (caller degrada gracioso)", () => {
+    const taken: Date[] = [];
+    for (let d = 10; d <= 18; d++) {
+      taken.push(new Date(`2026-06-${d}T12:00:00Z`));
+    }
+    const slot = nextFreeSlot({
+      niche: "qualquer",
+      scheduleTimes: '["09:00"]', // 1 janela/dia, todas ocupadas
+      taken,
+      now: WED_MORNING,
+      random: noJitter,
+    });
+    expect(slot).toBeNull();
+  });
+
+  it("hoje sem janela viável (fim do dia) → primeira de amanhã", () => {
+    // 23:30 BRT de quarta = 02:30 UTC de quinta; nada viável hoje.
+    const lateNight = new Date("2026-06-11T02:30:00Z");
+    const slot = nextFreeSlot({
+      niche: "qualquer",
+      scheduleTimes: FIXED,
+      taken: [],
+      now: lateNight,
+      random: noJitter,
+    });
+    expect(slot?.toISOString()).toBe("2026-06-11T12:00:00.000Z");
   });
 });

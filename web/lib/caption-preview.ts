@@ -80,30 +80,58 @@ export function buildThreadsCaption(
 }
 
 /**
+ * ESPELHO de src/publish/youtube-client.ts (sanitizeYouTubeText) — mudam
+ * JUNTOS. M-139: a API rejeita '<' e '>' em título/descrição.
+ */
+function sanitizeYouTubeText(text: string): string {
+  return text.replace(/[<>]/g, "'");
+}
+
+/**
  * ESPELHO de src/publish/youtube-client.ts (buildShortTitle) — mudam JUNTOS.
  *
  * TÍTULO do YouTube Short a partir da legenda COMPLETA (caption+hashtags —
- * o dispatcher passa buildFullCaption): 1ª linha não-vazia, ≤95 chars, com
- * #Shorts anexado.
+ * o dispatcher passa buildFullCaption): 1ª linha não-vazia SANITIZADA
+ * (M-139), ≤95 chars, com #Shorts anexado.
  */
 export function buildShortTitle(caption: string | null): string {
   const firstLine =
-    (caption ?? '').split('\n').map((l) => l.trim()).find(Boolean) ??
-    'Novo vídeo';
+    sanitizeYouTubeText(caption ?? '')
+      .split('\n')
+      .map((l) => l.trim())
+      .find(Boolean) ?? 'Novo vídeo';
   const base =
     firstLine.length > 86 ? `${firstLine.slice(0, 85).trimEnd()}…` : firstLine;
   return `${base} #Shorts`;
 }
 
+/** ESPELHO do teto oficial (5000 BYTES) com margem — youtube-client.ts. */
+const DESCRIPTION_MAX_BYTES = 4900;
+
 /**
- * ESPELHO de src/publish/youtube-client.ts (publishShort →
- * metadata.snippet.description) — mudam JUNTOS.
- *
- * DESCRIÇÃO do YouTube Short: a legenda COMPLETA (caption+hashtags, via
- * buildFullCaption) + "\n\n#Shorts", cortada no teto de 4900 chars.
+ * ESPELHO de src/publish/youtube-client.ts (buildShortDescription) — mudam
+ * JUNTOS. M-139: a legenda COMPLETA sanitizada + "\n\n#Shorts", cortada por
+ * BYTES (o teto oficial é 5000 BYTES — o corte antigo por chars UTF-16
+ * estourava com acento/emoji), com recuo até o último espaço (nunca corta
+ * hashtag no meio) e limpeza de surrogate órfão. No browser não há Buffer —
+ * TextEncoder mede os MESMOS bytes UTF-8.
  */
 export function buildShortDescription(fullCaption: string): string {
-  return `${fullCaption}\n\n#Shorts`.slice(0, 4900);
+  const utf8 = (s: string) => new TextEncoder().encode(s).length;
+  const suffix = '\n\n#Shorts';
+  const budget = DESCRIPTION_MAX_BYTES - utf8(suffix);
+  let body = sanitizeYouTubeText(fullCaption);
+  const truncated = utf8(body) > budget;
+  while (body.length > 0 && utf8(body) > budget) {
+    const overshoot = utf8(body) - budget;
+    body = body.slice(0, Math.max(0, body.length - Math.ceil(overshoot / 2)));
+  }
+  if (truncated) {
+    const lastSpace = body.lastIndexOf(' ');
+    if (lastSpace > body.length - 60) body = body.slice(0, lastSpace);
+  }
+  body = body.replace(/[\uD800-\uDBFF]$/, '').trimEnd();
+  return `${body}${suffix}`;
 }
 
 /** Prévia de UMA rede: legenda única OU título+descrição (YouTube). */

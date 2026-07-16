@@ -160,3 +160,22 @@ describe('previewCaptionForPlatform (espelho do dispatcher)', () => {
     expect(previewCaptionForPlatform('kwai', caption, hashtags)).toBeNull();
   });
 });
+
+// ── M-139 — espelho do sanitize + corte por BYTES do YouTube (mudam JUNTOS
+// com src/publish/youtube-client.ts; mesmos fixtures de platforms.test.ts) ──
+describe('espelho YouTube M-139 (sanitize + bytes)', () => {
+  it("título sanitiza '<' e '>' (a API rejeita)", () => {
+    expect(buildShortTitle('<Gemini 3> chegou')).toBe("'Gemini 3' chegou #Shorts");
+  });
+
+  it('descrição corta por BYTES, não por chars (acento = 2 bytes)', () => {
+    const heavy = 'ç'.repeat(2500); // 5000 bytes — o corte por chars deixava passar
+    const out = buildShortDescription(heavy);
+    expect(new TextEncoder().encode(out).length).toBeLessThanOrEqual(4900);
+    expect(out.endsWith('\n\n#Shorts')).toBe(true);
+  });
+
+  it('descrição curta passa intacta com o sufixo', () => {
+    expect(buildShortDescription('legenda curta')).toBe('legenda curta\n\n#Shorts');
+  });
+});

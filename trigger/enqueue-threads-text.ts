@@ -64,12 +64,19 @@ import { isScheduledDay } from "../src/scheduling/schedule-plan.js";
 export const enqueueThreadsTextTask = schedules.task({
   id: "enqueue-threads-text",
   cron: "0 * * * *", // toda hora; o intervalo real vem da conta (painel) + env + último post
-  // M-135 (review) — o pior caso do porteiro (gera → julga → reescreve →
-  // re-julga) sob backoff de 429 (até ~165s por chamada) estoura os 300s
-  // default e mataria o run com as chamadas já gastas. Mesmo teto do
-  // generate-content.
-  maxDuration: 600,
+  // M-135/M-137 (review) — o pior caso da escada (gera → julga → conserta →
+  // re-julga → fresca → julga) sob backoff de 429 (até ~165s por chamada)
+  // estoura 600s. 900s + orçamento de tempo por run (abaixo): os passos
+  // OPCIONAIS da escada são pulados quando o run já consumiu muito relógio —
+  // a decisão terminal continua acontecendo com o que já foi produzido.
+  maxDuration: 900,
   run: async () => {
+    const runStartMs = Date.now();
+    // Passos opcionais da escada só rodam com folga de relógio (review):
+    // conserto (2 chamadas) até 8min de run; fresca (2 chamadas) até 6min.
+    const elapsedMs = () => Date.now() - runStartMs;
+    const CONSERTO_DEADLINE_MS = 8 * 60 * 1000;
+    const FRESH_DEADLINE_MS = 6 * 60 * 1000;
     const envInterval = Number(process.env.THREADS_TEXT_INTERVAL_HOURS ?? 0);
 
     // Fontes do tom de marca = contas Instagram ativas.
@@ -303,7 +310,8 @@ export const enqueueThreadsTextTask = schedules.task({
           if (
             verdict &&
             verdict.score < QUALITY_GATE_THRESHOLD &&
-            verdict.notes.trim().length > 0
+            verdict.notes.trim().length > 0 &&
+            elapsedMs() < CONSERTO_DEADLINE_MS
           ) {
             try {
               const rewritten = await generateThreadsTextPost(
@@ -356,6 +364,60 @@ export const enqueueThreadsTextTask = schedules.task({
               );
             }
           }
+
+          // M-137 — AGENDA NUNCA FURA (mandato do fundador): no piloto
+          // automático, ainda abaixo do teto após o conserto → UMA geração
+          // FRESCA (ângulo/molde novos, seed diferente) e fica a MELHOR das
+          // tentativas. Modo gate NÃO entra aqui: o gate é a escolha explícita
+          // do usuário de revisar pessoalmente o que ficou abaixo do teto.
+          if (
+            mode === "auto" &&
+            verdict &&
+            verdict.score < QUALITY_GATE_THRESHOLD &&
+            elapsedMs() < FRESH_DEADLINE_MS
+          ) {
+            try {
+              const fresh = await generateThreadsTextPost(
+                parsed.data,
+                marketPulse,
+                recentContent || undefined,
+                { dateISO: todayUTC(now), variationSeed: now.getTime() + 2 },
+                newsMode,
+                threadsPerformance?.block
+              );
+              const freshSlop = evaluateGeneratedContent(fresh);
+              if (
+                !hasHardSlop(freshSlop) &&
+                fresh.caption.trim() !== content.caption.trim()
+              ) {
+                const freshVerdict = await scoreContentQuality(
+                  fresh,
+                  parsed.data.nicho
+                );
+                if (freshVerdict && freshVerdict.score > verdict.score) {
+                  logger.info(
+                    "enqueue-threads-text: M-137 — geração fresca MELHOROU a nota",
+                    {
+                      socialAccountId: account.id,
+                      before: verdict.score,
+                      after: freshVerdict.score,
+                    }
+                  );
+                  content = fresh;
+                  slop = freshSlop;
+                  verdict = freshVerdict;
+                }
+              }
+            } catch (err) {
+              logger.warn(
+                "enqueue-threads-text: M-137 — geração fresca falhou (segue com a melhor até aqui)",
+                {
+                  socialAccountId: account.id,
+                  error: err instanceof Error ? err.message : String(err),
+                }
+              );
+            }
+          }
         }
 
         // Decisão de status PURA (testável) — reprovado nunca publica sozinho;
@@ -373,9 +435,23 @@ export const enqueueThreadsTextTask = schedules.task({
             ? `[Editor de texto] ${verdict.notes}`
             : verdict.notes
           : null;
-        if (decision.heldByEditor) {
+        if (decision.heldByEditor && !hasHardSlop(slop)) {
+          // M-137 — AGENDA NUNCA FURA: a melhor das até 3 tentativas PUBLICA
+          // mesmo abaixo do teto (o piso determinístico anti-slop cada
+          // candidata mantida já passou). O juiz vira SELETOR do melhor, não
+          // bloqueador — regra do fundador: "em hipótese alguma o postador
+          // pode deixar de postar o número de postagens definidas". A guarda
+          // anti-clone (abaixo) ainda pode reter (linha da diversidade).
+          status = "approved";
+          qualityNotes =
+            `[Editor de texto] nota ${verdict?.score ?? "?"}/100 abaixo do teto — publicada a MELHOR de até 3 tentativas (agenda nunca fura). ${verdict?.notes ?? ""}`.trim();
           logger.warn(
-            "enqueue-threads-text: post SEGURADO pelo porteiro (reprovado no piloto automático)",
+            "enqueue-threads-text: M-137 — publicando a melhor tentativa mesmo abaixo do teto (agenda nunca fura)",
+            { socialAccountId: account.id, score: verdict?.score ?? null }
+          );
+        } else if (decision.heldByEditor) {
+          logger.warn(
+            "enqueue-threads-text: post SEGURADO pelo porteiro (slop duro residual)",
             { socialAccountId: account.id, score: verdict?.score ?? null }
           );
         }

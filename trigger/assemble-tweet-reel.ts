@@ -27,9 +27,13 @@ import { unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { and, eq, gte, inArray, isNotNull } from "drizzle-orm";
 import { db } from "../src/db/client.js";
 import { socialAccounts, publications, viralCandidates } from "../src/db/schema.js";
+import {
+  nextFreeSlot,
+  startOfBrtDayUtc,
+} from "../src/scheduling/schedule-plan.js";
 import { decryptToken } from "../src/crypto/token-crypto.js";
 import {
   fetchInstagramProfile,
@@ -257,6 +261,10 @@ export const assembleTweetReel = task({
           platformAccountId: socialAccounts.platformAccountId,
           platformUsername: socialAccounts.platformUsername,
           nicho: socialAccounts.nicho,
+          // M-138 — agenda da conta pro cálculo do próximo slot livre.
+          scheduleTimes: socialAccounts.scheduleTimes,
+          scheduleDays: socialAccounts.scheduleDays,
+          postsPerDay: socialAccounts.postsPerDay,
           // M-128 — redes-padrão da conta: o reel do radar publica nas MESMAS
           // redes do post diário (fan-out do publish), sem seletor manual.
           defaultPlatforms: socialAccounts.defaultPlatforms,
@@ -294,7 +302,26 @@ export const assembleTweetReel = task({
       // "sempre simplificar para o usuário"): publica nas redes-padrão da conta
       // (as mesmas do post diário; o fan-out do publish resolve compatibilidade
       // por rede e mostra "Publicado em X de Y"). Sem seletor manual.
-      const targetPlatforms = parseDefaultPlatforms(acc?.defaultPlatforms ?? null);
+      // M-139 — EXCETO o YouTube: o tweet-reel é CLIPE DE TERCEIRO (X/Reddit)
+      // e no Shorts isso é risco real de strike de copyright (crédito na
+      // legenda não é licença) + política de conteúdo reutilizado. IG/Threads
+      // seguem (risco menor, crédito determinístico sempre presente).
+      const targetPlatforms = parseDefaultPlatforms(
+        acc?.defaultPlatforms ?? null
+      ).filter((p) => p !== "youtube");
+      // review M-139 — conta cujas redes-padrão são SÓ YouTube: sem destino
+      // válido pro clipe de terceiro. Falha HONESTA (motivo claro no card) em
+      // vez de deixar o [] cair no fallback do parse (que publicaria no IG
+      // sem o usuário ter configurado).
+      if (targetPlatforms.length === 0) {
+        await markFailed(
+          "as redes-padrão da conta incluem só o YouTube — clipe de terceiro não vai pro Shorts (risco de strike, M-139); configure Instagram/Threads nas redes-padrão"
+        );
+        return {
+          ok: false as const,
+          reason: "sem rede compatível com clipe de terceiro",
+        };
+      }
 
       // ── Download do clipe (teto 200MB + timeout) ──────────────────────────
       videoPath = await downloadToTemp(candidate.videoUrl, "mp4");
@@ -368,6 +395,64 @@ export const assembleTweetReel = task({
 
       const publicationId = randomUUID();
       const now = new Date();
+
+      // M-138 — REGRA DO FUNDADOR: post do radar NUNCA publica "agora" — entra
+      // na AGENDA da conta (próxima janela de engajamento LIVRE, respeitando
+      // dias, horários e postsPerDay). O scheduledFor do payload (slot do
+      // autopilot M-119c) tem precedência; o cálculo cobre o fluxo MANUAL, que
+      // nascia com null (= saía em até 10min após aprovar). Falha graciosa:
+      // qualquer erro → null (comportamento antigo, nunca trava a montagem).
+      let scheduledFor = parseScheduledFor(payload.scheduledFor);
+      if (!scheduledFor && acc) {
+        try {
+          // review M-138 — "ocupado" inclui o que JÁ SAIU hoje (published/
+          // publishing): sem isso o postsPerDay do dia furava quando o post
+          // diário já tinha sido publicado (invisível pro filtro >= now).
+          // Janela desde a meia-noite BRT de hoje.
+          const takenRows = await db
+            .select({ scheduledFor: publications.scheduledFor })
+            .from(publications)
+            .where(
+              and(
+                eq(publications.socialAccountId, socialAccountId),
+                inArray(publications.status, [
+                  "pending",
+                  "approved",
+                  "publishing",
+                  "published",
+                ]),
+                isNotNull(publications.scheduledFor),
+                gte(publications.scheduledFor, startOfBrtDayUtc(now, 0))
+              )
+            );
+          scheduledFor = nextFreeSlot({
+            niche: acc.nicho ?? "",
+            scheduleTimes: acc.scheduleTimes,
+            scheduleDays: acc.scheduleDays,
+            postsPerDay: acc.postsPerDay ?? 1,
+            taken: takenRows
+              .map((r) => r.scheduledFor)
+              .filter((d): d is Date => d instanceof Date),
+            now,
+          });
+          if (scheduledFor) {
+            console.log(
+              `[assemble-tweet-reel] M-138: agendado pro próximo slot livre da agenda — ${scheduledFor.toISOString()}`
+            );
+          } else {
+            console.log(
+              "[assemble-tweet-reel] M-138: sem janela livre no horizonte de 7 dias — sai no próximo ciclo após aprovação (fallback)"
+            );
+          }
+        } catch (err) {
+          console.warn(
+            `[assemble-tweet-reel] M-138: cálculo do slot falhou (segue sem agendamento): ${
+              err instanceof Error ? err.message : String(err)
+            }`
+          );
+        }
+      }
+
       await db.insert(publications).values({
         id: publicationId,
         userId,
@@ -379,10 +464,9 @@ export const assembleTweetReel = task({
         // SEGURANÇA EDITORIAL: default 'pending' (aprovação humana). 'approved'
         // só chega via radar-autopilot com a conta em modo 'auto' (M-119c).
         status: payload.requestedStatus ?? "pending",
-        // M-119c — slot do autopilot (quando há); manual → null (fluxo atual).
-        // ISO inválido → null (review: Invalid Date estouraria só no INSERT,
-        // com erro opaco); null = publica no próximo ciclo, comportamento manual.
-        scheduledFor: parseScheduledFor(payload.scheduledFor),
+        // M-119c/M-138 — slot do autopilot OU próximo slot livre da agenda
+        // (fluxo manual); null só como fallback de erro.
+        scheduledFor,
         // M-128 — redes-padrão da conta (mesmo contrato do post diário; o
         // publish faz o fan-out por rede e pula incompatíveis com aviso).
         targetPlatforms: JSON.stringify(targetPlatforms),

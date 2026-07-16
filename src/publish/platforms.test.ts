@@ -98,3 +98,77 @@ describe("buildShortTitle", () => {
     expect(buildShortTitle(null)).toBe("Novo vídeo #Shorts");
   });
 });
+
+// ── M-139 — conformidade YouTube: sanitize, corte por bytes, detecção de bloqueio ──
+import {
+  sanitizeYouTubeText,
+  buildShortDescription,
+  parseYouTubeBlockage,
+} from "./youtube-client.js";
+
+describe("sanitizeYouTubeText / buildShortDescription (M-139)", () => {
+  it("remove '<' e '>' (a API rejeita com invalidTitle/invalidDescription)", () => {
+    expect(sanitizeYouTubeText("IA <nova> é > que tudo")).toBe(
+      "IA 'nova' é ' que tudo"
+    );
+    expect(buildShortTitle("<Gemini 3> chegou")).toBe("'Gemini 3' chegou #Shorts");
+  });
+
+  it("descrição corta por BYTES (acentos/emoji contam 2-4 bytes), nunca por chars", () => {
+    // 2500 chars de 'ç' = 5000 bytes em UTF-8 — o slice antigo por chars deixava passar.
+    const heavy = "ç".repeat(2500);
+    const out = buildShortDescription(heavy);
+    expect(Buffer.byteLength(out, "utf8")).toBeLessThanOrEqual(4900);
+    expect(out.endsWith("\n\n#Shorts")).toBe(true);
+  });
+
+  it("descrição curta passa intacta com o sufixo #Shorts", () => {
+    expect(buildShortDescription("legenda curta")).toBe(
+      "legenda curta\n\n#Shorts"
+    );
+  });
+});
+
+describe("parseYouTubeBlockage (M-139 — caso real dos 2 Shorts bloqueados)", () => {
+  it("uploadStatus=rejected → bloqueado com o motivo", () => {
+    const s = parseYouTubeBlockage({
+      id: "abc",
+      status: { uploadStatus: "rejected", rejectionReason: "claim" },
+    });
+    expect(s.blocked).toBe(true);
+    expect(s.reason).toContain("claim");
+  });
+
+  it("regionRestriction.allowed = [] → bloqueado no mundo todo (Content ID)", () => {
+    const s = parseYouTubeBlockage({
+      id: "abc",
+      status: { uploadStatus: "processed" },
+      contentDetails: { regionRestriction: { allowed: [] } },
+    });
+    expect(s.blocked).toBe(true);
+    expect(s.reason).toContain("todos os países");
+  });
+
+  it("regionRestriction.blocked cobrindo ~o mundo → bloqueado", () => {
+    const blocked = Array.from({ length: 249 }, (_, i) => `C${i}`);
+    const s = parseYouTubeBlockage({
+      id: "abc",
+      contentDetails: { regionRestriction: { blocked } },
+    });
+    expect(s.blocked).toBe(true);
+  });
+
+  it("vídeo saudável (sem restrição) → não bloqueado", () => {
+    expect(
+      parseYouTubeBlockage({ id: "ok", status: { uploadStatus: "processed" } })
+        .blocked
+    ).toBe(false);
+    // bloqueio regional PONTUAL (ex.: 2 países) não é bloqueio mundial
+    expect(
+      parseYouTubeBlockage({
+        id: "ok",
+        contentDetails: { regionRestriction: { blocked: ["DE", "FR"] } },
+      }).blocked
+    ).toBe(false);
+  });
+});

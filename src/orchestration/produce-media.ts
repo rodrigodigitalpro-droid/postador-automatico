@@ -135,6 +135,9 @@ export interface ProduceMediaTasks {
     sceneLabels?: string[];
     /** M-127 — legenda do post: o juiz visual julga frames+roteiro+legenda MONTADOS. */
     caption?: string;
+    /** M-139 — SEM trilha de fundo (alvo inclui YouTube: música de biblioteca
+     *  = claim de Content ID = Short >60s bloqueado no mundo todo). */
+    muteMusic?: boolean;
   }) => Promise<
     TaskInvocationResult<{
       url: string;
@@ -182,7 +185,10 @@ export async function produceMedia(
   clientConfig: ClientConfig,
   rawClientConfig: unknown,
   tasks: ProduceMediaTasks,
-  logger?: ProduceMediaLogger
+  logger?: ProduceMediaLogger,
+  /** M-139 — opções de conformidade por destino (ex.: reel sem trilha quando
+   *  o alvo inclui YouTube). Opcional: chamadas antigas seguem intactas. */
+  opts?: { muteMusic?: boolean }
 ): Promise<ProducedMedia> {
   switch (generatedContent.format) {
     case "image": {
@@ -296,6 +302,10 @@ export async function produceMedia(
         slides,
         clientConfig: rawClientConfig,
         imageQuery: generatedContent.imageQuery,
+        // M-139 — reel destinado ao YouTube sai SEM trilha de biblioteca
+        // (Content ID bloqueia Short >60s com claim; a variante por rede
+        // com música no IG é o M-140).
+        muteMusic: opts?.muteMusic,
         // M-54 — frase-âncora do hook (TARJA VERMELHA 0-3s). Ausente → o
         // video-task cai na 1ª frase do roteiro (fallback).
         // M-79 — rede de segurança: corrige anglicismos vazados ("AGENTS"→"AGENTES")

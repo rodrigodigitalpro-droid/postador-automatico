@@ -78,6 +78,16 @@ const BLOCKING_ISSUE_TYPES: ReadonlySet<string> = new Set([
   "reel-estatico",
 ]);
 
+/**
+ * M-137 — o veredito carrega alguma issue BLOQUEANTE (classe honestidade/
+ * marca/incoerência)? Usada pelo retry de slot ("agenda nunca fura") pra
+ * distinguir reprovação SUBJETIVA (só scroll-stopper baixo — pode publicar a
+ * melhor tentativa) de reprovação DURA (nunca publica sozinho). PURA.
+ */
+export function verdictHasBlockingIssue(verdict: VisualQaVerdict): boolean {
+  return verdict.issues.some((i) => BLOCKING_ISSUE_TYPES.has(i.type));
+}
+
 /** Tipos cujo `fix` é uma NOVA query de imagem (candidatos a retry dirigido). */
 const IMAGE_ISSUE_TYPES: ReadonlySet<string> = new Set([
   "imagem-incoerente",

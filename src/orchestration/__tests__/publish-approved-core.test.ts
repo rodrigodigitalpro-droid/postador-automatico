@@ -156,3 +156,21 @@ describe("publishApprovedPublication", () => {
     );
   });
 });
+
+// ── M-139 — clamp defensivo da legenda do Instagram (teto oficial 2200) ──
+import { clampInstagramCaption } from "../publish-approved-core.js";
+
+describe("clampInstagramCaption (M-139)", () => {
+  it("legenda dentro do teto passa intacta (byte a byte)", () => {
+    const cap = "legenda normal com hashtags\n\n#ia #tech";
+    expect(clampInstagramCaption(cap)).toBe(cap);
+  });
+
+  it("acima de 2200 chars corta preservando palavras + reticências", () => {
+    const long = "palavra ".repeat(300); // 2400 chars
+    const out = clampInstagramCaption(long);
+    expect(out.length).toBeLessThanOrEqual(2200);
+    expect(out.endsWith("…")).toBe(true);
+    expect(out).not.toMatch(/palavr…$/); // não corta no meio da palavra
+  });
+});

@@ -140,6 +140,82 @@ export function planPublishTimes(opts: {
   });
 }
 
+// ── M-138 — PRÓXIMO SLOT LIVRE da agenda ────────────────────────────────
+// Regra do fundador: post do radar aprovado NÃO publica imediatamente — entra
+// na agenda da conta, na próxima janela de maior engajamento LIVRE,
+// respeitando dias (scheduleDays), horários (fixos ou picos do nicho) e
+// QUANTIDADE (postsPerDay: se as janelas de hoje já têm post, vai pra amanhã).
+
+/** Slot considerado OCUPADO se há post agendado a menos de N minutos dele. */
+const NEXT_SLOT_MIN_GAP_MINUTES = 30;
+/** Horizonte de busca — além disso devolve null (caller degrada gracioso). */
+const NEXT_SLOT_MAX_DAYS_AHEAD = 7;
+
+/** Instante UTC da meia-noite BRT do dia de `now` + dayOffset. Exportada
+ *  (review M-138): a query de slots OCUPADOS do dia precisa do mesmo marco. */
+export function startOfBrtDayUtc(now: Date, dayOffset: number): Date {
+  const brt = new Date(now.getTime() + BRT_OFFSET_HOURS * 3_600_000);
+  const dayStartAsUtcCalendar = Date.UTC(
+    brt.getUTCFullYear(),
+    brt.getUTCMonth(),
+    brt.getUTCDate() + dayOffset,
+    0,
+    0,
+    0,
+    0
+  );
+  // A meia-noite BRT acontece 3h DEPOIS da meia-noite UTC do mesmo rótulo.
+  return new Date(dayStartAsUtcCalendar - BRT_OFFSET_HOURS * 3_600_000);
+}
+
+/**
+ * PURA — encontra o próximo horário de publicação LIVRE da conta, varrendo
+ * dia a dia (hoje respeita a margem de 45min; dias futuros abrem todas as
+ * janelas). `taken` = scheduledFor dos posts pending/approved futuros da
+ * conta. Retorna null se nada livre no horizonte (caller decide o fallback).
+ */
+export function nextFreeSlot(opts: {
+  niche: string;
+  scheduleTimes?: string | null;
+  scheduleDays?: string | null;
+  postsPerDay?: number;
+  taken: readonly Date[];
+  now?: Date;
+  random?: () => number;
+}): Date | null {
+  const {
+    niche,
+    scheduleTimes = null,
+    scheduleDays = null,
+    postsPerDay = 1,
+    taken,
+    now = new Date(),
+    random = Math.random,
+  } = opts;
+  const gapMs = NEXT_SLOT_MIN_GAP_MINUTES * 60 * 1000;
+
+  for (let dayOffset = 0; dayOffset <= NEXT_SLOT_MAX_DAYS_AHEAD; dayOffset++) {
+    // Hoje = agora (planPublishTimes já corta o que passou); futuro = início
+    // do dia BRT, deixando todas as janelas daquele dia viáveis.
+    const dayNow = dayOffset === 0 ? now : startOfBrtDayUtc(now, dayOffset);
+    if (!isScheduledDay(scheduleDays, dayNow)) continue;
+    const slots = planPublishTimes({
+      niche,
+      scheduleTimes,
+      postsPerDay,
+      now: dayNow,
+      random,
+    });
+    for (const slot of slots) {
+      const conflict = taken.some(
+        (t) => Math.abs(t.getTime() - slot.getTime()) < gapMs
+      );
+      if (!conflict) return slot;
+    }
+  }
+  return null;
+}
+
 /**
  * Plataformas-padrão do autopilot (JSON da conta). Null/inválido →
  * ["instagram"]. A validação fina (isPlatform) acontece no consumo.
