@@ -26,6 +26,7 @@
 
 | Arquivo | O que é | Por que guardar |
 |---|---|---|
+| `cerebro-viral-2026.md` | **CÉREBRO VIRAL** — pesquisa profunda multi-rede (16/07/2026): 10 regras de ouro SE...ENTÃO, 12 princípios universais, matriz O QUÊ/COMO/QUANDO por rede, regras de conta pequena (mecânica do outlier), mitos derrubados + apêndice com evidência numérica (~800 shorts medidos, algoritmos oficiais, megaestudos 2025-26) | A FONTE DE VERDADE EDITORIAL do Postador — mandato do fundador ("tudo é padrão"). O M-141 codifica isto no motor; qualquer mudança editorial futura cita ou atualiza esta base. |
 | `fable5-slide1..7.png` | Carrossel "Fable 5" (post sob medida M-104b, run com stock M-105) | Prova do pipeline de imagem coerente por slide: slide 2 = screenshot real do claude.ai; slide 3 = código hacker ("por que sumiu"); slide 4 = corredor escuro ("19 dias no escuro"); slide 5 = circuito/rede ("voltou hoje"); 6-7 = texto/CTA limpos por design. Régua atual do carrossel. |
 | `fable5-capa-incoerente-nasa.png` | Capa que veio ERRADA (ônibus espacial da NASA pra "IA mais poderosa") | Exemplo canônico do que o **piso de relevância** deve barrar: match fraco de 1 palavra ("technology"). Motivou a proposta de `CAROUSEL_STOCK_MIN_SCORE=2` (decisão pendente do fundador). |
 | `reel-v2-icones-demo.mp4` | Demo do reel v2 com ícones Lucide por cena (M-102) | O "piso sem cota": toda cena ilustrada mesmo com Gemini em 429 — ícone com mola + glow + grão/vinheta do M-100. |

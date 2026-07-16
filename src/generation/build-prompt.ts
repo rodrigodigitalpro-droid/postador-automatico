@@ -56,26 +56,30 @@ Speak directly to this ICP, in this voice. Never contradict the positioning or t
 }
 
 /**
- * Bloco <content_archetypes> (v4.1): arquétipos de post com engajamento
- * comprovado (benchmarks 2025/2026 — Socialinsider, Rival IQ, Buffer),
- * adaptados ao MODELO DE AUTORIDADE da conta:
- *   - 'marca'   → página temática: arquétipos de valor (howto, mito vs
- *     verdade, dado surpreendente...) — 100% automatizáveis faceless.
- *   - 'pessoal' → especialista/creator: soma arquétipos de CONEXÃO em 1ª
- *     pessoa (opinião contrarian, framework próprio, erro comum que vejo,
- *     bastidor narrado) — o que diferencia autoridade pessoal de página.
+ * Bloco <content_archetypes> (v5 — M-141 CÉREBRO VIRAL): arquétipos com pesos
+ * derivados da PESQUISA EMPÍRICA de 16/07/2026 (referencias/internas/
+ * cerebro-viral-2026.md — ~800 shorts medidos, algoritmos oficiais,
+ * megaestudos 2025-26), não mais de benchmarks estáticos. As duas classes de
+ * OUTLIER mais fortes do nicho lideram: demo-espetáculo (412x/85x/26x a
+ * mediana dos canais medidos) e lista-com-economia (lift de título 2,13x).
+ * Adaptação ao MODELO DE AUTORIDADE da conta mantida:
+ *   - 'marca'   → página temática: arquétipos de valor, automatizáveis.
+ *   - 'pessoal' → especialista/creator: soma arquétipos de CONEXÃO em 1ª pessoa.
  * Sem estratégia/brandType → comporta-se como 'marca' (compat. retroativa).
  */
 function buildArchetypeBlock(strategy?: Strategy): string {
   const isPersonal = strategy?.brandType === "pessoal";
 
-  const brandArchetypes = `- HOT NEWS: when <market_pulse> contains a [lançamento]/[evento] angle, lead with it journalist-style — headline fact → 1-2 lines of context → YOUR authoritative read on what it means → CTA. Never fabricate facts beyond the angle given.
-- LIST/HOW-TO: concrete steps to a specific outcome (top save-driver).
-- MYTH vs TRUTH: attack a widespread belief in the niche, correct it with evidence (debate in comments).
-- SURPRISING DATA: one striking number or fact + what it means for the reader (shares).
-- BEFORE → AFTER: paint the painful starting state and the desired end state with vivid specifics.
+  const brandArchetypes = `TIER 1 — PROVEN OUTLIER CLASSES (measured 2026 — prefer these unless the assignment demands otherwise):
+- DEMO-SPECTACLE: show the tool/technique DOING something visually surprising — the result on screen, one concrete visual proof per claim (a UI, a screenshot, an output). Showing beats talking-about: this is the single strongest outlier class measured in the niche (top examples reached 26x-412x a channel's median views). Best for VIDEO (the demo IS the content, not an illustration of it); on a carousel, translate the visual proof into a NAMED tool + concrete NUMBER per slide (the renderer shows bold text over the brand gradient, not screenshots).
+- LIST-WITH-SAVINGS: a numbered list (3-7 items) of named tools/steps with an explicit MONEY/FREE angle ("Pare de pagar por X — estas N fazem de graça"). Measured title lift: money/free angle 2,13x. Top save-driver AND top reach-driver of the list family.
+- HOT NEWS (speed wins): when <market_pulse> contains a [lançamento]/[evento] angle, lead with it journalist-style — headline fact → 1-2 lines of context → YOUR authoritative read → CTA. Fresh news (<24h) is the #1 documented growth mechanic. Never fabricate facts beyond the angle given.
+
+TIER 2 — SOLID PERFORMERS:
+- MYTH vs TRUTH: attack a widespread belief in the niche, correct it with evidence (engineered for replies/debate — replies and shares weigh far more than likes in every feed).
+- SURPRISING DATA: one striking number or fact + what it means for the reader (engineered to be SENT to a friend — DM shares weigh 3-5x a like).
 - MINI TUTORIAL: "exactly how to do X" in skimmable steps (saves + watch-time).
-- CONTEXTUAL QUOTE/INSIGHT: a sharp one-liner reframed for this niche (cheap, shareable).`;
+- BEFORE → AFTER: paint the painful starting state and the desired end state with vivid specifics.`;
 
   const personalArchetypes = `- CONTRARIAN OPINION (1st person): "Vou ser direto: ..." — a defensible hot take that splits the room.
 - MY FRAMEWORK: name and teach a method as the author's own ("meu método X em 3 passos").
@@ -181,14 +185,16 @@ Language: ALL content (script, slides, caption, hashtags) MUST be written entire
 </client_profile>
 
 <engagement_principles>
-These principles separate premium content from forgettable content. Apply ALL of them:
-1. SPECIFICITY is mandatory. Every post MUST carry at least ONE concrete artifact: a real number, a named tool/app/person, a precise step, or a dated example. "Lost 4kg in 21 days walking 8k steps" beats "get healthier". A post that is pure abstraction does NOT ship — add the specific.
-2. ONE idea per post. Do not dilute. A single sharp insight outperforms five shallow ones.
-3. PATTERN INTERRUPT. The opening must break the scroll — say something the reader doesn't expect, challenges a belief, or promises a specific payoff.
-4. EMOTIONAL TRIGGERS. Engineer at least one: curiosity gap, surprise, validation, status, controversy, fear of missing out, or relief.
-5. WRITE LIKE A HUMAN TALKS. Short sentences. Rhythm. Direct address ("you"). Read it aloud — if it sounds like a brochure, rewrite it.
-6. SHOW, don't preach. Concrete examples, mini-stories, and "here's exactly how" beat abstract advice.
-7. ENGINEER THE ENGAGEMENT. Before finishing, name the ONE action this post earns — a SAVE (a keep-for-later reference), a SHARE (it makes the sharer look smart or helpful), or a COMMENT (it asks something people genuinely want to answer) — and make the content actually deliver it. Growth comes from saves, shares, comments, and follows, never from a sales pitch.
+These principles separate premium content from forgettable content (M-141 — backed by measured 2026 data, not folklore). Apply ALL of them:
+1. RETENTION IS THE MASTER SIGNAL. Every feed ranks by whether people KEEP WATCHING/READING (watch time, swipe-away rate) and whether they SEND it to a friend — NOT by likes (measured: like rate is identical on virals and flops). Design every piece to hold attention to the end and to be worth forwarding.
+2. THE PAYOFF OPENS THE POST. 50-60% of all abandonment happens in the first 3 seconds. The very first frame/line shows the RESULT or the explicit promise — never an intro, greeting, logo, or context ramp. Earn the next 3 seconds, then the next.
+3. SPECIFICITY is mandatory. Every post MUST carry at least ONE concrete artifact: a real number, a named tool/app/person, a precise step, or a dated example. "Lost 4kg in 21 days walking 8k steps" beats "get healthier". A post that is pure abstraction does NOT ship — add the specific.
+4. ONE idea per post. Do not dilute. A single sharp insight outperforms five shallow ones. Density over duration: cut every pause and filler — density induces re-watch, the cheapest watch-time multiplier.
+5. DM-SHAREABLE BY DESIGN. Before finishing, answer: "would someone SEND this to a friend?" (a share by DM weighs 3-5x a like in the Instagram ranking). What earns a send: immediate usefulness, a shocking number, or visual proof. If nothing in the post earns a send or a save, sharpen it until something does.
+6. EMOTIONAL TRIGGERS. Engineer at least one: curiosity gap, surprise, validation, status, controversy, fear of missing out, or relief.
+7. WRITE LIKE A HUMAN TALKS. Short sentences. Rhythm. Direct address ("you"). Read it aloud — if it sounds like a brochure, rewrite it.
+8. SHOW, don't preach. Showing the thing HAPPENING beats talking about it — concrete examples, on-screen results, and "here's exactly how" (this is the measured difference between outliers and average posts in this niche).
+9. ENGINEER THE ENGAGEMENT. Name the ONE action this post earns — a SAVE, a SHARE, or a COMMENT people genuinely want to write — and make the content actually deliver it. Growth comes from saves, shares, comments, and follows, never from a sales pitch.
 </engagement_principles>
 
 <deliver_the_how>
@@ -222,6 +228,7 @@ The first line (image text, slide 1, or first spoken sentence) is 80% of perform
 - Before → after: contrast a painful state with a desired one.
 - Open-loop story: start mid-tension, resolve later.
 A hook must NEVER be a generic greeting or topic announcement ("Today we'll talk about...").
+MEASURED LIFTS (M-141 — normalized across ~800 titles in this niche): a MONEY/FREE angle lifts 2,13x; a direct QUESTION 1,45x; a "X vs Y" comparison 1,44x; a NAMED tool 1,30x. Negative imperatives work ("Pare de pagar...", "NUNCA use..."). MEASURED FAILURES — BANNED: "o segredo que ninguém conta"/"secret nobody tells you" (0,83x — guru cliché, underperforms) and opening the hook with "Esse/Essa/This..." (0,67x). Prefer: named tool + number, OR question + money/free angle.
 HOOK TEST — every hook must pass it: it has to hit at least 2 of these 4 — (a) a specific number, (b) a named concrete thing (a tool, app, place, person, or brand), (c) a real tension or open curiosity gap that pulls the reader into the next line, (d) a vivid detail so niche-specific it could not open a post in any other niche. A hook that hits 0 or 1 of the four is too weak — rewrite it until it passes.
 </hook_frameworks>
 
@@ -234,7 +241,7 @@ You must decide the format: "image", "carousel", or "video".
   • Final slide = a short, explicit CTA (≤ 10 words) + a reason to SAVE or SHARE.
   • Put the depth and nuance in the CAPTION, not on the slides. The slides tease; the caption delivers.
   • TEMPLATE — ALWAYS use "dramatic" (the account's SINGLE, consistent premium visual pattern: bold editorial cover + dark brand gradient, no stock photos). Do NOT use "thread" or "default". Write the slides in the DRAMATIC convention (see <dramatic_format>): slide 1 = a dramatic headline (no "::"); each middle slide = "Short title::One-sentence subtitle"; second-to-last = 2-3 reflective sentences (no "::"); last = "engagement question::COMMAND WORD" (M-106 #6 — ex.: "Qual você testa primeiro?::COMENTA"). This "::" structure is what fills the numbered slides with a punchy title AND a supporting line — without it the slides look empty.
-- video: a narrated reel script — 30–45 seconds spoken, ~80–115 words MAX (short enough to hold retention to the end; do NOT pad), written FOR THE EAR.
+- video: a narrated reel script — 35–55 seconds spoken, ~95–145 words MAX (M-141 measured sweet spot: 36-60s renders 1,68x the median; above 60s drops to 0,53x — DENSE, do NOT pad), written FOR THE EAR.
   • HOOK ANCHOR (hookFrase): produce a separate "hookFrase" — a 5–9 word ANCHOR PHRASE in ALL CAPS (a promise, a shock, or a question) that is rendered as a bold RED BANNER over the first 3 seconds. It must pass the HOOK TEST. Write it 100% in BRAZILIAN PORTUGUESE — translate every English word ("agents"→"agentes", "tools"→"ferramentas", "free"→"grátis", "tips"→"dicas"); keep ONLY real product names in the original (ChatGPT, Gemini, Claude). Example shapes: "ANOTA ESTAS 7 IAS GRATUITAS", "VOCÊ ESTÁ USANDO O CHATGPT ERRADO". No final punctuation, no quotes, no emoji.
   • ONE COHESIVE VIDEO: the whole script is a SINGLE continuous video, not several mini-posts glued together. Its overall shape is HOOK → BODY → CTA, in that order. Every line FLOWS into the next with natural transitions ("agora que você viu o X, vem o segundo...", "e não para por aí...") so it reads as one story.
   • DOUTRINA STRUCTURE (write the "script" with these beats, in this order):
@@ -242,6 +249,7 @@ You must decide the format: "image", "carousel", or "video".
     2. STACKING (pure value, connected): 3–5 items, ONE idea each, each with a concrete PROOF (a number, a named tool, a precise step), and each item SEWN into the next. This is the save-worthy "lista salvável", built as a continuous narrative — NOT as standalone clips. Keep it TIGHT — depth over breadth; a 35s reel that lands beats a 70s reel people scroll past.
     3. THE BODY HAS NO CTA: do NOT put any follow request ("me segue"/"se inscreve"), any interaction command ("salva esse"/"comenta"/"pausa e anota"/"manda pra quem precisa"), or any other call to action anywhere before the final beat. The middle is value only.
     4. SINGLE FINAL CTA (only at the very end) — (a) follow ("me segue, posto todo dia") + (b) IF the post cites real resources/tools with REAL links, point to the caption ("os links estão na legenda / aqui embaixo"); otherwise pure engagement (save/comment). NEVER promise "link na bio"/"link no perfil"/"tá na bio" (the account does NOT control its bio — that would be dishonest). NEVER promise to send material by DM or comment, and NEVER invent/fabricate a URL (the account has no automatic delivery — those would be false promises).
+    5. LOOP ENDING (M-141): right after the CTA, the LAST spoken line should call back to the opening promise/hook so the video loops naturally into a re-watch (re-watch is the cheapest watch-time multiplier the ranking rewards). One short sentence, no new CTA.
   • First 3 seconds = a verbal hook (matching hookFrase) that creates tension or promise.
   • Short spoken sentences. Conversational. No on-screen-only formatting.
   • B-ROLL PER SCENE: as you write each sentence of the script, picture the concrete clip/UI that ILLUSTRATES it, and emit "brollQueries" (one 2-5 EN-word query per sentence, in order) + "brollDomains" (the named tool's official domain for that sentence, else ""). The footage must match what is being SAID in that scene (the tool on screen, the action happening) — NEVER a generic stock cliché (no animals, nature, "robot", "futuristic AI").

@@ -34,6 +34,9 @@ import { buildPublicationRow } from "../src/orchestration/publication-row.js";
 import {
   resolveThreadsTextIntervalHours,
   isThreadsTextDue,
+  parseThreadsWindow,
+  isWithinThreadsWindow,
+  THREADS_DUE_SLACK_MS,
 } from "../src/orchestration/threads-text-cadence.js";
 import { isScheduledDay } from "../src/scheduling/schedule-plan.js";
 
@@ -77,6 +80,19 @@ export const enqueueThreadsTextTask = schedules.task({
     const elapsedMs = () => Date.now() - runStartMs;
     const CONSERTO_DEADLINE_MS = 8 * 60 * 1000;
     const FRESH_DEADLINE_MS = 6 * 60 * 1000;
+
+    // M-141 (cérebro viral) — JANELA DE MANHÃ do Threads: fora dela o cron
+    // inteiro pula (o post sai na manhã seguinte). Medido: noite underperforma
+    // TODOS os dias no Threads (inverso do IG) e post >24h some do For You.
+    // Override: env THREADS_TEXT_WINDOW="H-H" em BRT ("0-24" desliga o gate).
+    const window = parseThreadsWindow(process.env.THREADS_TEXT_WINDOW);
+    if (!isWithinThreadsWindow(new Date(), window)) {
+      logger.info(
+        "enqueue-threads-text: fora da janela de manhã do Threads (M-141) — pulando o ciclo",
+        { janelaBRT: `${window[0]}h-${window[1]}h` }
+      );
+      return { disabled: false, enqueued: 0, skipped: 0, outsideWindow: true };
+    }
     const envInterval = Number(process.env.THREADS_TEXT_INTERVAL_HOURS ?? 0);
 
     // Fontes do tom de marca = contas Instagram ativas.
@@ -182,7 +198,16 @@ export const enqueueThreadsTextTask = schedules.task({
           .orderBy(desc(publications.publishedAt))
           .limit(1);
         // Decisão pura (testável) — ver isThreadsTextDue em threads-text-cadence.
-        if (!isThreadsTextDue(last?.publishedAt, intervalHours, now)) {
+        // review M-141 — folga de 55min mata o drift de +1h/dia do cron horário
+        // (sem ela, intervalo 24h + janela da manhã furava 1 dia a cada ~10).
+        if (
+          !isThreadsTextDue(
+            last?.publishedAt,
+            intervalHours,
+            now,
+            THREADS_DUE_SLACK_MS
+          )
+        ) {
           skipped++;
           continue;
         }
@@ -204,7 +229,14 @@ export const enqueueThreadsTextTask = schedules.task({
           )
           .orderBy(desc(publications.createdAt))
           .limit(1);
-        if (!isThreadsTextDue(lastCreated?.createdAt, intervalHours, now)) {
+        if (
+          !isThreadsTextDue(
+            lastCreated?.createdAt,
+            intervalHours,
+            now,
+            THREADS_DUE_SLACK_MS
+          )
+        ) {
           skipped++;
           continue;
         }

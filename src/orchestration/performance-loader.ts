@@ -6,7 +6,7 @@
  * Nunca lança: em qualquer erro de banco devolve null (fallback gracioso — a
  * geração segue sem realimentação de performance).
  */
-import { and, eq, desc, gt, isNotNull } from "drizzle-orm";
+import { and, eq, desc, gt, isNotNull, ne } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { publications } from "../db/schema.js";
 import {
@@ -20,6 +20,12 @@ import {
   THREADS_PERF_SAMPLE_LIMIT,
   type ThreadsTextPerfPost,
 } from "../intelligence/threads-performance.js";
+import {
+  detectOutlierTemplate,
+  formatSeriesDirective,
+  hasEpisodeMarker,
+} from "../intelligence/outlier-series.js";
+import { isClicheOpener } from "../generation/anti-slop-guard.js";
 
 /** Quantas publicações recentes considerar na análise por conta. */
 const ANALYSIS_WINDOW = 60;
@@ -124,6 +130,76 @@ export async function loadThreadsTextPerformance(
       block: formatThreadsPerformanceForPrompt(split),
       winnerCaptions: split.winners.map((w) => w.caption),
     };
+  } catch {
+    return null;
+  }
+}
+
+/** Amostra da mecânica de série: últimos N posts VISUAIS publicados. */
+const SERIES_SAMPLE_LIMIT = 30;
+
+/**
+ * M-141 — carrega os últimos posts visuais PUBLICADOS com alcance medido e
+ * devolve a diretiva <series_directive> quando existe um outlier ≥3x a mediana
+ * da conta — ou null (sem amostra / sem outlier / erro de banco). NUNCA lança:
+ * a série é bônus, não dependência da geração. Detecção PURA em
+ * src/intelligence/outlier-series.ts. Exige reach > 0 (mesma régua de
+ * honestidade do loadThreadsTextPerformance: sem denominador real, sem sinal).
+ */
+/** review M-141 — post precisa de ≥48h de acumulação antes de entrar na
+ *  amostra (comparar alcance de 2h com alcance de 2 semanas fabrica ratio). */
+const SERIES_MIN_AGE_MS = 48 * 60 * 60 * 1000;
+
+export async function loadOutlierSeries(
+  socialAccountId: string
+): Promise<string | null> {
+  try {
+    const rows = await db
+      .select({
+        caption: publications.caption,
+        format: publications.format,
+        pillar: publications.pillar,
+        reach: publications.reach,
+        publishedAt: publications.publishedAt,
+      })
+      .from(publications)
+      .where(
+        and(
+          eq(publications.socialAccountId, socialAccountId),
+          eq(publications.status, "published"),
+          // review M-141 — 'text' filtrado no SQL (filtrar depois do LIMIT
+          // diluía a amostra visual com posts do Threads).
+          ne(publications.format, "text"),
+          isNotNull(publications.reach),
+          gt(publications.reach, 0)
+        )
+      )
+      .orderBy(desc(publications.publishedAt))
+      .limit(SERIES_SAMPLE_LIMIT);
+
+    if (rows.length === 0) return null;
+
+    // review M-141 — COOLDOWN: o post visual mais recente já é episódio de
+    // série → pausa a diretiva um ciclo (série alternada, nunca feed 100%
+    // série nem numeração duplicada colada).
+    const latestHook =
+      (rows[0].caption ?? "").split("\n").map((l) => l.trim()).find(Boolean) ??
+      "";
+    if (hasEpisodeMarker(latestHook)) return null;
+
+    // Amostra honesta: só posts com ≥48h de acumulação de alcance.
+    const cutoff = Date.now() - SERIES_MIN_AGE_MS;
+    const sample = rows.filter(
+      (r) => r.publishedAt && r.publishedAt.getTime() <= cutoff
+    );
+
+    const template = detectOutlierTemplate(sample);
+    if (!template) return null;
+    // review M-141 — gancho LEGADO que hoje seria violação dura de abertura
+    // (ex.: "segredo que ninguém conta", banido pelo cérebro viral) nunca
+    // vira template — senão a série replicaria estrutura hoje proibida.
+    if (isClicheOpener(template.hook)) return null;
+    return formatSeriesDirective(template);
   } catch {
     return null;
   }

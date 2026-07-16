@@ -246,3 +246,36 @@ describe("M-125 — teto duro de hashtags (cap de 8 após a limpeza)", () => {
     expect(hasHardSlop(report)).toBe(false);
   });
 });
+
+// ── M-141 (cérebro viral) — clichê de guru MEDIDO e reprovado (0,83x) ──
+describe("clichê 'segredo que ninguém conta' (M-141)", () => {
+  it("gancho com 'segredo que ninguém conta' é violação DURA de abertura", () => {
+    const report = evaluateGeneratedContent({
+      format: "image",
+      script: "O segredo que ninguém te conta sobre o ChatGPT",
+      caption: "O segredo que ninguém te conta sobre o ChatGPT. Veja como usar.",
+      hashtags: ["ia"],
+    } as never);
+    expect(report.hardViolations).toContain("hook:cliche-de-abertura");
+  });
+
+  it("variante em inglês também cai ('secret nobody tells you')", () => {
+    const report = evaluateGeneratedContent({
+      format: "image",
+      script: "The secret nobody tells you about AI agents",
+      caption: "The secret nobody tells you about AI agents.",
+      hashtags: ["ia"],
+    } as never);
+    expect(report.hardViolations).toContain("hook:cliche-de-abertura");
+  });
+
+  it("mencionar 'segredo' de forma normal NÃO dispara (precisão da regex)", () => {
+    const report = evaluateGeneratedContent({
+      format: "image",
+      script: "O Gemini 3 processa 1 milhão de tokens sem segredo nenhum",
+      caption: "O Gemini 3 processa 1 milhão de tokens sem segredo nenhum. Teste grátis.",
+      hashtags: ["gemini"],
+    } as never);
+    expect(report.hardViolations).not.toContain("hook:cliche-de-abertura");
+  });
+});

@@ -27,6 +27,28 @@ export type ProducedFormat = "image" | "carousel" | "reel";
 
 const ROTATION: readonly GenFormat[] = ["carousel", "image", "video"];
 
+// M-141 (CÉREBRO VIRAL, referencias/internas/cerebro-viral-2026.md) — pesos do
+// mix medido: reel = DESCOBERTA (55% das views vêm de não-seguidores; reach
+// +36% vs carrossel) → 2 vagas; carrossel = SAVES/engajamento (ER 1,92% vs
+// 0,50%) → 1 vaga; imagem única = -17% engajamento YoY e 0 recomendado →
+// peso 0 = FORA do rodízio automático (segue viva no "Gerar agora"/manual e
+// como fail-safe quando o plano só libera imagem). Resultado do rodízio:
+// ~2/3 reel + ~1/3 carrossel, o mix 60-70/20-30 da pesquisa.
+const ROTATION_WEIGHTS: Record<GenFormat, number> = {
+  video: 2,
+  carousel: 1,
+  image: 0,
+};
+
+// review M-141 — plano SEM reel liberado (ou REEL_AUTOPILOT=off): 100%
+// carrossel viraria monotonia (o próprio prompt manda variar). Sem o formato
+// de descoberta, o mix vira carrossel-pesado com imagem como respiro.
+const NO_VIDEO_WEIGHTS: Record<GenFormat, number> = {
+  video: 0,
+  carousel: 2,
+  image: 1,
+};
+
 /** Ponte de vocabulário: 'reel' (plano) → 'video' (geração); resto passa igual. */
 function allowedToGen(allowed: readonly ProducedFormat[]): GenFormat[] {
   return allowed.map((f) => (f === "reel" ? "video" : f));
@@ -67,11 +89,22 @@ export function pickNextFormat(
 ): GenFormat {
   const window = (history ?? []).filter((h) => h !== "text").slice(-6);
   const allowedGen = new Set(allowedToGen(allowed));
-  const pool = ROTATION.filter((f) => allowedGen.has(f));
-  if (pool.length === 0) return "image"; // fail-safe: piso do produto
+  // M-141 — pesos contextuais: com reel liberado, mix 2/3 reel + 1/3
+  // carrossel (imagem fora); sem reel, carrossel-pesado com imagem de respiro.
+  const weights = allowedGen.has("video") ? ROTATION_WEIGHTS : NO_VIDEO_WEIGHTS;
+  const pool = ROTATION.filter((f) => allowedGen.has(f) && weights[f] > 0);
+  if (pool.length === 0) {
+    // Plano só libera formatos fora do rodízio → o piso do produto continua
+    // sendo publicar o que o plano permite.
+    const fallback = ROTATION.filter((f) => allowedGen.has(f));
+    return fallback[0] ?? "image";
+  }
+  // Menos-usado RELATIVO AO PESO primeiro (count/peso): com janela 6 e pesos
+  // 2:1, converge pra ~4:2. Empate: LRU (usado há mais tempo).
   return [...pool].sort((a, b) => {
-    const diff = countIn(window, a) - countIn(window, b);
-    if (diff !== 0) return diff; // menos-usado primeiro
-    return lastIndexIn(window, a) - lastIndexIn(window, b); // empate: usado há mais tempo
+    const ratioA = countIn(window, a) / weights[a];
+    const ratioB = countIn(window, b) / weights[b];
+    if (ratioA !== ratioB) return ratioA - ratioB;
+    return lastIndexIn(window, a) - lastIndexIn(window, b);
   })[0];
 }

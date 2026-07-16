@@ -81,3 +81,57 @@ describe("isThreadsTextDue", () => {
     expect(isThreadsTextDue(createdAt, 6, NOW)).toBe(true); // seria liberado (bug)
   });
 });
+
+// ── M-141 (cérebro viral) — janela de MANHÃ do Threads ──
+import {
+  parseThreadsWindow,
+  isWithinThreadsWindow,
+} from "../threads-text-cadence.js";
+
+describe("parseThreadsWindow / isWithinThreadsWindow (M-141)", () => {
+  it("default: janela 6h-15h BRT", () => {
+    expect(parseThreadsWindow(undefined)).toEqual([6, 15]);
+    expect(parseThreadsWindow("lixo")).toEqual([6, 15]);
+    expect(parseThreadsWindow("15-6")).toEqual([6, 15]); // invertida → default
+  });
+
+  it("parseia override válido e aceita 0-24 (desliga o gate)", () => {
+    expect(parseThreadsWindow("8-12")).toEqual([8, 12]);
+    expect(parseThreadsWindow("0-24")).toEqual([0, 24]);
+  });
+
+  it("manhã BRT dentro da janela; noite fora (o inverso do IG)", () => {
+    // 12:00 UTC = 09:00 BRT → dentro (pico medido: qui 9h)
+    expect(isWithinThreadsWindow(new Date("2026-07-16T12:00:00Z"))).toBe(true);
+    // 14:59 BRT (17:59 UTC) → ainda dentro
+    expect(isWithinThreadsWindow(new Date("2026-07-16T17:59:00Z"))).toBe(true);
+    // 21:00 BRT (00:00 UTC do dia seguinte) → fora (noite underperforma)
+    expect(isWithinThreadsWindow(new Date("2026-07-17T00:00:00Z"))).toBe(false);
+    // 05:00 BRT (08:00 UTC) → fora (antes da janela)
+    expect(isWithinThreadsWindow(new Date("2026-07-16T08:00:00Z"))).toBe(false);
+  });
+
+  it("janela 0-24 = sempre dentro (gate desligado)", () => {
+    expect(
+      isWithinThreadsWindow(new Date("2026-07-17T00:00:00Z"), [0, 24])
+    ).toBe(true);
+  });
+});
+
+// ── review M-141 — folga de cron (mata o drift de +1h/dia) ──
+import { THREADS_DUE_SLACK_MS } from "../threads-text-cadence.js";
+
+describe("isThreadsTextDue com folga de cron (review M-141)", () => {
+  it("post de ontem 9h10 conta como due às 9h00 de hoje (folga 55min)", () => {
+    const last = new Date("2026-07-15T12:10:00Z"); // 9h10 BRT
+    const now = new Date("2026-07-16T12:00:00Z"); // 9h00 BRT (faltam 10min pras 24h)
+    expect(isThreadsTextDue(last, 24, now)).toBe(false); // sem folga: drift
+    expect(isThreadsTextDue(last, 24, now, THREADS_DUE_SLACK_MS)).toBe(true);
+  });
+
+  it("folga não dispara cedo demais (2h antes do intervalo segue bloqueado)", () => {
+    const last = new Date("2026-07-15T12:00:00Z");
+    const now = new Date("2026-07-16T10:00:00Z"); // 22h depois, intervalo 24h
+    expect(isThreadsTextDue(last, 24, now, THREADS_DUE_SLACK_MS)).toBe(false);
+  });
+});

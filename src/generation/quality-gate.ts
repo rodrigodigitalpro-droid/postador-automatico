@@ -78,8 +78,8 @@ export function buildQualityGatePrompt(
         `- CORPO: empilha PELO MENOS 5 itens/ideias com prova (número, ferramenta, passo)?\n` +
         `- COESÃO: é UM vídeo só (HOOK → BODY → CTA), com as falas EMENDANDO uma na outra (transições naturais), e NÃO uma colagem de posts soltos?\n` +
         `- CORPO SEM CTA: o meio é PURO VALOR — penalize se houver QUALQUER follow ("me segue"), CTA ou comando de interação ("salva"/"comenta"/"pausa e anota") fora da chamada final.\n` +
-        `- CTA FINAL: a ÚNICA CTA aparece só no fim e fecha com seguir + (se há ferramentas/recursos com links REAIS) "os links estão na legenda", senão engajamento puro? Reprove se prometer "link na bio"/"no perfil" ou envio por DM/comentário.\n` +
-        `- DURAÇÃO: o roteiro rende 60-150s falados?\n` +
+        `- CTA FINAL: a ÚNICA CTA aparece só no fim e fecha com seguir + (se há ferramentas/recursos com links REAIS) "os links estão na legenda", senão engajamento puro? Reprove se prometer "link na bio"/"no perfil" ou envio por DM/comentário. ATENÇÃO (M-141): UMA frase curta DEPOIS da CTA que ecoa a promessa de abertura é o LOOP ENDING legítimo (induz re-watch) — NÃO conta como segunda CTA nem quebra a coesão; penalize apenas se ela contiver novo pedido de ação.\n` +
+        `- DURAÇÃO (M-141, medido em ~800 shorts): o roteiro rende 35-60s falados DENSOS? Acima de 60s rende METADE da distribuição — penalize roteiro longo/enchido; densidade > duração.\n` +
         `- NEWSJACKING: está ancorado em algo novo/atual (lançamento, notícia, tendência)?\n`
       : "";
 
@@ -96,7 +96,7 @@ export function buildQualityGatePrompt(
     : "post de Instagram";
   const ctaCriterion = isThreadsText
     ? `5. FECHO DE ENGAJAMENTO (0-15): no Threads o contrato é NO MÁXIMO UM convite LEVE de engajamento, e SÓ quando couber natural (pergunta que faz o leitor escolher lado — 'concorda?', 'qual lado você tá?'). Um take afiado SEM CTA nenhuma é LEGÍTIMO e pontua alto (12-15) quando o próprio take provoca resposta; pergunta natural que divide a sala = 15; CTA diretiva de Instagram ('salva esse post', 'compartilha com alguém') soa deslocada no Threads = nota baixa; empilhar convites = nota baixa.`
-    : `5. CTA DE CRESCIMENTO (0-15): a legenda termina com chamada DIRETIVA que gera SALVAMENTO, COMPARTILHAMENTO, COMENTÁRIO ou SEGUIDA? Incentivo vago = nota baixa; virar pitch de venda (sem ser post de fundo de funil) PERDE pontos.`;
+    : `5. COMPARTILHABILIDADE + CTA (0-15) [M-141 — sends por DM pesam 3-5x um like no ranking]: o post tem PELO MENOS UM elemento "mandável pra um amigo" (utilidade salvável, número chocante, prova visual)? E fecha com UMA chamada diretiva de save/share/comentário/follow? Sem elemento mandável = nota baixa mesmo com CTA bonita; incentivo vago = nota baixa; virar pitch de venda (sem ser post de fundo de funil) PERDE pontos.`;
 
   return `Você é um EDITOR-CHEFE rigoroso de uma agência premium de social media, obcecado por CRESCIMENTO de audiência (alcance vem de salvamentos, compartilhamentos e comentários — não de venda). Avalie o ${target} abaixo (nicho: ${niche}) e atribua uma NOTA DE 0 A 100, somando os critérios:
 

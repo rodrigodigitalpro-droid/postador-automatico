@@ -18,14 +18,17 @@ describe("pickNextFormat (M-69 — rodízio de formato)", () => {
     expect(pickNextFormat(["reel"])).not.toBe("video");
   });
 
-  it("rotação converge para ~1/3 de cada (3 posts → 3 formatos distintos)", () => {
+  it("M-141: mix converge pra ~2/3 reel + ~1/3 carrossel, ZERO imagem única", () => {
+    // Cérebro viral: reel=descoberta (peso 2), carrossel=saves (peso 1),
+    // imagem única = -17% YoY → fora do rodízio automático.
     const seq: string[] = [];
     const produced = (f: string) => (f === "video" ? "reel" : f);
-    for (let i = 0; i < 3; i++) {
-      const next = pickNextFormat(seq);
-      seq.push(produced(next));
+    for (let i = 0; i < 6; i++) {
+      seq.push(produced(pickNextFormat(seq)));
     }
-    expect(new Set(seq)).toEqual(new Set(["carousel", "image", "reel"]));
+    expect(seq).not.toContain("image");
+    expect(seq.filter((f) => f === "reel").length).toBe(4);
+    expect(seq.filter((f) => f === "carousel").length).toBe(2);
   });
 
   it("garante pelo menos 1 reel a cada 3 posts (cadência de reel)", () => {
@@ -68,21 +71,25 @@ describe("pickNextFormat (M-69 — rodízio de formato)", () => {
       ).toBe("image");
     });
 
-    it("pro (image+carousel) → nunca escolhe video, alterna entre os 2 liberados", () => {
+    it("pro (image+carousel, sem reel) → M-141: carrossel-pesado 2:1 com imagem de respiro", () => {
+      // review M-141 — sem o formato de descoberta (reel), 100% carrossel
+      // seria monotonia: pesos contextuais carousel 2 / image 1.
       const allowed = ["image", "carousel"] as const;
       const seq: string[] = [];
       const produced = (f: string) => (f === "video" ? "reel" : f);
-      for (let i = 0; i < 4; i++) seq.push(produced(pickNextFormat(seq, [...allowed])));
+      for (let i = 0; i < 6; i++) seq.push(produced(pickNextFormat(seq, [...allowed])));
       expect(seq).not.toContain("reel");
-      expect(new Set(seq)).toEqual(new Set(["image", "carousel"]));
+      expect(seq.filter((f) => f === "carousel").length).toBe(4);
+      expect(seq.filter((f) => f === "image").length).toBe(2);
     });
 
-    it("trial/agency (tudo liberado) → converge para os 3 formatos, reel incluso", () => {
+    it("trial/agency (tudo liberado) → M-141: 2/3 reel + 1/3 carrossel, sem imagem", () => {
       const allowed = ["image", "carousel", "reel"] as const;
       const seq: string[] = [];
       const produced = (f: string) => (f === "video" ? "reel" : f);
-      for (let i = 0; i < 3; i++) seq.push(produced(pickNextFormat(seq, [...allowed])));
-      expect(new Set(seq)).toEqual(new Set(["carousel", "image", "reel"]));
+      for (let i = 0; i < 6; i++) seq.push(produced(pickNextFormat(seq, [...allowed])));
+      expect(seq).not.toContain("image");
+      expect(seq.filter((f) => f === "reel").length).toBe(4);
     });
 
     it("allowed vazio → fail-safe 'image' (piso do produto, nunca zera a geração)", () => {

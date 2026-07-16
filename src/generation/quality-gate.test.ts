@@ -126,7 +126,9 @@ describe("buildQualityGatePrompt", () => {
     expect(p).toContain("ESPECIFICIDADE (0-20)");
     expect(p).toContain("ANTI-SLOP (0-15)");
     expect(p).toContain("VOZ HUMANA (0-20)");
-    expect(p).toContain("CTA DE CRESCIMENTO (0-15)");
+    // M-141 — critério 5 virou COMPARTILHABILIDADE (sends por DM pesam 3-5x
+    // um like no ranking do IG); a soma continua 100.
+    expect(p).toContain("COMPARTILHABILIDADE + CTA (0-15)");
   });
 });
 

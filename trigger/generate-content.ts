@@ -5,7 +5,10 @@ import { generateContent } from "../src/generation/gemini-client.js";
 import type { GeneratedContent } from "../src/schemas/generated-content.js";
 import { loadActiveStrategy } from "../src/orchestration/strategy-loader.js";
 import { pickEditorial } from "../src/orchestration/editorial-planner.js";
-import { loadPerformanceProfile } from "../src/orchestration/performance-loader.js";
+import {
+  loadPerformanceProfile,
+  loadOutlierSeries,
+} from "../src/orchestration/performance-loader.js";
 import { formatPerformanceForPrompt } from "../src/intelligence/performance-analyzer.js";
 import {
   getOrCreateDailyBrief,
@@ -132,6 +135,25 @@ export const generateContentTask = task({
         );
       } else {
         console.log("[generate-content] strategy=none (fallback)");
+      }
+    }
+
+    // ── M-141 (cérebro viral): MECÂNICA DE SÉRIE ──
+    // Post da conta atingiu ≥3x a mediana de alcance → o próximo post do mesmo
+    // formato replica a ESTRUTURA como episódio numerado (tema novo). Única
+    // mecânica 0→100k documentada em todos os casos da pesquisa. Best-effort:
+    // null/erro → geração segue sem a diretiva.
+    if (client.socialAccountId) {
+      try {
+        const seriesBlock = await loadOutlierSeries(client.socialAccountId);
+        if (seriesBlock) {
+          performancePulse = [performancePulse, seriesBlock]
+            .filter(Boolean)
+            .join("\n\n");
+          console.log("[generate-content] series_directive=on");
+        }
+      } catch {
+        // série é bônus, nunca derruba a geração
       }
     }
 

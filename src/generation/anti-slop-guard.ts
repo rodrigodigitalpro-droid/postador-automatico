@@ -97,7 +97,26 @@ const CLICHE_OPENERS: RegExp[] = [
   /\bprepare-?se\s+para\b/i,
   /\bvamos\s+falar\s+sobre\b/i,
   /\bo\s+que\s+voc[êe]\s+precisa\s+saber\s+sobre\b/i,
+  // M-141 (cérebro viral) — clichê de guru MEDIDO e reprovado: títulos com
+  // "segredo que ninguém conta" renderam 0,83x a mediana em ~800 shorts do
+  // nicho. Vira violação DURA de gancho (o prompt também proíbe).
+  /\b(?:o\s+)?segred(?:o|inho)s?\s+que\s+(?:ningu[ée]m|nunca)\s+(?:te\s+)?(?:conta|contou|revela|ensina)\b/i,
+  /\bsecrets?\s+(?:that\s+)?nobody\s+(?:tells|knows|shares)\b/i,
 ];
+
+/**
+ * M-141 — a ABERTURA do texto (1ª frase da 1ª linha) é um clichê banido?
+ * Exportada pro minerador de série (performance-loader): um outlier LEGADO
+ * cujo gancho hoje seria violação dura nunca vira template de série — senão a
+ * mecânica replicaria estrutura que o cérebro viral baniu. PURA.
+ */
+export function isClicheOpener(text: string): boolean {
+  const opener = text
+    .split(/\n/)[0]
+    .split(/(?<=[.!?])\s/)[0]
+    .trim();
+  return CLICHE_OPENERS.some((re) => re.test(opener));
+}
 
 // Clichês de IA / hype vazio (qualquer lugar). Espelha o critério ANTI-SLOP do gate.
 const AI_CLICHES: RegExp[] = [
