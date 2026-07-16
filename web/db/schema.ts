@@ -204,6 +204,9 @@ export const publications = pgTable(
     caption: text('caption'),
     hashtags: text('hashtags'),
     mediaUrl: text('media_url'),
+    // M-140 — variante do reel SEM trilha de biblioteca (YouTube recebe esta;
+    // o motor resolve por rede via resolvePublishMediaUrl). null = uma variante.
+    mediaUrlNoMusic: text('media_url_no_music'),
     // URLs das mídias produzidas, serializadas como JSON array de strings.
     // Nullable: só populado quando format === 'carousel' (precisamos das URLs
     // de cada imagem do carrossel para publicar). image/reel usam mediaUrl (single).

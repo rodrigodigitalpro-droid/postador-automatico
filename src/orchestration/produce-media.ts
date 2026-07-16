@@ -135,12 +135,17 @@ export interface ProduceMediaTasks {
     sceneLabels?: string[];
     /** M-127 — legenda do post: o juiz visual julga frames+roteiro+legenda MONTADOS. */
     caption?: string;
-    /** M-139 — SEM trilha de fundo (alvo inclui YouTube: música de biblioteca
-     *  = claim de Content ID = Short >60s bloqueado no mundo todo). */
+    /** M-139 (LEGADO) — SEM trilha de fundo. Substituído por targetPlatforms
+     *  (M-140): a política por rede decide, e o reel sai em DUAS variantes. */
     muteMusic?: boolean;
+    /** M-140 — redes-alvo do post: master limpo (YouTube) + variante com
+     *  trilha (IG/Threads/TikTok) mixada em pós-processo. */
+    targetPlatforms?: string[];
   }) => Promise<
     TaskInvocationResult<{
       url: string;
+      /** M-140 — variante SEM trilha (YouTube). Ausente = uma variante só. */
+      urlNoMusic?: string;
       durationMs: number;
       /** M-127 — veredito do editor-chefe visual do REEL (null/ausente = juiz indisponível). */
       visualQa?: VisualQaVerdict | null;
@@ -163,6 +168,8 @@ export type ProducedMedia =
   | {
       format: "reel";
       mediaUrl: string;
+      /** M-140 — variante SEM trilha de biblioteca (o YouTube recebe esta). */
+      mediaUrlNoMusic?: string;
       durationMs: number;
       visualQa?: VisualQaVerdict | null;
     }
@@ -186,9 +193,10 @@ export async function produceMedia(
   rawClientConfig: unknown,
   tasks: ProduceMediaTasks,
   logger?: ProduceMediaLogger,
-  /** M-139 — opções de conformidade por destino (ex.: reel sem trilha quando
-   *  o alvo inclui YouTube). Opcional: chamadas antigas seguem intactas. */
-  opts?: { muteMusic?: boolean }
+  /** M-139/M-140 — conformidade por destino: targetPlatforms ativa a variante
+   *  de mídia POR REDE (com/sem trilha); muteMusic é o legado. Opcional:
+   *  chamadas antigas seguem intactas. */
+  opts?: { muteMusic?: boolean; targetPlatforms?: string[] }
 ): Promise<ProducedMedia> {
   switch (generatedContent.format) {
     case "image": {
@@ -302,10 +310,11 @@ export async function produceMedia(
         slides,
         clientConfig: rawClientConfig,
         imageQuery: generatedContent.imageQuery,
-        // M-139 — reel destinado ao YouTube sai SEM trilha de biblioteca
-        // (Content ID bloqueia Short >60s com claim; a variante por rede
-        // com música no IG é o M-140).
+        // M-140 — a política de trilha é POR REDE: o video-task renderiza o
+        // master limpo (YouTube/anti-Content ID) e mixa a variante com música
+        // (IG/Threads/TikTok) em pós-processo. muteMusic segue como legado.
         muteMusic: opts?.muteMusic,
+        targetPlatforms: opts?.targetPlatforms,
         // M-54 — frase-âncora do hook (TARJA VERMELHA 0-3s). Ausente → o
         // video-task cai na 1ª frase do roteiro (fallback).
         // M-79 — rede de segurança: corrige anglicismos vazados ("AGENTS"→"AGENTES")
@@ -387,9 +396,11 @@ export async function produceMedia(
 
       // Contract 1: "video" → "reel" + Contract 3: url → mediaUrl
       // M-127: veredito do juiz visual do reel acompanha (Step 3.7 o aplica).
+      // M-140: a variante sem trilha (YouTube) viaja junto.
       return {
         format: "reel",
         mediaUrl: videoResult.output.url,
+        mediaUrlNoMusic: videoResult.output.urlNoMusic,
         durationMs: videoResult.output.durationMs,
         visualQa: videoResult.output.visualQa,
       };

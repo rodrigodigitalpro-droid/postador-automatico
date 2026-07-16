@@ -122,8 +122,11 @@ export function AutopilotScheduleCard({
     });
   }
 
+  // M-143 — o seletor de redes-padrão inclui as 'ready' E as conectadas via
+  // Zernio (tiktok/linkedin — presentes em connectedPlatforms só pro dono).
+  // Uma rede 'credential' aqui só pode ter vindo do Zernio, então é publicável.
   const selectableNetworks = SUPPORTED_PLATFORMS.filter(
-    (p) => PLATFORM_AUTOMATION[p] === 'ready',
+    (p) => PLATFORM_AUTOMATION[p] === 'ready' || connectedPlatforms.includes(p),
   );
 
   // F4 (M-108) — algum horário JÁ SALVO cai antes das 07:00? (legado gravado

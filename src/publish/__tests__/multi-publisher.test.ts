@@ -213,6 +213,37 @@ describe("publishToPlatform — YouTube Shorts (sem regressão)", () => {
     ).rejects.toBeInstanceOf(PlatformUnavailableError);
     expect(ytMocks.publishShort).not.toHaveBeenCalled();
   });
+
+  // M-140 — o YouTube recebe a variante SEM trilha quando ela existe.
+  it("reel com mediaUrlNoMusic → publishShort usa a variante LIMPA", async () => {
+    await publishToPlatform(
+      "youtube",
+      pub({
+        format: "reel",
+        mediaUrl: "vid-music.mp4",
+        mediaUrlNoMusic: "vid-clean.mp4",
+      }),
+      accountYt
+    );
+    expect(ytMocks.publishShort).toHaveBeenCalledWith(
+      "vid-clean.mp4",
+      expect.any(String),
+      "refresh-tok"
+    );
+  });
+
+  it("reel SEM variante (pré-M-140) → publishShort usa a principal", async () => {
+    await publishToPlatform(
+      "youtube",
+      pub({ format: "reel", mediaUrl: "vid.mp4", mediaUrlNoMusic: null }),
+      accountYt
+    );
+    expect(ytMocks.publishShort).toHaveBeenCalledWith(
+      "vid.mp4",
+      expect.any(String),
+      "refresh-tok"
+    );
+  });
 });
 
 describe("publishToPlatform — plataformas sem automação", () => {

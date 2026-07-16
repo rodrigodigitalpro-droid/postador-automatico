@@ -11,6 +11,7 @@ import { AutopilotModeCard } from '@/components/autopilot-mode-card';
 import { AutopilotScheduleCard } from '@/components/autopilot-schedule-card';
 import { PageHeader } from '@/components/page-header';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import { zernioPlatformsForUser } from '@/lib/platforms';
 
 /** Parse seguro de coluna JSON-array (string[]/number[]) com fallback. */
 function parseJsonArray<T>(raw: string | null, fallback: T[]): T[] {
@@ -90,7 +91,14 @@ export default async function SettingsPage() {
             ]),
             threadsTextIntervalHours: primary.threadsTextIntervalHours ?? 0,
           }}
-          connectedPlatforms={Object.keys(connections)}
+          connectedPlatforms={[
+            ...new Set([
+              ...Object.keys(connections),
+              // M-143 — redes via Zernio (TikTok/LinkedIn) contam como
+              // conectadas no seletor de redes-padrão, só pro dono do Zernio.
+              ...zernioPlatformsForUser(session.user.id),
+            ]),
+          ]}
         />
       )}
 

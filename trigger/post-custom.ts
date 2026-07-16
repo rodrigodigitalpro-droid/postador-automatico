@@ -114,8 +114,11 @@ export const postCustomTask = task({
       );
     }
 
-    const targetPlatforms =
-      payload.targetPlatforms ?? parseDefaultPlatforms(account.defaultPlatforms);
+    // review M-140 — ?.length (não ??): um [] explícito atravessava o nullish
+    // e chegava vazio no enqueue (política de trilha e destino divergiam).
+    const targetPlatforms = payload.targetPlatforms?.length
+      ? payload.targetPlatforms
+      : parseDefaultPlatforms(account.defaultPlatforms);
 
     // Produz + enfileira. providedContent pula a IA; forcePending garante que o
     // post entra como 'pending' (revisão humana antes de publicar).

@@ -55,6 +55,9 @@ export interface PublishablePublication {
   caption: string | null;
   hashtags: string | null;
   mediaUrl: string | null;
+  /** M-140 — variante do reel SEM trilha de biblioteca (YouTube recebe esta
+   *  via resolvePublishMediaUrl). Opcional/nullable: fallback pra mediaUrl. */
+  mediaUrlNoMusic?: string | null;
   mediaUrls: string | null;
   /** W-41 — capa/thumbnail do reel (cover_url do REELS). Opcional/nullable. */
   coverUrl?: string | null;

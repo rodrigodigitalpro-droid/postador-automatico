@@ -302,20 +302,21 @@ export const assembleTweetReel = task({
       // "sempre simplificar para o usuário"): publica nas redes-padrão da conta
       // (as mesmas do post diário; o fan-out do publish resolve compatibilidade
       // por rede e mostra "Publicado em X de Y"). Sem seletor manual.
-      // M-139 — EXCETO o YouTube: o tweet-reel é CLIPE DE TERCEIRO (X/Reddit)
-      // e no Shorts isso é risco real de strike de copyright (crédito na
-      // legenda não é licença) + política de conteúdo reutilizado. IG/Threads
-      // seguem (risco menor, crédito determinístico sempre presente).
+      // M-139/M-143 — EXCETO YouTube E TikTok: o tweet-reel é CLIPE DE
+      // TERCEIRO (X/Reddit) e nessas redes isso é risco real de strike de
+      // copyright (crédito na legenda não é licença) + política de conteúdo
+      // reutilizado. IG/Threads seguem (risco menor, crédito determinístico
+      // sempre presente).
       const targetPlatforms = parseDefaultPlatforms(
         acc?.defaultPlatforms ?? null
-      ).filter((p) => p !== "youtube");
-      // review M-139 — conta cujas redes-padrão são SÓ YouTube: sem destino
-      // válido pro clipe de terceiro. Falha HONESTA (motivo claro no card) em
-      // vez de deixar o [] cair no fallback do parse (que publicaria no IG
-      // sem o usuário ter configurado).
+      ).filter((p) => p !== "youtube" && p !== "tiktok");
+      // review M-139 — conta cujas redes-padrão são SÓ YouTube/TikTok: sem
+      // destino válido pro clipe de terceiro. Falha HONESTA (motivo claro no
+      // card) em vez de deixar o [] cair no fallback do parse (que publicaria
+      // no IG sem o usuário ter configurado).
       if (targetPlatforms.length === 0) {
         await markFailed(
-          "as redes-padrão da conta incluem só o YouTube — clipe de terceiro não vai pro Shorts (risco de strike, M-139); configure Instagram/Threads nas redes-padrão"
+          "as redes-padrão da conta só têm YouTube/TikTok — clipe de terceiro não vai pra essas redes (risco de strike, M-139/M-143); configure Instagram/Threads nas redes-padrão"
         );
         return {
           ok: false as const,

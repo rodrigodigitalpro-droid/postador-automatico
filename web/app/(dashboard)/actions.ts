@@ -248,6 +248,32 @@ export async function approvePublication(
     }
     targets = compatible;
 
+    // M-140 — guarda anti-Content ID na EXPANSÃO de alvos: adicionar o
+    // YouTube na aprovação a um reel SEM a variante limpa (media_url_no_music
+    // null) é perigoso quando o post não mirava o YouTube na produção — a
+    // mídia principal pode ter trilha embutida (backlog pré-M-140) e o Short
+    // seria bloqueado (claim; caso real 15/07). Post que JÁ mirava YouTube é
+    // seguro (saiu mudo por produção). Solução: regenerar (produz as duas
+    // variantes) ou tirar o YouTube.
+    if (targets.includes('youtube') && pub.format === 'reel' && !pub.mediaUrlNoMusic) {
+      let originalTargets: string[] = [];
+      try {
+        const parsed: unknown = pub.targetPlatforms ? JSON.parse(pub.targetPlatforms) : [];
+        if (Array.isArray(parsed)) {
+          originalTargets = parsed.filter((p): p is string => typeof p === 'string');
+        }
+      } catch {
+        originalTargets = [];
+      }
+      if (!originalTargets.includes('youtube')) {
+        return {
+          success: false,
+          error:
+            'Este reel não tem a versão sem trilha que o YouTube exige (Content ID bloqueia música de biblioteca). Regenere o post para produzi-la, ou aprove sem o YouTube.',
+        };
+      }
+    }
+
     // Redes além do Instagram exigem conexão ativa do usuário.
     // M-142 — redes publicadas VIA ZERNIO (env ZERNIO_PLATFORMS) contam como
     // conectadas: a conta vive no Zernio (motor: ZERNIO_ACCOUNT_<REDE>).

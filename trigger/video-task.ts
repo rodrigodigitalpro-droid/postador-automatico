@@ -38,6 +38,8 @@ import { tryGeminiImage, buildScenePrompt } from "../src/media/image-generator.j
 import { iconForText } from "../src/media/reel-icons.js";
 import { uploadToR2 } from "../src/r2-client.js";
 import { makeR2Key } from "../src/media/r2-keys.js";
+import { mixMusicIntoVideo } from "../src/media/music-mixer.js";
+import { anyTargetWantsMusic } from "../src/publish/audio-policy.js";
 import { extractReelFrames } from "../src/media/reel-frames.js";
 import {
   reviewRenderedReel,
@@ -130,12 +132,21 @@ export const videoTask = task({
      */
     caption?: string;
     /**
-     * M-139 — SEM trilha de fundo. Ligado quando o post mira o YouTube:
-     * música de biblioteca (Pixabay) é frequentemente reivindicada no
-     * Content ID e Short >60s com claim ativa é BLOQUEADO no mundo todo
-     * (caso real 2026-07-15: 2 de 3 Shorts bloqueados). Voz + SFX ficam.
+     * M-139 (LEGADO, compat com payloads in-flight) — SEM trilha de fundo.
+     * Substituído pelo M-140: passe `targetPlatforms` e a política por rede
+     * decide. Presente e true sem targetPlatforms → nenhuma variante musical.
      */
     muteMusic?: boolean;
+    /**
+     * M-140 — redes-alvo do post. A trilha vira POLÍTICA POR REDE: o master
+     * renderiza SEM música (serve YouTube/anti-Content ID) e, se alguma rede
+     * aceita trilha (IG/Threads/TikTok), um pós-processo leve (-c:v copy)
+     * gera a variante COM música. As duas sobem pro R2; o publicador entrega
+     * a certa pra cada rede (resolvePublishMediaUrl). Ausente → cai no
+     * muteMusic legado (true = sem música; false/ausente = com música, e
+     * nesse caso a variante musical é a principal).
+     */
+    targetPlatforms?: string[];
   }) => {
     // === Validacao ===
 
@@ -272,19 +283,31 @@ export const videoTask = task({
     if (trendMood) {
       console.log(`[video-task] mood de trilha em alta hoje: ${trendMood}`);
     }
-    // M-139 — alvo inclui YouTube → SEM trilha de biblioteca (Content ID
-    // bloqueia Short >60s com claim; caso real 2026-07-15). O ramo "sem
-    // música" já existe em todos os builders (só narração + loudnorm).
-    const musicBuffer = payload.muteMusic
-      ? null
-      : await fetchBackgroundMusic(config.nicho, trendMood, payload.musicMood);
-    if (payload.muteMusic) {
+    // M-140 — MÚSICA VIRA VARIANTE, não decisão global: o master renderiza
+    // SEMPRE sem trilha (voz + SFX — serve o YouTube, que bloqueia música de
+    // biblioteca via Content ID, M-139) e a trilha é mixada DEPOIS num
+    // pós-processo leve, gerando a segunda variante pra IG/Threads/TikTok.
+    // Uma rede nunca degrada a outra (decisão do fundador, 2026-07-16).
+    // Busca a música só se alguma rede-alvo a aceita (targets ausentes →
+    // muteMusic legado decide, compat com payloads in-flight do deploy).
+    const wantsMusic = payload.targetPlatforms
+      ? anyTargetWantsMusic(payload.targetPlatforms)
+      : !payload.muteMusic;
+    const musicTrackBuffer = wantsMusic
+      ? await fetchBackgroundMusic(config.nicho, trendMood, payload.musicMood)
+      : null;
+    // M-140 — os builders recebem SEMPRE null: o master sai limpo (voz+SFX)
+    // e a trilha (musicTrackBuffer) é mixada no pós-processo, virando a
+    // segunda variante. Mantém o ducking/loudnorm idênticos (music-mixer
+    // replica o filtergraph do anim-reel-builder).
+    const musicBuffer = null;
+    if (!wantsMusic) {
       console.log(
-        "[video-task] M-139: trilha de fundo DESLIGADA (alvo inclui YouTube — anti-Content ID)"
+        "[video-task] M-140: nenhuma rede-alvo aceita trilha de biblioteca — só narração"
       );
-    } else if (musicBuffer) {
+    } else if (musicTrackBuffer) {
       console.log(
-        `[video-task] musica encontrada: ${musicBuffer.length} bytes`
+        `[video-task] musica encontrada: ${musicTrackBuffer.length} bytes (mix em pós-processo, M-140)`
       );
     } else {
       console.log(
@@ -697,15 +720,69 @@ export const videoTask = task({
       }
     }
 
+    // === M-140: variante COM música (pós-processo leve, -c:v copy) ===
+    // O videoBuffer é o MASTER limpo (voz+SFX). Se há trilha, o mixer gera a
+    // segunda variante com o MESMO ducking/loudnorm do render (filtergraph do
+    // anim-reel-builder). Falha no mix NUNCA derruba o reel: warn e todas as
+    // redes recebem o master limpo.
+    let withMusicBuffer: Buffer | null = null;
+    if (musicTrackBuffer) {
+      try {
+        withMusicBuffer = await mixMusicIntoVideo(
+          videoBuffer,
+          musicTrackBuffer,
+          jobId
+        );
+        console.log(
+          `[video-task] M-140: variante com trilha gerada (${(withMusicBuffer.length / 1024 / 1024).toFixed(1)}MB)`
+        );
+      } catch (err) {
+        console.warn(
+          `[video-task] M-140: mix da trilha falhou — todas as redes recebem o master limpo: ${
+            err instanceof Error ? err.message : String(err)
+          }`
+        );
+      }
+    }
+
     // === Upload para R2 ===
+    // review M-140 — o MASTER sobe PRIMEIRO e sem proteção (ele é necessário
+    // em TODOS os cenários; falhar aqui deve falhar a task). A variante COM
+    // música sobe em try/catch: qualquer falha ligada à trilha (mix ou o PUT
+    // extra) degrada pro master limpo em todas as redes — o reel NUNCA deixa
+    // de sair por causa da música.
+    const masterKey = makeR2Key(config.clientId, "mp4");
+    const masterUrl = await uploadToR2(masterKey, videoBuffer, "video/mp4");
 
-    const key = makeR2Key(config.clientId, "mp4");
-    const url = await uploadToR2(key, videoBuffer, "video/mp4");
+    let url = masterUrl;
+    let urlNoMusic: string | undefined;
+    if (withMusicBuffer) {
+      try {
+        const musicKey = makeR2Key(config.clientId, "mp4");
+        url = await uploadToR2(musicKey, withMusicBuffer, "video/mp4");
+        urlNoMusic = masterUrl;
+      } catch (err) {
+        console.warn(
+          `[video-task] M-140: upload da variante com trilha falhou — todas as redes recebem o master limpo: ${
+            err instanceof Error ? err.message : String(err)
+          }`
+        );
+        url = masterUrl;
+        urlNoMusic = undefined;
+      }
+    }
 
-    console.log(`[video-task] upload completo: ${url}`);
+    console.log(
+      `[video-task] upload completo: ${url}${urlNoMusic ? ` (+ variante sem trilha: ${urlNoMusic})` : ""}`
+    );
 
     // M-127 — o veredito viaja no retorno: produce-media anexa ao ProducedMedia
     // do reel e o enqueue-content (Step 3.7) decide status/notas da publication.
-    return { url, durationMs: totalMs, visualQa: visualQa ?? undefined };
+    return {
+      url,
+      urlNoMusic,
+      durationMs: totalMs,
+      visualQa: visualQa ?? undefined,
+    };
   },
 });

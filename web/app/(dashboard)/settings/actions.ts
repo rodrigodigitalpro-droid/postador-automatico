@@ -9,7 +9,12 @@ import { auth } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { socialAccounts, subscriptions, users, linkClicks } from '@/db/schema';
 import { getStripe } from '@/lib/stripe';
-import { isPlatform, PLATFORM_LABEL, PLATFORM_AUTOMATION } from '@/lib/platforms';
+import {
+  isPlatform,
+  PLATFORM_LABEL,
+  PLATFORM_AUTOMATION,
+  zernioPlatformsForUser,
+} from '@/lib/platforms';
 import { isKnownNiche } from '@/lib/niche-windows';
 
 // ============================================================
@@ -296,9 +301,14 @@ export async function updateAutopilotSchedule(
     };
   }
 
-  // Redes-padrão: só plataformas válidas, automatizáveis e CONECTADAS.
+  // Redes-padrão: plataformas válidas + automatizáveis ('ready') OU via
+  // ZERNIO (tiktok/linkedin, só pro dono — M-143). Publicar em rede via
+  // Zernio no autopilot é a Fase 2 (full-auto).
+  const zernioSet = new Set<string>(zernioPlatformsForUser(userId));
   const platforms = parsed.data.defaultPlatforms.filter(
-    (p) => isPlatform(p) && PLATFORM_AUTOMATION[p] === 'ready',
+    (p) =>
+      isPlatform(p) &&
+      (PLATFORM_AUTOMATION[p] === 'ready' || zernioSet.has(p)),
   );
   if (platforms.length === 0) {
     return { success: false, error: 'Escolha pelo menos uma rede válida.' };
@@ -308,7 +318,10 @@ export async function updateAutopilotSchedule(
     .from(socialAccounts)
     .where(and(eq(socialAccounts.userId, userId), eq(socialAccounts.isActive, true)));
   const connectedSet = new Set(connected.map((c) => c.platform));
-  const missing = platforms.filter((p) => !connectedSet.has(p));
+  // Rede via Zernio conta como "conectada" (a conta vive no Zernio).
+  const missing = platforms.filter(
+    (p) => !connectedSet.has(p) && !zernioSet.has(p),
+  );
   if (missing.length > 0) {
     return {
       success: false,

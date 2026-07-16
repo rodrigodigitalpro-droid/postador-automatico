@@ -105,6 +105,10 @@ export function buildPublicationRow(
     // text (Threads) pode não ter hashtags → guarda. Demais formatos sempre têm.
     hashtags: formatHashtags(generatedContent.hashtags ?? []),
     mediaUrl: null,
+    // review M-140 — null no row BASE (não só no case reel): a regeneração
+    // in-place (W-36) faz spread do row sobre a linha antiga — sem a chave
+    // aqui, um regen reel→image deixaria a variante ANTIGA órfã na coluna.
+    mediaUrlNoMusic: null,
     mediaUrls: null,
     slides: null,
     status,
@@ -134,8 +138,13 @@ export function buildPublicationRow(
   // Convenção: image/reel → mediaUrl (single); carousel → mediaUrls (JSON array).
   switch (produced.format) {
     case "image":
+      row.mediaUrl = produced.mediaUrl;
+      break;
     case "reel":
       row.mediaUrl = produced.mediaUrl;
+      // M-140 — variante SEM trilha de biblioteca (o YouTube recebe esta;
+      // resolvePublishMediaUrl decide por rede). null = uma variante só.
+      row.mediaUrlNoMusic = produced.mediaUrlNoMusic ?? null;
       break;
     case "carousel":
       row.mediaUrls = JSON.stringify(produced.mediaUrls);

@@ -24,6 +24,7 @@ import {
   buildFullCaption,
   type PublishablePublication,
 } from "../orchestration/publish-approved-core.js";
+import { resolvePublishMediaUrl } from "./audio-policy.js";
 
 /** Conta conectada mínima para publicar (token já decifrado). */
 export interface ConnectedAccount {
@@ -125,7 +126,16 @@ export async function publishToPlatform(
     }
 
     case "youtube": {
-      if (pub.format !== "reel" || !pub.mediaUrl) {
+      // M-140 — o YouTube recebe a variante SEM trilha de biblioteca
+      // (Content ID reivindica Pixabay e bloqueia o Short — M-139); as
+      // outras redes recebem a variante COM música. Fallback: mediaUrl
+      // (posts pré-M-140 já saíam mudos quando miravam YouTube).
+      const ytMediaUrl = resolvePublishMediaUrl(
+        "youtube",
+        pub.mediaUrl,
+        pub.mediaUrlNoMusic
+      );
+      if (pub.format !== "reel" || !ytMediaUrl) {
         throw new PlatformUnavailableError(
           "YouTube Shorts aceita apenas vídeo (reel)."
         );
@@ -135,7 +145,7 @@ export async function publishToPlatform(
           "Canal do YouTube sem refresh token — reconecte em Configurações."
         );
       }
-      return publishShort(pub.mediaUrl, caption, account.refreshToken);
+      return publishShort(ytMediaUrl, caption, account.refreshToken);
     }
 
     case "tiktok": {

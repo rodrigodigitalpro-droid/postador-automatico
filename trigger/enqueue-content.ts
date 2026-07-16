@@ -295,11 +295,12 @@ export const enqueueContentTask = task({
     }
 
     // === Step 2: Produção de mídia (helper reutilizável — Parte 4) ===
-    // M-139 — post que mira o YouTube: reel SEM trilha de biblioteca (música
-    // do Pixabay é reivindicada no Content ID e Short >60s com claim é
-    // BLOQUEADO no mundo todo — caso real 15/07). Trade-off temporário: o IG
-    // também sai sem música nesses posts, até a variante por rede (M-140).
-    const muteMusic = (payload.targetPlatforms ?? []).includes("youtube");
+    // M-140 — a trilha é POLÍTICA POR REDE (mata o "muteMusic global" do
+    // M-139/M-143 que nivelava por baixo): o video-task renderiza o master
+    // limpo (YouTube, anti-Content ID) e mixa a variante COM música em
+    // pós-processo (IG/Threads/TikTok — decisão do fundador: uma rede nunca
+    // degrada a outra). O publicador entrega a variante certa por alvo
+    // (resolvePublishMediaUrl).
     const produced = await produceMedia(
       generatedContent,
       clientConfig,
@@ -310,7 +311,15 @@ export const enqueueContentTask = task({
         videoTask: (p) => videoTask.triggerAndWait(p),
       },
       logger,
-      { muteMusic }
+      // targets ausentes OU vazios → o publish cai no fallback ["instagram"]
+      // (parseTargetPlatforms); a produção usa o MESMO fallback pra política
+      // de trilha não divergir do destino real (review M-140: [] atravessava
+      // o ?? e produzia reel sem música que publicava no IG).
+      {
+        targetPlatforms: payload.targetPlatforms?.length
+          ? payload.targetPlatforms
+          : ["instagram"],
+      }
     );
 
     // === Step 3: INSERT na fila (status='pending') ===

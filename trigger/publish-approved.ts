@@ -382,8 +382,11 @@ export const publishApprovedTask = schedules.task({
         let anyPublished = false;
         let igError: unknown = null;
         // M-142 (review) — erro transitório do Zernio numa rede secundária:
-        // se NENHUMA publicou, a publicação inteira DEFERE (não vira failed).
+        // se sobrar alvo pendente, a publicação DEFERE (não vira failed).
         let zernioTransient: unknown = null;
+        // M-143 (review) — redes que REALMENTE publicaram (pra o e-mail não
+        // listar um alvo que ficou pending/failed como se tivesse saído).
+        const publishedPlatformList: string[] = [];
 
         for (const platform of targets) {
           // M-65: alvo já publicado num run anterior → não republica (idempotência).
@@ -541,6 +544,7 @@ export const publishApprovedTask = schedules.task({
               );
 
             anyPublished = true;
+            publishedPlatformList.push(platform); // M-143 — e-mail honesto
             if (platform === "instagram") igMediaId = mediaId;
             logger.info("publish-approved: publicado no alvo", {
               publicationId: pub.id,
@@ -605,24 +609,35 @@ export const publishApprovedTask = schedules.task({
         if (igInTargets && igError) {
           throw igError; // tratado pelo catch abaixo (defer/190/failed)
         }
+        // M-142/M-143 (review) — DEFER por transitório do Zernio: roda SEMPRE
+        // que sobrar alvo 'pending' recuperável, MESMO que outra rede já tenha
+        // publicado. PORQUÊ (regressão do fan-out M-143): com o TikTok nas
+        // redes-padrão, o caso comum é IG/Threads/YouTube publicarem e o TikTok
+        // tomar 429 (rate-limit da API/limite diário). Antes, o defer só rodava
+        // no !anyPublished, então o alvo TikTok ficava 'pending' PARA SEMPRE
+        // (publish-approved só reivindica 'approved'). Agora a publicação
+        // inteira defere: no próximo ciclo, a idempotência por-alvo
+        // (buildAlreadyPublishedMap) pula as redes já publicadas e só o TikTok
+        // é reprocessado (mesmo x-request-id determinístico — sem duplicar).
+        if (zernioTransient) {
+          const retryAt = new Date(Date.now() + NETWORK_TIMEOUT_DEFER_MS);
+          await revertProcessingTargets(pub.id);
+          await db
+            .update(publications)
+            .set({ status: "approved", scheduledFor: retryAt })
+            .where(eq(publications.id, pub.id));
+          deferred++;
+          logger.warn(
+            "publish-approved: Zernio transitório — alvo pendente reprocessa no próximo ciclo",
+            {
+              publicationId: pub.id,
+              anyPublished,
+              retryAt: retryAt.toISOString(),
+            }
+          );
+          continue;
+        }
         if (!anyPublished) {
-          // M-142 (review) — nenhuma publicou E houve transitório do Zernio
-          // (ex.: post só-TikTok que tomou 429): DEFER curto em vez de failed
-          // permanente. Os alvos já voltaram pra 'pending' no catch por-alvo.
-          if (zernioTransient) {
-            const retryAt = new Date(Date.now() + NETWORK_TIMEOUT_DEFER_MS);
-            await revertProcessingTargets(pub.id);
-            await db
-              .update(publications)
-              .set({ status: "approved", scheduledFor: retryAt })
-              .where(eq(publications.id, pub.id));
-            deferred++;
-            logger.warn(
-              "publish-approved: Zernio transitório e nenhuma rede publicou — item devolvido à fila",
-              { publicationId: pub.id, retryAt: retryAt.toISOString() }
-            );
-            continue;
-          }
           throw new Error(
             "nenhuma plataforma-alvo publicou (ver publication_targets)"
           );
@@ -668,7 +683,12 @@ export const publishApprovedTask = schedules.task({
                 linkedin: "LinkedIn",
                 threads: "Threads",
               };
-              const publishedPlatforms = targets
+              // M-143 (review) — só as redes que REALMENTE publicaram (não a
+              // lista de alvos): um TikTok que ficou 'pending' por 429 não
+              // pode aparecer no e-mail de sucesso como se tivesse saído.
+              const publishedPlatforms = (
+                publishedPlatformList.length > 0 ? publishedPlatformList : targets
+              )
                 .map((p) => platformLabels[p] ?? p)
                 .join(", ");
 
@@ -683,8 +703,8 @@ export const publishApprovedTask = schedules.task({
               const mm = String(horasBrt.getUTCMinutes()).padStart(2, "0");
               const timeBrt = `${hh}:${mm} BRT`;
 
-              const firstPlatform =
-                platformLabels[targets[0] ?? "instagram"] ?? targets[0] ?? "Instagram";
+              const firstPub = publishedPlatformList[0] ?? targets[0] ?? "instagram";
+              const firstPlatform = platformLabels[firstPub] ?? firstPub;
 
               await sendEmail(resendKey, {
                 from: EMAIL_FROM,
