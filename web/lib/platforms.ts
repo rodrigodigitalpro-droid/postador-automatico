@@ -65,3 +65,39 @@ export function platformSupportsFormat(
 export function isPlatform(value: string): value is Platform {
   return (SUPPORTED_PLATFORMS as readonly string[]).includes(value);
 }
+
+/**
+ * M-142 — redes publicadas VIA ZERNIO (fase 1, uso interno): habilitadas por
+ * env do SERVIDOR (Vercel) `ZERNIO_PLATFORMS="tiktok,linkedin"`. Elas contam
+ * como "conectadas" no seletor da aprovação e na validação da action — a
+ * conta real vive no Zernio, mapeada no MOTOR por ZERNIO_ACCOUNT_<REDE>.
+ * Semi-auto por construção: o dono seleciona a rede POR POST na aprovação.
+ * PURA (raw injetável p/ teste); env ausente → [] (tudo como sempre).
+ */
+const ZERNIO_ALLOW: ReadonlySet<string> = new Set(['tiktok', 'linkedin']);
+
+export function zernioPlatformsFromEnv(
+  raw: string | undefined = process.env.ZERNIO_PLATFORMS
+): Platform[] {
+  if (!raw) return [];
+  return raw
+    .split(',')
+    .map((p) => p.trim().toLowerCase())
+    .filter((p): p is Platform => isPlatform(p) && ZERNIO_ALLOW.has(p));
+}
+
+/**
+ * M-142 (review — cross-tenant) — redes do Zernio disponíveis pra ESTE
+ * usuário. A conta do Zernio é ÚNICA (uso interno): só o dono
+ * (`ZERNIO_USER_ID`) enxerga TikTok/LinkedIn; qualquer outro usuário do SaaS
+ * → [] (fail-closed). Env ausente → ninguém. PURA (args injetáveis p/ teste).
+ */
+export function zernioPlatformsForUser(
+  userId: string | null | undefined,
+  rawPlatforms: string | undefined = process.env.ZERNIO_PLATFORMS,
+  ownerId: string | undefined = process.env.ZERNIO_USER_ID
+): Platform[] {
+  const owner = (ownerId ?? '').trim();
+  if (!owner || !userId || userId !== owner) return [];
+  return zernioPlatformsFromEnv(rawPlatforms);
+}

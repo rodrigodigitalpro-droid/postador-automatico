@@ -15,6 +15,11 @@ import { MetaApiClient } from "./meta-client.js";
 import { ThreadsApiClient, buildThreadsCaption } from "./threads-client.js";
 import { publishShort } from "./youtube-client.js";
 import {
+  publishViaZernio,
+  zernioEnabled,
+  type ZernioMediaItem,
+} from "./zernio-client.js";
+import {
   publishApprovedPublication,
   buildFullCaption,
   type PublishablePublication,
@@ -53,6 +58,19 @@ function parseCarouselUrls(pub: PublishablePublication): string[] | null {
 
 function firstCarouselUrl(pub: PublishablePublication): string | null {
   return parseCarouselUrls(pub)?.[0] ?? null;
+}
+
+/** M-142 — mídia do LinkedIn via Zernio: imagem única ou carrossel de imagens. */
+function linkedinMediaItems(pub: PublishablePublication): ZernioMediaItem[] {
+  if (pub.format === "image" && pub.mediaUrl) {
+    return [{ type: "image", url: pub.mediaUrl }];
+  }
+  if (pub.format === "carousel") {
+    const urls = parseCarouselUrls(pub) ?? [];
+    // LinkedIn aceita até 20 imagens/post — nosso carrossel máx 10, folgado.
+    return urls.map((url) => ({ type: "image" as const, url }));
+  }
+  return [];
 }
 
 /**
@@ -120,15 +138,49 @@ export async function publishToPlatform(
       return publishShort(pub.mediaUrl, caption, account.refreshToken);
     }
 
-    case "tiktok":
-      throw new PlatformUnavailableError(
-        "TikTok aguarda auditoria da Content Posting API (ação F-10 do fundador)."
-      );
+    case "tiktok": {
+      // M-142 — TikTok via ZERNIO (parceiro auditado; post público sem app
+      // próprio). Adormecido sem ZERNIO_API_KEY + ZERNIO_ACCOUNT_TIKTOK.
+      // account.platformAccountId = _id da conta no Zernio (env, fase 1).
+      if (!zernioEnabled()) {
+        throw new PlatformUnavailableError(
+          "TikTok publica via Zernio — configure ZERNIO_API_KEY e ZERNIO_ACCOUNT_TIKTOK no motor (M-142)."
+        );
+      }
+      if (pub.format !== "reel" || !pub.mediaUrl) {
+        throw new PlatformUnavailableError("TikTok aceita apenas vídeo (reel).");
+      }
+      return publishViaZernio({
+        platform: "tiktok",
+        accountId: account.platformAccountId,
+        caption,
+        media: [{ type: "video", url: pub.mediaUrl }],
+        publicationId: pub.id,
+      });
+    }
 
-    case "linkedin":
-      throw new PlatformUnavailableError(
-        "LinkedIn aguarda aprovação do tier da Community API (ação F-11 do fundador)."
-      );
+    case "linkedin": {
+      // M-142 — LinkedIn via ZERNIO (mesma camada). Formatos do nosso
+      // pipeline: image e carousel (PLATFORM_FORMATS).
+      if (!zernioEnabled()) {
+        throw new PlatformUnavailableError(
+          "LinkedIn publica via Zernio — configure ZERNIO_API_KEY e ZERNIO_ACCOUNT_LINKEDIN no motor (M-142)."
+        );
+      }
+      const media = linkedinMediaItems(pub);
+      if (media.length === 0) {
+        throw new PlatformUnavailableError(
+          "LinkedIn aceita imagem ou carrossel de imagens neste pipeline."
+        );
+      }
+      return publishViaZernio({
+        platform: "linkedin",
+        accountId: account.platformAccountId,
+        caption,
+        media,
+        publicationId: pub.id,
+      });
+    }
 
     case "kwai":
       throw new PlatformUnavailableError(

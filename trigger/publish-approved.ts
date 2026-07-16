@@ -25,6 +25,10 @@ import {
   publishToPlatform,
   PlatformUnavailableError,
 } from "../src/publish/multi-publisher.js";
+import {
+  zernioAccountIdFor,
+  ZernioTransientError,
+} from "../src/publish/zernio-client.js";
 import { decryptToken, encryptToken } from "../src/crypto/token-crypto.js";
 import { sendEmail, EMAIL_FROM } from "../src/notifications/resend.js";
 import {
@@ -377,6 +381,9 @@ export const publishApprovedTask = schedules.task({
         let igMediaId: string | null = null;
         let anyPublished = false;
         let igError: unknown = null;
+        // M-142 (review) — erro transitório do Zernio numa rede secundária:
+        // se NENHUMA publicou, a publicação inteira DEFERE (não vira failed).
+        let zernioTransient: unknown = null;
 
         for (const platform of targets) {
           // M-65: alvo já publicado num run anterior → não republica (idempotência).
@@ -431,9 +438,16 @@ export const publishApprovedTask = schedules.task({
             continue;
           }
 
+          // M-142 — rede publicada VIA ZERNIO (fase 1, uso interno): a conta
+          // vive no Zernio e é mapeada por env (ZERNIO_ACCOUNT_<REDE>), sem
+          // linha em social_accounts. Escopado ao DONO do Zernio (review:
+          // cross-tenant). Presente → pula a resolução do banco.
+          const zernioAccountId = zernioAccountIdFor(platform, pub.userId);
+
           // Resolver a conta conectada da rede.
-          const [account] =
-            platform === "instagram"
+          const [account] = zernioAccountId
+            ? [undefined]
+            : platform === "instagram"
               ? await db
                   .select()
                   .from(socialAccounts)
@@ -451,7 +465,7 @@ export const publishApprovedTask = schedules.task({
                   )
                   .limit(1);
 
-          if (!account) {
+          if (!account && !zernioAccountId) {
             await db
               .update(publicationTargets)
               .set({
@@ -490,13 +504,26 @@ export const publishApprovedTask = schedules.task({
               );
 
             // Token cifrado em repouso — decifra na hora; NÃO logar.
-            const mediaId = await publishToPlatform(platform, pub, {
-              platformAccountId: account.platformAccountId,
-              accessToken: decryptToken(account.accessToken),
-              refreshToken: account.refreshToken
-                ? decryptToken(account.refreshToken)
-                : null,
-            });
+            // M-142 — via Zernio: a "conta" é o id no Zernio (a auth real é a
+            // ZERNIO_API_KEY, lida dentro do client); tokens vazios de
+            // propósito (nunca passam por decrypt).
+            const mediaId = await publishToPlatform(
+              platform,
+              pub,
+              zernioAccountId
+                ? {
+                    platformAccountId: zernioAccountId,
+                    accessToken: "",
+                    refreshToken: null,
+                  }
+                : {
+                    platformAccountId: account!.platformAccountId,
+                    accessToken: decryptToken(account!.accessToken),
+                    refreshToken: account!.refreshToken
+                      ? decryptToken(account!.refreshToken)
+                      : null,
+                  }
+            );
 
             await db
               .update(publicationTargets)
@@ -525,6 +552,30 @@ export const publishApprovedTask = schedules.task({
               targetErr instanceof Error
                 ? targetErr.message
                 : String(targetErr);
+
+            // M-142 (review) — erro TRANSITÓRIO do Zernio (429/5xx/timeout):
+            // NÃO marca falha permanente. Reverte o alvo pra 'pending' (o
+            // próximo ciclo retenta com o mesmo x-request-id determinístico —
+            // idempotente) e sinaliza defer da publicação. Sem isto, um post
+            // só-TikTok que tomou 429 ficava irrecuperável.
+            if (targetErr instanceof ZernioTransientError) {
+              await db
+                .update(publicationTargets)
+                .set({ status: "pending", failureReason: null })
+                .where(
+                  and(
+                    eq(publicationTargets.publicationId, pub.id),
+                    eq(publicationTargets.platform, platform)
+                  )
+                );
+              zernioTransient = targetErr;
+              logger.warn("publish-approved: Zernio transitório — alvo devolvido à fila", {
+                publicationId: pub.id,
+                platform,
+              });
+              continue;
+            }
+
             await db
               .update(publicationTargets)
               .set({ status: "failed", failureReason: reason })
@@ -555,6 +606,23 @@ export const publishApprovedTask = schedules.task({
           throw igError; // tratado pelo catch abaixo (defer/190/failed)
         }
         if (!anyPublished) {
+          // M-142 (review) — nenhuma publicou E houve transitório do Zernio
+          // (ex.: post só-TikTok que tomou 429): DEFER curto em vez de failed
+          // permanente. Os alvos já voltaram pra 'pending' no catch por-alvo.
+          if (zernioTransient) {
+            const retryAt = new Date(Date.now() + NETWORK_TIMEOUT_DEFER_MS);
+            await revertProcessingTargets(pub.id);
+            await db
+              .update(publications)
+              .set({ status: "approved", scheduledFor: retryAt })
+              .where(eq(publications.id, pub.id));
+            deferred++;
+            logger.warn(
+              "publish-approved: Zernio transitório e nenhuma rede publicou — item devolvido à fila",
+              { publicationId: pub.id, retryAt: retryAt.toISOString() }
+            );
+            continue;
+          }
           throw new Error(
             "nenhuma plataforma-alvo publicou (ver publication_targets)"
           );

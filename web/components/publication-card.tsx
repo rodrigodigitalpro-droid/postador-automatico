@@ -320,10 +320,15 @@ export function PublicationCard({
     if (!platformSupportsFormat(p, publication.format)) {
       return { enabled: false, hint: `não aceita ${FORMAT_LABEL[publication.format] ?? publication.format}` };
     }
-    if (PLATFORM_AUTOMATION[p] !== 'ready') {
+    // M-142 — connectedPlatforms é a fonte de verdade do que dá pra publicar:
+    // inclui redes com conta real (ready) E redes via Zernio (tiktok/linkedin,
+    // injetadas SÓ pro dono via ZERNIO_PLATFORMS no server). Uma rede
+    // 'credential' presente aqui só pode ter vindo do Zernio → publica.
+    const connected = connectedPlatforms.includes(p);
+    if (PLATFORM_AUTOMATION[p] !== 'ready' && !connected) {
       return { enabled: false, hint: PLATFORM_UNAVAILABLE_REASON[p] ?? 'indisponível' };
     }
-    if (!connectedPlatforms.includes(p)) {
+    if (!connected) {
       return { enabled: false, hint: 'conectar em Configurações' };
     }
     return { enabled: true };

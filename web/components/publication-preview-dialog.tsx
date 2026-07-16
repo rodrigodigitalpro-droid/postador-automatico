@@ -83,9 +83,11 @@ function resolvePreviewPlatforms(
   const chosen = parseJsonStringArray(publication.targetPlatforms).filter(isPlatform);
   if (chosen.length > 0) return { platforms: chosen, confirmed: true };
 
+  // M-142 — connectedPlatforms já inclui as redes via Zernio (tiktok/linkedin,
+  // só pro dono): uma rede não-'ready' presente aqui veio do Zernio e publica.
   const candidates = SUPPORTED_PLATFORMS.filter(
     (p) =>
-      PLATFORM_AUTOMATION[p] === 'ready' &&
+      (PLATFORM_AUTOMATION[p] === 'ready' || connectedPlatforms.includes(p)) &&
       platformSupportsFormat(p, publication.format) &&
       connectedPlatforms.includes(p),
   );

@@ -20,6 +20,7 @@ import {
 import {
   isPlatform,
   platformSupportsFormat,
+  zernioPlatformsForUser,
   PLATFORM_LABEL,
   type Platform,
 } from '@/lib/platforms';
@@ -248,6 +249,8 @@ export async function approvePublication(
     targets = compatible;
 
     // Redes além do Instagram exigem conexão ativa do usuário.
+    // M-142 — redes publicadas VIA ZERNIO (env ZERNIO_PLATFORMS) contam como
+    // conectadas: a conta vive no Zernio (motor: ZERNIO_ACCOUNT_<REDE>).
     const extras = targets.filter((p) => p !== 'instagram');
     if (extras.length > 0) {
       const connected = await db
@@ -257,7 +260,10 @@ export async function approvePublication(
           and(eq(socialAccounts.userId, userId), eq(socialAccounts.isActive, true)),
         );
       const connectedSet = new Set(connected.map((c) => c.platform));
-      const missing = extras.filter((p) => !connectedSet.has(p));
+      const zernioSet = new Set(zernioPlatformsForUser(userId));
+      const missing = extras.filter(
+        (p) => !connectedSet.has(p) && !zernioSet.has(p),
+      );
       if (missing.length > 0) {
         return {
           success: false,

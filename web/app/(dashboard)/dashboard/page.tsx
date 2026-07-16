@@ -16,6 +16,7 @@ import Link from 'next/link';
 import { getOrCreateSubscription } from '@/lib/stripe';
 import { hasActiveAccess } from '@/lib/access';
 import { regenerationLimit, toPlan } from '@/lib/plans';
+import { zernioPlatformsForUser } from '@/lib/platforms';
 
 export default async function DashboardPage({
   searchParams,
@@ -162,9 +163,15 @@ export default async function DashboardPage({
   const scheduleDaysArr = parseJsonArray<number>(primaryAccount?.scheduleDays);
   const scheduleTimesArr = parseJsonArray<string>(primaryAccount?.scheduleTimes);
   // Redes ativas (alimenta o selo "Automação LIGADA" e a lista de redes).
-  const connectedPlatforms = userSocialAccounts
-    .filter((a) => a.isActive)
-    .map((a) => a.platform);
+  // M-142 — redes via ZERNIO (env do servidor) contam como conectadas no
+  // seletor da aprovação (semi-auto: o dono adiciona POR POST).
+  const connectedPlatforms = [
+    ...new Set([
+      ...userSocialAccounts.filter((a) => a.isActive).map((a) => a.platform),
+      // Escopado ao dono do Zernio (review — cross-tenant).
+      ...zernioPlatformsForUser(userId),
+    ]),
+  ];
   // Última publicação realmente publicada. Query DEDICADA (não derivada do
   // conjunto terminal de 12): um burst de 12+ falhas seguidas (ex.: token
   // morto) empurraria o último 'published' pra fora do limite e o painel
