@@ -318,3 +318,52 @@ describe("M-111b — heurísticas de qualidade do radar", () => {
     expect(youtubeIdFromUrl("https://v.redd.it/abc")).toBe(null);
   });
 });
+
+// M-146 — rotação diária de queries (o pool fixo esgotava no dedup).
+import {
+  rotateQueries,
+  utcDayIndex,
+  QUERY_POOL_PROVEN,
+  QUERY_POOL_SURGING,
+} from "../viral-radar.js";
+
+describe("rotateQueries (M-146)", () => {
+  it("dias consecutivos cobrem janelas diferentes do pool", () => {
+    const d0 = rotateQueries(QUERY_POOL_PROVEN, 5, 0);
+    const d1 = rotateQueries(QUERY_POOL_PROVEN, 5, 1);
+    const d2 = rotateQueries(QUERY_POOL_PROVEN, 5, 2);
+    expect(d0).toHaveLength(5);
+    expect(d0).not.toEqual(d1);
+    expect(d1).not.toEqual(d2);
+  });
+
+  it("o ciclo percorre o pool inteiro (nenhuma query órfã)", () => {
+    const seen = new Set<string>();
+    for (let day = 0; day < QUERY_POOL_PROVEN.length; day++) {
+      for (const q of rotateQueries(QUERY_POOL_PROVEN, 5, day)) seen.add(q);
+    }
+    expect(seen.size).toBe(QUERY_POOL_PROVEN.length);
+  });
+
+  it("wrap-around: janela que passa do fim volta pro início", () => {
+    const pool = ["a", "b", "c"];
+    expect(rotateQueries(pool, 2, 1)).toEqual(["c", "a"]);
+  });
+
+  it("count maior que o pool devolve o pool inteiro (sem repetir)", () => {
+    const pool = ["a", "b"];
+    expect(rotateQueries(pool, 5, 0)).toEqual(["a", "b"]);
+  });
+
+  it("pool vazio / count 0 → []", () => {
+    expect(rotateQueries([], 5, 0)).toEqual([]);
+    expect(rotateQueries(["a"], 0, 0)).toEqual([]);
+  });
+
+  it("surging: pools distintos e dia determinístico", () => {
+    const day = utcDayIndex(new Date("2026-07-16T07:00:00Z"));
+    expect(day).toBe(utcDayIndex(new Date("2026-07-16T23:59:00Z")));
+    expect(day + 1).toBe(utcDayIndex(new Date("2026-07-17T00:00:01Z")));
+    expect(rotateQueries(QUERY_POOL_SURGING, 5, day)).toHaveLength(5);
+  });
+});

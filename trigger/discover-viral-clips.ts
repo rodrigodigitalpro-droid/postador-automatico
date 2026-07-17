@@ -21,6 +21,10 @@ import {
   DEFAULT_SUBREDDITS,
   DEFAULT_YT_QUERIES,
   DEFAULT_YT_QUERIES_SURGING,
+  QUERY_POOL_PROVEN,
+  QUERY_POOL_SURGING,
+  rotateQueries,
+  utcDayIndex,
   NEW_CANDIDATES_CAP,
   EXPIRED_FAIL_REASON,
   type RadarCandidate,
@@ -276,16 +280,27 @@ async function fetchYouTubeFromDono(userId: string): Promise<RadarCandidate[]> {
     );
     if (!accessToken) return [];
 
-    const queries = parseCsvEnv(
-      process.env.VIRAL_YT_QUERIES,
-      DEFAULT_YT_QUERIES
-    );
+    // M-146 — ROTAÇÃO DIÁRIA: sem env, cada dia usa uma janela diferente do
+    // pool ampliado (o topo estável das 5 queries fixas esgotava no dedup —
+    // deduped=0 em TODOS os runs de 10-14/07). Env presente → lista fixa do
+    // usuário (sem rotação), comportamento antigo preservado.
+    const day = utcDayIndex();
+    const queries = process.env.VIRAL_YT_QUERIES
+      ? parseCsvEnv(process.env.VIRAL_YT_QUERIES, DEFAULT_YT_QUERIES)
+      : rotateQueries(QUERY_POOL_PROVEN, DEFAULT_YT_QUERIES.length, day);
     // M-119b — o surging usa a PRÓPRIA lista (curta): a matriz de teste real
     // provou que as queries ancoradas longas retornam ZERO em 48h/order=date.
-    const surgingQueries = parseCsvEnv(
-      process.env.VIRAL_YT_QUERIES_SURGING,
-      DEFAULT_YT_QUERIES_SURGING
-    );
+    const surgingQueries = process.env.VIRAL_YT_QUERIES_SURGING
+      ? parseCsvEnv(
+          process.env.VIRAL_YT_QUERIES_SURGING,
+          DEFAULT_YT_QUERIES_SURGING
+        )
+      : rotateQueries(QUERY_POOL_SURGING, DEFAULT_YT_QUERIES_SURGING.length, day);
+    logger.info("discover-viral-clips: queries do dia (M-146 rotação)", {
+      day,
+      queries,
+      surgingQueries,
+    });
     const proven: RadarCandidate[] = [];
     const surging: RadarCandidate[] = [];
     // M-119b — dois modos: "proven" (campeões da semana, queries ancoradas) tem
@@ -367,8 +382,27 @@ async function youtubeAccessToken(refreshToken: string): Promise<string | null> 
     }),
     signal: AbortSignal.timeout(20_000),
   });
-  const data = (await res.json()) as { access_token?: string };
-  return res.ok && data.access_token ? data.access_token : null;
+  const data = (await res.json()) as {
+    access_token?: string;
+    error?: string;
+    error_description?: string;
+  };
+  if (!res.ok || !data.access_token) {
+    // M-146 — a falha do refresh era SILENCIOSA (return null e a fonte some):
+    // o radar zerou 15-16/07 (invalid_grant/invalid_client) e ninguém viu.
+    // Loga o motivo SEM vazar token — 'invalid_grant' = reconectar o canal
+    // no painel; 'invalid_client' = OAuth client do Google morto/trocado.
+    logger.warn(
+      "discover-viral-clips: refresh do token YouTube FALHOU — fonte YouTube fora deste run",
+      {
+        status: res.status,
+        error: data.error ?? "sem access_token",
+        description: data.error_description ?? "",
+      }
+    );
+    return null;
+  }
+  return data.access_token;
 }
 
 // judgeAndPhraseBatch morava aqui; movido SEM mudança de comportamento para

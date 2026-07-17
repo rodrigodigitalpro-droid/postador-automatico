@@ -55,6 +55,74 @@ export const DEFAULT_YT_QUERIES_SURGING = [
   "AI short film",
 ];
 
+// ============================================================
+// M-146 — ROTAÇÃO DIÁRIA DE QUERIES: com 5 queries FIXAS, o top da semana
+// (order=viewCount) é estável e o dedup esgota o pool em 1-2 dias — o radar
+// achava 8-17/dia com deduped=0 SEMPRE (série real 10-14/07). Um pool maior
+// rotacionado por dia devolve sangue novo sem mexer na calibração por modo.
+// Env VIRAL_YT_QUERIES/SURGING sobrepõe (aí a rotação não se aplica).
+// ============================================================
+
+/** Pool PROVEN (campeões da semana, queries ancoradas em ferramenta). */
+export const QUERY_POOL_PROVEN = [
+  "Higgsfield AI showcase",
+  "Sora 2 cinematic",
+  "Kling AI cinematic",
+  "Veo 3 showcase",
+  "AI generated short film",
+  "Runway Gen-4 film",
+  "AI commercial ad",
+  "AI music video",
+  "Luma Dream Machine video",
+  "Pika labs video",
+  "AI movie trailer",
+  "Midjourney video showcase",
+  "AI VFX breakdown",
+  "Grok Imagine video",
+  "Hailuo AI video",
+];
+
+/** Pool SURGING (nomes crus — janela de 48h só responde a query curta). */
+export const QUERY_POOL_SURGING = [
+  "Sora 2",
+  "Kling AI",
+  "Veo 3",
+  "Higgsfield",
+  "AI short film",
+  "Runway Gen-4",
+  "Pika 2",
+  "Luma AI",
+  "Grok Imagine",
+  "Hailuo AI",
+  "AI trailer",
+  "AI ad",
+];
+
+/**
+ * Janela DESLIZANTE do pool: pega `count` queries começando em
+ * (dayIndex*count) % len, com wrap-around — cada dia cobre um trecho
+ * diferente e o ciclo percorre o pool inteiro. PURA (testável).
+ */
+export function rotateQueries(
+  pool: readonly string[],
+  count: number,
+  dayIndex: number
+): string[] {
+  if (pool.length === 0 || count <= 0) return [];
+  const n = Math.min(count, pool.length);
+  const start = (((dayIndex * n) % pool.length) + pool.length) % pool.length;
+  const out: string[] = [];
+  for (let i = 0; i < n; i++) {
+    out.push(pool[(start + i) % pool.length]);
+  }
+  return out;
+}
+
+/** Índice do dia (dias desde a época, UTC) — semente da rotação diária. */
+export function utcDayIndex(now: Date = new Date()): number {
+  return Math.floor(now.getTime() / 86_400_000);
+}
+
 /** Um candidato descoberto — espelha o subconjunto do contrato viral_candidates
  * que o fetcher preenche. userId/status/discoveredAt são carimbados no cron. */
 export interface RadarCandidate {
