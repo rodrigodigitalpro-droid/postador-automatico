@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { writeFile, unlink } from "node:fs/promises";
 import { fetchPixabayPhoto, fetchPixabayPhotoRanked } from "./image-fetcher.js";
 import { fetchPexelsPhoto } from "./pexels-fetcher.js";
+import { isBadStockQuery } from "./image-relevance.js";
 import { envFlag, envInt } from "../config/env.js";
 import {
   fetchToolLogo,
@@ -193,6 +194,15 @@ export async function generateImage(params: ImageParams): Promise<Buffer> {
       if (budget.stockUsed.n >= budget.maxStock) return undefined;
       const q = params.imageQuery?.trim();
       if (!q) return undefined;
+      // M-147 — query METAFÓRICA (typewriter/mushroom/nature...) nunca chega
+      // no stock: o piso confirmaria o erro (tags casam com a query errada).
+      // O slide segue pro Gemini sob medida ou pro gradiente da marca.
+      if (isBadStockQuery(q)) {
+        console.warn(
+          `[image-generator] M-147: slideQuery metafórica rejeitada ("${q}") — pulando stock`
+        );
+        return undefined;
+      }
       const path = await tryFetchStockBackground(q, params, stockMinScore);
       if (path) budget.stockUsed.n++;
       return path;
@@ -270,8 +280,13 @@ export async function generateImage(params: ImageParams): Promise<Buffer> {
   // marca (nunca foto de outro assunto).
   if (!backgroundPath && !isCarousel && provider !== "none" && stockEnabled) {
     const q = params.imageQuery?.trim();
-    if (q) {
+    // M-147 — mesma guarda de query metafórica da cascata do carrossel.
+    if (q && !isBadStockQuery(q)) {
       backgroundPath = await tryFetchStockBackground(q, params, stockMinScore);
+    } else if (q) {
+      console.warn(
+        `[image-generator] M-147: imageQuery metafórica rejeitada ("${q}") — pulando stock`
+      );
     }
   }
 

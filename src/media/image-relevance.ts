@@ -39,6 +39,12 @@ export const STOCK_DENY: string[] = [
   // post. As tags dessas fotos carregam esses termos.
   "logo", "logos", "trademark", "emblem", "wordpress", "woocommerce",
   "facebook", "twitter", "signage",
+  // M-147 — METÁFORA VISUAL/objeto anacrônico (caso real 16/07: MÁQUINA DE
+  // ESCREVER num slide sobre prompts e COGUMELO num slide sobre organizar
+  // ideias — post de IA não é ilustrado por objeto de 1950 nem por fungo).
+  "typewriter", "vintage", "retro", "antique", "classic", "mushroom",
+  "mushrooms", "fungus", "fungi", "chess", "gramophone", "compass",
+  "lighthouse", "hourglass", "maze", "labyrinth", "puzzle",
 ];
 
 /**
@@ -75,6 +81,21 @@ export function strongScore(
 export function hasDeniedTag(tags: string | undefined): boolean {
   const t = (tags ?? "").toLowerCase();
   return STOCK_DENY.some((bad) => new RegExp(`\\b${bad}\\b`).test(t));
+}
+
+/**
+ * M-147 — GUARDA DA PRÓPRIA QUERY (a lição do cogumelo/typewriter, 16/07):
+ * quando a IA emite uma slideQuery METAFÓRICA ("vintage typewriter" pra um
+ * slide sobre prompts), o piso de relevância CONFIRMA o erro — as tags da
+ * foto casam perfeitamente com a query errada. O prompt já proíbe metáfora,
+ * mas o modelo desobedece (especialmente o fallback do 429). A defesa
+ * determinística: query contendo termo da denylist NUNCA chega no stock —
+ * o slide cai pro Gemini sob medida ou pro gradiente da marca. PURA.
+ */
+export function isBadStockQuery(query: string | undefined): boolean {
+  const words = new Set(contentWords(query ?? ""));
+  if (words.size === 0) return false;
+  return STOCK_DENY.some((bad) => words.has(bad));
 }
 
 /**
