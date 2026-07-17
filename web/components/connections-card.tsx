@@ -33,9 +33,16 @@ const CONNECT_URL: Partial<Record<Platform, string>> = {
 interface ConnectionsCardProps {
   /** plataforma → username conectado (apenas conexões ATIVAS). */
   connections: Record<string, string | null>;
+  /** M-143 — redes publicadas VIA ZERNIO pra este usuário (ex.: ['tiktok']).
+   *  Aparecem como conectadas (a conta vive no Zernio; sem OAuth nosso e sem
+   *  botão de desconectar aqui). Ausente → []. */
+  zernioPlatforms?: string[];
 }
 
-export function ConnectionsCard({ connections }: ConnectionsCardProps) {
+export function ConnectionsCard({
+  connections,
+  zernioPlatforms = [],
+}: ConnectionsCardProps) {
   return (
     <Card>
       <CardHeader>
@@ -51,6 +58,9 @@ export function ConnectionsCard({ connections }: ConnectionsCardProps) {
             const connected = p in connections;
             const username = connections[p];
             const automation = PLATFORM_AUTOMATION[p];
+            // M-143 — rede via Zernio: conectada de verdade (publica), mas a
+            // conta vive no Zernio — sem OAuth nosso e sem desconectar aqui.
+            const viaZernio = !connected && zernioPlatforms.includes(p);
 
             return (
               <li key={p} className="flex items-center gap-3 px-3 py-2.5 text-sm">
@@ -62,6 +72,11 @@ export function ConnectionsCard({ connections }: ConnectionsCardProps) {
                   <span className="inline-flex items-center gap-1.5 text-green-600 dark:text-green-400">
                     <CheckCircle2 className="size-4" />
                     Conectado{username ? ` · ${username}` : ''}
+                  </span>
+                ) : viaZernio ? (
+                  <span className="inline-flex items-center gap-1.5 text-green-600 dark:text-green-400">
+                    <CheckCircle2 className="size-4" />
+                    Conectado via Zernio
                   </span>
                 ) : automation === 'ready' ? (
                   <Link
@@ -86,14 +101,23 @@ export function ConnectionsCard({ connections }: ConnectionsCardProps) {
                     <DisconnectButton platform={p} />
                   </span>
                 )}
+                {viaZernio && (
+                  <span className="ml-auto">
+                    <Badge variant="secondary" className="text-[10px]">
+                      ativa
+                    </Badge>
+                  </span>
+                )}
               </li>
             );
           })}
         </ul>
         <p className="mt-2 text-xs text-muted-foreground">
-          TikTok e LinkedIn dependem de aprovação das respectivas APIs
-          oficiais (em andamento). O Kwai não oferece API pública de
-          publicação — assim que oferecer, entra aqui.
+          {zernioPlatforms.length > 0
+            ? 'Redes "via Zernio" publicam pela nossa camada de distribuição — a conexão é gerenciada lá. '
+            : 'TikTok e LinkedIn dependem de aprovação das respectivas APIs oficiais (em andamento). '}
+          O Kwai não oferece API pública de publicação — assim que oferecer,
+          entra aqui.
         </p>
         {/* M-114 #comment-to-DM — quem conectou o Instagram antes das novidades
             de social selling precisa reconectar uma vez pra conceder as

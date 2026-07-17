@@ -63,8 +63,13 @@ export default async function SettingsPage() {
         description="Ajuste como a IA cria conteúdo para a sua marca."
       />
 
-      {/* v4.2 — conexões multiplataforma */}
-      <ConnectionsCard connections={connections} />
+      {/* v4.2 — conexões multiplataforma. M-143: redes via Zernio (TikTok)
+          aparecem como conectadas pro dono — antes mostrava "aguardando
+          auditoria" mesmo com a publicação ativa, confundindo. */}
+      <ConnectionsCard
+        connections={connections}
+        zernioPlatforms={zernioPlatformsForUser(session.user.id)}
+      />
 
       {/* F5 (M-108) — modo de publicação ACIMA da agenda: a agenda promete
           "gera e publica sozinha", mas isso só vale conforme o modo (default =
