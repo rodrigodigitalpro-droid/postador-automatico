@@ -74,9 +74,12 @@ export function ConnectionsCard({
                     Conectado{username ? ` · ${username}` : ''}
                   </span>
                 ) : viaZernio ? (
+                  // M-145 (regra de produto) — a camada de distribuição é
+                  // INVISÍVEL pro usuário: mostra "Conectado" igual às redes
+                  // OAuth. Nunca expor o nome do provedor na UI.
                   <span className="inline-flex items-center gap-1.5 text-green-600 dark:text-green-400">
                     <CheckCircle2 className="size-4" />
-                    Conectado via Zernio
+                    Conectado
                   </span>
                 ) : automation === 'ready' ? (
                   <Link
@@ -114,7 +117,7 @@ export function ConnectionsCard({
         </ul>
         <p className="mt-2 text-xs text-muted-foreground">
           {zernioPlatforms.length > 0
-            ? 'Redes "via Zernio" publicam pela nossa camada de distribuição — a conexão é gerenciada lá. '
+            ? 'LinkedIn em breve. '
             : 'TikTok e LinkedIn dependem de aprovação das respectivas APIs oficiais (em andamento). '}
           O Kwai não oferece API pública de publicação — assim que oferecer,
           entra aqui.
