@@ -321,11 +321,29 @@ export function ViralCandidateCard({ candidate }: ViralCandidateCardProps) {
             {!isFailed &&
               !isTextPost &&
               (canBuild ? (
+                // M-158b — frase ausente/curta: o botão TRAVA e o hint diz o
+                // porquê (caso real: "não consigo montar" — o campo estava
+                // vazio porque a IA não gerou frase pra conteúdo fora do
+                // nicho, e o botão ficava mudo).
+                phraseTooShort || phraseTooLong ? (
+                  <Tooltip>
+                    <TooltipTrigger>
+                      <Button variant="default" size="sm" disabled className="cursor-not-allowed">
+                        <Check className="mr-1 size-3" />Montar reel
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>
+                      {phraseTooShort
+                        ? 'Escreva a frase de recontextualização acima (mín. 10 caracteres) — a IA não sugeriu uma porque o conteúdo parece fora do nicho.'
+                        : 'A frase passou de 280 caracteres — encurte pra montar.'}
+                    </TooltipContent>
+                  </Tooltip>
+                ) : (
                 <Button
                   variant="default"
                   size="sm"
                   onClick={handleBuild}
-                  disabled={isPending || phraseTooShort || phraseTooLong}
+                  disabled={isPending}
                 >
                   {isPending ? (
                     <><Loader2 className="mr-1 size-3 animate-spin" />Montando...</>
@@ -333,6 +351,7 @@ export function ViralCandidateCard({ candidate }: ViralCandidateCardProps) {
                     <><Check className="mr-1 size-3" />Montar reel</>
                   )}
                 </Button>
+                )
               ) : (
                 // Sem video_url e sem download automático (IG/TikTok): botão
                 // travado com o PORQUÊ (honestidade).

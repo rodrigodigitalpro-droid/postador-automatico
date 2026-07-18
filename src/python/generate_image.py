@@ -694,13 +694,24 @@ def render_thread_card(args: dict, width: int, height: int, palette: dict) -> Im
     if show_image and full_area_h < int(180 * s):
         show_image = False
 
+    # M-158 — FOTO PRIORITÁRIA (tweet-print): a imagem é PARTE do post — nunca
+    # é descartada; o texto longo é TRUNCADO com "…" (estética de print real,
+    # como o "Show more" do X). Sem a flag, comportamento antigo (texto vence).
+    photo_priority = bool(args.get("photo_priority")) and show_image
+
     rt_lines, lh, reg, bold = [], 0, None, None
     if show_image:
         img_h = min(int(full_area_h * 0.42), int(540 * s))
         text_area_h = full_area_h - img_h - gap
         rt_lines, lh, reg, bold = render_body(text_area_h)
         if lh * len(rt_lines) > text_area_h:  # nem no menor tamanho coube acima da foto
-            show_image = False
+            if photo_priority and lh > 0:
+                max_lines = max(3, text_area_h // lh)
+                rt_lines = rt_lines[: int(max_lines)]
+                if rt_lines:
+                    rt_lines[-1] = list(rt_lines[-1]) + [("…", False)]
+            else:
+                show_image = False
 
     if show_image:
         ty = text_top

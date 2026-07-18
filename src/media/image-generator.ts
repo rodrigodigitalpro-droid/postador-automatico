@@ -38,6 +38,9 @@ export interface ImageParams {
   dark?: boolean;
   /** M-154 (tweet-print) — MANCHETE PT-BR desenhada no topo da imagem. */
   headline?: string;
+  /** M-158 (tweet-print) — FOTO do post embutida no card (caminho local).
+   *  Vira o background_path do template thread, pulando a cascata de fundo. */
+  photoPath?: string;
   /**
    * M-110 — slide SINTÉTICO de PROVA DOCUMENTAL (template "dramatic" de notícia):
    * card branco/creme recriando a FONTE da matéria (publisher + manchete + data +
@@ -320,7 +323,11 @@ export async function generateImage(params: ImageParams): Promise<Buffer> {
     slide_number: params.slideNumber,
     total_slides: params.totalSlides,
     // Campo OPCIONAL: só presente quando o caminho de IA produziu um arquivo.
-    background_path: backgroundPath,
+    // M-158 — photoPath (foto do post no tweet-print) tem PRECEDÊNCIA sobre a
+    // cascata: é a imagem REAL do post, não um fundo buscado — e o render
+    // NUNCA a descarta (texto longo é truncado com "…", não a foto).
+    background_path: params.photoPath ?? backgroundPath,
+    photo_priority: params.photoPath ? true : undefined,
     // OPCIONAL: logo real da ferramenta (selo no slide dramatic numerado).
     logo_path: logoPath,
     // W-28 — molde "fio" (card de tweet). O renderer ignora estes no default.

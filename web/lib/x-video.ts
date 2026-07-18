@@ -91,6 +91,8 @@ export async function resolveXPost(
       };
       media?: {
         videos?: Array<{ url?: string; thumbnail_url?: string; type?: string }>;
+        // M-158 — FOTOS do post (post de texto+imagem vira print COM a imagem).
+        photos?: Array<{ url?: string; type?: string }>;
       };
       quote?: FxTweet;
     }
@@ -134,10 +136,24 @@ export async function resolveXPost(
       }
     }
 
+    // M-158 — FOTO do post (1ª, do CDN oficial): num post de texto+imagem
+    // ela vira o thumb do card do radar E a imagem embutida do print.
+    let photoUrl: string | null = null;
+    const rawPhoto =
+      tweet?.media?.photos?.find((p) => Boolean(p.url))?.url ??
+      tweet?.quote?.media?.photos?.find((p) => Boolean(p.url))?.url;
+    if (rawPhoto) {
+      try {
+        if (TWIMG_RE.test(new URL(rawPhoto).hostname)) photoUrl = rawPhoto;
+      } catch {
+        photoUrl = null;
+      }
+    }
+
     return {
       hasVideo: Boolean(videoUrl),
       videoUrl,
-      thumbnailUrl: video?.thumbnail_url ?? null,
+      thumbnailUrl: video?.thumbnail_url ?? photoUrl ?? null,
       text: combined ? combined.slice(0, 500) : null,
       author: tweet?.author?.screen_name ? `@${tweet.author.screen_name}` : null,
       authorName: tweet?.author?.name ?? null,

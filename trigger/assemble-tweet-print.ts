@@ -46,6 +46,8 @@ interface XPostForPrint {
   authorName: string | null;
   authorHandle: string | null;
   avatarUrl: string | null;
+  /** M-158 — 1ª FOTO do post (post texto+imagem): embutida no card do print. */
+  photoUrl: string | null;
 }
 
 /** Só CDN oficial do X (mesma régua anti-SSRF do resolvedor do painel). */
@@ -78,6 +80,7 @@ async function fetchXPostForPrint(
     interface FxTweet {
       text?: string;
       author?: { screen_name?: string; name?: string; avatar_url?: string };
+      media?: { photos?: Array<{ url?: string }> };
       quote?: FxTweet;
     }
     const json = (await res.json()) as { tweet?: FxTweet };
@@ -93,11 +96,24 @@ async function fetchXPostForPrint(
         avatarUrl = null;
       }
     }
+    // M-158 — 1ª foto do post (ou do citado), só do CDN oficial.
+    let photoUrl: string | null = null;
+    const rawPhoto =
+      t.media?.photos?.find((p) => Boolean(p.url))?.url ??
+      t.quote?.media?.photos?.find((p) => Boolean(p.url))?.url;
+    if (rawPhoto) {
+      try {
+        if (TWIMG_RE.test(new URL(rawPhoto).hostname)) photoUrl = rawPhoto;
+      } catch {
+        photoUrl = null;
+      }
+    }
     return {
       text: t.text.trim(),
       authorName: t.author?.name ?? null,
       authorHandle: t.author?.screen_name ?? null,
       avatarUrl,
+      photoUrl,
     };
   } catch {
     return null;
@@ -180,6 +196,7 @@ export const assembleTweetPrint = task({
       );
 
     let avatarPath: string | undefined;
+    let photoPath: string | undefined;
     try {
       // ── Conta-âncora (nicho + agenda + redes-padrão) ─────────────────────
       const [acc] = await db
@@ -220,6 +237,12 @@ export const assembleTweetPrint = task({
       if (fresh?.avatarUrl) {
         avatarPath = await downloadXAvatarToTemp(fresh.avatarUrl);
       }
+      // M-158 — a FOTO do post (quando há) vai EMBUTIDA no card do print
+      // (cantos arredondados — o template thread já sabe renderizar). O
+      // downloader de avatar serve (mesmo CDN twimg, mesmo teto).
+      if (fresh?.photoUrl) {
+        photoPath = await downloadXAvatarToTemp(fresh.photoUrl);
+      }
 
       // ── Legenda PRIMEIRO (M-154): a copy gerada também alimenta a MANCHETE
       // da imagem. Mesmo gerador validado do tweet-reel (o texto do post É a
@@ -259,6 +282,8 @@ export const assembleTweetPrint = task({
         authorName,
         instagramHandle: handle ?? undefined,
         avatarPath,
+        // M-158 — foto do post embutida no card (post texto+imagem).
+        photoPath,
         dark: true,
         headline: headline || undefined,
       });
@@ -364,6 +389,7 @@ export const assembleTweetPrint = task({
       };
     } finally {
       if (avatarPath) await unlink(avatarPath).catch(() => {});
+      if (photoPath) await unlink(photoPath).catch(() => {});
     }
   },
 });
