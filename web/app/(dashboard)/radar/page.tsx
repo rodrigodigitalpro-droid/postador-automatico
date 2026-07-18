@@ -9,6 +9,7 @@ import { AutoRefresh } from '@/components/auto-refresh';
 import {
   ViralCandidateCard,
   AddManualCandidateForm,
+  ScanNowButton,
 } from '@/components/viral-candidate-card';
 
 // ============================================================
@@ -129,8 +130,20 @@ export default async function RadarPage() {
         </div>
       </div>
 
-      {/* Fundador cola links que encontrou (só pra quem roda o radar). */}
-      {isRadarOwner && <AddManualCandidateForm />}
+      {/* Fundador cola links que encontrou (só pra quem roda o radar).
+          M-155 — + varredura SOB DEMANDA ("Vasculhar agora"). */}
+      {isRadarOwner && (
+        <div className="flex flex-col gap-3">
+          <AddManualCandidateForm />
+          <div className="flex items-center gap-3">
+            <ScanNowButton />
+            <p className="text-xs text-muted-foreground">
+              Dispara a busca por virais novos agora (além da varredura diária
+              automática) — resultados em ~1 minuto.
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* EMPTY-STATE honesto: sem candidatos. Para o dono do radar, texto que
           reflete "ainda não achou nada"; para os demais, "em breve" genérico —

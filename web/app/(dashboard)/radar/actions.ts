@@ -6,7 +6,7 @@ import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 import { auth } from '@/lib/auth';
 import { db } from '@/lib/db';
-import { viralCandidates, socialAccounts } from '@/db/schema';
+import { viralCandidates, socialAccounts, publications } from '@/db/schema';
 import { eq, and } from 'drizzle-orm';
 import { getUserAccess, PAYWALL_MESSAGE } from '@/lib/access';
 import { triggerTask } from '@/lib/trigger';
@@ -328,6 +328,50 @@ export async function buildTweetPrint(
 }
 
 // ============================================================
+// ACTION 1c (M-155): scanRadarNow — dispara a VARREDURA sob demanda
+// (pedido do fundador: "puxar no radar quando eu quiser, não ficar
+// aguardando as 4 da manhã"). A mesma task do cron diário, on-demand.
+// ============================================================
+
+export type ScanRadarNowResult =
+  | { success: true }
+  | { success: false; error: string };
+
+export async function scanRadarNow(): Promise<ScanRadarNowResult> {
+  const session = await auth.api.getSession({ headers: await headers() });
+  if (!session?.user?.id) {
+    redirect('/login');
+  }
+  const userId = session.user.id;
+
+  try {
+    // PAYWALL (a varredura gasta quota do YouTube + Gemini de frases).
+    const { entitled } = await getUserAccess(userId);
+    if (!entitled) {
+      return { success: false, error: PAYWALL_MESSAGE };
+    }
+
+    // A task lê VIRAL_RADAR_USER_ID do env do motor (v1: radar do fundador);
+    // o dedup por source_url torna varreduras repetidas inofensivas. O custo
+    // real é quota da API do YouTube (~1.6k units/varredura de 10k/dia) — o
+    // próprio limite diário segura abuso.
+    const trigger = await triggerTask('discover-viral-clips', {});
+    if (!trigger.ok) {
+      return {
+        success: false,
+        error: `Não foi possível disparar a varredura: ${trigger.error}`,
+      };
+    }
+
+    revalidatePath('/radar');
+    return { success: true };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Erro desconhecido';
+    return { success: false, error: message };
+  }
+}
+
+// ============================================================
 // ACTION 2: dismissCandidate — descarta um candidato da triagem
 // ============================================================
 
@@ -457,10 +501,30 @@ export async function addManualCandidate(
       };
     }
     if (existing && existing.status === 'used') {
-      return {
-        success: false,
-        error: 'Esse link já virou reel — procure na fila do dashboard.',
-      };
+      // M-155 — 'used' ÓRFÃO (caso real 18/07: o fundador excluiu o post do
+      // print e o link ficou travado pra sempre com "já virou reel"): se a
+      // publication vinculada NÃO existe mais, colar de novo REVIVE o
+      // candidato (mesma intenção do M-131).
+      const [usedRow] = await db
+        .select({ usedPublicationId: viralCandidates.usedPublicationId })
+        .from(viralCandidates)
+        .where(eq(viralCandidates.id, existing.id))
+        .limit(1);
+      const pubId = usedRow?.usedPublicationId ?? null;
+      const [pubAlive] = pubId
+        ? await db
+            .select({ id: publications.id })
+            .from(publications)
+            .where(eq(publications.id, pubId))
+            .limit(1)
+        : [undefined];
+      if (pubAlive) {
+        return {
+          success: false,
+          error: 'Esse link já virou post — procure na fila do dashboard.',
+        };
+      }
+      // Post excluído → segue pro fluxo de revive abaixo (existing tratado).
     }
 
     // M-123/M-151 — link do X? Resolve o post INTEIRO na hora (fxtwitter):
@@ -494,6 +558,8 @@ export async function addManualCandidate(
         .set({
           status: 'new',
           failReason: null,
+          // M-155 — revive de 'used' órfão: solta o vínculo com o post morto.
+          usedPublicationId: null,
           ...(resolvedFields ?? {}),
         })
         .where(

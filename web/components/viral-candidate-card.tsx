@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import {
   Flame, MonitorPlay, Link2, ExternalLink, Loader2, Check, Trash2, AlertCircle,
+  RefreshCw,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -17,6 +18,7 @@ import {
   buildTweetPrint,
   dismissCandidate,
   addManualCandidate,
+  scanRadarNow,
 } from '@/app/(dashboard)/radar/actions';
 import type { ViralCandidate } from '@/db/schema';
 
@@ -376,6 +378,48 @@ export function ViralCandidateCard({ candidate }: ViralCandidateCardProps) {
 // futura preencher video_url. Colar o link só PARQUEIA a descoberta humana ao
 // lado das automáticas.
 // ============================================================
+
+// M-155 — VARREDURA SOB DEMANDA (pedido do fundador: "puxar no radar quando
+// eu quiser, não ficar aguardando as 4 da manhã"). Dispara a mesma task do
+// cron; o AutoRefresh da página traz os candidatos quando prontos (~1 min).
+export function ScanNowButton() {
+  const router = useRouter();
+  const [isPending, startTransition] = useTransition();
+  const [fired, setFired] = useState(false);
+
+  function handleScan() {
+    startTransition(async () => {
+      const result = await scanRadarNow();
+      if (!result.success) {
+        toast.error(result.error);
+      } else {
+        setFired(true);
+        toast.success(
+          'Varredura disparada — os candidatos novos aparecem aqui em ~1 minuto.',
+        );
+        router.refresh();
+      }
+    });
+  }
+
+  return (
+    <Button
+      variant="outline"
+      size="sm"
+      onClick={handleScan}
+      disabled={isPending || fired}
+      className="shrink-0"
+    >
+      {isPending ? (
+        <><Loader2 className="mr-1.5 size-3.5 animate-spin" />Disparando…</>
+      ) : fired ? (
+        <><Check className="mr-1.5 size-3.5" />Vasculhando…</>
+      ) : (
+        <><RefreshCw className="mr-1.5 size-3.5" />Vasculhar agora</>
+      )}
+    </Button>
+  );
+}
 
 export function AddManualCandidateForm() {
   const router = useRouter();
