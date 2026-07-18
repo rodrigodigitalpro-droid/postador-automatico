@@ -86,6 +86,14 @@ export const QUERY_POOL_PROVEN = [
   "AI influencer video",
   "text to video demo",
   "AI film festival",
+  // M-159b — ÍMÃ DE AUDIÊNCIA (comparações de época/nostalgia feitas por IA).
+  // Validados EMPIRICAMENTE por sondagem yt-dlp (18/07/2026): hits curtos
+  // ≥500k views ("Then (1984) vs Now (2026)" 787k/110s; "How we treated AI
+  // in 2023 vs 2026" 4,7M/131s). 13 variantes testadas foram REJEITADAS com
+  // evidência ("generations/decades/evolution" caem em explainer técnico e
+  // documentário) — não recolocar termo daquela família sem sondar de novo.
+  "then vs now AI",
+  "AI then and now celebrities",
 ];
 
 /** Pool SURGING (nomes crus — janela de 48h só responde a query curta). */
@@ -107,6 +115,14 @@ export const QUERY_POOL_SURGING = [
   "AI animation",
   "Midjourney video",
   "AI film",
+  // M-159b — ímã de audiência em variante CURTA (a janela de 48h responde
+  // melhor a 1-3 palavras): encurtadas dos termos sondados + "AI reimagined"
+  // extraído do padrão dos títulos vencedores da sondagem. Risco anotado:
+  // "AI time travel"/"historical events AI" tangenciam guerra/tragédia — o
+  // juiz segura (fronteira M-97/M-159b); não afrouxar o prompt por eles.
+  "AI time travel",
+  "historical events AI",
+  "AI reimagined",
 ];
 
 /**

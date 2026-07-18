@@ -675,6 +675,10 @@ export const viralCandidates = pgTable(
     // Recontextualização PT-BR sugerida pela IA (frase do tweet-reel). Pode
     // ficar null sob 429 do Gemini — o painel deixa o humano escrever.
     suggestedPhrase: text('suggested_phrase'),
+    // M-159 — opinião do juiz quando NÃO gera a frase: o card mostra a nota
+    // ("conexão fraca com o nicho porque X") e o humano decide. Nunca recusa
+    // em silêncio. Limpa quando uma frase é gravada.
+    judgeNote: text('judge_note'),
     status: text('status').notNull().default('new'),
     // Motivo da falha/descarte legível (ex.: 'expirado', erro de download).
     failReason: text('fail_reason'),

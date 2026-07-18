@@ -168,14 +168,34 @@ export async function resolveRadarPhrase(
   candidate: Pick<
     AutoRadarCandidate,
     "suggestedPhrase" | "sourcePlatform" | "title" | "author"
-  >
+  >,
+  // M-159 (achado do red-team) — sem isto, o re-julgamento do autopilot
+  // jogava a opinião fora e o candidato ficava mudo no painel (a recusa
+  // silenciosa que o M-159 matou persistia na lane automática). Com os ids,
+  // a reprova PERSISTE a nota — o card mostra e o humano decide.
+  persistNoteTo?: { candidateId: string; userId: string }
 ): Promise<string | null> {
   const existing = candidate.suggestedPhrase?.trim();
   if (existing && isUsablePhrase(existing)) return existing;
   try {
     const [verdict] = await judgeAndPhraseBatch([candidate]);
     const phrase = verdict?.phrase?.trim() ?? "";
-    return verdict?.relevant && isUsablePhrase(phrase) ? phrase : null;
+    if (verdict?.relevant && isUsablePhrase(phrase)) return phrase;
+    if (persistNoteTo && verdict && !verdict.relevant && verdict.note) {
+      // Mesmas guardas do enrich: ownership + status='new' (nunca sobrescreve
+      // candidato em montagem). Best-effort — falha aqui não muda o fluxo.
+      await db
+        .update(viralCandidates)
+        .set({ judgeNote: verdict.note })
+        .where(
+          and(
+            eq(viralCandidates.id, persistNoteTo.candidateId),
+            eq(viralCandidates.userId, persistNoteTo.userId),
+            eq(viralCandidates.status, "new")
+          )
+        );
+    }
+    return null;
   } catch {
     // Falha do juiz (429 duplo / sem chave / JSON inválido) → sem frase, sem
     // candidato. O chamador loga e cai no reel animado.

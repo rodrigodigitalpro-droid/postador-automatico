@@ -18,7 +18,7 @@
 //     entrou em montagem entre o SELECT e o UPDATE);
 //   • FALHA GRACIOSA: quota/JSON/sem chave → loga e sai; o campo fica vazio.
 import { task, logger } from "@trigger.dev/sdk";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull, or } from "drizzle-orm";
 import { db } from "../src/db/client.js";
 import { viralCandidates } from "../src/db/schema.js";
 import { judgeAndPhraseBatch } from "../src/intelligence/radar-phrase.js";
@@ -95,18 +95,41 @@ export const enrichRadarCandidate = task({
 
     if (outcome.action === "skip") {
       // Juiz reprovou / frase inutilizável → NÃO descarta (o fundador colou de
-      // propósito — curadoria humana já feita). Só loga e deixa sem frase.
+      // propósito — curadoria humana já feita). M-159: em vez de silêncio, a
+      // OPINIÃO do juiz vai pro card (judge_note) — o humano lê e decide.
+      if (outcome.note) {
+        await db
+          .update(viralCandidates)
+          .set({ judgeNote: outcome.note })
+          .where(
+            and(
+              eq(viralCandidates.id, candidateId),
+              eq(viralCandidates.userId, userId),
+              eq(viralCandidates.status, "new"),
+              // Guarda de corrida (red-team): se uma frase entrou entre o
+              // SELECT e aqui (varredura/humano), a opinião negativa NÃO
+              // aterrissa ao lado dela.
+              or(
+                isNull(viralCandidates.suggestedPhrase),
+                eq(viralCandidates.suggestedPhrase, "")
+              )
+            )
+          );
+      }
       logger.info(
-        `enrich-radar-candidate: candidato ${candidateId} sem frase (${outcome.reason}) — segue 'new' pra frase manual`
+        `enrich-radar-candidate: candidato ${candidateId} sem frase (${outcome.reason}) — ` +
+          `segue 'new' pra frase manual${outcome.note ? " (nota do juiz gravada no card)" : ""}`
       );
       return { ok: true as const, enriched: false, reason: outcome.reason };
     }
 
     // WHERE status='new' reconfere o estado (lock otimista): se o candidato
     // entrou em montagem entre o SELECT e aqui, NÃO sobrescreve nada.
+    // M-159: frase entrando limpa nota antiga (não faz sentido opinião
+    // negativa ao lado de frase aprovada).
     const updated = await db
       .update(viralCandidates)
-      .set({ suggestedPhrase: outcome.phrase })
+      .set({ suggestedPhrase: outcome.phrase, judgeNote: null })
       .where(
         and(
           eq(viralCandidates.id, candidateId),

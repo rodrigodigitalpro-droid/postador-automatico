@@ -40,30 +40,39 @@ export function shouldEnrichCandidate(candidate: EnrichableCandidate): boolean {
 /**
  * O que fazer com o veredito do juiz. Por construção NÃO existe variante de
  * descarte: colado à mão = curadoria humana feita (ver cabeçalho).
+ * M-159 — o skip carrega a NOTA do juiz (opinião curta, pt-BR): o card mostra
+ * "avaliação da IA: X — você decide" em vez de campo mudo. null = sem nota.
  */
 export type EnrichOutcome =
   | { action: "fill"; phrase: string }
   | {
       action: "skip";
       reason: "juiz-reprovou" | "frase-inutilizavel" | "sem-veredito";
+      note: string | null;
     };
 
 /**
  * PURA — converte o veredito de judgeAndPhraseBatch (lote de 1) no outcome:
  *   • relevante + frase utilizável (piso de 5 palavras, isUsablePhrase) → fill;
- *   • juiz reprovou → skip 'juiz-reprovou' (loga e deixa sem frase — NUNCA
- *     descarta; o fundador colou de propósito);
+ *   • juiz reprovou → skip 'juiz-reprovou' COM a nota do juiz (M-159 — o
+ *     card mostra a opinião e o humano decide; NUNCA descarta: o fundador
+ *     colou de propósito);
  *   • relevante mas frase curta/lixo de parse → skip 'frase-inutilizavel';
  *   • veredito ausente (array vazio/desalinhado) → skip 'sem-veredito'.
  */
 export function enrichOutcomeFromVerdict(
-  verdict: { relevant: boolean; phrase: string | null } | undefined
+  verdict:
+    | { relevant: boolean; phrase: string | null; note?: string | null }
+    | undefined
 ): EnrichOutcome {
-  if (!verdict) return { action: "skip", reason: "sem-veredito" };
-  if (!verdict.relevant) return { action: "skip", reason: "juiz-reprovou" };
+  if (!verdict) return { action: "skip", reason: "sem-veredito", note: null };
+  if (!verdict.relevant) {
+    const note = verdict.note?.trim() || null;
+    return { action: "skip", reason: "juiz-reprovou", note };
+  }
   const phrase = verdict.phrase?.trim() ?? "";
   if (!isUsablePhrase(phrase)) {
-    return { action: "skip", reason: "frase-inutilizavel" };
+    return { action: "skip", reason: "frase-inutilizavel", note: null };
   }
   return { action: "fill", phrase };
 }

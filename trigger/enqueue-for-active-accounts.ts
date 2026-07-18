@@ -448,7 +448,12 @@ async function tryRadarAutopilotSlot(input: {
     // Frase = a sugerida da varredura; ausente (429 na descoberta) → gera UMA
     // agora com o MESMO juiz/prompt (withModelFallback por dentro). Sem frase
     // NUNCA publica clipe de terceiro (a recontextualização é o post).
-    const phrase = await resolveRadarPhrase(candidate);
+    // M-159 — os ids fazem a reprova PERSISTIR a nota do juiz (judge_note):
+    // o card do /radar mostra a opinião em vez de botão mudo.
+    const phrase = await resolveRadarPhrase(candidate, {
+      candidateId: candidate.id,
+      userId: input.userId,
+    });
     if (!phrase) {
       logger.warn(
         "radar-autopilot: candidato sem frase de recontextualização — reel animado",

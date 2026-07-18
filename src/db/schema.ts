@@ -447,6 +447,9 @@ export const viralCandidates = pgTable(
     thumbnailUrl: text("thumbnail_url"),
     // Recontextualização PT-BR sugerida (null sob 429 — painel deixa escrever).
     suggestedPhrase: text("suggested_phrase"),
+    // M-159 — opinião do juiz quando NÃO gera a frase: o card mostra a nota e
+    // o humano decide (nunca recusa em silêncio). Limpa quando a frase entra.
+    judgeNote: text("judge_note"),
     status: text("status").notNull().default("new"),
     failReason: text("fail_reason"),
     usedPublicationId: text("used_publication_id"),

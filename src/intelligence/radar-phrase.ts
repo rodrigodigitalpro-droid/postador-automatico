@@ -29,7 +29,9 @@ export interface PhraseCandidateInput {
  */
 export async function judgeAndPhraseBatch(
   candidates: readonly PhraseCandidateInput[]
-): Promise<Array<{ relevant: boolean; phrase: string | null }>> {
+): Promise<
+  Array<{ relevant: boolean; phrase: string | null; note: string | null }>
+> {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
     throw new Error("GEMINI_API_KEY ausente — sem geração de frases");
@@ -50,6 +52,12 @@ export async function judgeAndPhraseBatch(
   // M-111b/c — o lote JULGA a relevância ANTES de frasear. Endurecido após a
   // 2ª varredura (fazendas de conteúdo "história emocional de IA" passaram):
   // critérios com exemplos explícitos e NA DÚVIDA → IRRELEVANTE.
+  // M-159 (decisão editorial do fundador, 18/07) — critério (e) ÍMÃ DE
+  // AUDIÊNCIA: viral CLARAMENTE FEITO POR IA de apelo amplo/universal conta
+  // como relevante mesmo que o TEMA não seja IA (a ponte é "isso foi feito
+  // por IA" — um viral amplo puxa o perfil inteiro). E o juiz vira
+  // CONSELHEIRO: quando reprova, devolve uma NOTA curta explicando — o
+  // humano decide (o card mostra a nota; nunca recusa em silêncio).
   const systemInstruction =
     "Você é o curador EXIGENTE de uma página brasileira sobre FERRAMENTAS DE " +
     "INTELIGÊNCIA ARTIFICIAL (estilo @diegoalmeida.ia). Para CADA vídeo, decida " +
@@ -59,16 +67,43 @@ export async function judgeAndPhraseBatch(
     "celebridade CONHECIDA GLOBALMENTE, compreensível só pela imagem; (c) clipe " +
     "tech-viral sobre IA (ex.: 'vídeo revelado como IA'); (d) footage/screen-" +
     "recording ligado a NOTÍCIA QUENTE de IA — vazamento, demo de laboratório, " +
-    "momento de keynote, polêmica de empresa de IA (OpenAI, Anthropic, Google...). " +
+    "momento de keynote, polêmica de empresa de IA (OpenAI, Anthropic, Google...); " +
+    // M-159b — cerca REESCRITA após red-team adversarial (18/07): a versão 1
+    // ("política partidária") deixava passar guerra cultural ("trad wife vs
+    // feminist"), guerra fictícia estetizada ("WW3 hyper-realistic") e corpo-
+    // como-debate ("ideal body 1950 vs 2026"). A cerca agora cobre os DOIS
+    // ramos e distingue estilo de época (ok) de corpo/ideologia (barrado) —
+    // sem matar o caso-modelo do fundador (estilo/visual "1954 vs 2026").
+    "(e) ÍMÃ DE AUDIÊNCIA: vídeo CLARAMENTE GERADO POR IA que viralizou com " +
+    "apelo amplo e universal MESMO que o tema não seja IA — espetáculo " +
+    "visual (cenas impossíveis, transformações, hiper-realismo) OU polêmica " +
+    "CONVERSÁVEL: debate de opinião inofensivo que lota os comentários " +
+    "(ESTILO DE ÉPOCA tipo '1954 vs 2026' — moda, visual, cultura pop, " +
+    "lugares, tecnologia —, nostalgia, 'IA vs humano', 'antes vs agora'). " +
+    "A frase faz a ponte ('isso foi 100% feito por IA') e pode convidar o " +
+    "debate ('de qual época você é?'); estratégia deliberada da página pra " +
+    "atrair audiência nova. CERCA DURA do critério (e) — vale pros DOIS " +
+    "ramos; é IRRELEVANTE mesmo feito por IA: política e guerra cultural de " +
+    "QUALQUER tipo (gênero, imigração, nacionalismo, classe, 'trad wife vs " +
+    "feminist'); guerra REAL OU FICTÍCIA, desastre e sofrimento humano " +
+    "('WW3', 'last day of Pompeii'); religião; corpo humano ou atributo " +
+    "físico de pessoa como objeto do julgamento ('ideal body', ranking de " +
+    "beleza — estilo e moda de época são ok, corpo como debate NÃO é); e " +
+    "rage-bait sobre grupo social ('what went wrong with men/women', 'what " +
+    "happened to [cidade]'). " +
     "IRRELEVANTE (nunca " +
     "postaria) = fazenda de conteúdo: 'história emocional/inspiracional feita " +
     "com IA', animação infantil/familiar, personagens religiosos ou mitológicos, " +
     "conteúdo de apelo REGIONAL de outra cultura (não global/brasileiro), vlog, " +
-    "spam, qualquer coisa fora do universo de ferramentas de IA. " +
-    "NA DÚVIDA: relevant=false (o padrão é REJEITAR). " +
+    "spam, política divisiva ou tragédia (brand-safety), conteúdo sem NENHUM " +
+    "vínculo com IA (nem no tema nem na produção). " +
+    "NA DÚVIDA: relevant=false — MAS SEMPRE explique em 'note' (1 frase pt-BR " +
+    "curta) POR QUE você não postaria; o dono da página pode discordar e " +
+    "montar mesmo assim. " +
     "Se relevante, escreva UMA frase em português do Brasil, de 15 a 25 " +
-    "palavras, que RECONTEXTUALIZA o vídeo pro nicho: OU a tradução/leitura da " +
-    "piada, OU um reframe motivacional sobre IA. " +
+    "palavras, que RECONTEXTUALIZA o vídeo pro nicho: a tradução/leitura da " +
+    "piada, um reframe motivacional sobre IA, OU a ponte 'feito por IA' do " +
+    "critério (e). " +
     "REGRA DURA: NUNCA invente um fato além do que o título diz. " +
     // M-134 — caso real: a frase saiu "A Higgsfield_ai, ferramenta criada..."
     // com o handle cru. Nome de marca/autor sempre em forma natural.
@@ -77,7 +112,7 @@ export async function judgeAndPhraseBatch(
     "O título pode conter uma seção '[post citado]' — ela também é parte da " +
     "notícia e diz O QUE a ferramenta/novidade faz: seja ESPECÍFICO usando-a. " +
     "Responda APENAS JSON válido, sem markdown, EXATAMENTE: " +
-    '{"items":[{"i":<número>,"relevant":<true|false>,"phrase":"<frase pt-BR ou vazio>"}]}';
+    '{"items":[{"i":<número>,"relevant":<true|false>,"phrase":"<frase pt-BR ou vazio>","note":"<motivo curto quando relevant=false; vazio quando true>"}]}';
 
   const prompt = `Vídeos:\n${list}`;
 
@@ -100,7 +135,12 @@ export async function judgeAndPhraseBatch(
     .replace(/^```(?:json)?\n?/, "")
     .replace(/\n?```$/, "");
   const parsed = JSON.parse(raw) as {
-    items?: Array<{ i?: number; relevant?: boolean; phrase?: string }>;
+    items?: Array<{
+      i?: number;
+      relevant?: boolean;
+      phrase?: string;
+      note?: string;
+    }>;
   };
 
   // M-111c — default POR FONTE quando o modelo não devolveu veredito do item:
@@ -108,18 +148,30 @@ export async function judgeAndPhraseBatch(
   // Reddit/manual são pré-curados (upvotes do nicho / escolha do fundador) →
   // sem veredito = passa sem frase (fail-open). Evidência da 2ª varredura:
   // a benevolência deixava fazenda de conteúdo chegar ao painel.
-  const byIndex: Array<{ relevant: boolean; phrase: string | null }> =
-    candidates.map((c) => ({
-      relevant: c.sourcePlatform !== "youtube",
-      phrase: null,
-    }));
+  const byIndex: Array<{
+    relevant: boolean;
+    phrase: string | null;
+    note: string | null;
+  }> = candidates.map((c) => ({
+    relevant: c.sourcePlatform !== "youtube",
+    phrase: null,
+    note: null,
+  }));
   for (const p of parsed.items ?? []) {
     const idx = Number(p.i) - 1; // itens são 1-based no prompt
     if (!Number.isInteger(idx) || idx < 0 || idx >= candidates.length) continue;
     const phrase = typeof p.phrase === "string" ? p.phrase.trim() : "";
+    // M-159 — cap na FONTE (única): o prompt pede 1 frase, mas modelo
+    // desobediente pode despejar um parágrafo — 280 chars protege o card
+    // (precedente do failReason: slice no assemble-tweet-reel).
+    const note =
+      typeof p.note === "string" ? p.note.trim().slice(0, 280) : "";
     byIndex[idx] = {
       relevant: p.relevant === true,
       phrase: phrase || null,
+      // M-159 — a nota só interessa quando o juiz REPROVOU (vira a "opinião"
+      // no card, pro humano decidir); aprovado, a própria frase já diz tudo.
+      note: p.relevant === true ? null : note || null,
     };
   }
   return byIndex;

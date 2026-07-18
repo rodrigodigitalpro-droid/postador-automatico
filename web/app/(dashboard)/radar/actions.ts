@@ -560,6 +560,9 @@ export async function addManualCandidate(
           failReason: null,
           // M-155 — revive de 'used' órfão: solta o vínculo com o post morto.
           usedPublicationId: null,
+          // M-159 — nota do juiz é opinião do PASSADO: o revive re-julga (o
+          // enrich roda de novo) — nota velha ao lado de frase nova confunde.
+          judgeNote: null,
           ...(resolvedFields ?? {}),
         })
         .where(

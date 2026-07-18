@@ -62,29 +62,53 @@ describe("enrichOutcomeFromVerdict", () => {
 
   it("juiz reprovou → skip 'juiz-reprovou' (NUNCA existe descarte — o fundador colou de propósito)", () => {
     const outcome = enrichOutcomeFromVerdict({ relevant: false, phrase: null });
-    expect(outcome).toEqual({ action: "skip", reason: "juiz-reprovou" });
+    expect(outcome).toEqual({
+      action: "skip",
+      reason: "juiz-reprovou",
+      note: null,
+    });
     // Reprovado COM frase também não grava: veredito negativo = frase fora.
     expect(
       enrichOutcomeFromVerdict({
         relevant: false,
         phrase: "Uma frase perfeitamente utilizável de quinze palavras que o juiz reprovou mesmo assim hoje.",
       })
-    ).toEqual({ action: "skip", reason: "juiz-reprovou" });
+    ).toEqual({ action: "skip", reason: "juiz-reprovou", note: null });
+  });
+
+  // M-159 — o juiz vira CONSELHEIRO: a reprova carrega a opinião (note) pro
+  // card mostrar; whitespace puro vira null (nada de nota vazia no painel).
+  it("juiz reprovou COM nota → skip carrega a nota trimada (o card mostra e o humano decide)", () => {
+    expect(
+      enrichOutcomeFromVerdict({
+        relevant: false,
+        phrase: null,
+        note: "  Conteúdo regional sem vínculo com IA — fraco pro nicho.  ",
+      })
+    ).toEqual({
+      action: "skip",
+      reason: "juiz-reprovou",
+      note: "Conteúdo regional sem vínculo com IA — fraco pro nicho.",
+    });
+    expect(
+      enrichOutcomeFromVerdict({ relevant: false, phrase: null, note: "   " })
+    ).toEqual({ action: "skip", reason: "juiz-reprovou", note: null });
   });
 
   it("relevante mas frase curta demais (piso de 5 palavras) → skip 'frase-inutilizavel'", () => {
     expect(
       enrichOutcomeFromVerdict({ relevant: true, phrase: "curta demais" })
-    ).toEqual({ action: "skip", reason: "frase-inutilizavel" });
+    ).toEqual({ action: "skip", reason: "frase-inutilizavel", note: null });
     expect(
       enrichOutcomeFromVerdict({ relevant: true, phrase: null })
-    ).toEqual({ action: "skip", reason: "frase-inutilizavel" });
+    ).toEqual({ action: "skip", reason: "frase-inutilizavel", note: null });
   });
 
   it("veredito ausente (lote vazio/desalinhado) → skip 'sem-veredito'", () => {
     expect(enrichOutcomeFromVerdict(undefined)).toEqual({
       action: "skip",
       reason: "sem-veredito",
+      note: null,
     });
   });
 });

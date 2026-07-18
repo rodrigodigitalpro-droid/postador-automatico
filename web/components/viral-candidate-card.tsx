@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import {
   Flame, MonitorPlay, Link2, ExternalLink, Loader2, Check, Trash2, AlertCircle,
-  RefreshCw,
+  RefreshCw, Lightbulb,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -258,6 +258,30 @@ export function ViralCandidateCard({ candidate }: ViralCandidateCardProps) {
             </Alert>
           )}
 
+          {/* M-159 — a IA SUGERE, você decide (regra do fundador: nunca recusar
+              em silêncio). Quando o juiz não gerou frase, a opinião dele aparece
+              aqui — e o humano pode discordar, escrever a frase e montar.
+              Copy por formato (red-team): no x-text o ângulo é OPCIONAL e o
+              botão nunca trava — instruir "escreva a frase" lá seria mentira;
+              e o sufixo instrucional some quando o humano já digitou. */}
+          {!isFailed && candidate.judgeNote && (
+            <div
+              role="note"
+              className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/[0.07] px-3 py-2 text-xs leading-relaxed text-amber-200/90"
+            >
+              <Lightbulb className="mt-0.5 size-3.5 shrink-0 text-amber-400" />
+              <span className="min-w-0 break-words">
+                <strong className="font-medium">Avaliação da IA:</strong>{' '}
+                {candidate.judgeNote}{' '}
+                {isTextPost
+                  ? 'Você decide — pode montar o post mesmo assim (o ângulo é opcional).'
+                  : phrase.trim().length === 0
+                    ? 'Você decide — se quiser usar mesmo assim (ex.: como ímã de audiência), escreva a frase abaixo e monte.'
+                    : 'Você decide — sua frase abaixo vale mais que a opinião da IA.'}
+              </span>
+            </div>
+          )}
+
           {/* Frase de recontextualização EDITÁVEL (a IA sugere; o humano ajusta).
               Escondida em candidatos falhos — lá só cabe descartar. */}
           {!isFailed && (
@@ -333,9 +357,14 @@ export function ViralCandidateCard({ candidate }: ViralCandidateCardProps) {
                       </Button>
                     </TooltipTrigger>
                     <TooltipContent>
-                      {phraseTooShort
-                        ? 'Escreva a frase de recontextualização acima (mín. 10 caracteres) — a IA não sugeriu uma porque o conteúdo parece fora do nicho.'
-                        : 'A frase passou de 280 caracteres — encurte pra montar.'}
+                      {/* M-159 (red-team): sem nota, NÃO afirmar "fora do
+                          nicho" — o juiz pode ter aprovado sem frase ou nem
+                          ter rodado (429). Copy neutra e honesta. */}
+                      {phraseTooLong
+                        ? 'A frase passou de 280 caracteres — encurte pra montar.'
+                        : candidate.judgeNote
+                          ? 'Escreva a frase de recontextualização acima (mín. 10 caracteres) — a IA deu a opinião dela no card, mas a decisão é sua.'
+                          : 'Escreva a frase de recontextualização acima (mín. 10 caracteres) — a IA não conseguiu sugerir uma desta vez.'}
                     </TooltipContent>
                   </Tooltip>
                 ) : (
