@@ -168,6 +168,8 @@ export function PublicationCard({
   const [regenDialogOpen, setRegenDialogOpen] = useState(false);
   // v4.2 — seletor de plataformas na aprovação.
   const [approveDialogOpen, setApproveDialogOpen] = useState(false);
+  // M-157 — QUANDO publicar: false = horário agendado (default), true = agora.
+  const [publishNow, setPublishNow] = useState(false);
   // W-38 — confirmação inline (2 cliques) do botão Excluir.
   const [deleteConfirming, setDeleteConfirming] = useState(false);
   // B2 — semeia o seletor conforme o FORMATO: post de texto puro só existe no
@@ -292,7 +294,8 @@ export function PublicationCard({
     setApproveDialogOpen(false);
     startTransition(async () => {
       updateOptimistic({ status: 'approved', caption: optimistic.caption });
-      const result = await approvePublication(publication.id, platforms);
+      // M-157 — repassa a escolha de QUANDO publicar (agenda × agora).
+      const result = await approvePublication(publication.id, platforms, publishNow);
       if (!result.success) {
         setActionError(result.error);
         toast.error(result.error);
@@ -300,7 +303,11 @@ export function PublicationCard({
         const labels = platforms
           .map((p) => PLATFORM_LABEL[p as Platform] ?? p)
           .join(', ');
-        toast.success(`Aprovado para ${labels}! Publica no próximo ciclo (até 10 min).`);
+        toast.success(
+          publishNow
+            ? `Aprovado para ${labels}! Publicando agora (~1-2 min).`
+            : `Aprovado para ${labels}! Sai no horário agendado.`,
+        );
         router.refresh();
       }
     });
@@ -825,6 +832,47 @@ export function PublicationCard({
                           </label>
                         );
                       })}
+                    </div>
+                    {/* M-157 — QUANDO publicar: agenda (default, pico de
+                        engajamento) ou AGORA (sai em ~1-2 min). */}
+                    <div className="grid gap-2 border-t pt-3">
+                      <p className="text-xs font-medium text-muted-foreground">
+                        Quando publicar
+                      </p>
+                      <label
+                        className={`flex items-center gap-3 rounded-md border px-3 py-2 text-sm transition cursor-pointer hover:bg-muted/50 ${
+                          !publishNow ? 'border-primary bg-primary/5' : ''
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="when-publish"
+                          className="size-4 accent-primary"
+                          checked={!publishNow}
+                          onChange={() => setPublishNow(false)}
+                        />
+                        <span className="font-medium">No horário agendado</span>
+                        <span className="ml-auto text-xs text-muted-foreground">
+                          pico de engajamento (recomendado)
+                        </span>
+                      </label>
+                      <label
+                        className={`flex items-center gap-3 rounded-md border px-3 py-2 text-sm transition cursor-pointer hover:bg-muted/50 ${
+                          publishNow ? 'border-primary bg-primary/5' : ''
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="when-publish"
+                          className="size-4 accent-primary"
+                          checked={publishNow}
+                          onChange={() => setPublishNow(true)}
+                        />
+                        <span className="font-medium">Publicar agora</span>
+                        <span className="ml-auto text-xs text-muted-foreground">
+                          sai em ~1-2 min
+                        </span>
+                      </label>
                     </div>
                     <AlertDialogFooter>
                       <AlertDialogCancel>Cancelar</AlertDialogCancel>

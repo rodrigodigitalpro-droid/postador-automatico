@@ -165,6 +165,13 @@ export async function approvePublication(
    * extra precisa estar CONECTADA pelo usuário (anti-surpresa: nada de alvo morto).
    */
   platforms?: string[],
+  /**
+   * M-157 — PUBLICAR AGORA (pedido do fundador: "publicar no momento exato
+   * em vez de entrar na fila"): true → zera o agendamento e dispara o ciclo
+   * de publicação imediatamente (sai em ~1-2 min, não no próximo pico).
+   * Default false = comportamento atual (agenda do post preservada).
+   */
+  publishNow?: boolean,
 ): Promise<ApprovePublicationResult> {
   const session = await auth.api.getSession({ headers: await headers() });
   if (!session?.user?.id) {
@@ -305,9 +312,24 @@ export async function approvePublication(
       .set({
         status: 'approved',
         targetPlatforms: JSON.stringify(targets),
+        // M-157 — "Publicar agora": zera o slot agendado (o claim do publish
+        // pega scheduledFor null imediatamente). Sem a flag, a agenda fica.
+        ...(publishNow ? { scheduledFor: null } : {}),
         updatedAt: new Date(),
       })
       .where(and(eq(publications.id, publicationId), eq(publications.userId, userId)));
+
+    // M-157 — dispara o ciclo de publicação JÁ (em vez de esperar o cron de
+    // 10min). BEST-EFFORT: se o disparo falhar, o cron pega em ≤10min de
+    // qualquer jeito — a aprovação nunca falha por causa disso.
+    if (publishNow) {
+      const fired = await triggerTask('publish-approved', {});
+      if (!fired.ok) {
+        console.warn(
+          `[approve] publicar-agora: disparo do ciclo falhou (o cron pega em até 10min): ${fired.error}`,
+        );
+      }
+    }
 
     // M-108 #A6 — revalida as telas que listam a fila/calendário após mudar o
     // status (o router.refresh() do client cobre o lado dele; isto invalida o
