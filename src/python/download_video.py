@@ -14,8 +14,11 @@ datacenter (bot check). Quando isso acontecer o erro do yt-dlp desce no campo
 "error" e o card do radar mostra o motivo — não é bug do Postador.
 """
 
+import base64
 import json
+import os
 import sys
+import tempfile
 from urllib.parse import urlparse
 
 ALLOWED_HOSTS = (
@@ -74,12 +77,35 @@ def main() -> None:
         "retries": 2,
         "merge_output_format": "mp4",
     }
+
+    # M-152b — o YouTube bloqueia download de IP de datacenter sem sessão
+    # ("Sign in to confirm you're not a bot" — caso real 18/07). Env OPCIONAL
+    # YTDLP_COOKIES_B64 = cookies.txt (formato Netscape) em base64, exportado
+    # de um navegador logado. Presente → escreve num temp e passa ao yt-dlp.
+    cookies_path = None
+    cookies_b64 = os.environ.get("YTDLP_COOKIES_B64", "").strip()
+    if cookies_b64:
+        try:
+            raw = base64.b64decode(cookies_b64)
+            fd, cookies_path = tempfile.mkstemp(suffix=".txt")
+            with os.fdopen(fd, "wb") as f:
+                f.write(raw)
+            ydl_opts["cookiefile"] = cookies_path
+        except Exception:
+            cookies_path = None  # cookies quebrados → segue sem (best-effort)
+
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             ydl.download([url])
     except Exception as e:
         fail(f"download falhou: {e}")
         return
+    finally:
+        if cookies_path:
+            try:
+                os.unlink(cookies_path)
+            except Exception:
+                pass
 
     print(json.dumps({"ok": True, "path": out_path}))
 

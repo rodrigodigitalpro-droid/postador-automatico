@@ -429,7 +429,25 @@ export async function addManualCandidate(
       )
       .limit(1);
 
-    if (existing && (existing.status === 'new' || existing.status === 'building')) {
+    // M-151 (upgrade in-place) — candidato 'new' que ficou PARQUEADO como
+    // 'manual' (colado antes do resolvedor atual, ex.: post de texto do X
+    // pré-M-151): colar o MESMO link de novo re-resolve e faz o upgrade do
+    // card (x/x-text) em vez de só dizer "já está no radar". Buscamos a
+    // plataforma junto pra decidir.
+    const [existingFull] = existing
+      ? await db
+          .select({ sourcePlatform: viralCandidates.sourcePlatform })
+          .from(viralCandidates)
+          .where(eq(viralCandidates.id, existing.id))
+          .limit(1)
+      : [undefined];
+    const isUpgradeableManual =
+      existing?.status === 'new' && existingFull?.sourcePlatform === 'manual';
+    if (
+      existing &&
+      !isUpgradeableManual &&
+      (existing.status === 'new' || existing.status === 'building')
+    ) {
       return {
         success: false,
         error:
