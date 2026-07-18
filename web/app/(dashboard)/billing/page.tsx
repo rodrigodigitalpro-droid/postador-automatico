@@ -42,7 +42,12 @@ const STATUS_LABELS: Record<string, string> = {
 export default async function BillingPage({
   searchParams,
 }: {
-  searchParams: Promise<{ success?: string; canceled?: string; upgrade?: string }>;
+  searchParams: Promise<{
+    success?: string;
+    canceled?: string;
+    upgrade?: string;
+    suspenso?: string;
+  }>;
 }) {
   const params = await searchParams;
   // Layout já valida sessão; relê para obter userId de forma autoritativa.
@@ -75,6 +80,19 @@ export default async function BillingPage({
         </p>
       </div>
 
+      {/* M-148 — o gate de suspensão do layout trouxe o usuário pra cá:
+          conta sem plano ativo/trial vencido fica SUSPENSA (painel bloqueado)
+          até reativar. Mensagem honesta e acionável. */}
+      {params.suspenso && !params.success && (
+        <Alert variant="destructive">
+          <AlertDescription>
+            Sua conta está suspensa: o período de teste terminou ou o pagamento
+            não foi confirmado. A publicação automática está pausada e os seus
+            posts ficam preservados — assine um plano abaixo para reativar tudo
+            de onde parou.
+          </AlertDescription>
+        </Alert>
+      )}
       {params.success && (
         <Alert>
           <AlertDescription>

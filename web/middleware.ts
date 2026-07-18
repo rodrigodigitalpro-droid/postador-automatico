@@ -12,7 +12,12 @@ export function middleware(request: NextRequest) {
     return NextResponse.redirect(url);
   }
 
-  return NextResponse.next();
+  // M-148 — repassa a rota atual pro layout do dashboard (layouts server não
+  // enxergam o pathname): é o que permite a SUSPENSÃO imediata por falta de
+  // plano com allowlist (/billing e /perfil seguem acessíveis pra reativar).
+  const requestHeaders = new Headers(request.headers);
+  requestHeaders.set("x-pathname", request.nextUrl.pathname);
+  return NextResponse.next({ request: { headers: requestHeaders } });
 }
 
 export const config = {
@@ -25,5 +30,11 @@ export const config = {
     "/history/:path*",
     "/perfil/:path*",
     "/admin/:path*",
+    // M-148 — rotas do estúdio que nasceram DEPOIS do matcher e ficavam fora
+    // do redirect otimista de login e do x-pathname da suspensão.
+    "/radar/:path*",
+    "/roteiros/:path*",
+    "/strategy/:path*",
+    "/insights/:path*",
   ],
 };
