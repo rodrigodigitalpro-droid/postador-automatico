@@ -545,14 +545,24 @@ def render_thread_card(args: dict, width: int, height: int, palette: dict) -> Im
     slide_number = args.get("slide_number")
     total_slides = args.get("total_slides")
     accent = hex_to_rgb(palette["accent"])
+    # M-154 — modo DARK (tweet-print: feedback do fundador 18/07) + MANCHETE
+    # PT-BR no topo da imagem (o "o que isso significa" antes do print).
+    dark = bool(args.get("dark"))
+    headline = (args.get("headline") or "").strip().replace("`", "")
 
     if not author_name:
         author_name = str(handle).replace("_", " ").title() if handle else "Autor"
 
-    canvas_bg = (234, 238, 242)
-    card_bg = (255, 255, 255)
-    ink = (15, 20, 25)       # #0F1419 (texto Twitter claro)
-    muted = (83, 100, 113)   # #536471 (handle/secundário)
+    if dark:
+        canvas_bg = (11, 13, 20)     # fundo Nebula (#0b0d14)
+        card_bg = (22, 24, 28)       # card do X em dark (#16181c)
+        ink = (231, 233, 234)        # texto claro do X dark (#e7e9ea)
+        muted = (113, 118, 123)      # secundário (#71767b)
+    else:
+        canvas_bg = (234, 238, 242)
+        card_bg = (255, 255, 255)
+        ink = (15, 20, 25)       # #0F1419 (texto Twitter claro)
+        muted = (83, 100, 113)   # #536471 (handle/secundário)
 
     img = Image.new("RGBA", (width, height), canvas_bg + (255,))
 
@@ -560,6 +570,35 @@ def render_thread_card(args: dict, width: int, height: int, palette: dict) -> Im
     card_x0, card_y0 = margin, int(80 * s)
     card_x1, card_y1 = width - margin, height - int(112 * s)
     radius = int(48 * s)
+
+    # M-154 — MANCHETE no topo (quando dada): fonte forte, wrap em até 4
+    # linhas, barrinha de accent embaixo; o card desce pra abrir espaço.
+    if headline:
+        head_x0 = margin
+        head_w = width - 2 * margin
+        head_top = int(72 * s)
+        head_max_h = int(300 * s)
+        h_font, h_lines, h_lh = fit_text(
+            headline,
+            head_w,
+            head_max_h,
+            int(58 * s),
+            loader=lambda sz: load_inter(sz, 800),
+        )
+        hd = ImageDraw.Draw(img, "RGBA")
+        hy = head_top
+        head_ink = (255, 255, 255) if dark else (15, 20, 25)
+        for ln in h_lines[:4]:
+            hd.text((head_x0, hy), ln, font=h_font, fill=head_ink + (255,), anchor="la")
+            hy += h_lh
+        # Barrinha de accent (assinatura visual da marca).
+        bar_y = hy + int(18 * s)
+        hd.rounded_rectangle(
+            [head_x0, bar_y, head_x0 + int(120 * s), bar_y + int(10 * s)],
+            radius=int(5 * s),
+            fill=accent + (255,),
+        )
+        card_y0 = bar_y + int(48 * s)
 
     # Sombra suave do card.
     shadow = Image.new("RGBA", (width, height), (0, 0, 0, 0))

@@ -1,7 +1,7 @@
 import { headers } from 'next/headers';
 import { auth } from '@/lib/auth';
 import { db } from '@/lib/db';
-import { viralCandidates, socialAccounts } from '@/db/schema';
+import { viralCandidates, socialAccounts, publications } from '@/db/schema';
 import { eq, and, desc, gte, inArray } from 'drizzle-orm';
 import { Radar, Flame } from 'lucide-react';
 import { PageHeader } from '@/components/page-header';
@@ -57,9 +57,21 @@ export default async function RadarPage() {
       // Mais recentes primeiro; desempate por score DESC.
       .orderBy(desc(viralCandidates.discoveredAt), desc(viralCandidates.score)),
     // Seção compacta "Enviados pra fila": os 'used' dos últimos 7 dias.
+    // M-153 — JOIN com publications: o item ACOMPANHA o destino do post — se
+    // foi EXCLUÍDO da fila, some daqui também (queixa real: "tá na fila há
+    // dias e não há nada pra eliminar isso"); se está pending/publicado, o
+    // status aparece. Excluir o post no dashboard é o jeito de limpar.
     db
-      .select()
+      .select({
+        candidate: viralCandidates,
+        pubStatus: publications.status,
+        pubId: publications.id,
+      })
       .from(viralCandidates)
+      .leftJoin(
+        publications,
+        eq(publications.id, viralCandidates.usedPublicationId),
+      )
       .where(
         and(
           eq(viralCandidates.userId, userId),
@@ -70,6 +82,18 @@ export default async function RadarPage() {
       .orderBy(desc(viralCandidates.discoveredAt))
       .limit(20),
   ]);
+
+  // M-153 — post excluído da fila (JOIN sem match) → item sai da lista.
+  const sentToQueueAlive = sentToQueue.filter((r) => r.pubId !== null);
+  const PUB_STATUS_LABEL: Record<string, string> = {
+    pending: 'aguardando sua aprovação na fila',
+    approved: 'aprovado — aguardando o horário',
+    publishing: 'publicando…',
+    published: 'publicado ✓',
+    failed: 'falhou ao publicar — ver na fila',
+    draft: 'rascunho na fila',
+    regenerating: 'regenerando…',
+  };
 
   const hasCandidates = newCandidates.length > 0;
 
@@ -154,14 +178,15 @@ export default async function RadarPage() {
       )}
 
       {/* Seção compacta "Enviados pra fila" (used, 7d) — rastreabilidade do que
-          já virou reel, sem poluir a triagem. */}
-      {sentToQueue.length > 0 && (
+          já virou post. M-153: o item segue o DESTINO real (status do post) e
+          some quando o post é excluído da fila. */}
+      {sentToQueueAlive.length > 0 && (
         <div className="space-y-2">
           <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-muted-foreground">
             Enviados pra fila (últimos 7 dias)
           </p>
           <ul className="divide-y rounded-lg border bg-card/50">
-            {sentToQueue.map((c) => (
+            {sentToQueueAlive.map(({ candidate: c, pubStatus }) => (
               <li
                 key={c.id}
                 className="flex items-center gap-3 px-4 py-2.5 text-sm"
@@ -171,11 +196,15 @@ export default async function RadarPage() {
                   {c.title ?? c.sourceUrl}
                 </span>
                 <span className="shrink-0 text-xs text-muted-foreground">
-                  na fila do dashboard
+                  {PUB_STATUS_LABEL[pubStatus ?? ''] ?? 'na fila do dashboard'}
                 </span>
               </li>
             ))}
           </ul>
+          <p className="text-xs text-muted-foreground">
+            Pra remover um item, exclua (ou aprove) o post correspondente na
+            fila do dashboard — o radar acompanha.
+          </p>
         </div>
       )}
     </div>

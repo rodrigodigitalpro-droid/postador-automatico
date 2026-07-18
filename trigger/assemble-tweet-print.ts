@@ -221,7 +221,32 @@ export const assembleTweetPrint = task({
         avatarPath = await downloadXAvatarToTemp(fresh.avatarUrl);
       }
 
-      // ── Render do CARD (template "thread" — o print) ─────────────────────
+      // ── Legenda PRIMEIRO (M-154): a copy gerada também alimenta a MANCHETE
+      // da imagem. Mesmo gerador validado do tweet-reel (o texto do post É a
+      // notícia; o phrase é o ângulo). Falha/quota → fallback determinístico
+      // exato (frase ou texto + crédito). O crédito NUNCA vem da IA. ─────────
+      const phrase = (payload.phrase ?? "").trim();
+      const generatedCopy = await generateTweetReelCopy({
+        tweetText,
+        phrase: phrase || tweetText.slice(0, 200),
+        author: candidate.author,
+        niche,
+      });
+
+      // M-154 — MANCHETE PT-BR no topo da imagem (feedback do fundador: o
+      // print sozinho não diz o que significa). Cascata sem custo extra:
+      // ângulo do humano > frase que o radar sugeriu no paste (enrich) >
+      // 1ª frase da legenda gerada. Vazio → card sem manchete (nunca trava).
+      const firstCaptionSentence = generatedCopy
+        ? (generatedCopy.caption.split(/(?<=[.!?])\s+/)[0] ?? "").trim()
+        : "";
+      const headline = (
+        phrase ||
+        (candidate.suggestedPhrase ?? "").trim() ||
+        firstCaptionSentence
+      ).slice(0, 220);
+
+      // ── Render do CARD (template "thread" em DARK — o print) ─────────────
       // 1080x1350 (retrato 4:5, o formato de feed com maior área útil). O
       // card mostra o AUTOR ORIGINAL (nome + @handle + avatar real) — é um
       // print fiel, não um repost disfarçado.
@@ -234,6 +259,8 @@ export const assembleTweetPrint = task({
         authorName,
         instagramHandle: handle ?? undefined,
         avatarPath,
+        dark: true,
+        headline: headline || undefined,
       });
       if (!png || png.length < 10_000) {
         throw new Error("render do card veio vazio/suspeito");
@@ -243,17 +270,6 @@ export const assembleTweetPrint = task({
       const clientId = userId.replace(/[^a-zA-Z0-9_-]/g, "-");
       const key = makeR2Key(clientId, "png");
       const mediaUrl = await uploadToR2(key, png, "image/png");
-
-      // ── Legenda (mesmo gerador validado do tweet-reel: o texto do post É a
-      // notícia; o phrase é o ângulo). Falha/quota → fallback determinístico
-      // exato (frase ou texto + crédito). O crédito NUNCA vem da IA. ─────────
-      const phrase = (payload.phrase ?? "").trim();
-      const generatedCopy = await generateTweetReelCopy({
-        tweetText,
-        phrase: phrase || tweetText.slice(0, 200),
-        author: candidate.author,
-        niche,
-      });
       const caption = composeTweetReelCaption(generatedCopy, {
         phrase: phrase || tweetText.slice(0, 200),
         author: candidate.author,

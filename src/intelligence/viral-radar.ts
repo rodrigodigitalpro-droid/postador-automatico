@@ -80,6 +80,12 @@ export const QUERY_POOL_PROVEN = [
   "AI VFX breakdown",
   "Grok Imagine video",
   "Hailuo AI video",
+  // M-153 — pool ampliado (mais diversidade por ciclo da rotação).
+  "AI animation short",
+  "Seedance AI video",
+  "AI influencer video",
+  "text to video demo",
+  "AI film festival",
 ];
 
 /** Pool SURGING (nomes crus — janela de 48h só responde a query curta). */
@@ -96,6 +102,11 @@ export const QUERY_POOL_SURGING = [
   "Hailuo AI",
   "AI trailer",
   "AI ad",
+  // M-153 — pool ampliado.
+  "Seedance",
+  "AI animation",
+  "Midjourney video",
+  "AI film",
 ];
 
 /**
@@ -541,7 +552,9 @@ export async function fetchYouTubeViralShowcases(
       "?part=snippet&type=video&videoDuration=short" +
       "&relevanceLanguage=en&regionCode=US" +
       modeParams +
-      `&q=${encodeURIComponent(q)}&maxResults=10`;
+      // M-153 — 10→15 por query ("o radar só puxa 3 vídeos" — o funil
+      // dedup+heurística+juiz+piso estreita muito; mais entrada = mais saída).
+      `&q=${encodeURIComponent(q)}&maxResults=15`;
     const res = await fetch(url, {
       headers: { Authorization: `Bearer ${accessToken}` },
       signal: AbortSignal.timeout(15_000),

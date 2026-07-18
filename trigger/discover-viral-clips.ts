@@ -285,9 +285,13 @@ async function fetchYouTubeFromDono(userId: string): Promise<RadarCandidate[]> {
     // deduped=0 em TODOS os runs de 10-14/07). Env presente → lista fixa do
     // usuário (sem rotação), comportamento antigo preservado.
     const day = utcDayIndex();
+    // M-153 — 5→8 queries por modo/dia ("o radar só puxa 3 vídeos"): 16
+    // searches/dia ≈ 1.6k units da quota de 10k do YouTube Data API — folga.
+    // Env VIRAL_QUERIES_PER_DAY ajusta sem deploy.
+    const queriesPerDay = envInt("VIRAL_QUERIES_PER_DAY", 8);
     const queries = process.env.VIRAL_YT_QUERIES
       ? parseCsvEnv(process.env.VIRAL_YT_QUERIES, DEFAULT_YT_QUERIES)
-      : rotateQueries(QUERY_POOL_PROVEN, DEFAULT_YT_QUERIES.length, day);
+      : rotateQueries(QUERY_POOL_PROVEN, queriesPerDay, day);
     // M-119b — o surging usa a PRÓPRIA lista (curta): a matriz de teste real
     // provou que as queries ancoradas longas retornam ZERO em 48h/order=date.
     const surgingQueries = process.env.VIRAL_YT_QUERIES_SURGING
@@ -295,7 +299,7 @@ async function fetchYouTubeFromDono(userId: string): Promise<RadarCandidate[]> {
           process.env.VIRAL_YT_QUERIES_SURGING,
           DEFAULT_YT_QUERIES_SURGING
         )
-      : rotateQueries(QUERY_POOL_SURGING, DEFAULT_YT_QUERIES_SURGING.length, day);
+      : rotateQueries(QUERY_POOL_SURGING, queriesPerDay, day);
     logger.info("discover-viral-clips: queries do dia (M-146 rotação)", {
       day,
       queries,

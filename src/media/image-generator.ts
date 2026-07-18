@@ -34,6 +34,10 @@ export interface ImageParams {
   followSlide?: boolean;
   /** W-28 (thread) — caminho local da foto de perfil (avatar). Ausente → monograma. */
   avatarPath?: string;
+  /** M-154 (tweet-print) — card em modo DARK (canvas Nebula + card do X dark). */
+  dark?: boolean;
+  /** M-154 (tweet-print) — MANCHETE PT-BR desenhada no topo da imagem. */
+  headline?: string;
   /**
    * M-110 — slide SINTÉTICO de PROVA DOCUMENTAL (template "dramatic" de notícia):
    * card branco/creme recriando a FONTE da matéria (publisher + manchete + data +
@@ -323,6 +327,9 @@ export async function generateImage(params: ImageParams): Promise<Buffer> {
     template: params.template,
     author_name: params.authorName,
     avatar_path: params.avatarPath,
+    // M-154 — tweet-print: card dark + manchete PT-BR no topo.
+    dark: params.dark || undefined,
+    headline: params.headline || undefined,
     // M-107 #1 — curto-circuita o render pro slide de conversão (follow-card).
     follow_slide: params.followSlide || undefined,
     // M-110 — slide sintético de PROVA DOCUMENTAL (card de fonte). O motor já
