@@ -323,6 +323,7 @@ describe("M-111b — heurísticas de qualidade do radar", () => {
 import {
   rotateQueries,
   utcDayIndex,
+  rotationWindowIndex,
   QUERY_POOL_PROVEN,
   QUERY_POOL_SURGING,
 } from "../viral-radar.js";
@@ -365,5 +366,19 @@ describe("rotateQueries (M-146)", () => {
     expect(day).toBe(utcDayIndex(new Date("2026-07-16T23:59:00Z")));
     expect(day + 1).toBe(utcDayIndex(new Date("2026-07-17T00:00:01Z")));
     expect(rotateQueries(QUERY_POOL_SURGING, 5, day)).toHaveLength(5);
+  });
+
+  // M-156b — semente por janela de 6h: o "Vasculhar agora" da tarde varre
+  // um trecho diferente do pool da varredura da manhã.
+  it("rotationWindowIndex muda a cada 6h (4 janelas/dia)", () => {
+    const w7 = rotationWindowIndex(new Date("2026-07-18T07:00:00Z"));
+    const w11 = rotationWindowIndex(new Date("2026-07-18T11:59:00Z"));
+    const w17 = rotationWindowIndex(new Date("2026-07-18T17:07:00Z"));
+    expect(w7).toBe(w11); // mesma janela 06-12h
+    expect(w17).toBeGreaterThan(w7); // janela da tarde é OUTRA
+    // janelas diferentes ⇒ queries diferentes
+    expect(rotateQueries(QUERY_POOL_PROVEN, 8, w7)).not.toEqual(
+      rotateQueries(QUERY_POOL_PROVEN, 8, w17)
+    );
   });
 });

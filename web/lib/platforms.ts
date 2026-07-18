@@ -50,7 +50,9 @@ const PLATFORM_FORMATS: Record<Platform, ReadonlySet<string>> = {
   // 'text' = post de texto puro nativo do Threads (sem mídia). Só o Threads aceita.
   threads: new Set(['image', 'carousel', 'reel', 'text']),
   youtube: new Set(['reel']),
-  tiktok: new Set(['reel']),
+  // M-156 — TikTok também aceita FOTOS (Photo Mode: carrossel de até 35
+  // imagens via API; o motor publica com media_type "photo" + auto_add_music).
+  tiktok: new Set(['reel', 'image', 'carousel']),
   linkedin: new Set(['image', 'carousel']),
   kwai: new Set(['reel']),
 };

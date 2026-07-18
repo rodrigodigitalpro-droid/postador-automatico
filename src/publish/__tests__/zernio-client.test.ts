@@ -339,3 +339,60 @@ describe("publishViaZernio (fetch mockado)", () => {
     expect(spy).not.toHaveBeenCalled();
   });
 });
+
+// M-156 — PHOTO POST do TikTok (imagem/carrossel via Photo Mode).
+import { tiktokPhotoTitle } from "../zernio-client.js";
+
+describe("TikTok photo post (M-156)", () => {
+  it("imagem única vira photo post: media_type, description, música", () => {
+    const p = buildZernioPostPayload({
+      platform: "tiktok",
+      accountId: "acc1",
+      caption: "Legenda completa do post.\n\n#ia #tech",
+      media: [{ type: "image", url: "https://r2/card.png" }],
+      publicationId: "pub-1",
+    }) as Record<string, any>;
+    expect(p.tiktokSettings.media_type).toBe("photo");
+    expect(p.tiktokSettings.description).toContain("Legenda completa");
+    expect(p.tiktokSettings.auto_add_music).toBe(true);
+    expect(p.tiktokSettings.photo_cover_index).toBe(0);
+    // content vira TÍTULO curto sem hashtags
+    expect(p.content).toBe("Legenda completa do post.");
+    // flags de vídeo não vão em photo post
+    expect(p.tiktokSettings.allow_duet).toBeUndefined();
+  });
+
+  it("carrossel de imagens também é photo post", () => {
+    const p = buildZernioPostPayload({
+      platform: "tiktok",
+      accountId: "acc1",
+      caption: "Um carrossel.",
+      media: [
+        { type: "image", url: "https://r2/1.png" },
+        { type: "image", url: "https://r2/2.png" },
+      ],
+      publicationId: "pub-2",
+    }) as Record<string, any>;
+    expect(p.tiktokSettings.media_type).toBe("photo");
+  });
+
+  it("vídeo segue com o contrato antigo (duet/stitch, sem media_type)", () => {
+    const p = buildZernioPostPayload({
+      platform: "tiktok",
+      accountId: "acc1",
+      caption: "Um reel.",
+      media: [{ type: "video", url: "https://r2/reel.mp4" }],
+      publicationId: "pub-3",
+    }) as Record<string, any>;
+    expect(p.tiktokSettings.media_type).toBeUndefined();
+    expect(p.tiktokSettings.allow_duet).toBe(true);
+    expect(p.content).toBe("Um reel.");
+  });
+
+  it("tiktokPhotoTitle: 90 chars, sem hashtags, corte por palavra", () => {
+    expect(tiktokPhotoTitle("Curto. #ia")).toBe("Curto.");
+    const longo = "Palavra ".repeat(30);
+    expect(tiktokPhotoTitle(longo).length).toBeLessThanOrEqual(90);
+    expect(tiktokPhotoTitle(longo).endsWith("…")).toBe(true);
+  });
+});

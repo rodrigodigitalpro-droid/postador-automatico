@@ -134,6 +134,17 @@ export function utcDayIndex(now: Date = new Date()): number {
   return Math.floor(now.getTime() / 86_400_000);
 }
 
+/**
+ * M-156b — semente por JANELA DE 6H (4 janelas/dia): a semente por DIA fazia
+ * o "Vasculhar agora" repetir as MESMAS queries da varredura da manhã (caso
+ * real 18/07: manual às 17h achou 2, inseriu 0 — tudo já visto). Com a
+ * janela de 6h, cada disparo em horário diferente varre um trecho NOVO do
+ * pool; o cron diário (07:00 UTC) continua determinístico dentro da janela.
+ */
+export function rotationWindowIndex(now: Date = new Date()): number {
+  return Math.floor(now.getTime() / (6 * 3_600_000));
+}
+
 /** Um candidato descoberto — espelha o subconjunto do contrato viral_candidates
  * que o fetcher preenche. userId/status/discoveredAt são carimbados no cron. */
 export interface RadarCandidate {

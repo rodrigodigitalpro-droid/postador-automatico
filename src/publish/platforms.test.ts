@@ -31,12 +31,20 @@ describe("parseTargetPlatforms", () => {
 });
 
 describe("platformSupportsFormat", () => {
-  it("youtube/tiktok/kwai só aceitam reel", () => {
-    for (const p of ["youtube", "tiktok", "kwai"] as const) {
+  it("youtube/kwai só aceitam reel", () => {
+    for (const p of ["youtube", "kwai"] as const) {
       expect(platformSupportsFormat(p, "reel")).toBe(true);
       expect(platformSupportsFormat(p, "carousel")).toBe(false);
       expect(platformSupportsFormat(p, "image")).toBe(false);
     }
+  });
+
+  // M-156 — TikTok aceita fotos também (Photo Mode via Zernio).
+  it("tiktok aceita reel, image e carousel (Photo Mode)", () => {
+    expect(platformSupportsFormat("tiktok", "reel")).toBe(true);
+    expect(platformSupportsFormat("tiktok", "image")).toBe(true);
+    expect(platformSupportsFormat("tiktok", "carousel")).toBe(true);
+    expect(platformSupportsFormat("tiktok", "text")).toBe(false);
   });
 
   it("instagram e threads aceitam os 3 formatos", () => {

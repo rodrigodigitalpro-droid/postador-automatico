@@ -56,7 +56,10 @@ const PLATFORM_FORMATS: Record<Platform, ReadonlySet<string>> = {
   threads: new Set(["image", "carousel", "reel", "text"]),
   // YouTube Shorts: apenas vídeo vertical.
   youtube: new Set(["reel"]),
-  tiktok: new Set(["reel"]),
+  // M-156 — TikTok aceita FOTOS também (Photo Mode: carrossel de até 35
+  // imagens; o Zernio publica com media_type:"photo" + auto_add_music).
+  // Queixa real do fundador: "vejo carrosséis o tempo todo na plataforma".
+  tiktok: new Set(["reel", "image", "carousel"]),
   linkedin: new Set(["image", "carousel"]),
   kwai: new Set(["reel"]),
 };

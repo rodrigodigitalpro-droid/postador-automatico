@@ -100,6 +100,25 @@ export type ZernioPlatform = "tiktok" | "linkedin";
  * Fase 0 deve rodar com SELF_ONLY antes do primeiro público). `metadata` é
  * ecoado nos webhooks — é o mapa de volta pra nossa publication.
  */
+/** M-156 — TÍTULO do photo post do TikTok: o `content` de um post de FOTO
+ *  vira o título (90 chars, sem hashtags). Deriva da 1ª linha da legenda. PURA. */
+export function tiktokPhotoTitle(caption: string): string {
+  const firstLine =
+    caption
+      .split("\n")
+      .map((l) => l.trim())
+      .find((l) => l.length > 0) ?? "";
+  const noTags = firstLine
+    .replace(/#[\p{L}\p{N}_]+/gu, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (noTags.length <= 90) return noTags;
+  let cut = noTags.slice(0, 89);
+  const sp = cut.lastIndexOf(" ");
+  if (sp > 60) cut = cut.slice(0, sp);
+  return `${cut.trimEnd()}…`;
+}
+
 export function buildZernioPostPayload(input: {
   platform: ZernioPlatform;
   accountId: string;
@@ -112,8 +131,17 @@ export function buildZernioPostPayload(input: {
     input.caption,
     input.platform === "tiktok" ? TIKTOK_CAPTION_MAX : LINKEDIN_CAPTION_MAX
   );
+  // M-156 — PHOTO POST do TikTok (imagem/carrossel — Photo Mode, até 35
+  // imagens): contrato diferente do vídeo: content = TÍTULO (90 chars, sem
+  // hashtags) e a legenda completa vai em tiktokSettings.description (teto
+  // 4000 — nosso clamp de 2200 cabe folgado). auto_add_music deixa o TikTok
+  // pôr trilha em alta (padrão da rede pra carrossel).
+  const isTikTokPhoto =
+    input.platform === "tiktok" &&
+    input.media.length > 0 &&
+    input.media.every((m) => m.type === "image");
   const payload: Record<string, unknown> = {
-    content: caption,
+    content: isTikTokPhoto ? tiktokPhotoTitle(caption) : caption,
     mediaItems: input.media,
     platforms: [{ platform: input.platform, accountId: input.accountId }],
     publishNow: true,
@@ -126,11 +154,20 @@ export function buildZernioPostPayload(input: {
         process.env.ZERNIO_TIKTOK_PRIVACY ??
         "PUBLIC_TO_EVERYONE",
       allow_comment: true,
-      allow_duet: true,
-      allow_stitch: true,
       // Exigência legal do TikTok via API de terceiro (contrato do Zernio).
       content_preview_confirmed: true,
       express_consent_given: true,
+      ...(isTikTokPhoto
+        ? {
+            media_type: "photo",
+            description: caption,
+            photo_cover_index: 0,
+            auto_add_music: true,
+          }
+        : {
+            allow_duet: true,
+            allow_stitch: true,
+          }),
     };
   }
   return payload;

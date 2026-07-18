@@ -24,7 +24,7 @@ import {
   QUERY_POOL_PROVEN,
   QUERY_POOL_SURGING,
   rotateQueries,
-  utcDayIndex,
+  rotationWindowIndex,
   NEW_CANDIDATES_CAP,
   EXPIRED_FAIL_REASON,
   type RadarCandidate,
@@ -284,14 +284,16 @@ async function fetchYouTubeFromDono(userId: string): Promise<RadarCandidate[]> {
     // pool ampliado (o topo estável das 5 queries fixas esgotava no dedup —
     // deduped=0 em TODOS os runs de 10-14/07). Env presente → lista fixa do
     // usuário (sem rotação), comportamento antigo preservado.
-    const day = utcDayIndex();
-    // M-153 — 5→8 queries por modo/dia ("o radar só puxa 3 vídeos"): 16
-    // searches/dia ≈ 1.6k units da quota de 10k do YouTube Data API — folga.
-    // Env VIRAL_QUERIES_PER_DAY ajusta sem deploy.
+    // M-156b — semente por JANELA DE 6H (não por dia): o "Vasculhar agora"
+    // em horário diferente varre um trecho NOVO do pool (a semente diária
+    // fazia o manual repetir as queries da manhã e voltar vazio).
+    const seed = rotationWindowIndex();
+    // M-153 — 5→8 queries por modo/varredura: 16 searches ≈ 1.6k units da
+    // quota de 10k do YouTube Data API. Env VIRAL_QUERIES_PER_DAY ajusta.
     const queriesPerDay = envInt("VIRAL_QUERIES_PER_DAY", 8);
     const queries = process.env.VIRAL_YT_QUERIES
       ? parseCsvEnv(process.env.VIRAL_YT_QUERIES, DEFAULT_YT_QUERIES)
-      : rotateQueries(QUERY_POOL_PROVEN, queriesPerDay, day);
+      : rotateQueries(QUERY_POOL_PROVEN, queriesPerDay, seed);
     // M-119b — o surging usa a PRÓPRIA lista (curta): a matriz de teste real
     // provou que as queries ancoradas longas retornam ZERO em 48h/order=date.
     const surgingQueries = process.env.VIRAL_YT_QUERIES_SURGING
@@ -299,9 +301,9 @@ async function fetchYouTubeFromDono(userId: string): Promise<RadarCandidate[]> {
           process.env.VIRAL_YT_QUERIES_SURGING,
           DEFAULT_YT_QUERIES_SURGING
         )
-      : rotateQueries(QUERY_POOL_SURGING, queriesPerDay, day);
-    logger.info("discover-viral-clips: queries do dia (M-146 rotação)", {
-      day,
+      : rotateQueries(QUERY_POOL_SURGING, queriesPerDay, seed);
+    logger.info("discover-viral-clips: queries da janela (M-146/M-156b rotação)", {
+      seed,
       queries,
       surgingQueries,
     });

@@ -157,14 +157,29 @@ export async function publishToPlatform(
           "TikTok publica via Zernio — configure ZERNIO_API_KEY e ZERNIO_ACCOUNT_TIKTOK no motor (M-142)."
         );
       }
-      if (pub.format !== "reel" || !pub.mediaUrl) {
-        throw new PlatformUnavailableError("TikTok aceita apenas vídeo (reel).");
+      // M-156 — além do reel, o TikTok aceita FOTOS (Photo Mode): imagem
+      // única e carrossel viram photo post (o zernio-client monta media_type
+      // "photo" + description + auto_add_music).
+      let tiktokMedia: ZernioMediaItem[] = [];
+      if (pub.format === "reel" && pub.mediaUrl) {
+        tiktokMedia = [{ type: "video", url: pub.mediaUrl }];
+      } else if (pub.format === "image" && pub.mediaUrl) {
+        tiktokMedia = [{ type: "image", url: pub.mediaUrl }];
+      } else if (pub.format === "carousel") {
+        const urls = parseCarouselUrls(pub) ?? [];
+        // TikTok aceita até 35 imagens — nosso carrossel máx 10, folgado.
+        tiktokMedia = urls.map((url) => ({ type: "image" as const, url }));
+      }
+      if (tiktokMedia.length === 0) {
+        throw new PlatformUnavailableError(
+          "TikTok aceita vídeo (reel), imagem ou carrossel de imagens neste pipeline."
+        );
       }
       return publishViaZernio({
         platform: "tiktok",
         accountId: account.platformAccountId,
         caption,
-        media: [{ type: "video", url: pub.mediaUrl }],
+        media: tiktokMedia,
         publicationId: pub.id,
       });
     }
