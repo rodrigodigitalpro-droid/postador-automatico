@@ -46,13 +46,33 @@ export interface ResolvedXVideo {
  * twimg.com pro download na montagem). */
 const TWIMG_RE = /(^|\.)twimg\.com$/i;
 
+/** M-151 — post do X resolvido por INTEIRO (com ou sem vídeo). */
+export interface ResolvedXPost {
+  /** O post tem vídeo utilizável (CDN oficial)? */
+  hasVideo: boolean;
+  /** MP4 direto quando hasVideo (video.twimg.com). */
+  videoUrl: string | null;
+  thumbnailUrl: string | null;
+  /** Texto do post (combinado com o citado quando há quote — M-134). */
+  text: string | null;
+  /** @handle do autor (crédito). */
+  author: string | null;
+  /** Nome de exibição do autor (o card de print mostra os dois). */
+  authorName: string | null;
+  /** Avatar do autor (pbs.twimg.com) — o print usa a foto real. */
+  avatarUrl: string | null;
+  views: number;
+}
+
 /**
- * Resolve o vídeo de um post do X via api.fxtwitter.com. Timeout curto e
- * falha graciosa (null) — o caller parqueia o link como antes.
+ * M-151 — resolve um post do X por inteiro via api.fxtwitter.com: texto,
+ * autor, avatar e (quando houver) o vídeo. Um post de TEXTO PURO volta com
+ * hasVideo=false e o texto preenchido — vira candidato de tweet-PRINT.
+ * Timeout curto e falha graciosa (null).
  */
-export async function resolveXVideo(
+export async function resolveXPost(
   statusUrl: string,
-): Promise<ResolvedXVideo | null> {
+): Promise<ResolvedXPost | null> {
   const id = parseXStatusUrl(statusUrl);
   if (!id) return null;
   try {
@@ -64,7 +84,11 @@ export async function resolveXVideo(
     interface FxTweet {
       text?: string;
       views?: number;
-      author?: { screen_name?: string; name?: string };
+      author?: {
+        screen_name?: string;
+        name?: string;
+        avatar_url?: string;
+      };
       media?: {
         videos?: Array<{ url?: string; thumbnail_url?: string; type?: string }>;
       };
@@ -78,15 +102,15 @@ export async function resolveXVideo(
     // post com o vídeo): o texto/contexto vive no tweet DE FORA e o vídeo no
     // CITADO. Sem este fallback o link parqueava sem vídeo e sem frase.
     const video = pickVideo(tweet) ?? pickVideo(tweet?.quote);
-    if (!video?.url) return null;
-    // Anti-SSRF: só MP4 do CDN oficial do X.
-    let host = '';
-    try {
-      host = new URL(video.url).hostname;
-    } catch {
-      return null;
+    // Anti-SSRF: só MP4 do CDN oficial do X (vídeo fora do CDN = sem vídeo).
+    let videoUrl: string | null = null;
+    if (video?.url) {
+      try {
+        if (TWIMG_RE.test(new URL(video.url).hostname)) videoUrl = video.url;
+      } catch {
+        videoUrl = null;
+      }
     }
-    if (!TWIMG_RE.test(host)) return null;
 
     // M-134 — o tweet CITADO carrega o ASSUNTO (caso real: o comentário de
     // fora dizia "our Chief Motion Designer built this feature" sem nomear a
@@ -98,14 +122,48 @@ export async function resolveXVideo(
       outerText && quoteText && outerText !== quoteText
         ? `${outerText}\n\n[post citado] ${quoteText}`
         : outerText || quoteText;
+
+    // Avatar só do CDN oficial (pbs.twimg.com) — mesma régua anti-SSRF.
+    let avatarUrl: string | null = null;
+    const rawAvatar = tweet?.author?.avatar_url;
+    if (rawAvatar) {
+      try {
+        if (TWIMG_RE.test(new URL(rawAvatar).hostname)) avatarUrl = rawAvatar;
+      } catch {
+        avatarUrl = null;
+      }
+    }
+
     return {
-      videoUrl: video.url,
-      thumbnailUrl: video.thumbnail_url ?? null,
+      hasVideo: Boolean(videoUrl),
+      videoUrl,
+      thumbnailUrl: video?.thumbnail_url ?? null,
       text: combined ? combined.slice(0, 500) : null,
       author: tweet?.author?.screen_name ? `@${tweet.author.screen_name}` : null,
+      authorName: tweet?.author?.name ?? null,
+      avatarUrl,
       views: Number.isFinite(tweet?.views) ? Number(tweet?.views) : 0,
     };
   } catch {
     return null;
   }
+}
+
+/**
+ * Resolve o vídeo de um post do X via api.fxtwitter.com. Timeout curto e
+ * falha graciosa (null) — o caller parqueia o link como antes.
+ * (M-151: agora é um adaptador fino sobre resolveXPost — contrato preservado.)
+ */
+export async function resolveXVideo(
+  statusUrl: string,
+): Promise<ResolvedXVideo | null> {
+  const post = await resolveXPost(statusUrl);
+  if (!post?.hasVideo || !post.videoUrl) return null;
+  return {
+    videoUrl: post.videoUrl,
+    thumbnailUrl: post.thumbnailUrl,
+    text: post.text,
+    author: post.author,
+    views: post.views,
+  };
 }

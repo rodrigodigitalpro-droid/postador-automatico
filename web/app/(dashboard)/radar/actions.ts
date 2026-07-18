@@ -10,7 +10,7 @@ import { viralCandidates, socialAccounts } from '@/db/schema';
 import { eq, and } from 'drizzle-orm';
 import { getUserAccess, PAYWALL_MESSAGE } from '@/lib/access';
 import { triggerTask } from '@/lib/trigger';
-import { resolveXVideo } from '@/lib/x-video';
+import { resolveXPost } from '@/lib/x-video';
 
 // ============================================================
 // M-111 — RADAR DE VIRAIS (actions do painel).
@@ -82,14 +82,15 @@ export async function buildViralReel(
     // Ownership: o candidato tem que ser do dono do radar logado (IDOR).
     const candidate = await getOwnedCandidate(parsed.data.candidateId, userId);
 
-    // Guarda de mídia: sem video_url resolvido não há o que montar (ex.:
-    // YouTube — o download automático chega depois). A UI já desabilita o
-    // botão, mas a server action é a fronteira REAL.
-    if (!candidate.videoUrl) {
+    // Guarda de mídia: sem video_url resolvido não há o que montar — EXCETO
+    // YouTube (M-152): a task baixa o clipe na montagem via yt-dlp (o
+    // sourceUrl basta). A UI já desabilita o botão, mas a server action é a
+    // fronteira REAL.
+    if (!candidate.videoUrl && candidate.sourcePlatform !== 'youtube') {
       return {
         success: false,
         error:
-          'Este candidato ainda não tem vídeo pra montar (YouTube: assista na fonte; o download automático chega depois).',
+          'Este candidato ainda não tem vídeo pra montar. Post de texto do X? Use "Montar post".',
       };
     }
 
@@ -189,6 +190,136 @@ export async function buildViralReel(
     revalidatePath('/radar');
     revalidatePath('/dashboard');
 
+    return { success: true };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Erro desconhecido';
+    return { success: false, error: message };
+  }
+}
+
+// ============================================================
+// ACTION 1b (M-151): buildTweetPrint — post de TEXTO do X vira post de
+// IMAGEM (card de tweet estilo print) + legenda automática. Mesmo contrato
+// de segurança do buildViralReel: pending SEMPRE, fonte creditada.
+// ============================================================
+
+const buildTweetPrintSchema = z.object({
+  candidateId: z.string().min(1),
+  // Ângulo da legenda é OPCIONAL (a IA escreve a legenda a partir do texto
+  // do próprio post; a frase, quando dada, direciona o ângulo).
+  phrase: z
+    .string()
+    .trim()
+    .max(280, 'O ângulo é muito longo (máx. 280 caracteres).')
+    .optional(),
+});
+
+export type BuildTweetPrintResult =
+  | { success: true }
+  | { success: false; error: string };
+
+export async function buildTweetPrint(
+  candidateId: string,
+  phrase?: string,
+): Promise<BuildTweetPrintResult> {
+  const session = await auth.api.getSession({ headers: await headers() });
+  if (!session?.user?.id) {
+    redirect('/login');
+  }
+  const userId = session.user.id;
+
+  const parsed = buildTweetPrintSchema.safeParse({ candidateId, phrase });
+  if (!parsed.success) {
+    return { success: false, error: parsed.error.errors[0]?.message ?? 'Dados inválidos' };
+  }
+
+  try {
+    const candidate = await getOwnedCandidate(parsed.data.candidateId, userId);
+
+    if (candidate.sourcePlatform !== 'x-text') {
+      return {
+        success: false,
+        error: 'Este candidato não é um post de texto do X — use "Montar reel".',
+      };
+    }
+    if (candidate.status !== 'new') {
+      const MOTIVO: Record<string, string> = {
+        building: 'Este post já está sendo montado — aguarde entrar na fila.',
+        used: 'Este post já virou publicação — veja na fila do dashboard.',
+        dismissed: 'Este candidato foi descartado.',
+        failed: 'Este candidato falhou — descarte-o e cole o link de novo.',
+      };
+      return {
+        success: false,
+        error: MOTIVO[candidate.status] ?? 'Este candidato não pode ser montado agora.',
+      };
+    }
+
+    const { entitled } = await getUserAccess(userId);
+    if (!entitled) {
+      return { success: false, error: PAYWALL_MESSAGE };
+    }
+
+    const [account] = await db
+      .select({ id: socialAccounts.id })
+      .from(socialAccounts)
+      .where(
+        and(
+          eq(socialAccounts.userId, userId),
+          eq(socialAccounts.platform, 'instagram'),
+          eq(socialAccounts.isActive, true),
+        ),
+      )
+      .limit(1);
+    if (!account) {
+      return { success: false, error: 'Conecte uma conta do Instagram primeiro.' };
+    }
+
+    // Claim atômico (mesmo lock otimista do buildViralReel).
+    const claimed = await db
+      .update(viralCandidates)
+      .set({ status: 'building' })
+      .where(
+        and(
+          eq(viralCandidates.id, candidate.id),
+          eq(viralCandidates.userId, userId),
+          eq(viralCandidates.status, 'new'),
+        ),
+      )
+      .returning({ id: viralCandidates.id });
+    if (claimed.length === 0) {
+      return {
+        success: false,
+        error: 'Este post já está sendo montado — aguarde entrar na fila.',
+      };
+    }
+
+    const trigger = await triggerTask('assemble-tweet-print', {
+      candidateId: candidate.id,
+      socialAccountId: account.id,
+      userId,
+      ...(parsed.data.phrase ? { phrase: parsed.data.phrase } : {}),
+    });
+
+    if (!trigger.ok) {
+      await db
+        .update(viralCandidates)
+        .set({ status: 'new' })
+        .where(
+          and(
+            eq(viralCandidates.id, candidate.id),
+            eq(viralCandidates.userId, userId),
+            eq(viralCandidates.status, 'building'),
+          ),
+        );
+      return {
+        success: false,
+        error: `Não foi possível iniciar a montagem: ${trigger.error}`,
+      };
+    }
+
+    revalidatePath('/radar');
+    revalidatePath('/dashboard');
     return { success: true };
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Erro desconhecido';
@@ -314,9 +445,26 @@ export async function addManualCandidate(
       };
     }
 
-    // M-123 — link do X? Resolve o MP4 + texto + autor na hora (fxtwitter).
-    // Falha graciosa: null → parqueia como antes (sem vídeo, botão travado).
-    const xVideo = await resolveXVideo(parsed.data.url);
+    // M-123/M-151 — link do X? Resolve o post INTEIRO na hora (fxtwitter):
+    // com vídeo → candidato de tweet-REEL ('x'); TEXTO puro → candidato de
+    // tweet-PRINT ('x-text', o card do tweet vira post de imagem). Falha
+    // graciosa: null → parqueia como antes (sem vídeo, botão travado).
+    const xPost = await resolveXPost(parsed.data.url);
+    const sourcePlatform = xPost?.hasVideo
+      ? 'x'
+      : xPost?.text
+        ? 'x-text'
+        : 'manual';
+    const resolvedFields = xPost
+      ? {
+          sourcePlatform,
+          videoUrl: xPost.videoUrl,
+          thumbnailUrl: xPost.thumbnailUrl,
+          title: xPost.text ?? parsed.data.url,
+          author: xPost.author,
+          score: xPost.views,
+        }
+      : null;
 
     let candidateId: string | null = null;
     if (existing) {
@@ -328,16 +476,7 @@ export async function addManualCandidate(
         .set({
           status: 'new',
           failReason: null,
-          ...(xVideo
-            ? {
-                sourcePlatform: 'x',
-                videoUrl: xVideo.videoUrl,
-                thumbnailUrl: xVideo.thumbnailUrl,
-                title: xVideo.text ?? parsed.data.url,
-                author: xVideo.author,
-                score: xVideo.views,
-              }
-            : {}),
+          ...(resolvedFields ?? {}),
         })
         .where(
           and(eq(viralCandidates.id, existing.id), eq(viralCandidates.userId, userId)),
@@ -349,15 +488,16 @@ export async function addManualCandidate(
         .insert(viralCandidates)
         .values({
           userId,
-          sourcePlatform: xVideo ? 'x' : 'manual',
+          sourcePlatform,
           sourceUrl: parsed.data.url,
-          // X resolvido → MP4 do CDN oficial (destrava Montar reel + autopilot);
+          // X com vídeo → MP4 do CDN (destrava Montar reel + autopilot);
+          // X texto → sem vídeo, mas destrava "Montar post" (print — M-151);
           // IG/TikTok → sem vídeo, o botão fica travado (parqueia a descoberta).
-          videoUrl: xVideo?.videoUrl ?? null,
-          thumbnailUrl: xVideo?.thumbnailUrl ?? null,
-          title: xVideo?.text ?? parsed.data.url,
-          author: xVideo?.author ?? null,
-          score: xVideo?.views ?? 0,
+          videoUrl: xPost?.videoUrl ?? null,
+          thumbnailUrl: xPost?.thumbnailUrl ?? null,
+          title: xPost?.text ?? parsed.data.url,
+          author: xPost?.author ?? null,
+          score: xPost?.views ?? 0,
           status: 'new',
         })
         // Corrida entre duas abas: o SELECT acima não viu, o UNIQUE segura.
@@ -371,7 +511,7 @@ export async function addManualCandidate(
     // pro campo já vir preenchido no card (o AutoRefresh do /radar traz a frase
     // quando pronta). BEST-EFFORT: falha do disparo NUNCA falha o paste — o
     // fluxo de hoje (campo vazio, o humano escreve) segue valendo.
-    if (xVideo && candidateId) {
+    if (xPost && candidateId) {
       const trigger = await triggerTask('enrich-radar-candidate', {
         candidateId,
         userId,
@@ -384,7 +524,7 @@ export async function addManualCandidate(
     }
 
     revalidatePath('/radar');
-    return { success: true, resolved: Boolean(xVideo) };
+    return { success: true, resolved: Boolean(xPost) };
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Erro desconhecido';
     return { success: false, error: message };

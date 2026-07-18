@@ -13,6 +13,7 @@ import { stripMarkdown } from "../orchestration/publication-row.js";
 /** Rótulo humano da plataforma de origem pra legenda do crédito. */
 export function platformLabel(p: string): string {
   if (p === "x") return "X"; // M-134 — "via @autor — x" minúsculo ficava torto na legenda
+  if (p === "x-text") return "X"; // M-151 — post de texto do X (tweet-print)
   if (p === "reddit") return "Reddit";
   if (p === "youtube") return "YouTube";
   return p || "fonte";
@@ -36,9 +37,12 @@ export type TweetReelCreditInput = Omit<TweetReelCaptionInput, "phrase">;
  */
 export function buildSourceCreditBlock(input: TweetReelCreditInput): string {
   const author = (input.author || "").trim();
+  // M-151 — post de TEXTO (tweet-print) leva 💬 ("print de conversa"), clipe
+  // de vídeo segue com 🎥. O crédito continua 100% determinístico.
+  const emoji = input.sourcePlatform === "x-text" ? "💬" : "🎥";
   const via = author
-    ? `🎥 via ${author} — ${platformLabel(input.sourcePlatform)}`
-    : `🎥 via ${platformLabel(input.sourcePlatform)}`;
+    ? `${emoji} via ${author} — ${platformLabel(input.sourcePlatform)}`
+    : `${emoji} via ${platformLabel(input.sourcePlatform)}`;
   return `${via}\n\nFonte original: ${input.sourceUrl}`;
 }
 

@@ -14,6 +14,7 @@ import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from '@/comp
 import { Input } from '@/components/ui/input';
 import {
   buildViralReel,
+  buildTweetPrint,
   dismissCandidate,
   addManualCandidate,
 } from '@/app/(dashboard)/radar/actions';
@@ -41,6 +42,8 @@ const SOURCE_META: Record<
   manual: { label: 'Manual', icon: Link2, variant: 'outline' },
   // M-123 — link do X colado pelo fundador e resolvido na hora (vídeo pronto).
   x: { label: 'X', icon: Link2, variant: 'secondary' },
+  // M-151 — post de TEXTO do X: vira post de IMAGEM (print do tweet + legenda).
+  'x-text': { label: 'X · texto', icon: Link2, variant: 'secondary' },
 };
 
 /**
@@ -89,9 +92,15 @@ export function ViralCandidateCard({ candidate }: ViralCandidateCardProps) {
   const SourceIcon = source.icon;
   const sourceLink = safeHref(candidate.sourceUrl);
 
-  // Sem video_url = não dá pra montar (YouTube: assista na fonte; download
-  // automático chega depois). Manual sem resolução também cai aqui.
-  const canBuild = Boolean(candidate.videoUrl) && candidate.status === 'new';
+  // M-151 — post de TEXTO do X: monta um POST DE IMAGEM (print), não reel.
+  const isTextPost = candidate.sourcePlatform === 'x-text';
+  // M-152 — YouTube agora monta SEM videoUrl (a task baixa o clipe via
+  // yt-dlp na montagem). Manual (IG/TikTok) sem resolução segue travado.
+  const canBuild =
+    !isTextPost &&
+    candidate.status === 'new' &&
+    (Boolean(candidate.videoUrl) || candidate.sourcePlatform === 'youtube');
+  const canBuildPrint = isTextPost && candidate.status === 'new';
   const isFailed = candidate.status === 'failed';
 
   const PHRASE_MIN = 10;
@@ -120,6 +129,30 @@ export function ViralCandidateCard({ candidate }: ViralCandidateCardProps) {
       } else {
         // HONESTIDADE: o reel entra na FILA DE APROVAÇÃO — nunca "vai publicar".
         toast.success('Montando — o reel entra na fila de aprovação em alguns minutos.');
+        router.refresh();
+      }
+    });
+  }
+
+  // M-151 — montar POST DE PRINT (post de texto do X). O ângulo é OPCIONAL:
+  // a IA escreve a legenda a partir do próprio texto do post.
+  function handleBuildPrint() {
+    const trimmed = phrase.trim();
+    if (trimmed.length > PHRASE_MAX) {
+      setError('O ângulo é muito longo (máx. 280 caracteres).');
+      return;
+    }
+    setError(null);
+    startTransition(async () => {
+      const result = await buildTweetPrint(
+        candidate.id,
+        trimmed.length > 0 ? trimmed : undefined,
+      );
+      if (!result.success) {
+        setError(result.error);
+        toast.error(result.error);
+      } else {
+        toast.success('Montando — o post entra na fila de aprovação em instantes.');
         router.refresh();
       }
     });
@@ -228,15 +261,23 @@ export function ViralCandidateCard({ candidate }: ViralCandidateCardProps) {
           {!isFailed && (
             <div>
               <label className="mb-1 block text-xs text-muted-foreground">
-                Frase pro reel (recontextualização em PT-BR)
+                {isTextPost
+                  ? 'Ângulo da legenda (opcional — a IA escreve a partir do post)'
+                  : 'Frase pro reel (recontextualização em PT-BR)'}
               </label>
               <Textarea
                 value={phrase}
                 onChange={(e) => setPhrase(e.target.value)}
-                placeholder="Escreva a frase que aparece no reel recontextualizando o vídeo…"
+                placeholder={
+                  isTextPost
+                    ? 'Opcional: qual ângulo a legenda deve tomar sobre este post…'
+                    : 'Escreva a frase que aparece no reel recontextualizando o vídeo…'
+                }
                 className="min-h-[70px] resize-none text-sm"
                 disabled={isPending}
-                aria-label="Frase de recontextualização"
+                aria-label={
+                  isTextPost ? 'Ângulo da legenda' : 'Frase de recontextualização'
+                }
               />
               <p
                 className={`mt-1 text-right text-xs ${
@@ -260,7 +301,23 @@ export function ViralCandidateCard({ candidate }: ViralCandidateCardProps) {
             {/* M-128 — SEM seletor de conta (regra do fundador: "sempre
                 simplificar"): o reel publica nas redes conectadas/padrão da
                 conta, igual ao post diário — o fan-out do publish resolve. */}
+            {/* M-151 — post de TEXTO do X: monta um POST DE IMAGEM (print). */}
+            {!isFailed && canBuildPrint && (
+              <Button
+                variant="default"
+                size="sm"
+                onClick={handleBuildPrint}
+                disabled={isPending || phraseTooLong}
+              >
+                {isPending ? (
+                  <><Loader2 className="mr-1 size-3 animate-spin" />Montando...</>
+                ) : (
+                  <><Check className="mr-1 size-3" />Montar post</>
+                )}
+              </Button>
+            )}
             {!isFailed &&
+              !isTextPost &&
               (canBuild ? (
                 <Button
                   variant="default"
@@ -275,8 +332,8 @@ export function ViralCandidateCard({ candidate }: ViralCandidateCardProps) {
                   )}
                 </Button>
               ) : (
-                // Sem video_url: botão travado com o PORQUÊ (honestidade — o
-                // YouTube ainda não baixa; o download automático chega depois).
+                // Sem video_url e sem download automático (IG/TikTok): botão
+                // travado com o PORQUÊ (honestidade).
                 <Tooltip>
                   <TooltipTrigger>
                     <Button variant="default" size="sm" disabled className="cursor-not-allowed">
@@ -284,7 +341,7 @@ export function ViralCandidateCard({ candidate }: ViralCandidateCardProps) {
                     </Button>
                   </TooltipTrigger>
                   <TooltipContent>
-                    YouTube: assista na fonte; download automático chega depois.
+                    Instagram/TikTok ainda não têm download — o link fica parqueado pra referência.
                   </TooltipContent>
                 </Tooltip>
               ))}

@@ -232,9 +232,9 @@ export const assembleTweetReel = task({
         );
     };
 
-    // Sem clipe direto conhecido → falha clara (o resolvedor de URL é de outro
-    // executor; aqui exigimos video_url pronto).
-    if (!candidate.videoUrl) {
+    // Sem clipe direto conhecido → falha clara — EXCETO YouTube (M-152): o
+    // clipe é baixado ADIANTE via yt-dlp direto do sourceUrl.
+    if (!candidate.videoUrl && candidate.sourcePlatform !== "youtube") {
       await markFailed("video_url ausente (clipe não resolvido)");
       return { ok: false as const, reason: "video_url ausente" };
     }
@@ -325,7 +325,33 @@ export const assembleTweetReel = task({
       }
 
       // ── Download do clipe (teto 200MB + timeout) ──────────────────────────
-      videoPath = await downloadToTemp(candidate.videoUrl, "mp4");
+      // M-152 — YouTube sem videoUrl direto: baixa via yt-dlp (container tem
+      // python + yt-dlp via requirements). Erro do YouTube (bot check em IP de
+      // datacenter acontece) → markFailed com o motivo REAL no card do radar.
+      if (!candidate.videoUrl && candidate.sourcePlatform === "youtube") {
+        const outPath = join(tmpdir(), `ytclip-${randomUUID()}.mp4`);
+        const dlResult = await python.runScript(
+          "./src/python/download_video.py",
+          [JSON.stringify({ url: candidate.sourceUrl, out_path: outPath })]
+        );
+        let parsedDl: { ok?: boolean; path?: string; error?: string } = {};
+        try {
+          parsedDl = JSON.parse((dlResult.stdout ?? "").trim());
+        } catch {
+          parsedDl = { ok: false, error: "resposta ilegível do downloader" };
+        }
+        if (!parsedDl.ok || !parsedDl.path) {
+          throw new Error(
+            `download do YouTube falhou: ${parsedDl.error ?? "motivo desconhecido"}`
+          );
+        }
+        videoPath = parsedDl.path;
+        console.log(
+          `[assemble-tweet-reel] M-152: clipe do YouTube baixado via yt-dlp (${videoPath})`
+        );
+      } else {
+        videoPath = await downloadToTemp(candidate.videoUrl!, "mp4");
+      }
       // Faixa DASH de áudio separada do Reddit (v.redd.it), quando conhecida.
       if (candidate.audioUrl) {
         try {
