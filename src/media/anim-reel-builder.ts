@@ -142,10 +142,18 @@ export async function buildAnimatedReel(
 
   // M-112 #video-de-fundo — CONTRATO V5: o chamador passa scene.video como CAMINHO
   // ABSOLUTO local de um mp4 de b-roll. O <video src> no HTML precisa ser RELATIVO
-  // ao próprio HTML (senão o Chrome não acha o arquivo via file://), então copiamos
-  // cada clipe pro dir temp como scene_<i>.mp4 e reescrevemos o campo pro nome
-  // relativo. Clipe ausente/inexistente → cena cai no comportamento atual (imagem/
-  // ícone) sem quebrar o render (mesma doutrina de fallback gracioso do motor).
+  // ao próprio HTML (senão o Chrome não acha o arquivo via file://), então cada
+  // clipe entra no dir temp e o campo é reescrito pro nome relativo. Clipe
+  // ausente/inexistente → cena cai no comportamento atual (imagem/ícone) sem
+  // quebrar o render (mesma doutrina de fallback gracioso do motor).
+  //
+  // M-150 — TRANSCODE pra WebM/VP8 720p (caso real 17/07: reel de prod saiu com
+  // TODAS as cenas planas — coverage aprovou porque scene.video existia, mas o
+  // Chrome do container não pintou o MP4; em máquina CPU o H.264 1080p+ do
+  // Pixabay seeka lento (timeouts de 500ms) e chromium de servidor pode nem TER
+  // codec H.264, que é proprietário). VP8 é codec LIVRE (todo Chromium decodifica)
+  // e 720p sem áudio seeka rápido. Transcode falhou → copia o mp4 como antes
+  // (nunca pior que o comportamento anterior).
   let hasBgVideo = false;
   for (let i = 0; i < data.scenes.length; i++) {
     const abs = data.scenes[i].video;
@@ -155,8 +163,38 @@ export async function buildAnimatedReel(
       data.scenes[i] = { ...data.scenes[i], video: undefined };
       continue;
     }
-    const rel = `scene_${i}.mp4`;
-    await fs.copyFile(abs, path.join(dir, rel));
+    let rel = `scene_${i}.webm`;
+    try {
+      await execFileAsync(
+        ffmpegBin(),
+        [
+          "-y",
+          "-i",
+          abs,
+          "-an",
+          "-vf",
+          "scale=-2:1280:force_original_aspect_ratio=increase,crop=720:1280",
+          "-c:v",
+          "libvpx",
+          "-b:v",
+          "1200k",
+          "-deadline",
+          "realtime",
+          "-cpu-used",
+          "8",
+          path.join(dir, rel),
+        ],
+        { maxBuffer: 64 * 1024 * 1024, timeout: 60_000 }
+      );
+    } catch (err) {
+      console.warn(
+        `[anim-reel] M-150: transcode WebM da cena ${i} falhou (${
+          err instanceof Error ? err.message.slice(0, 90) : String(err)
+        }) — usando o mp4 original`
+      );
+      rel = `scene_${i}.mp4`;
+      await fs.copyFile(abs, path.join(dir, rel));
+    }
     // reescreve pro nome RELATIVO (o HTML vive no mesmo dir → file:// resolve)
     data.scenes[i] = { ...data.scenes[i], video: rel };
     hasBgVideo = true;
@@ -233,6 +271,34 @@ export async function buildAnimatedReel(
         if (ready || Date.now() > readyDeadline) break;
         await new Promise((r) => setTimeout(r, 50));
       }
+      // M-150 — SONDA de diagnóstico: estado REAL de cada <video> depois da
+      // espera. readyState<2 = o Chrome NÃO decodificou (codec ausente/arquivo
+      // ruim) — é o log que diferencia "codec" de "lentidão" em prod (caso
+      // 17/07: cenas planas sem nenhum log acionável). error != null idem.
+      const videoStates = await page.evaluate(() => {
+        const doc = (globalThis as any).document;
+        const vids = Array.from(doc.querySelectorAll("video")) as any[];
+        return vids.map((v, i) => ({
+          i,
+          src: String(v.getAttribute("src") ?? ""),
+          readyState: v.readyState as number,
+          error: v.error ? String(v.error.code) : null,
+        }));
+      });
+      const broken = videoStates.filter(
+        (v: { readyState: number; error: string | null }) =>
+          v.readyState < 2 || v.error !== null
+      );
+      if (broken.length > 0) {
+        console.warn(
+          `[anim-reel] M-150: ${broken.length}/${videoStates.length} vídeo(s) de fundo NÃO carregaram ` +
+            `(codec/arquivo): ${JSON.stringify(broken)} — essas cenas sairão sem fundo`
+        );
+      } else {
+        console.log(
+          `[anim-reel] M-150: ${videoStates.length} vídeo(s) de fundo carregados e prontos`
+        );
+      }
     }
     const total: number = await page.evaluate(
       () => (globalThis as any).__TOTAL_MS__ as number
@@ -249,7 +315,13 @@ export async function buildAnimatedReel(
       // clipe. Poll de ~10ms com teto de 500ms/frame (vídeo local seeka em ~1-2 polls);
       // sem clipe de fundo, __seeking() é sempre false → loop cai no 1º check (sem custo).
       if (hasBgVideo) {
-        const seekDeadline = Date.now() + 500;
+        // M-150 — teto de seek sobe de 500ms → 2000ms (env REEL_SEEK_TIMEOUT_MS):
+        // na máquina CPU do container, 500ms estourava em massa e os frames
+        // saíam SEM o vídeo pintado (o "reel de slides" de 17/07). Com os clipes
+        // em WebM 720p o seek típico cai pra ~1-2 polls; o teto maior é só a
+        // folga pro pior caso.
+        const seekTimeoutMs = Number(process.env.REEL_SEEK_TIMEOUT_MS ?? 2000);
+        const seekDeadline = Date.now() + seekTimeoutMs;
         // eslint-disable-next-line no-constant-condition
         while (true) {
           const seeking = await page.evaluate(
@@ -259,7 +331,7 @@ export async function buildAnimatedReel(
           if (Date.now() > seekDeadline) {
             // review M-112 — timeout silencioso escondia frame borrado/atrasado.
             console.warn(
-              `[anim-reel] seek timeout (500ms) no frame ${i} — frame pode estar atrasado`
+              `[anim-reel] seek timeout (${seekTimeoutMs}ms) no frame ${i} — frame pode estar atrasado`
             );
             break;
           }

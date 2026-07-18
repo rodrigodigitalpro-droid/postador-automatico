@@ -122,13 +122,17 @@ export const postCustomTask = task({
 
     // Produz + enfileira. providedContent pula a IA; forcePending garante que o
     // post entra como 'pending' (revisão humana antes de publicar).
-    const result = await enqueueContentTask.triggerAndWait({
-      clientConfig: parsed.data,
-      providedContent: parsedContent.data,
-      forcePending: true,
-      targetPlatforms,
-      scheduledFor: payload.scheduledFor,
-    });
+    const result = await enqueueContentTask.triggerAndWait(
+      {
+        clientConfig: parsed.data,
+        providedContent: parsedContent.data,
+        forcePending: true,
+        targetPlatforms,
+        scheduledFor: payload.scheduledFor,
+      },
+      // M-150 — mesma fila por conta do autopilot (geração serializada).
+      { concurrencyKey: parsed.data.clientId }
+    );
 
     if (!result.ok) {
       logger.error("post-custom: enqueue-content falhou", {

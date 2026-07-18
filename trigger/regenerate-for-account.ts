@@ -146,14 +146,18 @@ export const regenerateForAccountTask = task({
     // W-36 — com publicationId, reescreve o MESMO post (in-place). Usamos
     // triggerAndWait pra saber se a geração falhou e, nesse caso, destravar o
     // card (status volta de 'regenerating' pra 'pending', conteúdo antigo intacto).
-    const result = await enqueueContentTask.triggerAndWait({
-      clientConfig: parsed.data,
-      recentFormats,
-      targetPlatforms,
-      replacePublicationId: payload.publicationId,
-      forcePending: payload.forcePending,
-      forceFormat: payload.forceFormat,
-    });
+    const result = await enqueueContentTask.triggerAndWait(
+      {
+        clientConfig: parsed.data,
+        recentFormats,
+        targetPlatforms,
+        replacePublicationId: payload.publicationId,
+        forcePending: payload.forcePending,
+        forceFormat: payload.forceFormat,
+      },
+      // M-150 — mesma fila por conta (o regenerar não corre com o autopilot).
+      { concurrencyKey: parsed.data.clientId }
+    );
 
     if (!result.ok) {
       logger.error("regenerate-for-account: enqueue-content falhou", {

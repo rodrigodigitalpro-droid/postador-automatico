@@ -108,6 +108,13 @@ async function flipFirstAttemptToApproved(
 
 export const enqueueContentTask = task({
   id: "enqueue-content",
+  // M-150 — GERAÇÃO SERIALIZADA POR CONTA: caso real 17/07, dois posts sobre
+  // "resumir PDF com Gemini" nasceram com 36s de diferença em runs PARALELOS
+  // — o anti-repetição (loadRecentContent) do 2º leu o banco ANTES do INSERT
+  // do 1º. Com concurrencyLimit 1 + concurrencyKey por conta (passada pelos
+  // callers), o 2º slot só gera depois do 1º inserir → o recentContent o vê.
+  // Contas diferentes NÃO se bloqueiam (fila por key).
+  queue: { concurrencyLimit: 1 },
   // M-136/M-137 (review) — o juiz agora tem escada de quota (45-165s de
   // backoff) e o run pode conter gate + juiz visual: o default de 300s ficou
   // borderline. Mesmo teto do generate-content.

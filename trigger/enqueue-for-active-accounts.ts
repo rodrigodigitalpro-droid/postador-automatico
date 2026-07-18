@@ -378,13 +378,19 @@ export const enqueueForActiveAccountsTask = schedules.task({
             }
           }
 
-          await enqueueContentTask.trigger({
-            clientConfig: parsed.data,
-            recentFormats,
-            scheduledFor: scheduledFor.toISOString(),
-            targetPlatforms,
-            forceFormat,
-          });
+          // M-150 — concurrencyKey serializa a geração POR CONTA: o slot 2 só
+          // gera depois do slot 1 inserir, e o anti-repetição enxerga o post
+          // anterior (contas diferentes seguem paralelas).
+          await enqueueContentTask.trigger(
+            {
+              clientConfig: parsed.data,
+              recentFormats,
+              scheduledFor: scheduledFor.toISOString(),
+              targetPlatforms,
+              forceFormat,
+            },
+            { concurrencyKey: parsed.data.clientId }
+          );
           enqueued++;
           logger.info("enqueue-for-active-accounts: conteúdo enfileirado", {
             socialAccountId: account.id,
