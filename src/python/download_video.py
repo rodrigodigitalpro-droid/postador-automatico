@@ -36,7 +36,9 @@ MAX_BYTES = 200 * 1024 * 1024
 
 
 def fail(msg: str) -> None:
-    print(json.dumps({"ok": False, "error": msg[:400]}))
+    # 900 chars: o diagnóstico M-152d (estado do pot server + tail do log do
+    # yt-dlp) precisa caber — 400 truncava exatamente a parte acionável.
+    print(json.dumps({"ok": False, "error": msg[:900]}))
     sys.exit(0)
 
 
@@ -124,7 +126,10 @@ def main() -> None:
         "max_filesize": MAX_BYTES,
         "noplaylist": True,
         "quiet": True,
-        "no_warnings": True,
+        # M-152d(2) — warnings LIGADOS e coletados pelo logger abaixo: o erro
+        # final anexa o diagnóstico (server do token subiu? token foi pedido?
+        # qual client reclamou?) — 4º run falhou e não dava pra saber o porquê.
+        "no_warnings": False,
         "socket_timeout": 30,
         "retries": 2,
         "merge_output_format": "mp4",
@@ -134,6 +139,33 @@ def main() -> None:
         # completa no MELHORIAS M-152c): web sem token = storyboards; android
         # ignora cookies = bot check em datacenter; "tv" = DRM.
     }
+
+    # M-152d(2) — coletor de mensagens do yt-dlp pro diagnóstico do erro.
+    log_tail: list[str] = []
+
+    class _CollectingLogger:
+        def _keep(self, m: str) -> None:
+            t = str(m).strip()
+            if t:
+                log_tail.append(t[:200])
+                del log_tail[:-12]  # só as últimas 12
+
+        def debug(self, m: str) -> None:
+            # mensagens "[debug] " são ruído; as demais (fase de extração,
+            # PO token do plugin) interessam.
+            if not str(m).startswith("[debug]"):
+                self._keep(m)
+
+        def info(self, m: str) -> None:
+            self._keep(m)
+
+        def warning(self, m: str) -> None:
+            self._keep("WARN: " + str(m))
+
+        def error(self, m: str) -> None:
+            self._keep("ERR: " + str(m))
+
+    ydl_opts["logger"] = _CollectingLogger()
 
     # M-152b — o YouTube bloqueia download de IP de datacenter sem sessão
     # ("Sign in to confirm you're not a bot" — caso real 18/07). Env OPCIONAL
@@ -184,7 +216,20 @@ def main() -> None:
                 # rápida em datacenter); o motivo entra no erro em vez de
                 # sumir (1º teste falhou mudo e custou um ciclo de deploy).
                 msg += f" | probe de formatos falhou: {str(probe_err)[:150]}"
-        fail(f"download falhou: {msg}")
+        # M-152d(2) — diagnóstico completo no erro: estado do server de PO
+        # token + últimas mensagens do yt-dlp (mostra se o token foi pedido
+        # e qual client reclamou). Sem isto, cada falha custa um ciclo cego.
+        pot_state = pot_base_url or (
+            "server não subiu" if os.path.isfile(
+                os.path.join(
+                    os.environ.get("BGUTIL_SERVER_HOME", "/opt/bgutil/server"),
+                    "build",
+                    "main.js",
+                )
+            ) else "server ausente do container"
+        )
+        diag = f" || pot={pot_state} | log: " + " ;; ".join(log_tail[-6:])
+        fail(f"download falhou: {msg}{diag}")
         return
     finally:
         if cookies_path:
