@@ -284,10 +284,18 @@ export async function approvePublication(
         originalTargets = [];
       }
       if (!originalTargets.includes('youtube')) {
+        // M-163 — reel do RADAR (clipe de terceiro; o crédito "Fonte
+        // original:" é appendado deterministicamente pelo motor): a mensagem
+        // certa é a REGRA M-139 (YouTube fora por risco de strike), não
+        // "regenere" — regenerar tweet-reel nunca produz variante limpa e o
+        // YouTube seguiria proibido de qualquer jeito (caso real 19/07:
+        // fundador tentou aprovar o reel do Blender com YouTube marcado).
+        const isThirdPartyClip = (pub.caption ?? '').includes('Fonte original:');
         return {
           success: false,
-          error:
-            'Este reel não tem a versão sem trilha que o YouTube exige (Content ID bloqueia música de biblioteca). Regenere o post para produzi-la, ou aprove sem o YouTube.',
+          error: isThirdPartyClip
+            ? 'Este reel usa vídeo de terceiro (do radar) — o YouTube fica de fora por segurança de direitos autorais (risco de bloqueio do canal). Aprove desmarcando o YouTube; as demais redes saem normalmente.'
+            : 'Este reel não tem a versão sem trilha que o YouTube exige (Content ID bloqueia música de biblioteca). Regenere o post para produzi-la, ou aprove sem o YouTube.',
         };
       }
     }
