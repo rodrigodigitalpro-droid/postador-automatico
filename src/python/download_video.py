@@ -86,6 +86,20 @@ def main() -> None:
         "socket_timeout": 30,
         "retries": 2,
         "merge_output_format": "mp4",
+        # M-152c(2) — diagnóstico empírico (19/07, 3 rodadas locais + 2 runs):
+        # clients WEB exigem PO token (sem ele: só storyboards → "Requested
+        # format is not available"); com cookiefile presente o yt-dlp PREFERE
+        # web → beco. Clients ANDROID ignoram cookies e servem formatos SEM
+        # PO token (android_vr = o que o default usa e entrega 1080p local;
+        # android = fallback com o 18 combinado 360p). NÃO usar "tv" (serve
+        # stream com DRM — provado local). Se o IP do container levar bot
+        # check no fluxo android, o diagnóstico abaixo mostra — aí a saída é
+        # infra de PO token (bgutil provider, decisão à parte).
+        "extractor_args": {
+            "youtube": {
+                "player_client": ["android_vr", "android", "web_safari", "web"]
+            }
+        },
     }
 
     # M-152b — o YouTube bloqueia download de IP de datacenter sem sessão
@@ -124,8 +138,11 @@ def main() -> None:
                     for f in (info.get("formats") or [])
                 ][:20]
                 msg += f" | formatos servidos ao container: {','.join(ids) or '(nenhum)'}"
-            except Exception:
-                pass
+            except Exception as probe_err:
+                # M-152c(2) — o probe TAMBÉM pode ser barrado (2ª chamada
+                # rápida em datacenter); o motivo entra no erro em vez de
+                # sumir (1º teste falhou mudo e custou um ciclo de deploy).
+                msg += f" | probe de formatos falhou: {str(probe_err)[:150]}"
         fail(f"download falhou: {msg}")
         return
     finally:

@@ -1,2 +1,4 @@
 Pillow>=10.0.0
-yt-dlp>=2025.1.1
+# M-152c — extra [default] traz o solver EJS (n-challenge) e curl_cffi
+# (impersonation): robustez pro fallback web do download do YouTube.
+yt-dlp[default]>=2025.1.1
