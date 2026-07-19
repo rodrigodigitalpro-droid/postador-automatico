@@ -5,3 +5,6 @@ yt-dlp[default]>=2025.1.1
 # M-152d — plugin que entrega PO tokens do server bgutil (buildado no
 # container pela extensão bgutilPotProvider do trigger.config.ts) ao yt-dlp.
 bgutil-ytdlp-pot-provider>=1.3.1
+# M-152d(4) — distribuição do script solver de n-challenge (o 6º run seguiu
+# avisando "challenge solver script distribution" mesmo com node habilitado).
+yt-dlp-ejs

@@ -36,9 +36,9 @@ MAX_BYTES = 200 * 1024 * 1024
 
 
 def fail(msg: str) -> None:
-    # 900 chars: o diagnóstico M-152d (estado do pot server + tail do log do
-    # yt-dlp) precisa caber — 400 truncava exatamente a parte acionável.
-    print(json.dumps({"ok": False, "error": msg[:900]}))
+    # 1300 chars: o diagnóstico M-152d (estado do pot server + potlog + tail
+    # do log do yt-dlp) precisa caber — truncar mata a parte acionável.
+    print(json.dumps({"ok": False, "error": msg[:1300]}))
     sys.exit(0)
 
 
@@ -48,38 +48,71 @@ def fail(msg: str) -> None:
 # trigger.config.ts) gera os tokens e o plugin pip os entrega ao yt-dlp.
 # Retorna (proc, base_url) — (None, None) quando o server não existe (dev
 # local) ou não subiu (o download segue sem token, best-effort).
-def start_pot_server():
+def start_pot_server(diag: list):
     home = os.environ.get("BGUTIL_SERVER_HOME", "/opt/bgutil/server")
     main_js = os.path.join(home, "build", "main.js")
     if not os.path.isfile(main_js):
-        return None, None
+        diag.append(f"pot: main.js ausente em {home}")
+        return None, None, None
+    # M-152d(4) — o 6º run mostrou "server não subiu" SEM motivo (saída ia pro
+    # DEVNULL). Agora: node localizado explicitamente + stderr/stdout num temp
+    # anexado ao diagnóstico do erro.
+    import shutil
+
+    node_bin = shutil.which("node")
+    if not node_bin:
+        diag.append("pot: node NAO esta no PATH do processo python")
+        return None, None, None
+    log_fd, log_path = tempfile.mkstemp(suffix=".potlog")
     try:
         proc = subprocess.Popen(
-            ["node", main_js, "--port", "4416"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            [node_bin, main_js, "--port", "4416"],
+            stdout=log_fd,
+            stderr=subprocess.STDOUT,
         )
-    except Exception:
-        return None, None
+    except Exception as e:
+        os.close(log_fd)
+        diag.append(f"pot: Popen falhou: {str(e)[:120]}")
+        return None, None, log_path
+    finally:
+        try:
+            os.close(log_fd)
+        except Exception:
+            pass
     # Poll do /ping em IPv4 E IPv6: no Linux o bind [::] cobre os dois, mas o
     # endereço que RESPONDE varia por stack (no Windows dev só [::1] responde
     # — provado no teste local). Teto de ~45s: o 5º run provou que o cold
     # start do server (canvas/jsdom) em CPU compartilhada passa de 12s.
     for _ in range(90):
+        # Crash no boot: sai já com o exit code (o tail do potlog diz o resto).
+        rc = proc.poll()
+        if rc is not None:
+            diag.append(f"pot: server MORREU no boot (exit {rc})")
+            return None, None, log_path
         for candidate in ("http://127.0.0.1:4416", "http://[::1]:4416"):
             try:
                 with urllib.request.urlopen(candidate + "/ping", timeout=1) as r:
                     if r.status == 200:
-                        return proc, candidate
+                        return proc, candidate, log_path
             except Exception:
                 pass
         time.sleep(0.5)
     # Não subiu — mata e segue sem token (o erro do download dirá o resto).
+    diag.append("pot: timeout de 45s sem responder ao ping")
     try:
         proc.terminate()
     except Exception:
         pass
-    return None, None
+    return None, None, log_path
+
+
+def _tail_file(path, limit=300):
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            data = f.read()
+        return data[-limit:].replace("\n", " | ").strip()
+    except Exception:
+        return ""
 
 
 def main() -> None:
@@ -191,7 +224,8 @@ def main() -> None:
 
     # M-152d — sobe o server de PO token (efêmero; morto no finally). base_url
     # dinâmica porque o endereço que responde varia por stack (IPv4/IPv6).
-    pot_proc, pot_base_url = start_pot_server()
+    pot_diag: list = []
+    pot_proc, pot_base_url, pot_log_path = start_pot_server(pot_diag)
     if pot_base_url:
         ydl_opts.setdefault("extractor_args", {})["youtubepot-bgutilhttp"] = {
             "base_url": [pot_base_url]
@@ -225,16 +259,14 @@ def main() -> None:
         # M-152d(2) — diagnóstico completo no erro: estado do server de PO
         # token + últimas mensagens do yt-dlp (mostra se o token foi pedido
         # e qual client reclamou). Sem isto, cada falha custa um ciclo cego.
-        pot_state = pot_base_url or (
-            "server não subiu" if os.path.isfile(
-                os.path.join(
-                    os.environ.get("BGUTIL_SERVER_HOME", "/opt/bgutil/server"),
-                    "build",
-                    "main.js",
-                )
-            ) else "server ausente do container"
+        pot_state = pot_base_url or "; ".join(pot_diag) or "?"
+        pot_out = _tail_file(pot_log_path) if pot_log_path else ""
+        diag = (
+            f" || pot={pot_state}"
+            + (f" | potlog: {pot_out}" if pot_out else "")
+            + " | log: "
+            + " ;; ".join(log_tail[-6:])
         )
-        diag = f" || pot={pot_state} | log: " + " ;; ".join(log_tail[-6:])
         fail(f"download falhou: {msg}{diag}")
         return
     finally:
@@ -248,6 +280,11 @@ def main() -> None:
             try:
                 pot_proc.terminate()
                 pot_proc.wait(timeout=5)
+            except Exception:
+                pass
+        if pot_log_path:
+            try:
+                os.unlink(pot_log_path)
             except Exception:
                 pass
 
