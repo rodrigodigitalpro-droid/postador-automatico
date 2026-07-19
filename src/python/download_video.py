@@ -59,7 +59,13 @@ def start_pot_server(diag: list):
     # anexado ao diagnóstico do erro.
     import shutil
 
-    node_bin = shutil.which("node")
+    # M-152d(5) — Node 22 dedicado da layer quando existir (o runtime do
+    # container é 21 e as deps do bgutil são ESM-only → crash no boot).
+    node_bin = os.environ.get("BGUTIL_NODE_BIN", "").strip() or None
+    if node_bin and not os.path.isfile(node_bin):
+        node_bin = None
+    if not node_bin:
+        node_bin = shutil.which("node")
     if not node_bin:
         diag.append("pot: node NAO esta no PATH do processo python")
         return None, None, None
@@ -170,8 +176,18 @@ def main() -> None:
         # M-152d(3) — habilita o NODE como runtime do solver de desafios JS
         # (EJS): o yt-dlp só liga o deno por default e o container tem node
         # ("No supported JavaScript runtime could be found" no 5º run).
-        # Formato canônico extraído de parse_options(['--js-runtimes','node']).
-        "js_runtimes": {"deno": {"path": None}, "node": {"path": None}},
+        # M-152d(5) — aponta pro Node 22 da layer quando existir (o node 21
+        # do runtime quebra com deps ESM-only; mesmo motivo do pot server).
+        "js_runtimes": {
+            "deno": {"path": None},
+            "node": {
+                "path": (
+                    os.environ.get("BGUTIL_NODE_BIN", "").strip() or None
+                )
+                if os.path.isfile(os.environ.get("BGUTIL_NODE_BIN", "").strip() or "/nonexistent")
+                else None
+            },
+        },
         # M-152d — clients no DEFAULT do yt-dlp: com cookies + PO token do
         # bgutil (server efêmero abaixo), o yt-dlp escolhe o caminho web e o
         # plugin injeta o token onde precisar. Histórico da calibração (matriz

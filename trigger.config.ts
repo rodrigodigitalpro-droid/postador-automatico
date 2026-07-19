@@ -25,11 +25,18 @@ function bgutilPotProvider(): BuildExtension {
           instructions: [
             "ADD https://github.com/Brainicism/bgutil-ytdlp-pot-provider/archive/refs/tags/1.3.1.tar.gz /tmp/bgutil.tar.gz",
             "RUN mkdir -p /opt && tar xzf /tmp/bgutil.tar.gz -C /opt && mv /opt/bgutil-ytdlp-pot-provider-1.3.1 /opt/bgutil && cd /opt/bgutil/server && npm ci --loglevel=error && npx tsc && rm -f /tmp/bgutil.tar.gz",
+            // M-152d(5) — Node 22 DEDICADO pro server bgutil e pro solver EJS:
+            // o runtime do container é Node 21 e as deps do bgutil (jsdom
+            // novo) são ESM-only → "ERR_REQUIRE_ESM ... Node.js v21.7.3"
+            // (7º run, potlog). Versão pinada; NÃO muda o runtime das tasks.
+            "ADD https://nodejs.org/dist/v22.14.0/node-v22.14.0-linux-x64.tar.gz /tmp/node22.tar.gz",
+            "RUN mkdir -p /opt/node22 && tar xzf /tmp/node22.tar.gz -C /opt/node22 --strip-components=1 && rm -f /tmp/node22.tar.gz",
           ],
         },
         deploy: {
           env: {
             BGUTIL_SERVER_HOME: "/opt/bgutil/server",
+            BGUTIL_NODE_BIN: "/opt/node22/bin/node",
           },
         },
       });
