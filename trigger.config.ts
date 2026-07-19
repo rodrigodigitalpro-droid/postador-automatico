@@ -1,7 +1,41 @@
 import { defineConfig } from "@trigger.dev/sdk";
+import type { BuildExtension } from "@trigger.dev/build";
 import { ffmpeg, additionalFiles } from "@trigger.dev/build/extensions/core";
 import { pythonExtension } from "@trigger.dev/python/extension";
 import { puppeteer } from "@trigger.dev/build/extensions/puppeteer";
+
+// M-152d — GERADOR DE PO TOKEN do YouTube (bgutil-ytdlp-pot-provider 1.3.1,
+// open source, recomendado pelo wiki oficial do yt-dlp; integração AUTORIZADA
+// explicitamente pelo fundador em 19/07/2026). PORQUÊ: em IP de datacenter o
+// YouTube exige sessão (cookies YTDLP_COOKIES_B64) + PO token juntos — sem o
+// token, clients web só recebem storyboards e clients android levam bot check
+// (matriz completa de evidência no docs/MELHORIAS.md, M-152c). O build baixa a
+// versão FIXA 1.3.1 do GitHub oficial e compila o server Node; em runtime, o
+// download_video.py sobe o server como processo efêmero (porta 4416) e o
+// plugin pip bgutil-ytdlp-pot-provider (requirements.txt) entrega os tokens
+// ao yt-dlp. Cadeia validada localmente (server gerou poToken real).
+function bgutilPotProvider(): BuildExtension {
+  return {
+    name: "bgutil-pot-provider",
+    onBuildComplete(context) {
+      if (context.target === "dev") return;
+      context.addLayer({
+        id: "bgutil-pot-provider",
+        image: {
+          instructions: [
+            "ADD https://github.com/Brainicism/bgutil-ytdlp-pot-provider/archive/refs/tags/1.3.1.tar.gz /tmp/bgutil.tar.gz",
+            "RUN mkdir -p /opt && tar xzf /tmp/bgutil.tar.gz -C /opt && mv /opt/bgutil-ytdlp-pot-provider-1.3.1 /opt/bgutil && cd /opt/bgutil/server && npm ci --loglevel=error && npx tsc && rm -f /tmp/bgutil.tar.gz",
+          ],
+        },
+        deploy: {
+          env: {
+            BGUTIL_SERVER_HOME: "/opt/bgutil/server",
+          },
+        },
+      });
+    },
+  };
+}
 
 export default defineConfig({
   project: "proj_jpkqvjiwjdqcxuclruzn",
@@ -26,6 +60,8 @@ export default defineConfig({
       // fundador). additionalFiles preserva o caminho src/python/fonts/ que o
       // _font_dir() do script espera.
       additionalFiles({ files: ["./src/python/fonts/*.ttf"] }),
+      // M-152d — server de PO token do YouTube no container (ver acima).
+      bgutilPotProvider(),
     ],
   },
   retries: {

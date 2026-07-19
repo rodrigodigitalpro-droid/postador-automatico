@@ -17,8 +17,11 @@ datacenter (bot check). Quando isso acontecer o erro do yt-dlp desce no campo
 import base64
 import json
 import os
+import subprocess
 import sys
 import tempfile
+import time
+import urllib.request
 from urllib.parse import urlparse
 
 ALLOWED_HOSTS = (
@@ -35,6 +38,45 @@ MAX_BYTES = 200 * 1024 * 1024
 def fail(msg: str) -> None:
     print(json.dumps({"ok": False, "error": msg[:400]}))
     sys.exit(0)
+
+
+# M-152d — server de PO TOKEN (bgutil) como processo EFÊMERO. O YouTube em
+# datacenter exige sessão (cookies) + PO token juntos (matriz de evidência no
+# MELHORIAS, M-152c); o server Node buildado no container (extensão do
+# trigger.config.ts) gera os tokens e o plugin pip os entrega ao yt-dlp.
+# Retorna (proc, base_url) — (None, None) quando o server não existe (dev
+# local) ou não subiu (o download segue sem token, best-effort).
+def start_pot_server():
+    home = os.environ.get("BGUTIL_SERVER_HOME", "/opt/bgutil/server")
+    main_js = os.path.join(home, "build", "main.js")
+    if not os.path.isfile(main_js):
+        return None, None
+    try:
+        proc = subprocess.Popen(
+            ["node", main_js, "--port", "4416"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+    except Exception:
+        return None, None
+    # Poll do /ping em IPv4 E IPv6: no Linux o bind [::] cobre os dois, mas o
+    # endereço que RESPONDE varia por stack (no Windows dev só [::1] responde
+    # — provado no teste local). ~12s de teto; o boot típico é 2-3s.
+    for _ in range(24):
+        for candidate in ("http://127.0.0.1:4416", "http://[::1]:4416"):
+            try:
+                with urllib.request.urlopen(candidate + "/ping", timeout=1) as r:
+                    if r.status == 200:
+                        return proc, candidate
+            except Exception:
+                pass
+        time.sleep(0.5)
+    # Não subiu — mata e segue sem token (o erro do download dirá o resto).
+    try:
+        proc.terminate()
+    except Exception:
+        pass
+    return None, None
 
 
 def main() -> None:
@@ -86,20 +128,11 @@ def main() -> None:
         "socket_timeout": 30,
         "retries": 2,
         "merge_output_format": "mp4",
-        # M-152c(2) — diagnóstico empírico (19/07, 3 rodadas locais + 2 runs):
-        # clients WEB exigem PO token (sem ele: só storyboards → "Requested
-        # format is not available"); com cookiefile presente o yt-dlp PREFERE
-        # web → beco. Clients ANDROID ignoram cookies e servem formatos SEM
-        # PO token (android_vr = o que o default usa e entrega 1080p local;
-        # android = fallback com o 18 combinado 360p). NÃO usar "tv" (serve
-        # stream com DRM — provado local). Se o IP do container levar bot
-        # check no fluxo android, o diagnóstico abaixo mostra — aí a saída é
-        # infra de PO token (bgutil provider, decisão à parte).
-        "extractor_args": {
-            "youtube": {
-                "player_client": ["android_vr", "android", "web_safari", "web"]
-            }
-        },
+        # M-152d — clients no DEFAULT do yt-dlp: com cookies + PO token do
+        # bgutil (server efêmero abaixo), o yt-dlp escolhe o caminho web e o
+        # plugin injeta o token onde precisar. Histórico da calibração (matriz
+        # completa no MELHORIAS M-152c): web sem token = storyboards; android
+        # ignora cookies = bot check em datacenter; "tv" = DRM.
     }
 
     # M-152b — o YouTube bloqueia download de IP de datacenter sem sessão
@@ -117,6 +150,14 @@ def main() -> None:
             ydl_opts["cookiefile"] = cookies_path
         except Exception:
             cookies_path = None  # cookies quebrados → segue sem (best-effort)
+
+    # M-152d — sobe o server de PO token (efêmero; morto no finally). base_url
+    # dinâmica porque o endereço que responde varia por stack (IPv4/IPv6).
+    pot_proc, pot_base_url = start_pot_server()
+    if pot_base_url:
+        ydl_opts.setdefault("extractor_args", {})["youtubepot-bgutilhttp"] = {
+            "base_url": [pot_base_url]
+        }
 
     try:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
@@ -149,6 +190,13 @@ def main() -> None:
         if cookies_path:
             try:
                 os.unlink(cookies_path)
+            except Exception:
+                pass
+        # M-152d — o server de PO token morre junto com o download.
+        if pot_proc:
+            try:
+                pot_proc.terminate()
+                pot_proc.wait(timeout=5)
             except Exception:
                 pass
 
