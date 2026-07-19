@@ -65,9 +65,19 @@ def main() -> None:
         return
 
     ydl_opts = {
-        # mp4 progressivo até 1080p (o Short é <=60s; ffmpeg do container faz
-        # merge quando vier separado — a extensão ffmpeg() já o instala).
-        "format": "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/b[height<=1080][ext=mp4]/b[height<=1080]",
+        # M-152c — cascata PERMISSIVA. Caso real (19/07, Neymar xZpEwuOGuqs):
+        # localmente o vídeo tinha TODOS os formatos (h264+m4a inclusive), mas
+        # o container recebeu um conjunto REDUZIDO do YouTube (datacenter +
+        # sessão) e a cascata antiga — presa a mp4 nos degraus úteis — morreu
+        # com "Requested format is not available". Preferimos mp4/h264, mas
+        # aceitamos QUALQUER formato baixável (vp9/av1/webm): o reel builder
+        # re-processa com ffmpeg de toda forma (inclusive transcode WebM M-150).
+        "format": (
+            "bv*[height<=1080][ext=mp4]+ba[ext=m4a]"
+            "/bv*[height<=1080]+ba"
+            "/b[height<=1080]"
+            "/bv*+ba/b"
+        ),
         "outtmpl": out_path,
         "max_filesize": MAX_BYTES,
         "noplaylist": True,
@@ -98,7 +108,25 @@ def main() -> None:
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             ydl.download([url])
     except Exception as e:
-        fail(f"download falhou: {e}")
+        msg = str(e)
+        # M-152c — diagnóstico ACIONÁVEL: se nem a cascata permissiva casou, o
+        # YouTube serviu um conjunto estranho — lista os format_ids recebidos
+        # no erro (o card do radar mostra; a próxima iteração calibra por dado
+        # real em vez de palpite).
+        if "Requested format is not available" in msg:
+            try:
+                probe_opts = dict(ydl_opts)
+                probe_opts.pop("format", None)
+                with yt_dlp.YoutubeDL(probe_opts) as probe:
+                    info = probe.extract_info(url, download=False)
+                ids = [
+                    str(f.get("format_id"))
+                    for f in (info.get("formats") or [])
+                ][:20]
+                msg += f" | formatos servidos ao container: {','.join(ids) or '(nenhum)'}"
+            except Exception:
+                pass
+        fail(f"download falhou: {msg}")
         return
     finally:
         if cookies_path:

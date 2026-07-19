@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useTransition } from 'react';
+import { useEffect, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import {
@@ -90,6 +90,18 @@ export function ViralCandidateCard({ candidate }: ViralCandidateCardProps) {
   const [dismissConfirming, setDismissConfirming] = useState(false);
   const [isPending, startTransition] = useTransition();
 
+  // M-162 — a frase do enrich CHEGA DEPOIS do paste (10-40s) e o AutoRefresh
+  // re-renderiza com a prop nova, mas useState NÃO re-inicializa: o campo
+  // ficava vazio pra sempre até um F5 (caso real 19/07 — o fundador viu
+  // "a IA não conseguiu sugerir" com a frase JÁ PRONTA no banco). Sincroniza
+  // a prop→state SÓ quando o humano ainda não digitou nada (nunca sobrescreve
+  // texto do usuário).
+  useEffect(() => {
+    const suggested = candidate.suggestedPhrase ?? '';
+    if (suggested && phrase.trim() === '') setPhrase(suggested);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [candidate.suggestedPhrase]);
+
   const source = SOURCE_META[candidate.sourcePlatform] ?? SOURCE_META.manual;
   const SourceIcon = source.icon;
   const sourceLink = safeHref(candidate.sourceUrl);
@@ -104,6 +116,23 @@ export function ViralCandidateCard({ candidate }: ViralCandidateCardProps) {
     (Boolean(candidate.videoUrl) || candidate.sourcePlatform === 'youtube');
   const canBuildPrint = isTextPost && candidate.status === 'new';
   const isFailed = candidate.status === 'failed';
+
+  // M-162 — estado "A IA está escrevendo" HONESTO: candidato COLADO (o enrich
+  // só roda no paste — x/x-text/manual), recém-descoberto, ainda sem frase e
+  // sem nota = o juiz provavelmente está trabalhando (10-45s; até ~2min sob
+  // backoff de quota). Janela de 3min cobre o pior caso do withModelFallback;
+  // passada a janela sem frase/nota, cai no fallback honesto ("não conseguiu
+  // desta vez"). NUNCA mais afirmar fracasso enquanto o juiz trabalha.
+  const ENRICH_WINDOW_MS = 3 * 60 * 1000;
+  const isPastedSource = ['x', 'x-text', 'manual'].includes(
+    candidate.sourcePlatform,
+  );
+  const isEnriching =
+    isPastedSource &&
+    candidate.status === 'new' &&
+    !(candidate.suggestedPhrase ?? '').trim() &&
+    !candidate.judgeNote &&
+    Date.now() - new Date(candidate.discoveredAt).getTime() < ENRICH_WINDOW_MS;
 
   const PHRASE_MIN = 10;
   const PHRASE_MAX = 280;
@@ -282,6 +311,20 @@ export function ViralCandidateCard({ candidate }: ViralCandidateCardProps) {
             </div>
           )}
 
+          {/* M-162 — enquanto o juiz trabalha (paste recente sem frase/nota),
+              o card DIZ isso — nunca mais afirmar "não conseguiu" com a IA no
+              meio do trabalho (o AutoRefresh troca este bloco pela frase). */}
+          {!isFailed && isEnriching && (
+            <div
+              role="status"
+              className="flex items-center gap-2 rounded-md border border-iris/30 bg-iris/[0.06] px-3 py-2 text-xs text-muted-foreground"
+            >
+              <Loader2 className="size-3.5 shrink-0 animate-spin text-iris" />
+              A IA está lendo o post e escrevendo a frase — ela aparece aqui
+              sozinha em instantes.
+            </div>
+          )}
+
           {/* Frase de recontextualização EDITÁVEL (a IA sugere; o humano ajusta).
               Escondida em candidatos falhos — lá só cabe descartar. */}
           {!isFailed && (
@@ -359,12 +402,15 @@ export function ViralCandidateCard({ candidate }: ViralCandidateCardProps) {
                     <TooltipContent>
                       {/* M-159 (red-team): sem nota, NÃO afirmar "fora do
                           nicho" — o juiz pode ter aprovado sem frase ou nem
-                          ter rodado (429). Copy neutra e honesta. */}
+                          ter rodado (429). M-162: com o juiz TRABALHANDO,
+                          nunca afirmar fracasso. Copy neutra e honesta. */}
                       {phraseTooLong
                         ? 'A frase passou de 280 caracteres — encurte pra montar.'
-                        : candidate.judgeNote
-                          ? 'Escreva a frase de recontextualização acima (mín. 10 caracteres) — a IA deu a opinião dela no card, mas a decisão é sua.'
-                          : 'Escreva a frase de recontextualização acima (mín. 10 caracteres) — a IA não conseguiu sugerir uma desta vez.'}
+                        : isEnriching
+                          ? 'Aguarde uns segundos — a IA está escrevendo a frase (ela aparece sozinha). Se preferir, escreva a sua acima.'
+                          : candidate.judgeNote
+                            ? 'Escreva a frase de recontextualização acima (mín. 10 caracteres) — a IA deu a opinião dela no card, mas a decisão é sua.'
+                            : 'Escreva a frase de recontextualização acima (mín. 10 caracteres) — a IA não conseguiu sugerir uma desta vez.'}
                     </TooltipContent>
                   </Tooltip>
                 ) : (

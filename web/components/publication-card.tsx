@@ -650,8 +650,31 @@ export function PublicationCard({
             <div className="mt-auto flex flex-col gap-2 pt-2">
               <div className="flex items-center gap-2 text-sm text-muted-foreground">
                 <CheckCircle className="size-4" />
-                Aprovado para publicação
+                {/* M-162b — RETRY PARCIAL VISÍVEL (caso real 19/07): Threads e
+                    TikTok já tinham PUBLICADO e o Instagram estava em retry
+                    transitório da Meta, mas o card dizia só "Aprovado" — o
+                    fundador achou que NADA tinha saído. Com targets published,
+                    o card conta a verdade e nomeia quem falta. */}
+                {(() => {
+                  const done = targets.filter((t) => t.status === 'published');
+                  if (done.length === 0) return 'Aprovado para publicação';
+                  const missing = targets
+                    .filter((t) => t.status !== 'published')
+                    .map(
+                      (t) => PLATFORM_LABEL[t.platform as Platform] ?? t.platform,
+                    );
+                  return `Publicado em ${done.length} de ${targets.length} redes — tentando ${
+                    missing.join(', ') || 'as demais'
+                  } de novo automaticamente.`;
+                })()}
               </div>
+              {targets.some((t) => t.status === 'published') && (
+                <TargetSummary
+                  published={targets.filter((t) => t.status === 'published').length}
+                  total={targets.length}
+                  list={targets}
+                />
+              )}
               {/* M-63 — editar a legenda "com antecedência", antes do horário
                   agendado. O servidor (updateCaption) só valida posse, então
                   um aprovado-ainda-não-publicado pode ser ajustado. */}
