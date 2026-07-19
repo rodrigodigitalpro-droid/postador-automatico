@@ -63,8 +63,9 @@ def start_pot_server():
         return None, None
     # Poll do /ping em IPv4 E IPv6: no Linux o bind [::] cobre os dois, mas o
     # endereço que RESPONDE varia por stack (no Windows dev só [::1] responde
-    # — provado no teste local). ~12s de teto; o boot típico é 2-3s.
-    for _ in range(24):
+    # — provado no teste local). Teto de ~45s: o 5º run provou que o cold
+    # start do server (canvas/jsdom) em CPU compartilhada passa de 12s.
+    for _ in range(90):
         for candidate in ("http://127.0.0.1:4416", "http://[::1]:4416"):
             try:
                 with urllib.request.urlopen(candidate + "/ping", timeout=1) as r:
@@ -133,6 +134,11 @@ def main() -> None:
         "socket_timeout": 30,
         "retries": 2,
         "merge_output_format": "mp4",
+        # M-152d(3) — habilita o NODE como runtime do solver de desafios JS
+        # (EJS): o yt-dlp só liga o deno por default e o container tem node
+        # ("No supported JavaScript runtime could be found" no 5º run).
+        # Formato canônico extraído de parse_options(['--js-runtimes','node']).
+        "js_runtimes": {"deno": {"path": None}, "node": {"path": None}},
         # M-152d — clients no DEFAULT do yt-dlp: com cookies + PO token do
         # bgutil (server efêmero abaixo), o yt-dlp escolhe o caminho web e o
         # plugin injeta o token onde precisar. Histórico da calibração (matriz
