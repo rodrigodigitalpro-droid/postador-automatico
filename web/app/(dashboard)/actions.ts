@@ -273,6 +273,22 @@ export async function approvePublication(
     // seria bloqueado (claim; caso real 15/07). Post que JÁ mirava YouTube é
     // seguro (saiu mudo por produção). Solução: regenerar (produz as duas
     // variantes) ou tirar o YouTube.
+    // M-163b — reel de TERCEIRO (crédito "Fonte original:" do motor) nunca
+    // vai pro YouTube NEM pro TikTok (política M-143/M-139, risco de strike):
+    // o motor cria o post sem essas redes e o modal agora trava os checkboxes,
+    // mas a server action é a fronteira REAL contra POST direto/UI velha.
+    if (
+      pub.format === 'reel' &&
+      (pub.caption ?? '').includes('Fonte original:') &&
+      (targets.includes('youtube') || targets.includes('tiktok'))
+    ) {
+      return {
+        success: false,
+        error:
+          'Este reel usa vídeo de terceiro (do radar) — YouTube e TikTok ficam de fora por segurança de direitos autorais. Aprove sem essas redes; as demais saem normalmente.',
+      };
+    }
+
     if (targets.includes('youtube') && pub.format === 'reel' && !pub.mediaUrlNoMusic) {
       let originalTargets: string[] = [];
       try {

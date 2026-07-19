@@ -328,12 +328,13 @@ export function PublicationCard({
       return { enabled: false, hint: `não aceita ${FORMAT_LABEL[publication.format] ?? publication.format}` };
     }
     // M-163 — reel do RADAR (vídeo de terceiro; o crédito "Fonte original:"
-    // é appendado deterministicamente pelo motor) NUNCA vai pro YouTube
-    // (M-139: risco de strike de direitos). Antes o checkbox vinha livre e o
-    // server barrava com mensagem confusa DEPOIS do clique (caso real 19/07,
-    // reel do Blender) — agora o modal já explica.
+    // é appendado deterministicamente pelo motor) NUNCA vai pro YouTube nem
+    // pro TikTok (política M-143/M-139: risco de strike de direitos — o
+    // motor já cria o post sem essas redes, e o modal deixava re-adicionar
+    // à mão; pergunta do fundador 19/07: "se não vai, por que estava
+    // disponível na caixa de seleção?"). Agora o modal explica.
     if (
-      p === 'youtube' &&
+      (p === 'youtube' || p === 'tiktok') &&
       publication.format === 'reel' &&
       (publication.caption ?? '').includes('Fonte original:')
     ) {
