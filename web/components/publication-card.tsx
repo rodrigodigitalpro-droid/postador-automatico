@@ -568,6 +568,36 @@ export function PublicationCard({
             </Alert>
           )}
 
+          {/* M-161 — VEREDITO DO EDITOR VISUAL visível no card PENDENTE.
+              Caso real (19/07): dois posts com imagem incoerente (spa em post
+              de Gemini/PDF; slide sem imagem) chegaram na fila SEM aviso — o
+              fundador abriu o preview achando que o sistema tinha falhado,
+              quando o Editor Visual JÁ tinha reprovado e segurado (por isso
+              estavam pending). O diagnóstico existia em qualityNotes e ninguém
+              mostrava. Âmbar (não vermelho): é conselho, o humano decide —
+              regenerar (a crítica já sugere o fix) ou aprovar mesmo assim. */}
+          {(displayStatus === 'pending' || displayStatus === 'draft') &&
+            publication.qualityNotes &&
+            publication.qualityNotes.includes('[Editor') &&
+            mode === 'view' && (
+              <div
+                role="note"
+                className="flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/[0.07] px-3 py-2 text-xs leading-relaxed text-amber-200/90"
+              >
+                <AlertCircle className="mt-0.5 size-3.5 shrink-0 text-amber-400" />
+                <span className="min-w-0 whitespace-pre-wrap break-words">
+                  <strong className="font-medium">
+                    Segurado pela revisão da IA:
+                  </strong>{' '}
+                  {publication.qualityNotes}
+                  <span className="mt-1 block opacity-80">
+                    Você decide — regenere pra tentar uma versão melhor, ou
+                    aprove mesmo assim.
+                  </span>
+                </span>
+              </div>
+            )}
+
           {/* P1.9 (maior ROI da auditoria) — MOTIVO DA FALHA visível NO CARD.
               Antes o cliente só via o badge vermelho "Falhou" e descobria o
               porquê por email; agora o motivo completo (gravado pelo motor em

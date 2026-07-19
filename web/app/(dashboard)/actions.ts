@@ -33,7 +33,9 @@ import { randomUUID } from 'crypto';
 // arquivo 'use server' não pode expor getCreditAccounting como endpoint aberto.
 import { getCreditAccounting, startOfCurrentMonth } from '@/lib/credit-accounting';
 // M-109 #post-sob-medida — trava de CTA desonesta (porta mínima do motor).
-import { checkCustomContentCta } from '@/lib/cta-check';
+// M-160 — checkPublicationCta: a MESMA régua do backstop de publicação roda na
+// aprovação e na edição da legenda (fail-fast — nunca falhar só no horário).
+import { checkCustomContentCta, checkPublicationCta } from '@/lib/cta-check';
 
 // ============================================================
 // HELPERS
@@ -129,6 +131,15 @@ export async function updateCaption(rawData: unknown): Promise<UpdateCaptionResu
             ? 'Texto excede o limite de 500 caracteres do Threads.'
             : 'Legenda excede o limite de 2200 caracteres do Instagram.',
       };
+    }
+
+    // M-160 — FAIL-FAST: a legenda editada passa AGORA pela mesma régua do
+    // backstop de publicação (com os appends do motor isentos). Sem isto, a
+    // edição salva, o post aprova e o bloqueio só aparece no horário do slot
+    // (incidente 18/07 — "perda de tempo total").
+    const ctaProblems = checkPublicationCta({ caption, slides: pub.slides });
+    if (ctaProblems.length > 0) {
+      return { success: false, error: ctaProblems[0] };
     }
 
     await db
@@ -305,6 +316,18 @@ export async function approvePublication(
             .join(', ')}.`,
         };
       }
+    }
+
+    // M-160 — FAIL-FAST NO CLIQUE (regra do fundador após o incidente 18/07:
+    // "ao invés de ficar aguardando, testar imediatamente"): a MESMA régua do
+    // backstop de publicação roda AQUI. O que falharia às 19:30 falha agora,
+    // com o que fazer na mensagem — o slot nunca mais é perdido em silêncio.
+    const approvalProblems = checkPublicationCta({
+      caption: pub.caption,
+      slides: pub.slides,
+    });
+    if (approvalProblems.length > 0) {
+      return { success: false, error: approvalProblems[0] };
     }
 
     await db

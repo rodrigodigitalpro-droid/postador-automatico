@@ -110,3 +110,72 @@ export function checkCustomContentCta(input: {
   const violations = detectCtaViolationsInText(parts.join('\n'));
   return violations.map((v) => VIOLATION_MESSAGE[v]);
 }
+
+// ============================================================
+// M-160 — FAIL-FAST NA APROVAÇÃO/EDIÇÃO (espelho de
+// src/publish/strip-system-appends.ts — mudam JUNTOS)
+// ============================================================
+//
+// Incidente 18/07 19:30 (post 87f2b6bf): post APROVADO foi bloqueado só NA
+// HORA DE PUBLICAR — o backstop via a legenda final e o link REAL do crédito
+// da fonte ("Fonte original: https://x.com/...") casava a INVENTED_URL_RE.
+// Regra do fundador: "ao invés de ficar aguardando, testar imediatamente".
+// As TRÊS portas (aprovar, editar legenda, publicar) usam a MESMA régua: o
+// que passa no clique passa na publicação; o que falharia às 19:30 falha AGORA
+// com mensagem acionável.
+//
+// Os appends do MOTOR (crédito da fonte M-129/M-151, linha do funil DM M-114)
+// são honestos por construção e saem antes do check — strip ESTREITO por
+// formato + allowlist de domínios de fonte (linha "Fonte original" com domínio
+// desconhecido NÃO é isentada).
+
+const SOURCE_CREDIT_VIA_RE = /^(?:🎥|💬) via .+$/gimu;
+const SOURCE_CREDIT_URL_RE =
+  /^Fonte original: https?:\/\/(?:www\.)?(?:x\.com|twitter\.com|youtube\.com|youtu\.be|reddit\.com|redd\.it|v\.redd\.it|instagram\.com|tiktok\.com)\/\S*$/gimu;
+const DM_FUNNEL_LINE_RE =
+  /^💬 Comenta "[^"\n]+" que eu te mando o link no direct\.$/gimu;
+
+/** Remove os blocos escritos deterministicamente pelo motor. PURA. */
+export function stripSystemAppends(caption: string): string {
+  return caption
+    .replace(SOURCE_CREDIT_VIA_RE, '')
+    .replace(SOURCE_CREDIT_URL_RE, '')
+    .replace(DM_FUNNEL_LINE_RE, '')
+    .trim();
+}
+
+/** Mensagens do contexto de APROVAÇÃO/EDIÇÃO — dizem o que fazer AGORA. */
+const APPROVAL_MESSAGE: Record<CtaViolation, string> = {
+  'link-na-bio':
+    'A legenda promete "link na bio/perfil" — a conta não controla a bio, então a publicação seria bloqueada. Edite a legenda (tire a menção à bio) e tente de novo.',
+  'entrega-dm-comentario':
+    'A legenda promete enviar material por DM/comentário — sem o funil ativo essa entrega não existe, e a publicação seria bloqueada. Edite a legenda e tente de novo.',
+  'oferta-inexistente':
+    'A legenda promete um material (guia/e-book/PDF/planilha/aula) que a conta não tem — a publicação seria bloqueada. Edite a legenda removendo a oferta e tente de novo.',
+  'url-inventada':
+    'A legenda contém uma URL fora do padrão do sistema — a publicação seria bloqueada. Remova a URL da legenda e tente de novo.',
+};
+
+/**
+ * Valida legenda+slides com a MESMA régua do backstop de publicação (strip dos
+ * appends do motor + detecção de CTA desonesta). Lista vazia = vai publicar
+ * sem bloqueio. Usada por approvePublication e updateCaption (fail-fast).
+ */
+export function checkPublicationCta(input: {
+  caption: string | null;
+  slides?: string | null;
+}): string[] {
+  let slidesText = '';
+  if (input.slides) {
+    try {
+      const arr: unknown = JSON.parse(input.slides);
+      slidesText = Array.isArray(arr)
+        ? arr.filter((s): s is string => typeof s === 'string').join('\n')
+        : '';
+    } catch {
+      slidesText = input.slides;
+    }
+  }
+  const text = stripSystemAppends((input.caption ?? '') + '\n' + slidesText);
+  return detectCtaViolationsInText(text).map((v) => APPROVAL_MESSAGE[v]);
+}

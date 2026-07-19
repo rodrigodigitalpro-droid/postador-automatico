@@ -45,6 +45,7 @@ import {
   decideOn190,
 } from "../src/orchestration/refresh-token-core.js";
 import { detectCtaViolationsInText } from "../src/generation/quality-gate.js";
+import { stripSystemAppends } from "../src/publish/strip-system-appends.js";
 
 const BATCH_LIMIT = 20;
 
@@ -320,7 +321,13 @@ export const publishApprovedTask = schedules.task({
         // (link na bio / entrega por DM / oferta inexistente — guia/material que
         // não existe). Se violar, NÃO publica em rede nenhuma: marca 'failed' com
         // motivo claro. Garante que isso NUNCA chega na audiência, custe o que custar.
-        const ctaText = (pub.caption ?? "") + "\n" + joinSlidesText(pub.slides);
+        // M-160 — os appends do MOTOR (crédito da fonte, linha do funil DM)
+        // são honestos por construção e saem ANTES do check: sem isso o link
+        // real do crédito casava url-inventada e matava post aprovado NA HORA
+        // de publicar (incidente 18/07, post 87f2b6bf).
+        const ctaText = stripSystemAppends(
+          (pub.caption ?? "") + "\n" + joinSlidesText(pub.slides)
+        );
         const ctaViolations = detectCtaViolationsInText(ctaText);
         if (ctaViolations.length > 0) {
           await db
