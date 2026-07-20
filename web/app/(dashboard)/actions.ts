@@ -273,21 +273,10 @@ export async function approvePublication(
     // seria bloqueado (claim; caso real 15/07). Post que JÁ mirava YouTube é
     // seguro (saiu mudo por produção). Solução: regenerar (produz as duas
     // variantes) ou tirar o YouTube.
-    // M-163b — reel de TERCEIRO (crédito "Fonte original:" do motor) nunca
-    // vai pro YouTube NEM pro TikTok (política M-143/M-139, risco de strike):
-    // o motor cria o post sem essas redes e o modal agora trava os checkboxes,
-    // mas a server action é a fronteira REAL contra POST direto/UI velha.
-    if (
-      pub.format === 'reel' &&
-      (pub.caption ?? '').includes('Fonte original:') &&
-      (targets.includes('youtube') || targets.includes('tiktok'))
-    ) {
-      return {
-        success: false,
-        error:
-          'Este reel usa vídeo de terceiro (do radar) — YouTube e TikTok ficam de fora por segurança de direitos autorais. Aprove sem essas redes; as demais saem normalmente.',
-      };
-    }
+    // M-165 — o guard M-163b (terceiro fora de YouTube/TikTok) foi DERRUBADO
+    // por decisão explícita do fundador ("pode desbloquear todos, se houver
+    // strike eu renovo depois"): vídeo de terceiro vai pra todas as redes
+    // com crédito determinístico; risco assumido e registrado no MELHORIAS.
 
     if (targets.includes('youtube') && pub.format === 'reel' && !pub.mediaUrlNoMusic) {
       let originalTargets: string[] = [];
@@ -299,19 +288,17 @@ export async function approvePublication(
       } catch {
         originalTargets = [];
       }
-      if (!originalTargets.includes('youtube')) {
-        // M-163 — reel do RADAR (clipe de terceiro; o crédito "Fonte
-        // original:" é appendado deterministicamente pelo motor): a mensagem
-        // certa é a REGRA M-139 (YouTube fora por risco de strike), não
-        // "regenere" — regenerar tweet-reel nunca produz variante limpa e o
-        // YouTube seguiria proibido de qualquer jeito (caso real 19/07:
-        // fundador tentou aprovar o reel do Blender com YouTube marcado).
-        const isThirdPartyClip = (pub.caption ?? '').includes('Fonte original:');
+      // M-165 — reel de TERCEIRO (crédito "Fonte original:"): o áudio é o
+      // ORIGINAL do clipe, não trilha de biblioteca — a exigência de variante
+      // limpa (M-140, específica de trilha Pixabay/Content ID) não se aplica;
+      // o risco de copyright do conteúdo em si é a decisão assumida do
+      // fundador. O guard segue valendo pra reel PRÓPRIO com trilha.
+      const isThirdPartyClip = (pub.caption ?? '').includes('Fonte original:');
+      if (!originalTargets.includes('youtube') && !isThirdPartyClip) {
         return {
           success: false,
-          error: isThirdPartyClip
-            ? 'Este reel usa vídeo de terceiro (do radar) — o YouTube fica de fora por segurança de direitos autorais (risco de bloqueio do canal). Aprove desmarcando o YouTube; as demais redes saem normalmente.'
-            : 'Este reel não tem a versão sem trilha que o YouTube exige (Content ID bloqueia música de biblioteca). Regenere o post para produzi-la, ou aprove sem o YouTube.',
+          error:
+            'Este reel não tem a versão sem trilha que o YouTube exige (Content ID bloqueia música de biblioteca). Regenere o post para produzi-la, ou aprove sem o YouTube.',
         };
       }
     }

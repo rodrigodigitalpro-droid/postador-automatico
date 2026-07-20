@@ -327,19 +327,11 @@ export function PublicationCard({
     if (!platformSupportsFormat(p, publication.format)) {
       return { enabled: false, hint: `não aceita ${FORMAT_LABEL[publication.format] ?? publication.format}` };
     }
-    // M-163 — reel do RADAR (vídeo de terceiro; o crédito "Fonte original:"
-    // é appendado deterministicamente pelo motor) NUNCA vai pro YouTube nem
-    // pro TikTok (política M-143/M-139: risco de strike de direitos — o
-    // motor já cria o post sem essas redes, e o modal deixava re-adicionar
-    // à mão; pergunta do fundador 19/07: "se não vai, por que estava
-    // disponível na caixa de seleção?"). Agora o modal explica.
-    if (
-      (p === 'youtube' || p === 'tiktok') &&
-      publication.format === 'reel' &&
-      (publication.caption ?? '').includes('Fonte original:')
-    ) {
-      return { enabled: false, hint: 'vídeo de terceiro — fora por segurança de direitos' };
-    }
+    // M-165 — a trava M-163 (terceiro fora de YouTube/TikTok) foi DERRUBADA
+    // por decisão explícita do fundador (19/07: "podemos postar e dar os
+    // créditos... pode desbloquear todos, se houver strike eu renovo
+    // depois"): vídeo de terceiro vai pra todas as redes com o crédito
+    // determinístico na legenda; risco de strike ASSUMIDO e registrado.
     // M-142 — connectedPlatforms é a fonte de verdade do que dá pra publicar:
     // inclui redes com conta real (ready) E redes via Zernio (tiktok/linkedin,
     // injetadas SÓ pro dono via ZERNIO_PLATFORMS no server). Uma rede

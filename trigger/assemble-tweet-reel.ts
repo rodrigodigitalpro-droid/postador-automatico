@@ -306,25 +306,21 @@ export const assembleTweetReel = task({
       // "sempre simplificar para o usuário"): publica nas redes-padrão da conta
       // (as mesmas do post diário; o fan-out do publish resolve compatibilidade
       // por rede e mostra "Publicado em X de Y"). Sem seletor manual.
-      // M-139/M-143 — EXCETO YouTube E TikTok: o tweet-reel é CLIPE DE
-      // TERCEIRO (X/Reddit) e nessas redes isso é risco real de strike de
-      // copyright (crédito na legenda não é licença) + política de conteúdo
-      // reutilizado. IG/Threads seguem (risco menor, crédito determinístico
-      // sempre presente).
-      const targetPlatforms = parseDefaultPlatforms(
-        acc?.defaultPlatforms ?? null
-      ).filter((p) => p !== "youtube" && p !== "tiktok");
-      // review M-139 — conta cujas redes-padrão são SÓ YouTube/TikTok: sem
-      // destino válido pro clipe de terceiro. Falha HONESTA (motivo claro no
-      // card) em vez de deixar o [] cair no fallback do parse (que publicaria
-      // no IG sem o usuário ter configurado).
+      // M-165 — DECISÃO DO FUNDADOR (19/07: "podemos postar e dar os créditos...
+      // pode desbloquear todos, se houver strike eu renovo depois"): clipe de
+      // terceiro vai pra TODAS as redes-padrão, incluindo YouTube e TikTok,
+      // SEMPRE com o crédito determinístico na legenda. A exclusão M-139/M-143
+      // (cautela anti-strike) foi derrubada com o risco ASSUMIDO e registrado
+      // — no YouTube, strikes de copyright podem derrubar o canal; o fundador
+      // decidiu correr o risco e "renovar depois" se acontecer.
+      const targetPlatforms = parseDefaultPlatforms(acc?.defaultPlatforms ?? null);
       if (targetPlatforms.length === 0) {
         await markFailed(
-          "as redes-padrão da conta só têm YouTube/TikTok — clipe de terceiro não vai pra essas redes (risco de strike, M-139/M-143); configure Instagram/Threads nas redes-padrão"
+          "a conta não tem redes-padrão configuradas — configure em Configurações"
         );
         return {
           ok: false as const,
-          reason: "sem rede compatível com clipe de terceiro",
+          reason: "sem rede-padrão configurada",
         };
       }
 
