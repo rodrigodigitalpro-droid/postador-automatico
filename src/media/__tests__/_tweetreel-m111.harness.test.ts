@@ -131,7 +131,8 @@ describe("tweet-reel (M-111) — prova visual", () => {
     fs.writeFileSync(path.join(PROOFS, "overlay_rgba.png"), overlayPng);
 
     // 3) monta o reel pelo builder REAL (áudio embutido no clipe).
-    const mp4 = await buildTweetReel({
+    // M-164 — o builder devolve {buffer, trimmed, ...} (aviso de corte).
+    const { buffer: mp4 } = await buildTweetReel({
       videoPath: clip,
       overlayPng,
       jobId: "proof-m111",

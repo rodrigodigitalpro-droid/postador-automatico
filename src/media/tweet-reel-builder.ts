@@ -31,11 +31,47 @@ const execFileAsync = promisify(execFile);
 const W = 1080;
 const H = 1920;
 /**
- * Teto de duração do reel (M-111): corte LIMPO em 60s. O Reels do IG aceita bem
- * mais, mas conteúdo de terceiro recontextualizado deve ser curto e direto — e o
- * corte protege o maxDuration da task.
+ * Teto de duração do reel. HISTÓRICO: o M-111 cortava em 60s ("terceiro deve
+ * ser curto") — caso real 19/07: o vídeo da final da copa saiu INCOMPLETO no
+ * ar e o fundador só descobriu assistindo ("o que aconteceu?"). M-164: teto
+ * agora é o limite REAL das redes do fan-out (Threads = 300s, a mais
+ * restritiva; IG aceita mais), configurável por env, e o corte — quando
+ * inevitável — vira AVISO no card antes da aprovação, nunca surpresa no ar.
  */
-const MAX_SECONDS = 60;
+function maxSeconds(): number {
+  const raw = Number(process.env.TWEET_REEL_MAX_SECONDS);
+  return Number.isFinite(raw) && raw >= 15 ? Math.floor(raw) : 300;
+}
+
+/** Duração (s) do clipe via ffprobe; null se não sondável (nunca lança). */
+async function probeDurationSeconds(videoPath: string): Promise<number | null> {
+  try {
+    const { stdout } = await execFileAsync(ffprobeBin(), [
+      "-v",
+      "error",
+      "-show_entries",
+      "format=duration",
+      "-of",
+      "default=noprint_wrappers=1:nokey=1",
+      videoPath,
+    ]);
+    const secs = Number(stdout.trim());
+    return Number.isFinite(secs) && secs > 0 ? secs : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Resultado da montagem (M-164): o chamador avisa o humano quando cortou. */
+export interface TweetReelResult {
+  buffer: Buffer;
+  /** Duração do clipe FONTE em segundos (null se o probe falhou). */
+  sourceSeconds: number | null;
+  /** true = o fonte excede o teto e o reel saiu cortado. */
+  trimmed: boolean;
+  /** O teto aplicado (segundos). */
+  maxSeconds: number;
+}
 
 function ffmpegBin(): string {
   return process.env.FFMPEG_PATH || "ffmpeg";
@@ -87,12 +123,15 @@ async function hasAudioStream(filePath: string): Promise<boolean> {
 }
 
 /**
- * Monta o reel modo tweet e devolve o Buffer do MP4. LANÇA em qualquer falha.
+ * Monta o reel modo tweet e devolve o MP4 + metadados de corte (M-164).
+ * LANÇA em qualquer falha.
  */
 export async function buildTweetReel(
   params: BuildTweetReelParams
-): Promise<Buffer> {
+): Promise<TweetReelResult> {
   const { videoPath, audioPath, overlayPng, jobId } = params;
+  const MAX_SECONDS = maxSeconds();
+  const sourceSeconds = await probeDurationSeconds(videoPath);
 
   if (!overlayPng || overlayPng.length === 0) {
     throw new Error("tweet-reel: overlay PNG vazio");
@@ -209,7 +248,13 @@ export async function buildTweetReel(
         `tweet-reel: MP4 suspeitosamente pequeno (${buffer.length}b)`
       );
     }
-    return buffer;
+    return {
+      buffer,
+      sourceSeconds,
+      // Margem de 1s: variação de probe/keyframe não vira falso aviso.
+      trimmed: sourceSeconds !== null && sourceSeconds > MAX_SECONDS + 1,
+      maxSeconds: MAX_SECONDS,
+    };
   } finally {
     await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
   }

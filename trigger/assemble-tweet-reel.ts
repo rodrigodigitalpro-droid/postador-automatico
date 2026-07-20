@@ -173,6 +173,10 @@ export const assembleTweetReel = task({
   // e o kill de OOM não passa pelo catch, deixando o candidato preso em
   // 'building' (o watchdog agora solta, mas a máquina certa evita o crash).
   machine: "large-1x",
+  // M-164 — teto do vídeo subiu de 60s pra 300s (limite do Threads): re-encode
+  // de até 5min + download 200MB + pot server (45s de boot) precisam de folga
+  // além dos 300s default do config.
+  maxDuration: 900,
   // Retry conservador: os passos de rede já tratam falha graciosamente marcando
   // 'failed'; um retry cobre só flakes transitórios de infra (não relança).
   retry: { maxAttempts: 2, factor: 2, minTimeoutInMs: 1000, maxTimeoutInMs: 8000 },
@@ -377,12 +381,23 @@ export const assembleTweetReel = task({
       });
 
       // ── Monta o reel letterboxed ──────────────────────────────────────────
-      const mp4 = await buildTweetReel({
+      const reelResult = await buildTweetReel({
         videoPath,
         audioPath: audioPath ?? null,
         overlayPng,
         jobId: candidateId,
       });
+      const mp4 = reelResult.buffer;
+      // M-164 — corte NUNCA mais é surpresa no ar (caso real: final da copa
+      // publicada incompleta): quando o fonte excede o teto, o card pendente
+      // mostra o aviso e o humano decide aprovar mesmo assim ou descartar.
+      const trimNote = reelResult.trimmed
+        ? `[Editor de montagem] O vídeo original tem ~${Math.round(
+            (reelResult.sourceSeconds ?? 0) / 60
+          )}min e o reel foi cortado no teto de ${Math.round(
+            reelResult.maxSeconds / 60
+          )}min (limite das redes). Assista à prévia antes de aprovar — se o corte quebrar a história, descarte.`
+        : null;
 
       // ── Upload R2 ─────────────────────────────────────────────────────────
       const clientId = userId.replace(/[^a-zA-Z0-9_-]/g, "-");
@@ -497,6 +512,9 @@ export const assembleTweetReel = task({
         // M-128 — redes-padrão da conta (mesmo contrato do post diário; o
         // publish faz o fan-out por rede e pula incompatíveis com aviso).
         targetPlatforms: JSON.stringify(targetPlatforms),
+        // M-164 — aviso de corte visível no card pendente (prefixo "[Editor"
+        // é o que o painel M-161 já exibe).
+        qualityNotes: trimNote,
         createdAt: now,
         updatedAt: now,
       });
