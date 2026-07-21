@@ -274,6 +274,60 @@ export function selectImageRetryTargets(
   return targets;
 }
 
+/** Tipos cujo `fix` é conserto de COPY (legenda), não query de imagem. */
+const CAPTION_ISSUE_TYPES: ReadonlySet<string> = new Set([
+  "tease-sem-entrega",
+  "cta-dupla",
+]);
+
+/**
+ * M-166 (red-team) — LINHA DA HONESTIDADE no re-julgamento: um reJudge
+ * disparado (ex.: só pela reescrita da legenda) pode, por variância do
+ * modelo, "aprovar" um carrossel cuja issue BLOQUEANTE de IMAGEM nunca foi
+ * consertada (slide fora dos re-renders). Este merge re-injeta no veredito
+ * final as issues bloqueantes de imagem do veredito ORIGINAL cujos slides
+ * NÃO foram re-renderizados — e derruba o pass se alguma voltar. PURA.
+ */
+export function mergeUnfixedBlockingImageIssues(
+  original: VisualQaVerdict,
+  reJudged: VisualQaVerdict,
+  retriedSlides: ReadonlySet<number>
+): VisualQaVerdict {
+  const unfixed = original.issues.filter(
+    (i) =>
+      IMAGE_ISSUE_TYPES.has(i.type) &&
+      BLOCKING_ISSUE_TYPES.has(i.type) &&
+      i.slideIndex !== null &&
+      !retriedSlides.has(i.slideIndex) &&
+      // não duplica se o re-julgamento já a re-flagou por conta própria
+      !reJudged.issues.some(
+        (j) => j.type === i.type && j.slideIndex === i.slideIndex
+      )
+  );
+  if (unfixed.length === 0) return reJudged;
+  return {
+    pass: false,
+    scrollStopper: reJudged.scrollStopper,
+    issues: [...reJudged.issues, ...unfixed],
+  };
+}
+
+/**
+ * M-166 — CRÍTICA DE LEGENDA acionável do veredito: junta detail+fix das
+ * issues TEXTUAIS (tease-sem-entrega/cta-dupla — o retry dirigido de imagem
+ * não as conserta, e eram elas que faziam o re-julgamento reprovar de novo e
+ * o M-137 gerar um POST DUPLICADO no slot). null = nada textual a consertar.
+ * PURA.
+ */
+export function selectCaptionCritique(verdict: VisualQaVerdict): string | null {
+  const parts = verdict.issues
+    .filter((i) => CAPTION_ISSUE_TYPES.has(i.type))
+    .map((i) => `${i.detail} Conserto: ${i.fix}`.trim())
+    .filter((s) => s.length > 0);
+  if (parts.length === 0) return null;
+  return parts.join(" | ").slice(0, 900);
+}
+
 /**
  * Resumo humano (pt-BR, 1 linha) do veredito reprovado — vai pro
  * qualityNotes/logs. Limita a 4 issues pra caber no painel. PURA.

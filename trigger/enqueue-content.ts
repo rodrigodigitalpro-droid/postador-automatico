@@ -329,6 +329,27 @@ export const enqueueContentTask = task({
       }
     );
 
+    // === Step 2.5 (M-166): LEGENDA AUTO-CORRIGIDA pelo Editor Visual ===
+    // O carousel-task pode ter reescrito a legenda aplicando as notas do juiz
+    // (tease-sem-entrega/cta-dupla — o retry de imagem não as conserta). A
+    // substituição acontece AQUI, antes dos appends do motor (DM/links), do
+    // gate e do INSERT — todo o resto do fluxo enxerga a legenda final. As
+    // guardas determinísticas (CTA/slop) já rodaram na reescrita; o Step 3.5
+    // re-checa por cima (defesa dupla).
+    if (
+      produced.format === "carousel" &&
+      produced.revisedCaption &&
+      produced.revisedCaption.trim().length > 0
+    ) {
+      logger.info(
+        "enqueue-content: M-166 — legenda substituída pela versão auto-corrigida do Editor Visual"
+      );
+      generatedContent = {
+        ...generatedContent,
+        caption: produced.revisedCaption,
+      };
+    }
+
     // === Step 3: INSERT na fila (status='pending') ===
     const scheduledFor = payload.scheduledFor
       ? new Date(payload.scheduledFor)
@@ -561,7 +582,32 @@ export const enqueueContentTask = task({
     ) {
       const secondBlocking = verdictHasBlockingIssue(visualQa);
       if (!payload.visualRetry) {
-        scheduleSlotRetry = true; // dispara APÓS persistir esta linha
+        if (produced.format === "carousel") {
+          // M-166 — CARROSSEL: retentativa de post novo APOSENTADA (mandato
+          // do fundador, 21/07: "corrigir a duplicidade" — 2 carrosséis quase
+          // iguais pendentes no mesmo slot). O conserto é DENTRO do post
+          // (carousel-task: retry de imagem M-126 + reescrita da legenda
+          // M-166 + re-julgamento com merge de honestidade). O mandato M-137
+          // não regride: reprovação SUBJETIVA (sem issue bloqueante, sem slop
+          // duro) publica com a nota — era o que o melhor-de-2 fazia, agora
+          // sem gêmeo. Issue BLOQUEANTE persistente → pending com diagnóstico
+          // (linha da honestidade; 1 card, humano decide).
+          if (!secondBlocking && !hardSlopCurrent) {
+            status = "approved";
+            qualityNotes =
+              `${qualityNotes ?? ""} [Agenda nunca fura] publicada apesar da nota do Editor Visual (scroll-stopper ${visualQa.scrollStopper}/10) — sem issue bloqueante nem slop duro.`.trim();
+            logger.warn(
+              "enqueue-content: M-166 — reprovação subjetiva pós-conserto; publicando com nota (agenda nunca fura, sem retentativa)",
+              { scrollStopper: visualQa.scrollStopper }
+            );
+          }
+        } else {
+          // M-166 (red-team) — reel/imagem NÃO têm conserto interno ainda:
+          // mantêm a retentativa M-137 original (o problema de duplicidade
+          // era específico do carrossel; estender o conserto interno a estes
+          // formatos é follow-up registrado no MELHORIAS).
+          scheduleSlotRetry = true;
+        }
       } else {
         const first = payload.visualRetry;
         // review M-137 — se o humano JÁ aprovou a 1ª durante o voo da
@@ -674,14 +720,11 @@ export const enqueueContentTask = task({
       await db.insert(publications).values(row).onConflictDoNothing();
     }
 
-    // M-137 — dispara a RETENTATIVA ÚNICA do slot (após persistir a 1ª, cujo
-    // id vai no contexto do desempate). Fire-and-forget: falha no disparo
-    // nunca derruba este run (a 1ª já está segura na fila humana).
+    // M-137/M-166 — retentativa ÚNICA do slot SÓ pra formatos SEM conserto
+    // interno (reel/imagem — o carrossel usa a autocorreção e nunca dispara,
+    // matando a duplicata do caso real de 21/07). Fire-and-forget.
     if (scheduleSlotRetry && visualQa) {
       try {
-        // Mantém o formato do slot (rodízio M-69 preservado): o forceFormat
-        // original quando houver, senão o formato que acabou de ser produzido
-        // (produced 'reel' → força "video", nome do formato de geração).
         const retryFormat =
           payload.forceFormat ??
           (produced.format === "reel"
@@ -704,13 +747,11 @@ export const enqueueContentTask = task({
               firstTriggerRunId: ctx.run.id,
             },
           },
-          // review M-137 — idempotência entre ATTEMPTS do retry do Trigger:
-          // um crash pós-disparo re-executa o run e dispararia um 2º filho
-          // (2 retentativas → possível slot duplicado). A chave colapsa.
+          // review M-137 — idempotência entre ATTEMPTS do retry do Trigger.
           { idempotencyKey: `${ctx.run.id}:slot-retry` }
         );
         logger.warn(
-          "enqueue-content: M-137 — Editor Visual reprovou a 1ª tentativa; regeneração ÚNICA do slot disparada (agenda nunca fura)",
+          "enqueue-content: M-137 — Editor Visual reprovou a 1ª tentativa (formato sem conserto interno); regeneração ÚNICA do slot disparada",
           { firstPublicationId: publicationId, retryFormat: retryFormat ?? "(livre)" }
         );
       } catch (err) {

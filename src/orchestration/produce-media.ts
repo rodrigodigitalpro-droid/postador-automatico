@@ -116,7 +116,12 @@ export interface ProduceMediaTasks {
     /** M-126 — legenda do post: o juiz visual julga imagem+texto MONTADOS. */
     caption?: string;
   }) => Promise<
-    TaskInvocationResult<{ urls: string[]; visualQa?: VisualQaVerdict | null }>
+    TaskInvocationResult<{
+      urls: string[];
+      visualQa?: VisualQaVerdict | null;
+      /** M-166 — legenda auto-corrigida pelas notas do Editor Visual. */
+      revisedCaption?: string;
+    }>
   >;
   videoTask: (payload: {
     slides: string[];
@@ -164,6 +169,9 @@ export type ProducedMedia =
       mediaUrls: string[];
       slides: string[];
       visualQa?: VisualQaVerdict | null;
+      /** M-166 — legenda AUTO-CORRIGIDA pelas notas do Editor Visual (o
+       *  enqueue a usa no lugar da original quando presente). */
+      revisedCaption?: string | null;
     }
   | {
       format: "reel";
@@ -275,12 +283,13 @@ export async function produceMedia(
       }
 
       // Contract 3: urls → mediaUrls. slides guarda os textos (preview/db).
-      // M-126: veredito do juiz visual acompanha.
+      // M-126: veredito do juiz visual acompanha. M-166: legenda corrigida idem.
       return {
         format: "carousel",
         mediaUrls: carouselResult.output.urls,
         slides: generatedContent.slides,
         visualQa: carouselResult.output.visualQa,
+        revisedCaption: carouselResult.output.revisedCaption ?? null,
       };
     }
 

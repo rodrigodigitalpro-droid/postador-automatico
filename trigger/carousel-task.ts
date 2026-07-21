@@ -18,8 +18,11 @@ import {
 import {
   reviewRenderedPost,
   selectImageRetryTargets,
+  selectCaptionCritique,
+  mergeUnfixedBlockingImageIssues,
   type VisualQaVerdict,
 } from "../src/generation/visual-qa.js";
+import { rewriteCaptionFromEditorNotes } from "../src/generation/caption-rewrite.js";
 
 /**
  * carousel-task — Phase 3 Plan 2 task.
@@ -43,6 +46,11 @@ import {
  */
 export const carouselTask = task({
   id: "carousel-task",
+  // M-166 (red-team) — o caminho de reprovação encadeia até 3 withModelFallback
+  // em SÉRIE (juiz + reescrita + re-julgamento): sob 429-storm o backoff soma
+  // ~360s e os 300s default matavam a task no exato cenário em que a degradação
+  // graciosa deveria salvar o post. Mesma régua do enqueue/generate-content.
+  maxDuration: 600,
   retry: {
     maxAttempts: 3,
     factor: 2,
@@ -176,6 +184,9 @@ export const carouselTask = task({
     // M-126 — veredito do editor-chefe visual (null = juiz indisponível/desligado).
     // Declarado aqui pra sobreviver ao finally e viajar no retorno da task.
     let visualQa: VisualQaVerdict | null = null;
+    // M-166 — legenda auto-corrigida pelas notas do Editor Visual (null = a
+    // original segue valendo). Viaja no retorno pro enqueue usar na fila.
+    let revisedCaption: string | null = null;
 
     // M-103 — ORÇAMENTO de imagem COMPARTILHADO pelo carrossel inteiro (protege a
     // cota Gemini free, apertada e compartilhada com texto/TTS/reels). Espelha o
@@ -323,12 +334,37 @@ export const carouselTask = task({
           issues: visualQa.issues,
         });
         const targets = selectImageRetryTargets(visualQa, payload.slides.length);
+        // M-166 — AUTOCORREÇÃO DA LEGENDA junto do retry de imagem: as issues
+        // TEXTUAIS (tease-sem-entrega/cta-dupla) eram o buraco — o retry só
+        // consertava imagem, o re-julgamento reprovava de novo pelas mesmas
+        // notas de copy, e o M-137 duplicava o slot com um post novo.
+        const captionCritique = selectCaptionCritique(visualQa);
+        let didTextRewrite = false;
+        if (captionCritique && (payload.caption ?? "").trim().length > 0) {
+          const rewritten = await rewriteCaptionFromEditorNotes({
+            caption: payload.caption ?? "",
+            critique: captionCritique,
+            niche: config.nicho,
+          });
+          if (rewritten) {
+            revisedCaption = rewritten;
+            didTextRewrite = true;
+            logger.info(
+              "[carousel-task] M-166: legenda auto-corrigida pelas notas do Editor Visual"
+            );
+          } else {
+            logger.info(
+              "[carousel-task] M-166: reescrita da legenda indisponível/rejeitada pelas guardas — mantendo original"
+            );
+          }
+        }
         // Orçamento esgotado em TODOS os degraus (stock/Gemini/screenshot) → o
         // re-render cairia no gradiente e não consertaria nada: pula o retry.
         const budgetExhausted =
           carouselBudget.stockUsed.n >= carouselBudget.maxStock &&
           carouselBudget.geminiUsed.n >= carouselBudget.maxGemini &&
           carouselBudget.shotsUsed.n >= carouselBudget.maxShots;
+        const willRetryImages = targets.length > 0 && !budgetExhausted;
         if (targets.length === 0) {
           logger.info(
             "[carousel-task] visual-qa: sem fix acionável de imagem — veredito segue pro chamador"
@@ -337,7 +373,12 @@ export const carouselTask = task({
           logger.info(
             "[carousel-task] visual-qa: orçamento de imagem esgotado — pulando retry dirigido"
           );
-        } else {
+        }
+        // M-166 (red-team) — slides EFETIVAMENTE re-renderizados: o merge de
+        // honestidade abaixo só absolve issue bloqueante de imagem cujo slide
+        // realmente ganhou imagem nova.
+        const retriedSlides = new Set<number>();
+        if (willRetryImages) {
           for (const t of targets) {
             try {
               const retryBuffer = await renderContentSlide(t.slideIndex, t.query);
@@ -350,6 +391,7 @@ export const carouselTask = task({
               urls[t.slideIndex] = retryUrl;
               qaBuffers[t.slideIndex] = retryBuffer;
               if (payload.returnBuffers) buffers[t.slideIndex] = retryBuffer;
+              retriedSlides.add(t.slideIndex);
               logger.info(
                 `[carousel-task] visual-qa: slide ${t.slideIndex + 1} re-renderizado com query do juiz ("${t.query}"): ${retryUrl}`
               );
@@ -362,22 +404,41 @@ export const carouselTask = task({
               );
             }
           }
-          // Re-julga UMA vez o carrossel corrigido. Juiz indisponível no re-julgamento
-          // → mantém o veredito REPROVADO original (caminho seguro: vira 'pending').
+        }
+        // M-166 — re-julga UMA vez se HOUVE conserto (imagem OU legenda);
+        // antes só o retry de imagem re-julgava. Juiz indisponível → mantém
+        // o veredito REPROVADO original (caminho seguro: vira 'pending').
+        if (willRetryImages || didTextRewrite) {
           const reJudge = await reviewRenderedPost({
             images: qaBuffers,
-            caption: payload.caption ?? "",
+            caption: revisedCaption ?? payload.caption ?? "",
             format: "carousel",
             niche: config.nicho,
           });
           if (reJudge) {
-            visualQa = reJudge;
+            // M-166 (red-team, linha da honestidade) — issue BLOQUEANTE de
+            // imagem cujo slide NÃO foi re-renderizado nunca é absolvida por
+            // variância do re-julgamento: o merge a re-injeta (força pending).
+            visualQa = mergeUnfixedBlockingImageIssues(
+              visualQa,
+              reJudge,
+              retriedSlides
+            );
             logger.info(
-              `[carousel-task] visual-qa: re-julgamento pós-retry: ${
-                reJudge.pass ? "aprovado" : "reprovado"
-              } (scroll-stopper ${reJudge.scrollStopper}/10)`
+              `[carousel-task] visual-qa: re-julgamento pós-conserto: ${
+                visualQa.pass ? "aprovado" : "reprovado"
+              } (scroll-stopper ${visualQa.scrollStopper}/10)`
             );
           } else {
+            // M-166 (red-team) — reescrita SEM re-julgamento é texto que
+            // nenhum juiz viu: descarta (a legenda ORIGINAL, que foi a
+            // julgada, segue com o veredito original — estado coerente).
+            if (didTextRewrite) {
+              revisedCaption = null;
+              logger.info(
+                "[carousel-task] M-166: re-julgamento indisponível — descartando a reescrita (legenda julgada segue)"
+              );
+            }
             logger.info(
               "[carousel-task] visual-qa: re-julgamento indisponível — mantendo veredito reprovado"
             );
@@ -521,13 +582,19 @@ export const carouselTask = task({
     // Montar resultado
     // M-126 — o veredito do juiz visual viaja no retorno: produce-media o anexa
     // ao ProducedMedia e o enqueue-content decide status/notas da publication.
+    // M-166 — revisedCaption idem: a legenda auto-corrigida vira a legenda da
+    // fila (o enqueue substitui ANTES dos appends/travas/insert).
     const result: {
       urls: string[];
       slideBuffers?: string[];
       visualQa?: VisualQaVerdict;
+      revisedCaption?: string;
     } = { urls };
     if (visualQa) {
       result.visualQa = visualQa;
+    }
+    if (revisedCaption) {
+      result.revisedCaption = revisedCaption;
     }
 
     // Buffers convertidos para base64 — JSON não suporta Buffer diretamente

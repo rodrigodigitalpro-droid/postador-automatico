@@ -67,6 +67,8 @@ describe("produceMedia", () => {
       format: "carousel",
       mediaUrls: ["https://r2.example.com/1.png", "https://r2.example.com/2.png"],
       slides: ["s1", "s2"],
+      // M-166 — sem reescrita do Editor Visual no caminho feliz.
+      revisedCaption: null,
     });
     expect(tasks.carouselTask).toHaveBeenCalledWith(
       expect.objectContaining({ slides: ["s1", "s2"], clientConfig: baseConfig })
