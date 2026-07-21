@@ -21,6 +21,14 @@ import {
   loadRecentContent,
   summarizeRecentContentForPrompt,
 } from "../src/generation/recent-content.js";
+// M-169 — a denylist de tema genérico (M-167) age AQUI, dentro do gerador:
+// o descarte do enqueue (M-93) pula manual/regeneração por design, então sem
+// esta checagem o "gerar agora" entregava o tema banido (caso real 21/07).
+import {
+  evaluateGeneratedContent,
+  hasGenericThemeViolation,
+  buildGenericThemeRetryNote,
+} from "../src/generation/anti-slop-guard.js";
 
 /**
  * Atribuição editorial + destino de oferta anexados ao conteúdo gerado, para a
@@ -233,7 +241,7 @@ export const generateContentTask = task({
     }
 
     // generateContent handles JSON parsing and Zod validation internally
-    const { content, quality } = await generateContent(
+    let { content, quality } = await generateContent(
       client,
       payload.recentFormats,
       strategyContext,
@@ -243,6 +251,56 @@ export const generateContentTask = task({
       payload.forceFormat,
       newsMode
     );
+
+    // ── M-169: TEMA GENÉRICO BATIDO → 1 REGENERAÇÃO DIRIGIDA ──
+    // A denylist M-167 precisa valer em TODOS os caminhos (auto, gate, manual,
+    // regenerate) — e o único ponto comum é o gerador. Caso real (21/07, 1ª
+    // geração manual pós-reforma): "Cansado de pagar por cada ferramenta..."
+    // atravessou porque o descarte M-93 no enqueue pula manual/regeneração.
+    // Uma tentativa só (padrão do auto-conserto M-135 — custo de cota
+    // controlado); persistiu → segue o fluxo atual (auto descarta no enqueue,
+    // manual cai pending pro humano ver — nunca silencioso).
+    const firstReport = evaluateGeneratedContent(content);
+    if (hasGenericThemeViolation(firstReport)) {
+      const bannedHook = (content.caption ?? "").slice(0, 200);
+      console.warn(
+        `[generate-content] M-169: tema genérico banido na 1ª tentativa ("${bannedHook.slice(0, 80)}") — regenerando 1x com diretiva`
+      );
+      const retryNote = buildGenericThemeRetryNote(
+        bannedHook,
+        firstReport.hardViolations
+      );
+      // A diretiva viaja no bloco de anti-repetição (é semanticamente isso:
+      // "não repita este tema") — zero mudança de assinatura no gerador.
+      const retryRecent = [recentContent, retryNote]
+        .filter(Boolean)
+        .join("\n\n");
+      const second = await generateContent(
+        client,
+        payload.recentFormats,
+        strategyContext,
+        marketPulse,
+        performancePulse,
+        retryRecent,
+        payload.forceFormat,
+        newsMode
+      );
+      const secondReport = evaluateGeneratedContent(second.content);
+      if (hasGenericThemeViolation(secondReport)) {
+        // Modelo insistiu — mantém a 2ª (teve a diretiva; tende a ser menos
+        // ruim) e deixa o log claro: jusante, o auto descarta e o manual cai
+        // pending pro humano decidir.
+        console.warn(
+          "[generate-content] M-169: tema genérico PERSISTIU na regeneração — seguindo pro tratamento jusante (auto descarta / manual pending)"
+        );
+      } else {
+        console.log(
+          "[generate-content] M-169: regeneração dirigida limpou o tema genérico"
+        );
+      }
+      content = second.content;
+      quality = second.quality;
+    }
 
     console.log(
       `[generate-content] format=${content.format} hashtags=${(content.hashtags ?? []).length}`

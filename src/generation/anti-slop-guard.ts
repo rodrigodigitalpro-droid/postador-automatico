@@ -147,6 +147,46 @@ export function detectGenericTheme(text: string): string[] {
   );
 }
 
+/**
+ * M-169 — as violações do report incluem tema genérico batido? Caso real
+ * (21/07, 1ª geração manual pós-M-167): o "gerar agora" produziu "Cansado de
+ * pagar por cada ferramenta..." porque o descarte M-93 pula os caminhos
+ * manual/regeneração POR DESIGN — a denylist precisa agir DENTRO do gerador,
+ * antes de qualquer caminho decidir destino. PURA.
+ */
+export function hasGenericThemeViolation(report: AntiSlopReport): boolean {
+  return report.hardViolations.some((v) =>
+    v.startsWith("tema-generico-batido")
+  );
+}
+
+/**
+ * M-169 — diretiva de REGENERAÇÃO quando a tentativa caiu na denylist de tema:
+ * entra no prompt (junto do bloco anti-repetição) pra 2ª tentativa nascer com
+ * o tema banido nomeado e a ordem de trocar de assunto — não de parafrasear.
+ * PURA e testável.
+ */
+export function buildGenericThemeRetryNote(
+  bannedHook: string,
+  violations: string[]
+): string {
+  const themes = violations
+    .filter((v) => v.startsWith("tema-generico-batido"))
+    .map((v) => v.replace("tema-generico-batido: ", ""))
+    .join("; ");
+  return (
+    `<banned_attempt>\n` +
+    `A tentativa anterior foi DESCARTADA por tema genérico batido ` +
+    `(padrões violados: ${themes}). O gancho descartado foi: "${bannedHook.slice(0, 160)}".\n` +
+    `PROIBIDO: repetir, parafrasear ou suavizar esse tema/formato (dor de pagar ` +
+    `por ferramentas, listicle de IAs gratuitas, dica batida de 2023). ` +
+    `OBRIGATÓRIO: escolher um TEMA COMPLETAMENTE DIFERENTE — uma notícia real ` +
+    `do brief, uma técnica específica reproduzível (ferramenta nomeada + passos ` +
+    `+ resultado concreto) ou um caso de uso inusitado. Nada de dor genérica.\n` +
+    `</banned_attempt>`
+  );
+}
+
 // Clichês de IA / hype vazio (qualquer lugar). Espelha o critério ANTI-SLOP do gate.
 const AI_CLICHES: RegExp[] = [
   /\bdesbloquei?e\b/i,

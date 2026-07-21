@@ -84,3 +84,37 @@ describe("pickAutoRadarPrintCandidate (M-167)", () => {
     ).toBeNull();
   });
 });
+
+describe("M-169 — retry dirigido quando o tema banido escapa pro gerador", () => {
+  it("hasGenericThemeViolation distingue tema genérico de outras violações duras", async () => {
+    const { hasGenericThemeViolation, evaluateAntiSlop } = await import(
+      "../anti-slop-guard.js"
+    );
+    const generic = evaluateAntiSlop({
+      // O caso REAL que atravessou em 21/07 (1ª geração manual pós-M-167).
+      hook: "Cansado de pagar por cada ferramenta de produtividade? 💸",
+      body: "Muitas vezes a solução tá de graça nas IAs que você já conhece.",
+      hashtags: [],
+    });
+    expect(hasGenericThemeViolation(generic)).toBe(true);
+    const clean = evaluateAntiSlop({
+      hook: "O Gemini ganhou modo de pesquisa profunda hoje.",
+      body: "Anexei um PDF de 80 páginas e pedi os riscos do contrato.",
+      hashtags: [],
+    });
+    expect(hasGenericThemeViolation(clean)).toBe(false);
+  });
+
+  it("buildGenericThemeRetryNote nomeia o gancho banido e ordena troca de tema", async () => {
+    const { buildGenericThemeRetryNote } = await import("../anti-slop-guard.js");
+    const note = buildGenericThemeRetryNote(
+      "Cansado de pagar por cada ferramenta de produtividade?",
+      ["tema-generico-batido: \bcansad[oa]\s+de…", "outra-violacao: x"]
+    );
+    expect(note).toContain("<banned_attempt>");
+    expect(note).toContain("Cansado de pagar por cada ferramenta");
+    expect(note).toContain("TEMA COMPLETAMENTE DIFERENTE");
+    // Só as violações de tema entram na nota (outras têm tratamento próprio).
+    expect(note).not.toContain("outra-violacao");
+  });
+});
