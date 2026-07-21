@@ -162,9 +162,11 @@ export function rotationWindowIndex(now: Date = new Date()): number {
 }
 
 /** Um candidato descoberto — espelha o subconjunto do contrato viral_candidates
- * que o fetcher preenche. userId/status/discoveredAt são carimbados no cron. */
+ * que o fetcher preenche. userId/status/discoveredAt são carimbados no cron.
+ * M-168 — 'x'/'x-text' entram pela watchlist do X (mesmos valores do fluxo
+ * manual M-123/M-151, então o resto do pipeline já sabe montar). */
 export interface RadarCandidate {
-  sourcePlatform: "reddit" | "youtube";
+  sourcePlatform: "reddit" | "youtube" | "x" | "x-text";
   sourceUrl: string;
   videoUrl: string | null;
   audioUrl: string | null;
@@ -172,6 +174,26 @@ export interface RadarCandidate {
   author: string | null;
   score: number;
   thumbnailUrl: string | null;
+  /** M-168 — veio de DESCOBERTA ABERTA (watchlist/busca, não curadoria
+   * humana)? Decide o default do juiz caído (fail-closed). NÃO persiste —
+   * só vive no lote em memória da varredura. */
+  openDiscovery?: boolean;
+}
+
+/**
+ * M-111c/M-168 — default de relevância quando o juiz NÃO respondeu (caído ou
+ * item sem veredito no lote): descoberta ABERTA (busca YouTube, watchlist do
+ * X) = fail-closed (rejeita — sem juiz, busca aberta enchia o painel de lixo
+ * e conta oficial posta muito não-postável); Reddit/manual = fail-open
+ * (pré-curados por upvotes/pelo fundador — o humano segue como gate final).
+ * PURA — usada no catch do cron E no default por índice do radar-phrase,
+ * pra as duas pontas nunca divergirem em silêncio.
+ */
+export function judgeDownDefaultRelevant(c: {
+  sourcePlatform: string;
+  openDiscovery?: boolean;
+}): boolean {
+  return !(c.sourcePlatform === "youtube" || c.openDiscovery === true);
 }
 
 // ============================================================

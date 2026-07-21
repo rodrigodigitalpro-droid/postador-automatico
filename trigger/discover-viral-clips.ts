@@ -18,6 +18,7 @@ import {
   dedupeCandidates,
   overCapIds,
   parseCsvEnv,
+  judgeDownDefaultRelevant,
   DEFAULT_SUBREDDITS,
   DEFAULT_YT_QUERIES,
   DEFAULT_YT_QUERIES_SURGING,
@@ -29,6 +30,13 @@ import {
   EXPIRED_FAIL_REASON,
   type RadarCandidate,
 } from "../src/intelligence/viral-radar.js";
+// M-168 — watchlist do X (fxtwitter): a fonte que replica o fluxo manual
+// comprovado, depois que o Reddit negou a API (request 18088301, 21/07).
+import {
+  fetchXWatchlistCandidates,
+  DEFAULT_X_WATCHLIST,
+} from "../src/intelligence/x-watchlist.js";
+import { envFlag } from "../src/config/env.js";
 
 /** Score mínimo do Reddit (upvotes) pra um post entrar no radar. Env sobrepõe. */
 const REDDIT_MIN_SCORE = Number(process.env.VIRAL_REDDIT_MIN_SCORE ?? "150");
@@ -42,9 +50,12 @@ const MAX_NEW_PER_RUN = 20;
  *
  * Agendada (1x/dia). Também disparável manualmente.
  *
- * FONTES (ambas DE GRAÇA): Reddit top do dia (JSON público) + YouTube Data API
- * (Bearer do token EXISTENTE do canal do dono). Falha de fonte é GRACIOSA (loga
- * e segue — nunca crash).
+ * FONTES (todas DE GRAÇA), em ordem de prioridade editorial: watchlist do X
+ * via fxtwitter (M-168 — réplica do fluxo manual comprovado: candidatos 'x' e
+ * 'x-text'), YouTube Data API (Bearer do token EXISTENTE do canal do dono) e
+ * Reddit (best-effort: a aplicação de API foi NEGADA em 21/07/2026 — request
+ * 18088301 — e o .json público dá 403; o fetch fica pelo custo zero, caso o
+ * acesso volte). Falha de fonte é GRACIOSA (loga e segue — nunca crash).
  *
  * SEGURANÇA EDITORIAL (inegociável): o radar SÓ DESCOBRE. Cada achado entra como
  * viral_candidate status 'new' — NÃO vira reel nem publica sozinho. Montar o
@@ -59,8 +70,8 @@ const MAX_NEW_PER_RUN = 20;
  * o painel deixa escrever) → insere como 'new' → aplica o CAP de 30 'new' vivos
  * por usuário (mais antigos além do cap viram 'dismissed'/'expirado').
  *
- * Returns: { enabled, redditFound, youtubeFound, deduped, inserted,
- *            phrasesGenerated, expired }
+ * Returns: { enabled, redditFound, youtubeFound, xWatchlistFound, deduped,
+ *            inserted, phrasesGenerated, expired }
  */
 export const discoverViralClipsTask = schedules.task({
   id: "discover-viral-clips",
@@ -78,6 +89,7 @@ export const discoverViralClipsTask = schedules.task({
         enabled: false,
         redditFound: 0,
         youtubeFound: 0,
+        xWatchlistFound: 0,
         deduped: 0,
         inserted: 0,
         phrasesGenerated: 0,
@@ -94,10 +106,23 @@ export const discoverViralClipsTask = schedules.task({
 
     const youtube = await fetchYouTubeFromDono(userId);
 
-    const found: RadarCandidate[] = [...reddit, ...youtube];
+    // M-168 — watchlist do X (default LIGADA; VIRAL_X_WATCHLIST_ENABLED=0
+    // desliga, VIRAL_X_WATCHLIST sobrepõe as contas via CSV).
+    const xWatchlist = envFlag("VIRAL_X_WATCHLIST_ENABLED", true)
+      ? await fetchXWatchlistCandidates(
+          parseCsvEnv(process.env.VIRAL_X_WATCHLIST, DEFAULT_X_WATCHLIST)
+        )
+      : [];
+
+    // M-168 — a watchlist entra ANTES do YouTube na concatenação de propósito:
+    // o teto MAX_NEW_PER_RUN corta o fim da lista, e a fonte com maior
+    // fidelidade ao fluxo manual comprovado (posts do X, dados do M-167)
+    // nunca deve ser a sacrificada num dia de YouTube farto.
+    const found: RadarCandidate[] = [...reddit, ...xWatchlist, ...youtube];
     logger.info("discover-viral-clips: fontes coletadas", {
       redditFound: reddit.length,
       youtubeFound: youtube.length,
+      xWatchlistFound: xWatchlist.length,
     });
 
     // ── 2. DEDUP por source_url (contra os já existentes deste usuário) ──
@@ -140,15 +165,18 @@ export const discoverViralClipsTask = schedules.task({
         verdicts = await judgeAndPhraseBatch(fresh);
         phrasesGenerated = verdicts.filter((v) => v.phrase).length;
       } catch (err) {
-        // M-111c — juiz caído: YouTube (busca aberta) NÃO entra sem juiz —
-        // repetiria o painel cheio de lixo; a fonte volta no próximo run.
-        // Reddit/manual (pré-curados) seguem passando sem frase.
+        // M-111c/M-168 — juiz caído: descoberta ABERTA (YouTube e watchlist
+        // do X) NÃO entra sem juiz — repetiria o painel cheio de lixo (e
+        // conta oficial posta muito não-postável); as fontes voltam no
+        // próximo run. Reddit/manual (pré-curados) seguem passando sem frase.
+        // Regra única em judgeDownDefaultRelevant (compartilhada com o
+        // default por índice do radar-phrase).
         logger.warn(
-          "discover-viral-clips: juiz/frases falhou — YouTube segurado neste run",
+          "discover-viral-clips: juiz/frases falhou — descoberta aberta segurada neste run",
           { error: err instanceof Error ? err.message : String(err) }
         );
         verdicts = fresh.map((c) => ({
-          relevant: c.sourcePlatform !== "youtube",
+          relevant: judgeDownDefaultRelevant(c),
           phrase: null,
         }));
       }
@@ -235,6 +263,7 @@ export const discoverViralClipsTask = schedules.task({
       enabled: true,
       redditFound: reddit.length,
       youtubeFound: youtube.length,
+      xWatchlistFound: xWatchlist.length,
       deduped: fresh.length,
       inserted,
       phrasesGenerated,

@@ -1,0 +1,290 @@
+// src/intelligence/x-watchlist.ts
+//
+// M-168 — WATCHLIST DO X: a fonte que replica o fluxo manual COMPROVADO.
+//
+// CONTEXTO: o Reddit NEGOU a aplicação de API de dados (request 18088301,
+// 2026-07-21 — "not in compliance with Responsible Builder Policy") e a fonte
+// Reddit está morta sem OAuth. Em paralelo, a evidência de 14 dias (M-167)
+// mostrou que os posts que RENDEM são os que o fundador cura no X à mão e
+// cola no radar. Esta watchlist automatiza exatamente esse gesto: vigia
+// contas de IA de alto sinal via a timeline pública do fxtwitter (mesma
+// infra do resolvedor manual M-123/M-151 — sem chave, sem login) e entrega
+// os posts que estouraram como candidatos 'x' (vídeo → tweet-reel) e
+// 'x-text' (texto → tweet-print), no MESMO shape do candidato colado à mão.
+//
+// FRAGILIDADE ASSUMIDA (documentada de propósito): o fxtwitter é um proxy
+// não-oficial da API interna do X — historicamente quebra quando o X
+// rotaciona internals (semanas). Por isso: falha POR CONTA é isolada; todas
+// as contas falhando no mesmo run gera um log DESTACADO (o card nunca mente
+// — diagnóstico honesto, não silêncio) e a varredura segue com as outras
+// fontes. Nunca crash.
+//
+// SEGURANÇA EDITORIAL: descoberta aberta ⇒ openDiscovery=true — sem juiz
+// Gemini vivo, o candidato NÃO entra (fail-closed, doutrina M-111c), porque
+// conta oficial posta muita coisa não-postável (vagas, papers, threads
+// corporativos) e o piloto automático consome candidatos 'new' sozinho.
+import type { RadarCandidate } from "./viral-radar.js";
+import { envInt } from "../config/env.js";
+
+/** User-Agent próprio (mesma régua do resolvedor manual do web). */
+const FX_USER_AGENT = "PostadorAutomatico/1.0 (radar de virais)";
+
+/** Só mídia servida pelo CDN oficial do X (allowlist anti-SSRF — espelha
+ * TWIMG_RE do web/lib/x-video.ts e o SAFE_MEDIA_HOSTS do motor). */
+const TWIMG_RE = /(^|\.)twimg\.com$/i;
+
+/**
+ * Contas default da watchlist (env VIRAL_X_WATCHLIST sobrepõe, CSV).
+ * Curadoria: labs (anúncio oficial = notícia quente) + curadores/criadores
+ * cujo feed é o MESMO tipo de post que o fundador cola manualmente
+ * (demos virais de ferramenta, vazamento de feature, roundup de news).
+ */
+export const DEFAULT_X_WATCHLIST = [
+  "OpenAI",
+  "AnthropicAI",
+  "GoogleDeepMind",
+  "xai",
+  "MistralAI",
+  "testingcatalog",
+  "rowancheung",
+  "minchoi",
+  "kimmonismus",
+  "TheRundownAI",
+  "mreflow",
+  "heyBarsee",
+  "altryne",
+  "AngryTomtweets",
+];
+
+/** Janela de frescor: post mais velho que isso não é "estourando agora". */
+export const X_WATCHLIST_WINDOW_HOURS = 48;
+
+/** Teto de duração do vídeo (s) — alinhado ao teto de download do M-164. */
+export const X_WATCHLIST_MAX_VIDEO_SECONDS = 300;
+
+/** Texto mínimo pra um post SEM vídeo sustentar um tweet-print. */
+export const X_TEXT_MIN_CHARS = 50;
+
+/** Shape mínimo de um tweet da timeline do fxtwitter (só o que usamos). */
+interface FxTimelineTweet {
+  id?: string;
+  url?: string;
+  text?: string;
+  created_timestamp?: number;
+  views?: number | null;
+  likes?: number;
+  replying_to?: string | null;
+  author?: { screen_name?: string; name?: string };
+  media?: {
+    videos?: Array<{ url?: string; thumbnail_url?: string; duration?: number }>;
+    photos?: Array<{ url?: string }>;
+  };
+  quote?: FxTimelineTweet;
+}
+
+interface FxTimelineResponse {
+  code?: number;
+  results?: FxTimelineTweet[];
+}
+
+/** Opções do mapeamento — nowMs entra por parâmetro pra função ser PURA. */
+export interface MapFxTimelineOptions {
+  nowMs: number;
+  windowHours?: number;
+  minViews?: number;
+  minLikes?: number;
+}
+
+/** Remove o link t.co pendurado no fim do texto (o fxtwitter costuma limpar,
+ * mas post com link externo mantém o encurtado — no print ele é ruído). */
+export function stripTrailingTco(text: string): string {
+  return text.replace(/\s*https:\/\/t\.co\/\w+\s*$/g, "").trim();
+}
+
+/**
+ * Mapeia UMA timeline do fxtwitter em candidatos do radar. PURA e testável.
+ *
+ * Filtros (na ordem): tem id; não é reply (replying_to); está na janela de
+ * frescor; passa o piso de viralização (views OU likes — OR de propósito:
+ * conta menor de curadoria tem menos views absolutas mas likes altos são
+ * sinal igual); com vídeo do CDN oficial até o teto → 'x'; sem vídeo e com
+ * texto que se sustenta → 'x-text'. Vídeo longo demais ou fora do CDN é
+ * DESCARTADO (não degrada pra x-text — o post é sobre o vídeo).
+ *
+ * Convenções ESPELHADAS do resolvedor manual (web/lib/x-video.ts): título =
+ * texto (+ "[post citado]" no quote, cap 500), author = @screen_name do
+ * autor REAL (repost credita o original), score = views.
+ */
+export function mapFxTimeline(
+  json: unknown,
+  handle: string,
+  opts: MapFxTimelineOptions
+): RadarCandidate[] {
+  const resp = json as FxTimelineResponse;
+  const results = resp?.results;
+  if (!Array.isArray(results)) return [];
+
+  const windowMs =
+    (opts.windowHours ?? X_WATCHLIST_WINDOW_HOURS) * 3_600_000;
+  const minViews = opts.minViews ?? envInt("VIRAL_X_MIN_VIEWS", 50_000);
+  const minLikes = opts.minLikes ?? envInt("VIRAL_X_MIN_LIKES", 1_000);
+
+  const out: RadarCandidate[] = [];
+  for (const t of results) {
+    if (!t?.id) continue;
+    // Reply é conversa, não post — nunca vira candidato.
+    if (t.replying_to) continue;
+
+    const createdMs = (t.created_timestamp ?? 0) * 1000;
+    if (!createdMs || opts.nowMs - createdMs > windowMs) continue;
+
+    const views = Number.isFinite(t.views) ? Number(t.views) : 0;
+    const likes = Number.isFinite(t.likes) ? Number(t.likes) : 0;
+    if (views < minViews && likes < minLikes) continue;
+
+    // Texto combinado com o citado (M-134 — o quote carrega o assunto).
+    const outer = stripTrailingTco(t.text?.trim() ?? "");
+    const quoted = stripTrailingTco(t.quote?.text?.trim() ?? "");
+    const combined =
+      outer && quoted && outer !== quoted
+        ? `${outer}\n\n[post citado] ${quoted}`
+        : outer || quoted;
+    const title = combined ? combined.slice(0, 500) : null;
+
+    // Vídeo do próprio post ou do citado (mesmo fallback do resolvedor).
+    const rawVideo =
+      t.media?.videos?.find((v) => Boolean(v.url)) ??
+      t.quote?.media?.videos?.find((v) => Boolean(v.url));
+    let videoUrl: string | null = null;
+    if (rawVideo?.url) {
+      try {
+        if (TWIMG_RE.test(new URL(rawVideo.url).hostname)) {
+          videoUrl = rawVideo.url;
+        }
+      } catch {
+        videoUrl = null;
+      }
+    }
+
+    // URL canônica do post: o campo url do fxtwitter aponta pro AUTOR REAL
+    // (repost dedupa contra a mesma URL em qualquer conta da watchlist).
+    const sourceUrl =
+      t.url && /^https:\/\/(x|twitter)\.com\//i.test(t.url)
+        ? t.url
+        : `https://x.com/${handle}/status/${t.id}`;
+
+    const author = t.author?.screen_name
+      ? `@${t.author.screen_name}`
+      : `@${handle}`;
+
+    if (videoUrl) {
+      const duration = rawVideo?.duration;
+      if (
+        typeof duration === "number" &&
+        duration > X_WATCHLIST_MAX_VIDEO_SECONDS
+      ) {
+        continue; // vídeo longo demais pra reel de recontexto
+      }
+      out.push({
+        sourcePlatform: "x",
+        sourceUrl,
+        videoUrl,
+        audioUrl: null,
+        title,
+        author,
+        score: views,
+        thumbnailUrl: rawVideo?.thumbnail_url ?? null,
+        openDiscovery: true,
+      });
+      continue;
+    }
+
+    // Vídeo presente mas fora do CDN oficial → descarta (anti-SSRF); não
+    // degrada pra print de um post cujo conteúdo é o vídeo.
+    if (rawVideo?.url) continue;
+
+    if (!title || title.length < X_TEXT_MIN_CHARS) continue;
+
+    // Foto (1ª do CDN oficial) vira o thumb do card — o print re-resolve o
+    // post inteiro na montagem (avatar/nome), igual ao fluxo manual.
+    let photoUrl: string | null = null;
+    const rawPhoto =
+      t.media?.photos?.find((p) => Boolean(p.url))?.url ??
+      t.quote?.media?.photos?.find((p) => Boolean(p.url))?.url;
+    if (rawPhoto) {
+      try {
+        if (TWIMG_RE.test(new URL(rawPhoto).hostname)) photoUrl = rawPhoto;
+      } catch {
+        photoUrl = null;
+      }
+    }
+
+    out.push({
+      sourcePlatform: "x-text",
+      sourceUrl,
+      videoUrl: null,
+      audioUrl: null,
+      title,
+      author,
+      score: views,
+      thumbnailUrl: photoUrl,
+      openDiscovery: true,
+    });
+  }
+  return out;
+}
+
+/**
+ * Busca os posts recentes das contas da watchlist via fxtwitter. Falha POR
+ * CONTA é isolada (loga e segue); TODAS as contas falhando no mesmo run gera
+ * o log destacado de "fxtwitter possivelmente quebrado" — o sinal pra trocar
+ * de infra, não um silêncio. Nunca lança.
+ */
+export async function fetchXWatchlistCandidates(
+  handles: string[],
+  nowMs: number = Date.now()
+): Promise<RadarCandidate[]> {
+  const all: RadarCandidate[] = [];
+  let failures = 0;
+  for (const raw of handles) {
+    const handle = raw.trim().replace(/^@/, "");
+    if (!handle) continue;
+    try {
+      const res = await fetch(
+        `https://api.fxtwitter.com/2/profile/${encodeURIComponent(handle)}/statuses`,
+        {
+          headers: { "User-Agent": FX_USER_AGENT },
+          signal: AbortSignal.timeout(15_000),
+        }
+      );
+      if (!res.ok) {
+        failures++;
+        console.warn(
+          `[x-watchlist] @${handle} respondeu ${res.status} — pulando`
+        );
+        continue;
+      }
+      const json = await res.json();
+      all.push(...mapFxTimeline(json, handle, { nowMs }));
+    } catch (err) {
+      failures++;
+      console.warn(
+        `[x-watchlist] @${handle} falhou (${
+          err instanceof Error ? err.message : String(err)
+        }) — pulando`
+      );
+    }
+  }
+  if (handles.length > 0 && failures >= handles.length) {
+    // Diagnóstico honesto (doutrina "o card nunca mente"): todas as contas
+    // falhando = o fxtwitter provavelmente quebrou/rotacionou (fragilidade
+    // conhecida da infra não-oficial). A fonte volta sozinha quando o
+    // projeto fxtwitter se atualizar; se persistir dias, avaliar alternativa.
+    console.warn(
+      "[x-watchlist] TODAS as contas falharam — fxtwitter possivelmente " +
+        "quebrado/rotacionado (M-168). Fonte X zerada neste run; " +
+        "as outras fontes seguem."
+    );
+  }
+  return all;
+}

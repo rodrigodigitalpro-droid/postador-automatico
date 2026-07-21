@@ -11,8 +11,10 @@ import {
   sourceProofMatchesBrief,
   todayUTC,
   validateBriefFreshness,
+  stripUnverifiedUrls,
   type MarketBrief,
 } from "../market-intel.js";
+import type { HNHeadline } from "../hackernews.js";
 
 describe("looksSeasonalVague + isStrongNewsBrief (M-90)", () => {
   const brief = (angles: MarketBrief["angles"]): MarketBrief => ({
@@ -527,5 +529,78 @@ describe("formatMarketBriefForPrompt — fonte para prova documental (M-110)", (
     // o 2º ângulo (sem url) não ganha tag de fonte
     expect(out).toContain("Reflexão geral sobre IA — sem fonte");
     expect(out).not.toContain("sem fonte [source:");
+  });
+});
+
+describe("M-168 — manchetes confirmadas do HN no brief", () => {
+  const headlines: HNHeadline[] = [
+    {
+      title: "China's open-weights AI strategy is winning",
+      url: "https://example.com/open-weights",
+      score: 1178,
+      hnUrl: "https://news.ycombinator.com/item?id=1",
+    },
+    {
+      title: "Ask HN: is Claude Code worth it?",
+      url: null,
+      score: 260,
+      hnUrl: "https://news.ycombinator.com/item?id=6",
+    },
+  ];
+
+  it("com manchetes, o prompt ganha o bloco CONFIRMED (nos dois caminhos)", () => {
+    for (const grounded of [true, false]) {
+      const p = buildMarketIntelPrompt(
+        "ia",
+        "2026-07-21",
+        undefined,
+        grounded,
+        headlines
+      );
+      expect(p).toContain("CONFIRMED REAL tech headlines");
+      expect(p).toContain("China's open-weights AI strategy is winning");
+      expect(p).toContain("https://example.com/open-weights");
+      // Post interno sem url usa o link da discussão como fonte.
+      expect(p).toContain("https://news.ycombinator.com/item?id=6");
+    }
+  });
+
+  it("sem grounding + manchetes: url permitida SÓ da lista confirmada; sem manchetes: proibida", () => {
+    const withHn = buildMarketIntelPrompt("ia", "2026-07-21", undefined, false, headlines);
+    expect(withHn).toContain("CONFIRMED headlines above");
+    expect(withHn).toContain(`"url"`);
+    const without = buildMarketIntelPrompt("ia", "2026-07-21", undefined, false);
+    expect(without).toContain(`Do NOT include any "url" field`);
+    expect(without).not.toContain("CONFIRMED REAL tech headlines");
+  });
+
+  it("stripUnverifiedUrls: só a URL confirmada sobrevive; allowlist vazia remove todas", () => {
+    const brief: MarketBrief = {
+      niche: "ia",
+      date: "2026-07-21",
+      angles: [
+        {
+          hook: "a",
+          angle: "b",
+          type: "evento",
+          url: "https://example.com/open-weights",
+        },
+        {
+          hook: "c",
+          angle: "d",
+          type: "debate",
+          url: "https://alucinada.example.com/fake",
+        },
+        { hook: "e", angle: "f", type: "sazonal" },
+      ],
+    };
+    const allowed = new Set(["https://example.com/open-weights"]);
+    const out = stripUnverifiedUrls(brief, allowed);
+    expect(out?.angles[0].url).toBe("https://example.com/open-weights");
+    expect(out?.angles[1].url).toBeUndefined();
+    expect(out?.angles[2].url).toBeUndefined();
+    const none = stripUnverifiedUrls(brief, new Set());
+    expect(none?.angles.every((a) => a.url === undefined)).toBe(true);
+    expect(stripUnverifiedUrls(null, allowed)).toBeNull();
   });
 });

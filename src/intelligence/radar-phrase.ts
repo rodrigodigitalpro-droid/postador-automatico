@@ -12,12 +12,15 @@
 // radar que puxa o cliente Gemini.
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { withModelFallback } from "../generation/gemini-client.js";
+import { judgeDownDefaultRelevant } from "./viral-radar.js";
 
 /** Subconjunto do candidato que o juiz/fraseador usa (título + contexto). */
 export interface PhraseCandidateInput {
   sourcePlatform: string;
   title: string | null;
   author: string | null;
+  /** M-168 — descoberta aberta (watchlist X): sem veredito = fail-closed. */
+  openDiscovery?: boolean;
 }
 
 /**
@@ -111,6 +114,14 @@ export async function judgeAndPhraseBatch(
     "(escreva 'Higgsfield', nunca 'Higgsfield_ai' nem '@higgsfield_ai'). " +
     "O título pode conter uma seção '[post citado]' — ela também é parte da " +
     "notícia e diz O QUE a ferramenta/novidade faz: seja ESPECÍFICO usando-a. " +
+    // M-168 — a watchlist do X entra no MESMO lote: itens [x] têm vídeo e
+    // itens [x-text] são posts de TEXTO que viram PRINT do tweet — os
+    // critérios são os mesmos (showcase, notícia quente de IA, ímã), só o
+    // formato final muda.
+    "Itens marcados [x] ou [x-text] são POSTS DO X (tweets): [x] traz vídeo; " +
+    "[x-text] é texto puro que virará um PRINT do tweet publicado como imagem " +
+    "— julgue pelos MESMOS critérios acima (anúncio/notícia quente de IA vale " +
+    "como o critério (d)). " +
     "Responda APENAS JSON válido, sem markdown, EXATAMENTE: " +
     '{"items":[{"i":<número>,"relevant":<true|false>,"phrase":"<frase pt-BR ou vazio>","note":"<motivo curto quando relevant=false; vazio quando true>"}]}';
 
@@ -143,17 +154,18 @@ export async function judgeAndPhraseBatch(
     }>;
   };
 
-  // M-111c — default POR FONTE quando o modelo não devolveu veredito do item:
-  // YouTube vem de busca aberta (suja) → sem veredito = REJEITA (fail-closed);
-  // Reddit/manual são pré-curados (upvotes do nicho / escolha do fundador) →
-  // sem veredito = passa sem frase (fail-open). Evidência da 2ª varredura:
-  // a benevolência deixava fazenda de conteúdo chegar ao painel.
+  // M-111c/M-168 — default POR FONTE quando o modelo não devolveu veredito do
+  // item: descoberta ABERTA (YouTube, watchlist X) = fail-closed; Reddit/
+  // manual pré-curados = fail-open. Regra centralizada em
+  // judgeDownDefaultRelevant (mesma usada no catch do cron — as duas pontas
+  // nunca divergem). Evidência da 2ª varredura: a benevolência deixava
+  // fazenda de conteúdo chegar ao painel.
   const byIndex: Array<{
     relevant: boolean;
     phrase: string | null;
     note: string | null;
   }> = candidates.map((c) => ({
-    relevant: c.sourcePlatform !== "youtube",
+    relevant: judgeDownDefaultRelevant(c),
     phrase: null,
     note: null,
   }));

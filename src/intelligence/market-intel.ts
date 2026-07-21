@@ -21,6 +21,13 @@ import { randomUUID } from "crypto";
 import { and, eq, lt, desc } from "drizzle-orm";
 import { marketIntel } from "../db/schema.js";
 import { MUSIC_MOODS } from "../media/music-library.js";
+// M-168 — manchetes de IA confirmadas do Hacker News (grátis, sem chave):
+// fatos verificáveis com URL real entram no prompt do brief, inclusive no
+// caminho sem grounding (onde eram proibidos por serem alucináveis).
+import {
+  fetchHackerNewsAIHeadlines,
+  type HNHeadline,
+} from "./hackernews.js";
 
 // NOTA: o client do banco (../db/client.js) lança se DATABASE_URL estiver
 // ausente JÁ NA IMPORTAÇÃO. Para manter as funções PURAS deste módulo
@@ -103,16 +110,33 @@ export const BRIEF_TTL_MS = (() => {
  * "sazonalidade segura" para CAÇADOR DE TENDÊNCIAS REAIS — lançamentos,
  * notícias e debates dos últimos dias, com nomes verdadeiros. Essencial em
  * nichos rápidos (IA, tecnologia, marketing).
+ * `confirmedHeadlines` (M-168): manchetes REAIS da front page do Hacker News
+ * — fatos pré-verificados por votos que o modelo pode usar como ângulo com a
+ * URL verdadeira, mesmo sem grounding (a URL é validada depois de forma
+ * determinística contra esta lista — stripUnverifiedUrls).
  */
 export function buildMarketIntelPrompt(
   niche: string,
   dateISO: string,
   positioning?: string,
-  grounded = false
+  grounded = false,
+  confirmedHeadlines: readonly HNHeadline[] = []
 ): string {
   const brandLine = positioning
     ? `\nThe brand positioning is: "${positioning}". Keep angles coherent with it.`
     : "";
+
+  const confirmedBlock =
+    confirmedHeadlines.length > 0
+      ? `\n\nCONFIRMED REAL tech headlines RIGHT NOW (Hacker News front page today, community-upvoted — VERIFIED facts, each with its REAL url):\n${confirmedHeadlines
+          .map(
+            (h, i) =>
+              `${i + 1}. "${h.title}" (${h.score} points) — ${h.url ?? h.hnUrl}`
+          )
+          .join(
+            "\n"
+          )}\nWhen one of these fits "${niche}", PREFER it as an angle source (guaranteed fresh and real). For an angle built from one of them, set "url" EXACTLY to that headline's url.`
+      : "";
 
   const sourcing = grounded
     ? `Use Google Search to find the BIGGEST, most VIRAL, most-DISCUSSED things happening RIGHT NOW (last 1-3 days), from TWO sources:
@@ -130,7 +154,7 @@ ALWAYS use REAL, current facts — NEVER invent a result, score, statistic, laun
   return `You are a sharp social-media trend strategist for the "${niche}" niche.
 Today's date is ${dateISO}. Produce 4 TIMELY content angles a creator could post about RIGHT NOW to RIDE THE HYPE and maximize engagement/virality.${brandLine}
 
-${sourcing}
+${sourcing}${confirmedBlock}
 
 Each angle must be SPECIFIC and concrete (a NAMED event/topic) and tie back to "${niche}" — directly for niche news, or via the BRIDGE for a broad trend. Never generic. Avoid AI cliché openers.
 
@@ -139,12 +163,14 @@ ${musicSourcing} NEVER name copyrighted songs or artists — translate the trend
 ${
     grounded
       ? `For EACH angle that comes from a REAL news story you found via search, ALSO return its "url" = the FULL, REAL source URL you actually used (the publisher's article link, e.g. "https://www.reuters.com/technology/..."). Copy it EXACTLY as found — NEVER invent, shorten, or guess a URL. If an angle has no single real source URL (a broad seasonal framing, a general debate), OMIT the "url" field for that angle. Do NOT fabricate a link just to fill the field.`
-      : `Do NOT include any "url" field — without live search you have no real source link, and a guessed URL would be fabricated.`
+      : confirmedHeadlines.length > 0
+        ? `Only include a "url" field for an angle built from one of the CONFIRMED headlines above, copied EXACTLY from that list. For ANY other angle, OMIT the "url" field — without live search a guessed URL would be fabricated.`
+        : `Do NOT include any "url" field — without live search you have no real source link, and a guessed URL would be fabricated.`
   }
 
 Respond with ONLY valid JSON (no markdown, no commentary) in this exact shape:
 {"angles":[{"hook":"<a scroll-stopping opening line>","angle":"<why it's timely right now, 1 sentence>","type":"<sazonal|tendência|debate|recorrente|evento|lançamento>"${
-    grounded
+    grounded || confirmedHeadlines.length > 0
       ? `,"url":"<the REAL source URL for this angle, copied exactly; OMIT if none>"`
       : ""
   }}],"music":{"mood":"<one mood from the list>","style":"<3-6 words describing the trending sound>"}}
@@ -456,6 +482,26 @@ export function validateBriefFreshness(
 }
 
 /**
+ * M-168 — no caminho SEM grounding, a única URL confiável é a que NÓS demos
+ * ao modelo (manchete confirmada do HN): qualquer outra é alucinável e cai.
+ * Com allowlist vazia reproduz o comportamento antigo (remove todas). PURA.
+ */
+export function stripUnverifiedUrls(
+  brief: MarketBrief | null,
+  allowedUrls: ReadonlySet<string>
+): MarketBrief | null {
+  if (!brief) return null;
+  return {
+    ...brief,
+    angles: brief.angles.map((a) => {
+      if (a.url && allowedUrls.has(a.url)) return a;
+      const { url: _url, ...rest } = a;
+      return rest;
+    }),
+  };
+}
+
+/**
  * Chama o Gemini e devolve um MarketBrief validado. LANÇA em falha (sem chave,
  * erro de rede, JSON inválido). Use `getOrCreateDailyBrief` para o caminho seguro.
  */
@@ -470,6 +516,16 @@ export async function synthesizeMarketBrief(
   }
 
   const genAI = new GoogleGenerativeAI(apiKey);
+
+  // M-168 — manchetes de IA confirmadas do HN (grátis, falha graciosa → []):
+  // fato verificado com URL real pros DOIS caminhos. No grounded são material
+  // extra além da busca; no sem-grounding são a ÚNICA fonte de URL permitida.
+  const hnHeadlines = await fetchHackerNewsAIHeadlines();
+  if (hnHeadlines.length > 0) {
+    console.log(
+      `[market-intel] ${hnHeadlines.length} manchete(s) confirmadas do HN no prompt (M-168)`
+    );
+  }
 
   // ── M-34: BUSCADOR DE TENDÊNCIAS EM TEMPO REAL ──
   // Caminho preferido: Gemini com GOOGLE SEARCH GROUNDING — os ângulos vêm
@@ -494,7 +550,7 @@ export async function synthesizeMarketBrief(
       generationConfig: { temperature: 0.7 },
     });
     const result = await groundedModel.generateContent(
-      buildMarketIntelPrompt(niche, dateISO, positioning, true)
+      buildMarketIntelPrompt(niche, dateISO, positioning, true, hnHeadlines)
     );
 
     // M-118 — EVIDÊNCIA DE BUSCA REAL: ter a ferramenta ligada não obriga o
@@ -525,9 +581,10 @@ export async function synthesizeMarketBrief(
   }
 
   // Caminho SEM grounding (só quando desligado explicitamente por env): a
-  // memória do modelo não tem fonte verificável → URLs são alucinação, então
-  // são REMOVIDAS (M-110 exige URL só do caminho grounded) e o frescor é
-  // validado do mesmo jeito.
+  // memória do modelo não tem fonte verificável → URL alucinável é REMOVIDA
+  // (M-110 exigia URL só do caminho grounded). M-168 abre UMA exceção
+  // determinística: URL idêntica a uma manchete confirmada do HN que NÓS
+  // colocamos no prompt é fato real e sobrevive. Frescor validado igual.
   const model = genAI.getGenerativeModel({
     model: MODEL,
     generationConfig: {
@@ -537,15 +594,13 @@ export async function synthesizeMarketBrief(
   });
 
   const result = await model.generateContent(
-    buildMarketIntelPrompt(niche, dateISO, positioning)
+    buildMarketIntelPrompt(niche, dateISO, positioning, false, hnHeadlines)
   );
   const parsed = parseMarketBrief(result.response.text(), niche, dateISO);
-  const stripped = parsed
-    ? {
-        ...parsed,
-        angles: parsed.angles.map(({ url: _url, ...rest }) => rest),
-      }
-    : null;
+  const allowedUrls = new Set(
+    hnHeadlines.flatMap((h) => (h.url ? [h.url, h.hnUrl] : [h.hnUrl]))
+  );
+  const stripped = stripUnverifiedUrls(parsed, allowedUrls);
   const brief = validateBriefFreshness(stripped, dateISO);
   if (!brief) {
     throw new Error("market-intel: resposta da IA inválida ou sem frescor");
