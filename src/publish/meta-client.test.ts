@@ -282,3 +282,100 @@ describe("MetaApiClient", () => {
     });
   });
 });
+
+describe("M-171 — media não pronta (9007) retenta in-place em TODOS os formatos", () => {
+  // Caso real 21/07: a Meta demorou a processar UMA IMAGEM, o media_publish
+  // devolveu 9007 ("Media ID is not available") e o post ficou "publicado em
+  // 2 de 3 redes" por 10min. A paciência do reel (M-83) agora é o caminho
+  // único de image/carousel/reel.
+  const client9007 = () => new MetaApiClient(IG_USER_ID, ACCESS_TOKEN);
+  const notReady = {
+    ok: false,
+    body: { error: { code: 9007, message: "Media ID is not available" } },
+  };
+
+  it("publishImage: 9007 duas vezes → espera e publica na terceira", async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchMock = makeFetchMock([
+        { ok: true, body: { id: CONTAINER_ID } }, // container
+        notReady, // publish 1 → 9007
+        notReady, // publish 2 → 9007
+        { ok: true, body: { id: MEDIA_PUBLISH_ID } }, // publish 3 → ok
+      ]);
+      vi.stubGlobal("fetch", fetchMock);
+
+      const pending = client9007().publishImage(
+        "https://example.com/image.jpg",
+        "caption"
+      );
+      await vi.runAllTimersAsync();
+      await expect(pending).resolves.toBe(MEDIA_PUBLISH_ID);
+      expect(fetchMock).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("publishCarousel: 9007 no pai → retenta e publica", async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchMock = makeFetchMock([
+        { ok: true, body: { id: CHILD_CONTAINER_ID_1 } },
+        { ok: true, body: { id: CHILD_CONTAINER_ID_2 } },
+        { ok: true, body: { id: CONTAINER_ID } }, // pai
+        notReady, // publish 1 → 9007
+        { ok: true, body: { id: MEDIA_PUBLISH_ID } }, // publish 2 → ok
+      ]);
+      vi.stubGlobal("fetch", fetchMock);
+
+      const pending = client9007().publishCarousel(
+        ["https://example.com/1.jpg", "https://example.com/2.jpg"],
+        "caption"
+      );
+      await vi.runAllTimersAsync();
+      await expect(pending).resolves.toBe(MEDIA_PUBLISH_ID);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("esgotou as 5 tentativas → propaga (o publish-approved defere; nunca engole)", async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchMock = makeFetchMock([
+        { ok: true, body: { id: CONTAINER_ID } },
+        notReady,
+        notReady,
+        notReady,
+        notReady,
+        notReady, // 5ª tentativa ainda 9007 → propaga
+      ]);
+      vi.stubGlobal("fetch", fetchMock);
+
+      const pending = client9007()
+        .publishImage("https://example.com/image.jpg", "caption")
+        .catch((e) => e);
+      await vi.runAllTimersAsync();
+      const err = await pending;
+      expect(err).toBeInstanceOf(Error);
+      expect(String(err)).toContain("Media ID is not available");
+      expect(fetchMock).toHaveBeenCalledTimes(6); // 1 container + 5 publishes
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("erro que NÃO é media-not-ready propaga na hora (sem retry cego)", async () => {
+    const fetchMock = makeFetchMock([
+      { ok: true, body: { id: CONTAINER_ID } },
+      { ok: false, body: { error: { code: 100, message: "Invalid parameter" } } },
+    ]);
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(
+      client9007().publishImage("https://example.com/image.jpg", "caption")
+    ).rejects.toThrow("Invalid parameter");
+    expect(fetchMock).toHaveBeenCalledTimes(2); // sem tentativas extras
+  });
+});

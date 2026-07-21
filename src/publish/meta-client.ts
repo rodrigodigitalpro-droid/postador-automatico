@@ -19,13 +19,16 @@ export class MetaApiClient {
    * Publica imagem única.
    * Step 1: POST /{ig-user-id}/media (image_url, caption)
    * Step 2: POST /{ig-user-id}/media_publish (creation_id)
+   * M-171 — o publish espera o container ficar pronto (retry no 9007): caso
+   * real 21/07, a Meta demorou a processar UMA imagem e o post saiu "2 de 3
+   * redes" até o ciclo seguinte. Mesma paciência do reel (M-83).
    */
   async publishImage(imageUrl: string, caption: string): Promise<string> {
     const containerId = await this.createMediaContainer({
       image_url: imageUrl,
       caption,
     });
-    return this.publishContainer(containerId);
+    return this.publishContainerWhenReady(containerId);
   }
 
   /**
@@ -52,8 +55,9 @@ export class MetaApiClient {
       caption,
     });
 
-    // Step 3: Publicar
-    return this.publishContainer(carouselId);
+    // Step 3: Publicar (M-171 — com espera pro container ficar pronto; o pai
+    // de carrossel também processa assíncrono e pode devolver 9007).
+    return this.publishContainerWhenReady(carouselId);
   }
 
   /**
@@ -108,11 +112,24 @@ export class MetaApiClient {
       }
     );
 
-    // Step 3: Publicar — M-83: COM retry no "media not ready" (#601/9007/2207001).
-    // Há uma janela de corrida em que o container já diz FINISHED mas o
-    // media_publish ainda devolve "Media ID is not available". Retentamos in-line
-    // por até ~2min (backoff); QUALQUER outro erro propaga na hora. Se esgotar, o
-    // publish-approved devolve o reel à fila em vez de marcar 'failed' definitivo.
+    // Step 3: Publicar com espera pro container ficar pronto (M-83/M-171).
+    return this.publishContainerWhenReady(containerId);
+  }
+
+  // --- Métodos privados ---
+
+  /**
+   * M-83/M-171 — media_publish com paciência pro "media not ready"
+   * (#601/9007/2207001): há uma janela em que o container existe (ou até diz
+   * FINISHED) mas o media_publish ainda devolve "Media ID is not available".
+   * Nasceu no reel (M-83) e foi promovido a caminho ÚNICO de todos os
+   * formatos (M-171) depois do caso real de 21/07: uma IMAGEM caiu no 9007 e
+   * o post ficou "publicado em 2 de 3 redes" por 10min até o ciclo seguinte.
+   * Retenta in-line por até ~2min (backoff 8s→40s); QUALQUER outro erro
+   * propaga na hora. Esgotou → propaga e o publish-approved defere o alvo
+   * (a rede de segurança do ciclo de 10min continua valendo).
+   */
+  private async publishContainerWhenReady(containerId: string): Promise<string> {
     const MAX_PUBLISH_TRIES = 5;
     for (let attempt = 1; ; attempt++) {
       try {
@@ -129,8 +146,6 @@ export class MetaApiClient {
       }
     }
   }
-
-  // --- Métodos privados ---
 
   private async createMediaContainer(
     params: Record<string, string>
