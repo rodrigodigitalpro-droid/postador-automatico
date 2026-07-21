@@ -77,6 +77,12 @@ vi.mock("../../../trigger/assemble-tweet-reel.js", () => ({
   assembleTweetReel: { trigger: mockAssembleTrigger },
 }));
 
+// M-167 — mock da task do tweet-print (o radar-first do slot de imagem a
+// dispara em vez do enqueue-content quando há candidato x-text).
+vi.mock("../../../trigger/assemble-tweet-print.js", () => ({
+  assembleTweetPrint: { trigger: vi.fn().mockResolvedValue({ id: "run_mock" }) },
+}));
+
 // M-119c — mock PARCIAL do radar-autopilot: as funções com I/O (fetch/frase/
 // claim/release) são substituídas; as PURAS (radarStatusForMode) seguem REAIS —
 // o teste de decisão exercita o mapeamento autoPublishMode→status de verdade.

@@ -101,6 +101,11 @@
 
 ---
 
+## LIÇÃO MEDIDA NA PRÓPRIA CONTA (M-167, 21/07/2026 — a maior calibração até aqui)
+- **DADO INTERNO de 14 dias**: 65 posts GERADOS (tema inventado pela IA + visual stock) = 0 shares, 0 saves, alcance médio 8-46, melhor post 4 likes. 6 reels CURADOS do radar (conteúdo real recontextualizado) = 15 likes médios, 1,5 shares, alcance 280, pico 31 likes/8 shares. **Razão de 15-150x.** Confirma na prática o que a pesquisa externa previa: o feed ranqueia o POST, e post sem semente real é invisível.
+- **DOUTRINA (mandato do fundador, aprovado com o trade-off explícito)**: (1) TODA produção nasce de SEMENTE REAL — candidato do radar, notícia com fonte, lançamento nomeado; slot sem semente NÃO produz listicle genérico (volume genérico = 0 de qualquer forma; melhor 1 post vivo que 3 mortos); (2) TEMAS-LÁPIDE viraram violação dura determinística ("N IAs gratuitas", "pare de perder tempo", "cansado de X", "ferramentas que vão mudar", dica-de-2023 "use o ChatGPT pra e-mails", "você usa IA errado"); (3) VISUAL REAL: piso de relevância do stock subiu (3), queries de imagem devem nomear objeto fotografável concreto — conceito abstrato ("produtividade") é proibido no prompt; (4) RADAR-FIRST nos slots: reel = clipe viral (M-119c), imagem = tweet-print automático de post do X (M-167) — o formato validado pelos dados abastece o rodízio.
+- Nota técnica: o bloco <news_directive> do M-77 NUNCA entrava no prompt (bug de concatenação, ~2 semanas) — o "modo notícia" rodava sem a diretiva. Corrigido no M-167; os números acima têm essa contaminação.
+
 ## MITOS DERRUBADOS E CONFLITOS RESOLVIDOS (o motor NÃO codifica folclore)
 - MITO — HASHTAGS AUMENTAM ALCANCE: Mosseri explícito ('hashtags are not a way to get more reach') + estudo Socialinsider de 75M posts com ZERO correlação; IG limitou a 5. O motor deve usar no máx 3-5 como metadado de busca e gastar ZERO esforço de otimização nelas.
 - MITO — EXISTE HORÁRIO MÁGICO: horário é efeito de segunda ordem ('a cereja, não o bolo' — Buffer 9,6M posts); há evidência de não-pico rendendo +35% por menor competição. Usar horário como desempate; NUNCA sacrificar qualidade ou cadência por janela.

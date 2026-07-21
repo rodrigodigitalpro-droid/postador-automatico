@@ -183,7 +183,11 @@ export async function generateImage(params: ImageParams): Promise<Buffer> {
   // (foi assim que um jogo de puzzle ilustrou "rollout do modelo" e um ônibus da
   // NASA virou capa de IA). 2 palavras + a exigência de palavra FORTE (strongScore
   // nos fetchers) = ou a foto casa de verdade, ou gradiente da marca.
-  const stockMinScore = envInt("CAROUSEL_STOCK_MIN_SCORE", 2);
+  // M-167 — default 2→3 (mandato "visual real ou nada", com DADOS: manicure em
+  // post de PDF, gráficos financeiros em post de IA — stock semi-relevante
+  // passava e matava o post; alcance médio 8-9). Piso 3 = a foto casa de
+  // verdade ou o post usa screenshot/Gemini/gradiente limpo da marca.
+  const stockMinScore = envInt("CAROUSEL_STOCK_MIN_SCORE", 3);
   const budget = params.carouselBudget;
   if (
     !backgroundPath &&

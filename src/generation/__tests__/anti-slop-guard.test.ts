@@ -163,12 +163,22 @@ describe("evaluateAntiSlop (M-70 — post completo)", () => {
   });
 
   it("hook sem número nem coisa nomeada vira SOFT 'sem-especificidade' (não bloqueia)", () => {
+    // M-167 — o exemplo antigo ("pare de perder tempo") virou violação DURA
+    // de tema batido (política nova); o caso soft usa genérico não-batido.
     const r = evaluateAntiSlop({
-      hook: "pare de perder tempo agora",
+      hook: "melhore sua rotina com pequenos passos",
       body: "foque no que importa e siga em frente",
     });
     expect(r.softViolations).toContain("sem-especificidade");
     expect(hasHardSlop(r)).toBe(false); // soft NÃO bloqueia sozinho
+  });
+
+  it("M-167 — 'pare de perder tempo' agora é violação DURA (tema batido)", () => {
+    const r = evaluateAntiSlop({
+      hook: "pare de perder tempo agora",
+      body: "foque no que importa e siga em frente",
+    });
+    expect(hasHardSlop(r)).toBe(true);
   });
 
   it("limpa hashtags genéricas e sinaliza quando a maioria era genérica", () => {

@@ -167,6 +167,15 @@ TODAY'S POST IS NEWS-DRIVEN. Its TOPIC is the single HOTTEST item in <market_pul
 </news_directive>`
     : "";
 
+  // M-167 — SEMENTE OBRIGATÓRIA (mandato do fundador, 21/07, com DADOS: 65
+  // posts genéricos em 14 dias = 0 shares/0 saves/alcance 8-46; conteúdo
+  // curado real = 15-150x o engajamento). Sem notícia quente, o post NÃO pode
+  // ser lista genérica nem dica batida: só técnica ESPECÍFICA e demonstrável.
+  const seedBlock = `\n\n<no_generic_content>
+BANNED POST FORMATS (measured on this account: ~0 engagement, they train the algorithm to bury the profile): "N free AI tools" listicles; "stop wasting time / tired of X" pain-openers; "tools that will change your life"; 2023-era tips ("use ChatGPT to write emails/summarize"). If <market_pulse> has no hot item, the post MUST still be SPECIFIC and DEMONSTRABLE: one NAMED tool + one CONCRETE workflow (exact steps, exact prompt, expected result) that a curious follower can reproduce today — never a generic roundup or motivational tip. Specific and narrow beats broad and shallow, always.
+Every slideQuery/imageQuery MUST name a CONCRETE, PHOTOGRAPHABLE subject (a named product interface, a real object, a specific scene) — NEVER an abstract concept (no "productivity", "success", "ideas", "efficiency": those return stock photos that have nothing to do with the post).
+</no_generic_content>`;
+
   // M-46 — Conselho de Especialistas: bloco enxuto (1 diretriz por lente). Na
   // geração o formato ainda não foi escolhido pela IA, então entram todas as
   // lentes (são complementares). Vazio quando desligado por env.
@@ -311,7 +320,7 @@ Generate 3–6 hashtags — a tight, SPECIFIC set, NEVER a wall of tags (M-125, 
 WEAK (never do this): "Health is important. Eat well and exercise to feel better. Follow for more tips!" — generic, no hook, no specificity, no emotion.
 STRONG (aim for this): "I ate 'healthy' for 2 years and still felt exhausted. The fix wasn't more salad — it was 3 swaps I made at breakfast. Here's exactly what changed 👇" — specific, curiosity gap, concrete, human voice, earns the read.
 Every piece you produce must clear the STRONG bar.
-</quality_bar>` + strategyBlocks + archetypeBlock + lensBlock + marketBlock + performanceBlock + recentBlock
+</quality_bar>` + strategyBlocks + archetypeBlock + lensBlock + marketBlock + performanceBlock + recentBlock + newsBlock + seedBlock
   ).trim();
 }
 

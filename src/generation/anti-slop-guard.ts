@@ -118,6 +118,35 @@ export function isClicheOpener(text: string): boolean {
   return CLICHE_OPENERS.some((re) => re.test(opener));
 }
 
+// M-167 — TEMAS GENÉRICOS BATIDOS: a família de post que os DADOS mataram
+// (14 dias medidos: 65 posts gerados = 0 shares, 0 saves, alcance 8-46;
+// os reels curados do radar = 15 likes médios, alcance 280 — razão de até
+// 150x). Mandato do fundador (21/07, verbatim): "conteúdos genéricos e que
+// não convertem... precisamos mudar drasticamente essa produção". Listicle
+// de ferramenta grátis, dica-de-2023 e opener de dor genérica viram violação
+// DURA — o post nem entra na fila. Regex estreitas (alta precisão): pegam o
+// FORMATO batido, não o assunto (falar de ChatGPT é ok; "use o ChatGPT pra
+// e-mails" como TEMA é lápide).
+const GENERIC_THEME_RES: RegExp[] = [
+  // "3 IAs/ferramentas gratuitas que..." — o listicle mais batido do nicho
+  // (os DOIS carrosséis mortos de 21/07 eram este tema).
+  /\b\d+\s+(?:ias?|intelig[êe]ncias?\s+artificiais?|ferramentas?)\s+(?:de\s+ia\s+)?(?:gratuita|gr[áa]tis|free)/i,
+  /\bpare\s+de\s+perder\s+tempo\b/i,
+  /\bcansad[oa]\s+de\s+(?:pagar|perder\s+tempo|sentir|digitar)\b/i,
+  // "ferramentas que vão mudar/revolucionar/transformar (seu dia/vida/rotina)"
+  /\bferramentas?\s+(?:de\s+ia\s+)?que\s+(?:v[ãa]o|vai|podem?)\s+(?:mudar|revolucionar|transformar)\b/i,
+  // dica-de-2023: "use o ChatGPT pra escrever e-mails/resumir"
+  /\buse\s+o?\s?(?:chatgpt|gemini|copilot)\s+(?:para|pra)\s+(?:escrever\s+)?(?:e-?mails?|resumir|ter\s+ideias)\b/i,
+  /\bvoc[êe]\s+(?:est[áa]|anda|ainda\s+est[áa])\s+usando\s+(?:a\s+)?ia\s+(?:do\s+jeito\s+)?errado\b/i,
+];
+
+/** M-167 — o texto carrega um TEMA genérico batido (violação dura)? PURA. */
+export function detectGenericTheme(text: string): string[] {
+  return GENERIC_THEME_RES.filter((re) => re.test(text)).map(
+    (re) => `tema-generico-batido: ${re.source.slice(0, 40)}…`
+  );
+}
+
 // Clichês de IA / hype vazio (qualquer lugar). Espelha o critério ANTI-SLOP do gate.
 const AI_CLICHES: RegExp[] = [
   /\bdesbloquei?e\b/i,
@@ -265,6 +294,12 @@ export function evaluateAntiSlop(input: {
   if (CLICHE_OPENERS.some((re) => re.test(opener))) {
     hardViolations.push("hook:cliche-de-abertura");
   }
+
+  // 2.5 (M-167) — TEMA GENÉRICO BATIDO = violação DURA no texto inteiro
+  // (hook+corpo): a família de post que os dados de 14 dias mataram (0 shares,
+  // alcance 8-46). O post nem entra na fila — o gerador tenta de novo com
+  // semente real (mandato do fundador: "mudar drasticamente essa produção").
+  hardViolations.push(...detectGenericTheme(full));
 
   // 3. SOFT — sem nenhum sinal de especificidade (nem número nem coisa nomeada).
   if (full.length > 0 && !hasSpecificitySignal(full)) {

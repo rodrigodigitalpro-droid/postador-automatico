@@ -102,6 +102,47 @@ export function pickAutoRadarCandidate<
 }
 
 /**
+ * M-167 — PURA: escolhe o melhor candidato de POST DE TEXTO do X ('x-text',
+ * status 'new') pro slot de IMAGEM do autopilot — o tweet-print (formato que
+ * os dados validaram) substitui a imagem genérica gerada. Maior score (views)
+ * vence; empate → ordem de descoberta. Retorna null quando não há (o chamador
+ * cai na geração normal).
+ */
+export function pickAutoRadarPrintCandidate<
+  T extends Pick<AutoRadarCandidate, "status" | "score" | "sourcePlatform">,
+>(candidates: readonly T[]): T | null {
+  let best: T | null = null;
+  for (const c of candidates ?? []) {
+    if (c.status !== "new") continue;
+    if (c.sourcePlatform !== "x-text") continue;
+    if (best === null || (c.score ?? 0) > (best.score ?? 0)) best = c;
+  }
+  return best;
+}
+
+/** M-167 — fetch + picker do candidato de PRINT (x-text) pro slot de imagem. */
+export async function fetchAutoRadarPrintCandidate(
+  userId: string
+): Promise<AutoRadarCandidate | null> {
+  const rows = await db
+    .select({
+      id: viralCandidates.id,
+      status: viralCandidates.status,
+      videoUrl: viralCandidates.videoUrl,
+      score: viralCandidates.score,
+      suggestedPhrase: viralCandidates.suggestedPhrase,
+      sourcePlatform: viralCandidates.sourcePlatform,
+      title: viralCandidates.title,
+      author: viralCandidates.author,
+    })
+    .from(viralCandidates)
+    .where(
+      and(eq(viralCandidates.userId, userId), eq(viralCandidates.status, "new"))
+    );
+  return pickAutoRadarPrintCandidate(rows);
+}
+
+/**
  * PURA — status inicial da publication do tweet-reel automático, respeitando o
  * autoPublishMode da conta (M-119c):
  *   • 'auto'   → 'approved' (o dono pediu piloto total; kill-switch + gate por

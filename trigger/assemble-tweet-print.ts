@@ -150,6 +150,14 @@ export const assembleTweetPrint = task({
     userId: string;
     /** Ângulo opcional da legenda (o campo de frase do card do radar). */
     phrase?: string;
+    /**
+     * M-167 — chamada pelo AUTOPILOT (slot de imagem radar-first): 'approved'
+     * SÓ quando autoPublishMode='auto' (mesma regra do tweet-reel M-119c);
+     * ausente = 'pending' (paste manual do painel, comportamento intacto).
+     */
+    requestedStatus?: "pending" | "approved";
+    /** M-167 — slot do autopilot (ISO). Ausente = nextFreeSlot (fluxo manual). */
+    scheduledFor?: string;
   }) => {
     const { candidateId, socialAccountId, userId } = payload;
 
@@ -311,9 +319,12 @@ export const assembleTweetPrint = task({
           : formatHashtags([nicheTag, "ia", "tecnologia"].filter(Boolean));
 
       // ── Agenda (M-138: post do radar NUNCA "agora" — próximo slot livre) ──
+      // M-167 — o AUTOPILOT passa o slot dele; o cálculo abaixo é só do manual.
       const now = new Date();
-      let scheduledFor: Date | null = null;
-      if (acc) {
+      let scheduledFor: Date | null = payload.scheduledFor
+        ? new Date(payload.scheduledFor)
+        : null;
+      if (acc && !scheduledFor) {
         try {
           const takenRows = await db
             .select({ scheduledFor: publications.scheduledFor })
@@ -350,7 +361,10 @@ export const assembleTweetPrint = task({
         }
       }
 
-      // ── Publicação 'pending' (SEMPRE — curadoria humana) ─────────────────
+      // ── Publicação: 'pending' no fluxo manual (curadoria humana); o
+      // AUTOPILOT (M-167) pode pedir 'approved' SÓ com a conta em modo auto
+      // (mesma regra do tweet-reel M-119c — o chamador resolve via
+      // radarStatusForMode; default permanece 'pending').
       const publicationId = randomUUID();
       await db.insert(publications).values({
         id: publicationId,
@@ -360,7 +374,7 @@ export const assembleTweetPrint = task({
         caption,
         hashtags,
         mediaUrl,
-        status: "pending",
+        status: payload.requestedStatus ?? "pending",
         scheduledFor,
         targetPlatforms: JSON.stringify(targetPlatforms),
         createdAt: now,

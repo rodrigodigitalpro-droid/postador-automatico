@@ -24,6 +24,7 @@ import { parseAutoPublishMode } from "../src/orchestration/auto-publish-mode.js"
 // src/intelligence pra este cron não ganhar queries difíceis de testar).
 import {
   fetchAutoRadarCandidate,
+  fetchAutoRadarPrintCandidate,
   resolveRadarPhrase,
   claimRadarCandidate,
   releaseRadarCandidate,
@@ -31,6 +32,7 @@ import {
 } from "../src/intelligence/radar-autopilot.js";
 import { enqueueContentTask } from "./enqueue-content.js";
 import { assembleTweetReel } from "./assemble-tweet-reel.js";
+import { assembleTweetPrint } from "./assemble-tweet-print.js";
 
 /**
  * AUD-F7 — o nicho casa com uma chave do registro do motor (perfil dedicado)
@@ -378,6 +380,28 @@ export const enqueueForActiveAccountsTask = schedules.task({
             }
           }
 
+          // M-167 — RADAR-FIRST NO SLOT DE IMAGEM: post de TEXTO do X colado/
+          // descoberto ('x-text' com frase) vira TWEET-PRINT automático em vez
+          // de imagem genérica gerada (dado de 14 dias: imagem gerada = 1 like
+          // médio/alcance 8; conteúdo real curado = 15-150x). Mesmos guarda-
+          // corpos do slot de reel; falha/ausência → geração normal abaixo.
+          if (
+            forceFormat === "image" &&
+            envFlag("RADAR_AUTOPILOT", true) &&
+            account.radarAutopilotEnabled !== false
+          ) {
+            const usedPrint = await tryRadarPrintSlot({
+              userId: account.userId,
+              socialAccountId: account.id,
+              autoPublishMode: account.autoPublishMode,
+              scheduledFor,
+            });
+            if (usedPrint) {
+              enqueued++;
+              continue;
+            }
+          }
+
           // M-150 — concurrencyKey serializa a geração POR CONTA: o slot 2 só
           // gera depois do slot 1 inserir, e o anti-repetição enxerga o post
           // anterior (contas diferentes seguem paralelas).
@@ -420,6 +444,86 @@ export const enqueueForActiveAccountsTask = schedules.task({
     return result;
   },
 });
+
+/**
+ * M-167 — tenta preencher UM slot de IMAGEM do autopilot com um post de TEXTO
+ * do X ('x-text') do radar: vira TWEET-PRINT automático (card dark + manchete
+ * + crédito — o formato que os dados validaram) em vez de imagem genérica
+ * gerada. true = disparado (slot servido); false = geração normal. NUNCA
+ * lança. O ângulo/manchete usa a cascata do assemble (frase do juiz → 1ª
+ * frase da copy) — a frase NÃO é obrigatória pro print (o texto do post É a
+ * notícia), diferente do reel.
+ */
+async function tryRadarPrintSlot(input: {
+  userId: string;
+  socialAccountId: string;
+  autoPublishMode: string | null;
+  scheduledFor: Date;
+}): Promise<boolean> {
+  try {
+    const candidate = await fetchAutoRadarPrintCandidate(input.userId);
+    if (!candidate) {
+      logger.info(
+        "radar-print: sem candidato x-text — geração normal de imagem",
+        { socialAccountId: input.socialAccountId }
+      );
+      return false;
+    }
+
+    // Claim atômico 'new'→'building' (mesmo lock do reel/painel).
+    const claimed = await claimRadarCandidate(candidate.id, input.userId);
+    if (!claimed) {
+      logger.info(
+        "radar-print: candidato já reivindicado — geração normal de imagem",
+        { candidateId: candidate.id }
+      );
+      return false;
+    }
+
+    const requestedStatus = radarStatusForMode(
+      parseAutoPublishMode(input.autoPublishMode)
+    );
+
+    try {
+      await assembleTweetPrint.trigger({
+        candidateId: candidate.id,
+        socialAccountId: input.socialAccountId,
+        userId: input.userId,
+        ...(candidate.suggestedPhrase
+          ? { phrase: candidate.suggestedPhrase }
+          : {}),
+        requestedStatus,
+        scheduledFor: input.scheduledFor.toISOString(),
+      });
+    } catch (err) {
+      await releaseRadarCandidate(candidate.id, input.userId);
+      logger.warn(
+        "radar-print: disparo da montagem falhou — candidato devolvido, geração normal",
+        {
+          candidateId: candidate.id,
+          error: err instanceof Error ? err.message : String(err),
+        }
+      );
+      return false;
+    }
+
+    logger.info(
+      `radar-print: candidato ${candidate.id} usado no slot de imagem (M-167)`,
+      {
+        candidateId: candidate.id,
+        socialAccountId: input.socialAccountId,
+        requestedStatus,
+      }
+    );
+    return true;
+  } catch (err) {
+    logger.warn("radar-print: falha inesperada — geração normal de imagem", {
+      socialAccountId: input.socialAccountId,
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return false;
+  }
+}
 
 /**
  * M-119c — tenta preencher UM slot de reel do autopilot com um candidato do
