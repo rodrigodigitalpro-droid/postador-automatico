@@ -217,6 +217,10 @@ export const carouselTask = task({
       // off → 0 (miolo volta ao gradiente, junto com os outros degraus).
       maxStock: slideImagesOn ? envInt("CAROUSEL_STOCK_MAX", 12) : 0,
       stockUsed: { n: 0 },
+      // M-170 — dedup de visual de ferramenta: o MESMO domínio (screenshot ou
+      // selo de logo) só aparece em UM slide do carrossel (caso real 21/07:
+      // 3 selos idênticos da OpenAI em sequência, reprovados em bloco).
+      toolVisualDomains: new Set<string>(),
     };
     // M-103 — a IA emite `slideQueries` alinhado a slides ("" = capa/texto/CTA).
     // Regra por slide: capa (i=0) prefere a query ICÔNICA dela (M-118a: o objeto

@@ -97,6 +97,15 @@ export interface ImageParams {
      */
     maxStock: number;
     stockUsed: { n: number };
+    /**
+     * M-170 — domínios de ferramenta que JÁ ganharam visual (screenshot ou
+     * selo de logo) NESTE carrossel. Caso real (21/07): a IA marcou o mesmo
+     * domínio em 3 slides do miolo, o screenshot falhou (teto Microlink) e a
+     * reserva M-124 estampou o MESMO selo da OpenAI 3x seguidas — o Editor
+     * Visual reprovou tudo. Um domínio = um visual de ferramenta; os slides
+     * repetidos seguem a cascata normal (stock→Gemini→gradiente limpo).
+     */
+    toolVisualDomains?: Set<string>;
   };
 }
 
@@ -200,7 +209,9 @@ export async function generateImage(params: ImageParams): Promise<Buffer> {
     // Degrau STOCK (M-105): Pexels primeiro, Pixabay depois — ambos COM a query do
     // slide, orientação vertical/portrait e o PISO de relevância. Conta stockUsed
     // no SUCESSO, respeitando o teto por carrossel. Cada fonte é fail-safe (null).
-    const tryStock = async (): Promise<string | undefined> => {
+    const tryStock = async (
+      minScore: number = stockMinScore
+    ): Promise<string | undefined> => {
       if (!stockEnabled) return undefined;
       if (budget.stockUsed.n >= budget.maxStock) return undefined;
       const q = params.imageQuery?.trim();
@@ -214,10 +225,18 @@ export async function generateImage(params: ImageParams): Promise<Buffer> {
         );
         return undefined;
       }
-      const path = await tryFetchStockBackground(q, params, stockMinScore);
+      const path = await tryFetchStockBackground(q, params, minScore);
       if (path) budget.stockUsed.n++;
       return path;
     };
+
+    // M-170 — o MESMO domínio de ferramenta só ganha visual (screenshot/selo)
+    // em UM slide por carrossel. Set criado aqui quando o task não passou
+    // (compat) — a referência vive no budget compartilhado.
+    const toolDomains = (budget.toolVisualDomains ??= new Set<string>());
+    const domainAlreadyUsed = Boolean(
+      params.logoDomain && toolDomains.has(params.logoDomain)
+    );
 
     // (1) UI real da ferramenta citada neste slide (slideDomains[i]). Grátis →
     //     conta no SUCESSO (queremos tentar em cada slide de ferramenta).
@@ -227,11 +246,15 @@ export async function generateImage(params: ImageParams): Promise<Buffer> {
     if (
       !isCover &&
       params.logoDomain &&
+      !domainAlreadyUsed &&
       toolScreenshotEnabled() &&
       budget.shotsUsed.n < budget.maxShots
     ) {
       backgroundPath = await tryFetchToolScreenshot(params.logoDomain);
-      if (backgroundPath) budget.shotsUsed.n++;
+      if (backgroundPath) {
+        budget.shotsUsed.n++;
+        toolDomains.add(params.logoDomain);
+      }
     }
 
     // (2) Gemini sob medida (buildBackgroundPrompt usa params.imageQuery = query
@@ -255,11 +278,34 @@ export async function generateImage(params: ImageParams): Promise<Buffer> {
       // valioso); stock só se a capa não vier do Gemini.
       await tryGemini();
       if (!backgroundPath) backgroundPath = await tryStock();
-    } else if (params.logoDomain && toolImageEnabled() && !backgroundPath) {
+      // M-170 — ÚLTIMO RECURSO da capa: Gemini saturado (cota do dia) + piso 3
+      // sem foto deixavam a capa PELADA no gradiente (queixa direta do fundador,
+      // 21/07: "ainda tá criando carrossel sem imagem"). Antes de desistir,
+      // aceita a MELHOR foto no piso anterior (2 — o do M-106, que já exige 2
+      // palavras casadas + palavra forte). O Editor Visual segue de guarda: foto
+      // incoerente na capa continua sendo reprovada com nota (defesa em
+      // profundidade). O miolo NÃO relaxa (lá o gradiente limpo é aceitável).
+      if (!backgroundPath && stockMinScore > 2) {
+        backgroundPath = await tryStock(2);
+        if (backgroundPath) {
+          console.log(
+            "[image-generator] M-170: capa sem Gemini/stock no piso cheio — melhor foto do piso 2 aceita (Editor Visual julga depois)"
+          );
+        }
+      }
+    } else if (
+      params.logoDomain &&
+      !domainAlreadyUsed &&
+      toolImageEnabled() &&
+      !backgroundPath
+    ) {
       // M-124 (regra do fundador: UM visual âncora por slide) — slide de
       // FERRAMENTA sem screenshot fica reservado pro LOGO sobre o gradiente
       // limpo: pular stock/Gemini aqui evita foto aleatória atrás do selo
       // (caso real: foto do WordPress sob o selo da OpenAI) e poupa cota.
+      // M-170 — a reserva só vale pra PRIMEIRA aparição do domínio: slide
+      // repetido segue a cascata normal (3 selos idênticos em sequência foi o
+      // caso real que o Editor reprovou inteiro).
     } else {
       // MIOLO: STOCK antes do Gemini — cobertura garantida mesmo em 429-storm.
       backgroundPath = await tryStock();
@@ -309,13 +355,24 @@ export async function generateImage(params: ImageParams): Promise<Buffer> {
   // só entra quando o fundo ficou no GRADIENTE da marca — screenshot/foto
   // presentes já são a âncora visual e seguem sem selo por cima.
   let logoPath: string | undefined;
+  // M-170 — no carrossel, o selo respeita o dedup por domínio: o mesmo logo
+  // NUNCA aparece em dois slides (o Set vive no budget compartilhado).
+  const logoDomainBlocked = Boolean(
+    isCarousel &&
+      params.logoDomain &&
+      params.carouselBudget?.toolVisualDomains?.has(params.logoDomain)
+  );
   if (
     params.template === "dramatic" &&
     params.logoDomain &&
+    !logoDomainBlocked &&
     toolImageEnabled() &&
     !backgroundPath
   ) {
     logoPath = await tryFetchToolLogo(params.logoDomain);
+    if (logoPath && isCarousel) {
+      params.carouselBudget?.toolVisualDomains?.add(params.logoDomain);
+    }
   }
 
   const args = {
