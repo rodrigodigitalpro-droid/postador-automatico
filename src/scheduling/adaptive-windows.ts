@@ -27,7 +27,15 @@ import { and, eq, gte, isNotNull } from "drizzle-orm";
 /** Amostra mínima de posts com métricas pra confiar no aprendizado. */
 export const LEARN_MIN_TOTAL_POSTS = 12;
 /** Posts mínimos num bucket de hora pra ele ser elegível. */
-export const LEARN_MIN_PER_BUCKET = 2;
+export const LEARN_MIN_PER_BUCKET = 3;
+/**
+ * M-174b — piso de SINAL: mediana mínima de score pra um bucket ser elegível.
+ * Simulação com dados REAIS (22/07): conta com 142 posts mas engajamento
+ * raso (medianas 0-2,5) elegeria "5h da manhã" por 2 posts com 2 likes —
+ * aprendizado de RUÍDO. Sem bucket com sinal de vida (≥ ~5 = alguns likes
+ * medianos ou 1 share) → null → picos do nicho, até o engajamento crescer.
+ */
+export const LEARN_MIN_MEDIAN_SCORE = 5;
 /** Distância mínima entre janelas escolhidas (horas). */
 export const LEARN_MIN_GAP_HOURS = 2;
 /** Janela de histórico considerada (dias). */
@@ -88,6 +96,7 @@ export function pickLearnedWindows(
     minTotal?: number;
     minPerBucket?: number;
     minGapHours?: number;
+    minMedianScore?: number;
   }
 ): number[] | null {
   const {
@@ -96,6 +105,7 @@ export function pickLearnedWindows(
     minTotal = LEARN_MIN_TOTAL_POSTS,
     minPerBucket = LEARN_MIN_PER_BUCKET,
     minGapHours = LEARN_MIN_GAP_HOURS,
+    minMedianScore = LEARN_MIN_MEDIAN_SCORE,
   } = opts;
 
   // Só posts com ALGUMA métrica coletada (linha zerada pode ser post recém-
@@ -122,6 +132,9 @@ export function pickLearnedWindows(
       median: median(scores.sort((a, b) => a - b)),
       n: scores.length,
     }))
+    // M-174b — piso de SINAL: bucket sem engajamento de verdade não elege
+    // horário (conta com métricas rasas cai no nicho, nunca no ruído).
+    .filter((b) => b.median >= minMedianScore)
     // Mediana desc; empate → mais amostra vence; empate de novo → hora menor
     // (determinístico).
     .sort((a, b) => b.median - a.median || b.n - a.n || a.hour - b.hour);

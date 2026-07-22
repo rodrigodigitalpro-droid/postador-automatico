@@ -55,7 +55,7 @@ describe("pickLearnedWindows (M-174)", () => {
       post(12, { likes: 20 }),
       post(12, { likes: 25 }),
       post(12, { likes: 22 }),
-      // 19h: fraco
+      // 19h: fraco (mediana 3 < piso de sinal 5 → inelegível, M-174b)
       post(19, { likes: 3 }),
       post(19, { likes: 4 }),
       post(19, { likes: 2 }),
@@ -64,8 +64,9 @@ describe("pickLearnedWindows (M-174)", () => {
       post(19, { likes: 3 }),
     ];
     const windows = pickLearnedWindows(rows, { nicheWindows: NICHE });
-    // As 3 janelas respeitando o gap: 9 (campeã), 12 e 19 — ordenadas.
-    expect(windows).toEqual([9, 12, 19]);
+    // 9h (campeã) e 12h aprendidas; 19h cai no piso de sinal e o nicho
+    // completa com 15.5 (primeira janela que respeita o gap de 2h).
+    expect(windows).toEqual([9, 12, 15.5]);
   });
 
   it("dados insuficientes (< minTotal) → null (caller usa o nicho)", () => {
@@ -107,7 +108,7 @@ describe("pickLearnedWindows (M-174)", () => {
 
   it("mediana resiste a outlier único (um post viral não coroa o horário)", () => {
     const rows = [
-      // 8h: um ÚNICO viral e o resto fraco → mediana baixa
+      // 8h: um ÚNICO viral e o resto fraco → mediana baixa (< piso de sinal)
       post(8, { shares: 1000 }),
       post(8, { likes: 2 }),
       post(8, { likes: 3 }),
@@ -117,10 +118,22 @@ describe("pickLearnedWindows (M-174)", () => {
       post(14, { likes: 85, shares: 4 }),
       ...Array.from({ length: 6 }, () => post(21, { likes: 10 })),
     ];
-    const windows = pickLearnedWindows(rows, { nicheWindows: [] });
-    expect(windows?.[0]).toBe(8 <= 14 ? windows![0] : windows![0]);
-    // 14h vence o ranking (mediana ~95+ vs mediana 3 do bucket das 8h).
+    // 8h cai no piso de sinal (mediana 3 < 5); sobram 14h e 21h.
+    expect(pickLearnedWindows(rows, { nicheWindows: [] })).toEqual([14, 21]);
     const ranked = pickLearnedWindows(rows, { nicheWindows: [], targetCount: 1 });
     expect(ranked).toEqual([14]);
+  });
+
+  it("M-174b — engajamento raso demais (caso REAL da simulação) → null, nunca aprende ruído", () => {
+    // Réplica do caso real de 22/07: 142 posts, medianas 0-2,5 — o "melhor"
+    // horário seria 5h da manhã por 2 posts com 2 likes. Sem sinal → nicho.
+    const rows = [
+      post(5, { likes: 3 }),
+      post(5, { likes: 2 }),
+      ...Array.from({ length: 10 }, () => post(15, { likes: 1 })),
+      ...Array.from({ length: 10 }, () => post(22, { likes: 1 })),
+      ...Array.from({ length: 6 }, () => post(12, {})),
+    ];
+    expect(pickLearnedWindows(rows, { nicheWindows: NICHE })).toBeNull();
   });
 });
