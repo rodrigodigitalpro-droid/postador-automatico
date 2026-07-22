@@ -42,11 +42,16 @@ interface ConnectionsCardProps {
    *  Aparecem como conectadas (a conta vive no Zernio; sem OAuth nosso e sem
    *  botão de desconectar aqui). Ausente → []. */
   zernioPlatforms?: string[];
+  /** M-175c — nome da Página do FB vinculada e COM permissão de post
+   *  (verificado na Graph API pela página /settings). null = sem permissão
+   *  ainda → o card mostra o CTA de reconexão do Instagram. */
+  facebookPageName?: string | null;
 }
 
 export function ConnectionsCard({
   connections,
   zernioPlatforms = [],
+  facebookPageName = null,
 }: ConnectionsCardProps) {
   return (
     <Card>
@@ -60,8 +65,12 @@ export function ConnectionsCard({
       <CardContent>
         <ul className="divide-y rounded-md border">
           {SUPPORTED_PLATFORMS.map((p) => {
-            const connected = p in connections;
-            const username = connections[p];
+            // M-175c — a Página do FB é "conectada" quando a Graph confirmou
+            // a Página vinculada COM permissão de post (facebookPageName).
+            const connected =
+              p === 'facebook' ? facebookPageName !== null : p in connections;
+            const username =
+              p === 'facebook' ? facebookPageName : connections[p];
             const automation = PLATFORM_AUTOMATION[p];
             // M-143 — rede via Zernio: conectada de verdade (publica), mas a
             // conta vive no Zernio — sem OAuth nosso e sem desconectar aqui.
@@ -112,7 +121,9 @@ export function ConnectionsCard({
                     <Badge variant="secondary" className="text-[10px]">
                       ativa
                     </Badge>
-                    <DisconnectButton platform={p} />
+                    {/* M-175c — a Página deriva do IG: não há linha própria
+                        pra desconectar (desconectar o IG desativa junto). */}
+                    {p !== 'facebook' && <DisconnectButton platform={p} />}
                   </span>
                 )}
                 {viaZernio && (

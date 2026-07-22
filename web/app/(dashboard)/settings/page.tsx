@@ -12,6 +12,7 @@ import { AutopilotScheduleCard } from '@/components/autopilot-schedule-card';
 import { PageHeader } from '@/components/page-header';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { zernioPlatformsForUser } from '@/lib/platforms';
+import { resolveLinkedFacebookPageName } from '@/lib/facebook-page-status';
 
 /** Parse seguro de coluna JSON-array (string[]/number[]) com fallback. */
 function parseJsonArray<T>(raw: string | null, fallback: T[]): T[] {
@@ -55,6 +56,17 @@ export default async function SettingsPage() {
     if (a.isActive) connections[a.platform] = a.platformUsername;
   }
 
+  // M-175c — status REAL da Página do Facebook (Graph API com o token do
+  // IG): Página vinculada com permissão de post → "Conectado · nome".
+  // Falha/token sem escopo → null (card mostra o CTA de reconexão).
+  const facebookPageName =
+    primary?.isActive && primary.accessToken
+      ? await resolveLinkedFacebookPageName(
+          primary.accessToken,
+          primary.platformAccountId,
+        )
+      : null;
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -69,6 +81,7 @@ export default async function SettingsPage() {
       <ConnectionsCard
         connections={connections}
         zernioPlatforms={zernioPlatformsForUser(session.user.id)}
+        facebookPageName={facebookPageName}
       />
 
       {/* F5 (M-108) — modo de publicação ACIMA da agenda: a agenda promete
