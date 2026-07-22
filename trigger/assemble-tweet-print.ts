@@ -39,6 +39,14 @@ import { makeR2Key } from "../src/media/r2-keys.js";
 import { formatHashtags } from "../src/orchestration/publication-row.js";
 import { composeTweetReelCaption } from "../src/media/tweet-reel-caption.js";
 import { generateTweetReelCopy } from "../src/generation/tweet-reel-copy.js";
+// M-172b — follow-card no fim do carrossel de print (identidade DA CONTA,
+// mesmo slide de conversão do carrossel gerado — M-107 #1).
+import { decryptToken } from "../src/crypto/token-crypto.js";
+import {
+  fetchInstagramProfile,
+  downloadAvatarToTemp,
+} from "../src/publish/instagram-profile.js";
+import { envFlag } from "../src/config/env.js";
 
 /** Dados do post do X necessários pro PRINT (texto + identidade do autor). */
 interface XPostForPrint {
@@ -226,6 +234,8 @@ export const assembleTweetPrint = task({
     let photoPath: string | undefined;
     // M-172 — caminhos temp das fotos EXTRAS (2ª em diante) do post.
     const extraPhotoPaths: string[] = [];
+    // M-172b — avatar da CONTA (follow-card), limpo no finally.
+    let accountAvatarTempPath: string | undefined;
     try {
       // ── Conta-âncora (nicho + agenda + redes-padrão) ─────────────────────
       const [acc] = await db
@@ -235,6 +245,11 @@ export const assembleTweetPrint = task({
           scheduleDays: socialAccounts.scheduleDays,
           postsPerDay: socialAccounts.postsPerDay,
           defaultPlatforms: socialAccounts.defaultPlatforms,
+          // M-172b — identidade da CONTA pro follow-card do carrossel.
+          accessToken: socialAccounts.accessToken,
+          platformAccountId: socialAccounts.platformAccountId,
+          platformUsername: socialAccounts.platformUsername,
+          followSlideEnabled: socialAccounts.followSlideEnabled,
         })
         .from(socialAccounts)
         .where(
@@ -360,7 +375,62 @@ export const assembleTweetPrint = task({
         }
       }
 
-      // ── Upload R2 (card + fotos) ─────────────────────────────────────────
+      // M-172b — FOLLOW-CARD no fim do carrossel de print ("sempre após as
+      // imagens", pedido do fundador 22/07): o MESMO slide de conversão do
+      // carrossel gerado (M-107 #1 — avatar real + nome + botão Seguir), com
+      // a identidade DA CONTA (nunca do autor do tweet). Mesmos gates
+      // (followSlideEnabled da conta + CAROUSEL_FOLLOW_SLIDE global) e
+      // best-effort: falha → carrossel segue sem ele. Só no multi-imagem
+      // (print de 1 imagem segue post de imagem única, sem follow).
+      if (
+        extraPngs.length > 0 &&
+        acc?.followSlideEnabled !== false &&
+        envFlag("CAROUSEL_FOLLOW_SLIDE", true)
+      ) {
+        try {
+          let accountName: string | undefined;
+          if (acc?.accessToken && acc.platformAccountId) {
+            const profile = await fetchInstagramProfile(
+              acc.platformAccountId,
+              decryptToken(acc.accessToken)
+            );
+            if (profile) {
+              accountName = profile.name || profile.username;
+              if (profile.profilePictureUrl) {
+                accountAvatarTempPath = await downloadAvatarToTemp(
+                  profile.profilePictureUrl
+                );
+              }
+            }
+          }
+          const accountHandle = (acc?.platformUsername ?? "").replace(/^@/, "");
+          const followTotal = 1 + extraPngs.length + 1; // card + fotos + follow
+          const followPng = await generateImage({
+            text: "__FOLLOW__", // ignorado pelo render (flag curto-circuita)
+            width: 1080,
+            height: 1350, // ratio idêntico aos demais slides (exigência do IG)
+            niche,
+            template: "dramatic",
+            followSlide: true,
+            instagramHandle: accountHandle || undefined,
+            authorName: accountName ?? accountHandle ?? undefined,
+            avatarPath: accountAvatarTempPath,
+            slideNumber: followTotal,
+            totalSlides: followTotal,
+          });
+          if (followPng && followPng.length > 10_000) {
+            extraPngs.push(followPng);
+          }
+        } catch (err) {
+          console.warn(
+            `[assemble-tweet-print] M-172b: follow-card falhou (carrossel segue sem ele): ${
+              err instanceof Error ? err.message : String(err)
+            }`
+          );
+        }
+      }
+
+      // ── Upload R2 (card + fotos + follow) ────────────────────────────────
       const clientId = userId.replace(/[^a-zA-Z0-9_-]/g, "-");
       const key = makeR2Key(clientId, "png");
       const mediaUrl = await uploadToR2(key, png, "image/png");
@@ -483,6 +553,7 @@ export const assembleTweetPrint = task({
       if (avatarPath) await unlink(avatarPath).catch(() => {});
       if (photoPath) await unlink(photoPath).catch(() => {});
       for (const p of extraPhotoPaths) await unlink(p).catch(() => {});
+      if (accountAvatarTempPath) await unlink(accountAvatarTempPath).catch(() => {});
     }
   },
 });
