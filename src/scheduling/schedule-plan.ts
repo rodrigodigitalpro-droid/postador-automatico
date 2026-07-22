@@ -105,6 +105,12 @@ export function planPublishTimes(opts: {
   postsPerDay?: number;
   now?: Date;
   random?: () => number;
+  /**
+   * M-174 — janelas APRENDIDAS do engajamento da conta (adaptive-windows).
+   * Precedência: fixos do usuário > estas > picos do nicho. null/vazio →
+   * comportamento anterior (picos do nicho).
+   */
+  windowsOverride?: readonly number[] | null;
 }): Date[] {
   const {
     niche,
@@ -112,6 +118,7 @@ export function planPublishTimes(opts: {
     postsPerDay = 1,
     now = new Date(),
     random = Math.random,
+    windowsOverride = null,
   } = opts;
 
   const fixed = parseFixedTimes(scheduleTimes);
@@ -121,7 +128,11 @@ export function planPublishTimes(opts: {
   // IMPORTANTE (modo picos): filtrar viabilidade ANTES de cortar em N —
   // senão um nicho com 1ª janela cedo (ex.: fitness 06:30) ficaria sem
   // NENHUM horário no dia quando o cron roda 06:00 BRT.
-  const sourceHours = fixed ?? windowsForNiche(niche);
+  const sourceHours =
+    fixed ??
+    (windowsOverride && windowsOverride.length > 0
+      ? [...windowsOverride]
+      : windowsForNiche(niche));
   const viable = sourceHours
     .map((h) => brtHourToUtcDate(now, h))
     .filter((d) => d.getTime() >= earliest)
@@ -182,6 +193,8 @@ export function nextFreeSlot(opts: {
   taken: readonly Date[];
   now?: Date;
   random?: () => number;
+  /** M-174 — janelas aprendidas da conta (repassadas ao planPublishTimes). */
+  windowsOverride?: readonly number[] | null;
 }): Date | null {
   const {
     niche,
@@ -191,6 +204,7 @@ export function nextFreeSlot(opts: {
     taken,
     now = new Date(),
     random = Math.random,
+    windowsOverride = null,
   } = opts;
   const gapMs = NEXT_SLOT_MIN_GAP_MINUTES * 60 * 1000;
 
@@ -205,6 +219,7 @@ export function nextFreeSlot(opts: {
       postsPerDay,
       now: dayNow,
       random,
+      windowsOverride,
     });
     for (const slot of slots) {
       const conflict = taken.some(

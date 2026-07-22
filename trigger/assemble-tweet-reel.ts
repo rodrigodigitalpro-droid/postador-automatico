@@ -46,6 +46,9 @@ import { formatHashtags } from "../src/orchestration/publication-row.js";
 import { composeTweetReelCaption } from "../src/media/tweet-reel-caption.js";
 import { generateTweetReelCopy } from "../src/generation/tweet-reel-copy.js";
 import { parseDefaultPlatforms } from "../src/scheduling/schedule-plan.js";
+// M-174 — janelas adaptativas por conta no slot do radar.
+import { loadLearnedWindows } from "../src/scheduling/adaptive-windows.js";
+import { windowsForNiche } from "../src/scheduling/optimal-time.js";
 
 /** Teto de download do clipe (anti-abuso; DASH/mp4 de reels/short cabem folgados). */
 const MAX_VIDEO_BYTES = 200 * 1024 * 1024;
@@ -463,6 +466,12 @@ export const assembleTweetReel = task({
                 gte(publications.scheduledFor, startOfBrtDayUtc(now, 0))
               )
             );
+          // M-174 — janelas aprendidas do engajamento da conta (fallback:
+          // picos do nicho; falha do loader → null → nicho).
+          const learnedWindows = await loadLearnedWindows(
+            socialAccountId,
+            windowsForNiche(acc.nicho ?? "")
+          );
           scheduledFor = nextFreeSlot({
             niche: acc.nicho ?? "",
             scheduleTimes: acc.scheduleTimes,
@@ -472,6 +481,7 @@ export const assembleTweetReel = task({
               .map((r) => r.scheduledFor)
               .filter((d): d is Date => d instanceof Date),
             now,
+            windowsOverride: learnedWindows,
           });
           if (scheduledFor) {
             console.log(

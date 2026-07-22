@@ -11,8 +11,12 @@ import { accountToClientConfig } from "../src/orchestration/account-to-config.js
 import {
   isScheduledDay,
   planPublishTimes,
+  // (M-174 usa junto: loadLearnedWindows + windowsForNiche p/ fallback)
   parseDefaultPlatforms,
 } from "../src/scheduling/schedule-plan.js";
+// M-174 — janelas adaptativas por conta (fallback: picos do nicho).
+import { loadLearnedWindows } from "../src/scheduling/adaptive-windows.js";
+import { windowsForNiche } from "../src/scheduling/optimal-time.js";
 import { pickNextFormat } from "../src/generation/format-rotation.js";
 import {
   resolveNicheProfile,
@@ -261,13 +265,19 @@ export const enqueueForActiveAccountsTask = schedules.task({
         allowedFormats = allowedFormats.filter((f) => f !== "reel");
       }
 
-        // v4.3 AGENDA: horários do dia — fixos do usuário OU picos do nicho
-        // (postsPerDay janelas). 1 post gerado POR HORÁRIO.
+        // v4.3 AGENDA: horários do dia — fixos do usuário OU janelas
+        // APRENDIDAS do engajamento da conta (M-174) OU picos do nicho
+        // (fallback frio). 1 post gerado POR HORÁRIO.
         const niche = account.nicho ?? "";
+        const learnedWindows = await loadLearnedWindows(
+          account.id,
+          windowsForNiche(niche)
+        );
         const publishTimes = planPublishTimes({
           niche,
           scheduleTimes: account.scheduleTimes,
           postsPerDay: account.postsPerDay ?? 1,
+          windowsOverride: learnedWindows,
         });
         if (publishTimes.length === 0) {
           skipped++;

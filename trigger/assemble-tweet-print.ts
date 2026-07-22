@@ -47,6 +47,9 @@ import {
   downloadAvatarToTemp,
 } from "../src/publish/instagram-profile.js";
 import { envFlag } from "../src/config/env.js";
+// M-174 — janelas adaptativas por conta no slot do radar.
+import { loadLearnedWindows } from "../src/scheduling/adaptive-windows.js";
+import { windowsForNiche } from "../src/scheduling/optimal-time.js";
 
 /** Dados do post do X necessários pro PRINT (texto + identidade do autor). */
 interface XPostForPrint {
@@ -479,6 +482,12 @@ export const assembleTweetPrint = task({
                 gte(publications.scheduledFor, startOfBrtDayUtc(now, 0))
               )
             );
+          // M-174 — janelas aprendidas do engajamento da conta (fallback:
+          // picos do nicho; falha do loader → null → nicho).
+          const learnedWindows = await loadLearnedWindows(
+            socialAccountId,
+            windowsForNiche(niche)
+          );
           scheduledFor = nextFreeSlot({
             niche,
             scheduleTimes: acc.scheduleTimes,
@@ -488,6 +497,7 @@ export const assembleTweetPrint = task({
               .map((r) => r.scheduledFor)
               .filter((d): d is Date => d instanceof Date),
             now,
+            windowsOverride: learnedWindows,
           });
         } catch (err) {
           console.warn(
