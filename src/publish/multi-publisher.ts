@@ -12,6 +12,13 @@
 
 import type { Platform } from "./platforms.js";
 import { MetaApiClient } from "./meta-client.js";
+// M-175 — Página do Facebook vinculada ao IG (mesmo token Meta).
+import {
+  resolveFacebookPage,
+  publishPagePhoto,
+  publishPageCarousel,
+  publishPageReel,
+} from "./facebook-client.js";
 import { ThreadsApiClient, buildThreadsCaption } from "./threads-client.js";
 import { publishShort } from "./youtube-client.js";
 import {
@@ -92,6 +99,40 @@ export async function publishToPlatform(
         account.accessToken
       );
       return publishApprovedPublication(pub, client);
+    }
+
+    case "facebook": {
+      // M-175 — Página do Facebook vinculada ao IG: a `account` recebida é a
+      // CONTA DO INSTAGRAM (mesmo User token Meta — o caller resolve assim).
+      // Daqui derivamos o Page token e publicamos direto na Página (a Meta
+      // não cruza posts de API; ver facebook-client).
+      const page = await resolveFacebookPage(
+        account.accessToken,
+        account.platformAccountId
+      );
+      if (!page) {
+        throw new PlatformUnavailableError(
+          "nenhuma Página do Facebook encontrada no token — confira o vínculo IG↔Página e reconecte o Instagram (o token precisa do escopo pages_manage_posts)"
+        );
+      }
+      if (pub.format === "reel" && pub.mediaUrl) {
+        return publishPageReel(page, pub.mediaUrl, caption);
+      }
+      if (pub.format === "carousel") {
+        const urls = parseCarouselUrls(pub);
+        if (urls && urls.length >= 2) {
+          return publishPageCarousel(page, urls, caption);
+        }
+        if (urls && urls.length === 1) {
+          return publishPagePhoto(page, urls[0], caption);
+        }
+      }
+      if (pub.format === "image" && pub.mediaUrl) {
+        return publishPagePhoto(page, pub.mediaUrl, caption);
+      }
+      throw new PlatformUnavailableError(
+        `formato '${pub.format}' sem mídia utilizável pra Página do Facebook`
+      );
     }
 
     case "threads": {

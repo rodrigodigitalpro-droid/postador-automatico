@@ -315,6 +315,8 @@ export async function approvePublication(
           and(eq(socialAccounts.userId, userId), eq(socialAccounts.isActive, true)),
         );
       const connectedSet = new Set(connected.map((c) => c.platform));
+      // M-175 — a Página do Facebook deriva da conexão do Instagram.
+      if (connectedSet.has('instagram')) connectedSet.add('facebook');
       const zernioSet = new Set(zernioPlatformsForUser(userId));
       const missing = extras.filter(
         (p) => !connectedSet.has(p) && !zernioSet.has(p),

@@ -165,9 +165,15 @@ export default async function DashboardPage({
   // Redes ativas (alimenta o selo "Automação LIGADA" e a lista de redes).
   // M-142 — redes via ZERNIO (env do servidor) contam como conectadas no
   // seletor da aprovação (semi-auto: o dono adiciona POR POST).
+  const activePlatforms = userSocialAccounts
+    .filter((a) => a.isActive)
+    .map((a) => a.platform);
   const connectedPlatforms = [
     ...new Set([
-      ...userSocialAccounts.filter((a) => a.isActive).map((a) => a.platform),
+      ...activePlatforms,
+      // M-175 — a Página do Facebook deriva da conexão do INSTAGRAM (mesmo
+      // token Meta): IG conectado → facebook disponível no seletor.
+      ...(activePlatforms.includes('instagram') ? ['facebook'] : []),
       // Escopado ao dono do Zernio (review — cross-tenant).
       ...zernioPlatformsForUser(userId),
     ]),

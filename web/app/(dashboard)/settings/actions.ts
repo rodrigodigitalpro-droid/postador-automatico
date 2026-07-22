@@ -318,6 +318,8 @@ export async function updateAutopilotSchedule(
     .from(socialAccounts)
     .where(and(eq(socialAccounts.userId, userId), eq(socialAccounts.isActive, true)));
   const connectedSet = new Set(connected.map((c) => c.platform));
+  // M-175 — a Página do Facebook deriva da conexão do Instagram.
+  if (connectedSet.has('instagram')) connectedSet.add('facebook');
   // Rede via Zernio conta como "conectada" (a conta vive no Zernio).
   const missing = platforms.filter(
     (p) => !connectedSet.has(p) && !zernioSet.has(p),

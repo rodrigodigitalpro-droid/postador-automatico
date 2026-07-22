@@ -4,6 +4,9 @@
 
 export const SUPPORTED_PLATFORMS = [
   'instagram',
+  // M-175 — Página do Facebook vinculada ao IG (a Meta não cruza posts de
+  // API; o motor publica direto na Página com o MESMO token do Instagram).
+  'facebook',
   'threads',
   'youtube',
   'tiktok',
@@ -15,6 +18,7 @@ export type Platform = (typeof SUPPORTED_PLATFORMS)[number];
 
 export const PLATFORM_LABEL: Record<Platform, string> = {
   instagram: 'Instagram',
+  facebook: 'Facebook (Página)',
   threads: 'Threads',
   youtube: 'YouTube Shorts',
   tiktok: 'TikTok',
@@ -32,6 +36,8 @@ export const PLATFORM_AUTOMATION: Record<
   'ready' | 'credential' | 'unavailable'
 > = {
   instagram: 'ready',
+  // M-175 — deriva da conexão do Instagram (mesmo token Meta).
+  facebook: 'ready',
   threads: 'ready',
   youtube: 'ready',
   tiktok: 'credential',
@@ -47,6 +53,8 @@ export const PLATFORM_UNAVAILABLE_REASON: Partial<Record<Platform, string>> = {
 
 const PLATFORM_FORMATS: Record<Platform, ReadonlySet<string>> = {
   instagram: new Set(['image', 'carousel', 'reel']),
+  // M-175 — Página do FB: foto, multi-foto e reel (>90s vira vídeo comum).
+  facebook: new Set(['image', 'carousel', 'reel']),
   // 'text' = post de texto puro nativo do Threads (sem mídia). Só o Threads aceita.
   threads: new Set(['image', 'carousel', 'reel', 'text']),
   youtube: new Set(['reel']),

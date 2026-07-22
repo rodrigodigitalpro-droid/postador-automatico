@@ -37,6 +37,13 @@ const SCOPES = [
   'instagram_manage_messages',
   'pages_show_list',
   'pages_read_engagement',
+  // M-175 — publicar DIRETO na Página do Facebook vinculada (a Meta NÃO
+  // cruza posts de API pro FB; o "Compartilhar no Facebook" é só do app).
+  // Sem este escopo o /me/accounts devolve a Página SEM permissão de post.
+  // Contas conectadas ANTES do M-175 precisam RECONECTAR pro token novo
+  // carregar a permissão. Admin/dev do app usa com Standard Access sem App
+  // Review; clientes externos exigirão Advanced Access + review.
+  'pages_manage_posts',
   'business_management',
 ].join(',');
 

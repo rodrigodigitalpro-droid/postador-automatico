@@ -8,6 +8,12 @@
 
 export const SUPPORTED_PLATFORMS = [
   "instagram",
+  // M-175 — Página do Facebook VINCULADA ao Instagram. A Meta NÃO cruza posts
+  // publicados via API pro Facebook (o "Compartilhar no Facebook" é recurso do
+  // app oficial) — queixa real do fundador com o vínculo todo configurado e
+  // nada chegando na Página. A rede publica DIRETO na Página via Graph API,
+  // derivando o Page token do MESMO token da conta IG (sem OAuth separado).
+  "facebook",
   "threads",
   "youtube",
   "tiktok",
@@ -19,6 +25,7 @@ export type Platform = (typeof SUPPORTED_PLATFORMS)[number];
 
 export const PLATFORM_LABEL: Record<Platform, string> = {
   instagram: "Instagram",
+  facebook: "Facebook (Página)",
   threads: "Threads",
   youtube: "YouTube Shorts",
   tiktok: "TikTok",
@@ -39,6 +46,9 @@ export const PLATFORM_AUTOMATION: Record<
   "ready" | "credential" | "unavailable"
 > = {
   instagram: "ready",
+  // M-175 — deriva da conexão do Instagram (mesmo token Meta); exige o escopo
+  // pages_manage_posts no OAuth (reconexão do IG pra tokens antigos).
+  facebook: "ready",
   threads: "ready",
   youtube: "ready",
   tiktok: "credential",
@@ -49,6 +59,9 @@ export const PLATFORM_AUTOMATION: Record<
 /** Quais FORMATOS de conteúdo cada plataforma aceita do nosso pipeline. */
 const PLATFORM_FORMATS: Record<Platform, ReadonlySet<string>> = {
   instagram: new Set(["image", "carousel", "reel"]),
+  // M-175 — Página do Facebook: foto, multi-foto (attached_media) e Reel de
+  // Página (video_reels; >90s cai pro post de vídeo comum — fallback do client).
+  facebook: new Set(["image", "carousel", "reel"]),
   // Threads: TEXTO PURO, imagem, vídeo OU carrossel NATIVO (2–20 imagens, padrão
   // container→publish da Meta — ver ThreadsApiClient.publishCarousel). A legenda
   // segue o teto de 500 chars da rede. "text" = post nativo só-Threads (frase de

@@ -99,6 +99,11 @@ export default async function SettingsPage() {
           connectedPlatforms={[
             ...new Set([
               ...Object.keys(connections),
+              // M-175 — a Página do Facebook deriva da conexão do Instagram
+              // (mesmo token Meta): IG conectado → facebook selecionável.
+              ...(Object.keys(connections).includes('instagram')
+                ? ['facebook']
+                : []),
               // M-143 — redes via Zernio (TikTok/LinkedIn) contam como
               // conectadas no seletor de redes-padrão, só pro dono do Zernio.
               ...zernioPlatformsForUser(session.user.id),

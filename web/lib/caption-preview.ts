@@ -157,6 +157,9 @@ export function previewCaptionForPlatform(
 ): CaptionPreview | null {
   switch (platform) {
     case 'instagram':
+    // M-175 — a Página do Facebook recebe a MESMA legenda completa do IG
+    // (caption + hashtags; o teto do FB é ~63k, folgado).
+    case 'facebook':
       return { kind: 'single', text: buildFullCaption(caption, hashtags) };
     case 'threads':
       return { kind: 'single', text: buildThreadsCaption(caption, hashtags) };
