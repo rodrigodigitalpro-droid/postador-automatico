@@ -48,7 +48,16 @@ interface XPostForPrint {
   avatarUrl: string | null;
   /** M-158 — 1ª FOTO do post (post texto+imagem): embutida no card do print. */
   photoUrl: string | null;
+  /**
+   * M-172 — TODAS as fotos do post (post + citado, CDN oficial, cap 4).
+   * Caso real (21/07): a notícia original tinha 3 imagens e o print publicava
+   * só a 1ª — com 2+, o post vira CARROSSEL (card + fotos originais).
+   */
+  photoUrls: string[];
 }
+
+/** M-172 — teto de fotos extras por print (1 card + 4 fotos = 5 slides). */
+const MAX_PRINT_PHOTOS = 4;
 
 /** Só CDN oficial do X (mesma régua anti-SSRF do resolvedor do painel). */
 const TWIMG_RE = /(^|\.)twimg\.com$/i;
@@ -96,33 +105,43 @@ async function fetchXPostForPrint(
         avatarUrl = null;
       }
     }
-    // M-158 — 1ª foto do post (ou do citado), só do CDN oficial.
-    let photoUrl: string | null = null;
-    const rawPhoto =
-      t.media?.photos?.find((p) => Boolean(p.url))?.url ??
-      t.quote?.media?.photos?.find((p) => Boolean(p.url))?.url;
-    if (rawPhoto) {
+    // M-158/M-172 — TODAS as fotos do post (e do citado), só do CDN oficial,
+    // dedup e cap. A 1ª segue embutida no card; as demais viram slides.
+    const photoUrls: string[] = [];
+    const rawPhotos = [
+      ...(t.media?.photos ?? []),
+      ...(t.quote?.media?.photos ?? []),
+    ];
+    for (const p of rawPhotos) {
+      if (!p.url || photoUrls.includes(p.url)) continue;
       try {
-        if (TWIMG_RE.test(new URL(rawPhoto).hostname)) photoUrl = rawPhoto;
+        if (TWIMG_RE.test(new URL(p.url).hostname)) photoUrls.push(p.url);
       } catch {
-        photoUrl = null;
+        // URL malformada — pula
       }
+      if (photoUrls.length >= MAX_PRINT_PHOTOS) break;
     }
     return {
       text: t.text.trim(),
       authorName: t.author?.name ?? null,
       authorHandle: t.author?.screen_name ?? null,
       avatarUrl,
-      photoUrl,
+      photoUrl: photoUrls[0] ?? null,
+      photoUrls,
     };
   } catch {
     return null;
   }
 }
 
-/** Baixa o avatar do autor (pbs.twimg.com) pro temp. Falha → undefined
- *  (o card cai no monograma — nunca trava o print). */
-async function downloadXAvatarToTemp(url: string): Promise<string | undefined> {
+/** Baixa uma imagem do CDN oficial do X (pbs/video.twimg.com) pro temp.
+ *  Falha → undefined (o card cai no monograma / o slide é pulado — nunca
+ *  trava o print). maxBytes: avatar 5MB; foto de post 10MB (M-172 — foto
+ *  "orig" de notícia passa de 5MB com frequência). */
+async function downloadXImageToTemp(
+  url: string,
+  maxBytes: number = 5 * 1024 * 1024
+): Promise<string | undefined> {
   try {
     if (!TWIMG_RE.test(new URL(url).hostname)) return undefined;
     const res = await fetch(url, {
@@ -131,7 +150,7 @@ async function downloadXAvatarToTemp(url: string): Promise<string | undefined> {
     });
     if (!res.ok) return undefined;
     const bytes = Buffer.from(await res.arrayBuffer());
-    if (bytes.length === 0 || bytes.length > 5 * 1024 * 1024) return undefined;
+    if (bytes.length === 0 || bytes.length > maxBytes) return undefined;
     const p = join(tmpdir(), `xavatar-${randomUUID()}.img`);
     await writeFile(p, bytes);
     return p;
@@ -205,6 +224,8 @@ export const assembleTweetPrint = task({
 
     let avatarPath: string | undefined;
     let photoPath: string | undefined;
+    // M-172 — caminhos temp das fotos EXTRAS (2ª em diante) do post.
+    const extraPhotoPaths: string[] = [];
     try {
       // ── Conta-âncora (nicho + agenda + redes-padrão) ─────────────────────
       const [acc] = await db
@@ -243,13 +264,19 @@ export const assembleTweetPrint = task({
         (candidate.author ? candidate.author.replace(/^@/, "") : null);
       const authorName = fresh?.authorName ?? handle ?? "Autor";
       if (fresh?.avatarUrl) {
-        avatarPath = await downloadXAvatarToTemp(fresh.avatarUrl);
+        avatarPath = await downloadXImageToTemp(fresh.avatarUrl);
       }
-      // M-158 — a FOTO do post (quando há) vai EMBUTIDA no card do print
-      // (cantos arredondados — o template thread já sabe renderizar). O
-      // downloader de avatar serve (mesmo CDN twimg, mesmo teto).
+      // M-158 — a 1ª FOTO do post (quando há) vai EMBUTIDA no card do print
+      // (cantos arredondados — o template thread já sabe renderizar).
       if (fresh?.photoUrl) {
-        photoPath = await downloadXAvatarToTemp(fresh.photoUrl);
+        photoPath = await downloadXImageToTemp(fresh.photoUrl, 10 * 1024 * 1024);
+      }
+      // M-172 — as fotos EXTRAS (2ª em diante) viram SLIDES próprios: o post
+      // com fio de imagens sai completo (queixa do fundador: notícia com 3
+      // imagens publicava só 1). Falha de download de uma foto só a pula.
+      for (const url of (fresh?.photoUrls ?? []).slice(1)) {
+        const p = await downloadXImageToTemp(url, 10 * 1024 * 1024);
+        if (p) extraPhotoPaths.push(p);
       }
 
       // ── Legenda PRIMEIRO (M-154): a copy gerada também alimenta a MANCHETE
@@ -281,6 +308,9 @@ export const assembleTweetPrint = task({
       // 1080x1350 (retrato 4:5, o formato de feed com maior área útil). O
       // card mostra o AUTOR ORIGINAL (nome + @handle + avatar real) — é um
       // print fiel, não um repost disfarçado.
+      // M-172 — com fotos extras, o post vira CARROSSEL: o card é o slide 1
+      // (com paginação) e cada foto original ganha um slide photo_slide.
+      const totalSlides = 1 + extraPhotoPaths.length;
       const png = await generateImage({
         text: tweetText,
         width: 1080,
@@ -294,15 +324,52 @@ export const assembleTweetPrint = task({
         photoPath,
         dark: true,
         headline: headline || undefined,
+        ...(totalSlides > 1 ? { slideNumber: 1, totalSlides } : {}),
       });
       if (!png || png.length < 10_000) {
         throw new Error("render do card veio vazio/suspeito");
       }
 
-      // ── Upload R2 ────────────────────────────────────────────────────────
+      // M-172 — slides das fotos originais (contain em fundo Nebula, crédito
+      // + paginação). Um slide que falhe no render é PULADO (o carrossel sai
+      // menor, nunca trava o print); a numeração usa o total planejado.
+      const extraPngs: Buffer[] = [];
+      for (let i = 0; i < extraPhotoPaths.length; i++) {
+        try {
+          const slidePng = await generateImage({
+            text: "",
+            width: 1080,
+            height: 1350,
+            niche,
+            template: "photo_slide",
+            instagramHandle: handle ?? undefined,
+            // W-41 — backgroundPath pronto curto-circuita a seleção interna
+            // de fundo (zero cascata/cota): a foto REAL do post é o slide.
+            backgroundPath: extraPhotoPaths[i],
+            slideNumber: i + 2,
+            totalSlides,
+          });
+          if (slidePng && slidePng.length > 10_000) extraPngs.push(slidePng);
+          else console.warn(`[assemble-tweet-print] M-172: slide de foto ${i + 2} veio vazio — pulado`);
+        } catch (err) {
+          console.warn(
+            `[assemble-tweet-print] M-172: render do slide de foto ${i + 2} falhou (${
+              err instanceof Error ? err.message : String(err)
+            }) — pulado`
+          );
+        }
+      }
+
+      // ── Upload R2 (card + fotos) ─────────────────────────────────────────
       const clientId = userId.replace(/[^a-zA-Z0-9_-]/g, "-");
       const key = makeR2Key(clientId, "png");
       const mediaUrl = await uploadToR2(key, png, "image/png");
+      const extraUrls: string[] = [];
+      for (const buf of extraPngs) {
+        extraUrls.push(
+          await uploadToR2(makeR2Key(clientId, "png"), buf, "image/png")
+        );
+      }
       const caption = composeTweetReelCaption(generatedCopy, {
         phrase: phrase || tweetText.slice(0, 200),
         author: candidate.author,
@@ -365,15 +432,24 @@ export const assembleTweetPrint = task({
       // AUTOPILOT (M-167) pode pedir 'approved' SÓ com a conta em modo auto
       // (mesma regra do tweet-reel M-119c — o chamador resolve via
       // radarStatusForMode; default permanece 'pending').
+      // M-172 — com fotos extras o post é um CARROSSEL (contrato do
+      // publication-row: carousel → mediaUrls JSON; slides = [] porque os
+      // "textos de slide" não existem — a mídia já está renderizada).
+      const isCarousel = extraUrls.length > 0;
       const publicationId = randomUUID();
       await db.insert(publications).values({
         id: publicationId,
         userId,
         socialAccountId,
-        format: "image",
+        format: isCarousel ? "carousel" : "image",
         caption,
         hashtags,
-        mediaUrl,
+        ...(isCarousel
+          ? {
+              mediaUrls: JSON.stringify([mediaUrl, ...extraUrls]),
+              slides: JSON.stringify([]),
+            }
+          : { mediaUrl }),
         status: payload.requestedStatus ?? "pending",
         scheduledFor,
         targetPlatforms: JSON.stringify(targetPlatforms),
@@ -392,7 +468,9 @@ export const assembleTweetPrint = task({
         );
 
       console.log(
-        `[assemble-tweet-print] candidato ${candidateId} → post de print pending ${publicationId} (${mediaUrl})`
+        `[assemble-tweet-print] candidato ${candidateId} → post de print ${
+          isCarousel ? `CARROSSEL ${1 + extraUrls.length} slides (M-172)` : "imagem"
+        } ${payload.requestedStatus ?? "pending"} ${publicationId} (${mediaUrl})`
       );
       return { ok: true as const, publicationId, mediaUrl };
     } catch (e) {
@@ -404,6 +482,7 @@ export const assembleTweetPrint = task({
     } finally {
       if (avatarPath) await unlink(avatarPath).catch(() => {});
       if (photoPath) await unlink(photoPath).catch(() => {});
+      for (const p of extraPhotoPaths) await unlink(p).catch(() => {});
     }
   },
 });

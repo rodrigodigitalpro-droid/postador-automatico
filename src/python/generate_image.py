@@ -521,6 +521,91 @@ def rounded_cover(img_path: str, box_w: int, box_h: int, radius: int) -> Image.I
     return out
 
 
+def rounded_contain(
+    img_path: str, box_w: int, box_h: int, radius: int, bg_rgb: tuple
+) -> Image.Image:
+    """M-172 — foto INTEIRA (contain, sem corte) centrada num painel de fundo
+    com cantos arredondados. Para screenshot/infográfico de notícia, cortar
+    (cover) mutila o conteúdo — aqui a imagem aparece completa."""
+    src = Image.open(img_path).convert("RGB")
+    src.thumbnail((box_w, box_h), Image.LANCZOS)
+    panel = Image.new("RGB", (box_w, box_h), bg_rgb)
+    panel.paste(src, ((box_w - src.width) // 2, (box_h - src.height) // 2))
+    mask = Image.new("L", (box_w, box_h), 0)
+    ImageDraw.Draw(mask).rounded_rectangle(
+        [0, 0, box_w - 1, box_h - 1], radius=radius, fill=255
+    )
+    out = Image.new("RGBA", (box_w, box_h), (0, 0, 0, 0))
+    out.paste(panel, (0, 0), mask)
+    return out
+
+
+def render_photo_slide(args: dict, width: int, height: int, palette: dict) -> Image.Image:
+    """
+    M-172 — slide de FOTO do post original (tweet-print multi-imagem).
+
+    Caso real (21/07): a notícia do X tinha 3 imagens e o print publicava só a
+    1ª. Agora o card do tweet vira o slide 1 e cada foto original ganha um
+    slide próprio: fundo Nebula dark (mesmo canvas do print), a foto INTEIRA
+    (contain — screenshot de notícia não pode ser cortado), crédito discreto
+    do autor e a paginação padrão do fio (bolinhas + "arraste →").
+    """
+    s = width / 1080.0
+    accent = hex_to_rgb(palette["accent"])
+    canvas_bg = (11, 13, 20)   # fundo Nebula (#0b0d14) — o mesmo do card dark
+    panel_bg = (22, 24, 28)    # painel atrás da foto (#16181c)
+    muted = (113, 118, 123)
+
+    img = Image.new("RGBA", (width, height), canvas_bg + (255,))
+    draw = ImageDraw.Draw(img, "RGBA")
+    margin = int(56 * s)
+    top = int(80 * s)
+    bottom = height - int(112 * s)
+
+    bg_path = args.get("background_path")
+    if bg_path and isinstance(bg_path, str) and os.path.exists(bg_path):
+        photo = rounded_contain(
+            bg_path, width - 2 * margin, bottom - top, int(40 * s), panel_bg
+        )
+        img.paste(photo, (margin, top), photo)
+
+    # Crédito discreto do autor original (o crédito completo vive na legenda).
+    handle = str(args.get("instagram_handle") or "").strip().lstrip("@")
+    if handle:
+        draw.text(
+            (margin, height - int(76 * s)),
+            f"@{handle}",
+            font=load_inter(int(30 * s), 600),
+            fill=muted + (255,),
+            anchor="la",
+        )
+
+    # Paginação (mesma gramática visual do card thread — M-81).
+    slide_number = args.get("slide_number")
+    total_slides = args.get("total_slides")
+    if slide_number and total_slides:
+        sn, ts = int(slide_number), int(total_slides)
+        if sn < ts:
+            draw.text(
+                (width - margin, height - int(76 * s)),
+                "arraste  →",
+                font=load_inter(int(28 * s), 400),
+                fill=accent + (255,),
+                anchor="ra",
+            )
+        dot_r = int(7 * s)
+        dot_gap = int(26 * s)
+        span = (ts - 1) * dot_gap
+        dx = (width - span) // 2
+        dy = height - int(48 * s)
+        for d in range(ts):
+            cx = dx + d * dot_gap
+            col = accent + (255,) if d == sn - 1 else (muted + (120,))
+            draw.ellipse([cx - dot_r, dy - dot_r, cx + dot_r, dy + dot_r], fill=col)
+
+    return img.convert("RGB")
+
+
 def render_thread_card(args: dict, width: int, height: int, palette: dict) -> Image.Image:
     """
     Card estilo "tweet" para carrossel em formato de FIO (thread).
@@ -1909,7 +1994,10 @@ def main():
         return
 
     text = args.get("text", "")
-    if not text:
+    # M-172 — o slide de foto não tem texto (a foto É o conteúdo); os demais
+    # templates seguem exigindo.
+    is_photo_slide = str(args.get("template", "default")).lower() == "photo_slide"
+    if not text and not is_photo_slide:
         print("[ERROR] Campo 'text' é obrigatório", file=sys.stderr)
         sys.exit(1)
 
@@ -1941,6 +2029,14 @@ def main():
     # --- W-28: template "fio" (card estilo tweet) — desvia do render padrão ---
     if str(args.get("template", "default")).lower() == "thread":
         card = render_thread_card(args, width, height, palette)
+        buf = io.BytesIO()
+        card.save(buf, format="PNG", optimize=True)
+        print(base64.b64encode(buf.getvalue()).decode("utf-8"), flush=True)
+        return
+
+    # --- M-172: slide de foto do tweet-print multi-imagem ---
+    if str(args.get("template", "default")).lower() == "photo_slide":
+        card = render_photo_slide(args, width, height, palette)
         buf = io.BytesIO()
         card.save(buf, format="PNG", optimize=True)
         print(base64.b64encode(buf.getvalue()).decode("utf-8"), flush=True)
