@@ -26,6 +26,11 @@ import {
 
 const CONNECT_URL: Partial<Record<Platform, string>> = {
   instagram: '/api/auth/instagram/start',
+  // M-175b — a Página do Facebook NÃO tem OAuth próprio: ela deriva da
+  // conexão do Instagram (mesmo token Meta). "Conectar/Ativar" leva pro
+  // OAuth do IG — a reautorização carrega o escopo pages_manage_posts.
+  // (Antes o botão caía no '#' — link morto; queixa real do fundador.)
+  facebook: '/api/auth/instagram/start',
   threads: '/api/auth/threads/start',
   youtube: '/api/auth/youtube/start',
 };
@@ -87,7 +92,13 @@ export function ConnectionsCard({
                     className="inline-flex items-center gap-1.5 font-medium text-primary underline-offset-4 hover:underline"
                   >
                     <Plug className="size-4" />
-                    Conectar
+                    {/* M-175b — a Página deriva da conexão do IG: o CTA diz
+                        exatamente o que o clique faz (reautorizar o IG). */}
+                    {p === 'facebook'
+                      ? 'instagram' in connections
+                        ? 'Ativar — reconectar o Instagram (dá a permissão da Página)'
+                        : 'Conecte o Instagram (a Página vem junto)'
+                      : 'Conectar'}
                   </Link>
                 ) : (
                   <span className="inline-flex items-center gap-1.5 text-muted-foreground">
