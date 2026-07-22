@@ -64,7 +64,8 @@ describe("planPublishTimes", () => {
   });
 
   it("picos automáticos: postsPerDay=2 pega as 2 primeiras janelas do nicho", () => {
-    // saude → janelas [12.5, 20.0] BRT → 15:30 e 23:00 UTC
+    // M-173 — saude → janelas [7.5, 12.5, 20.0] BRT → corta nas 2 primeiras
+    // (10:30 e 15:30 UTC).
     const times = planPublishTimes({
       niche: "saude",
       postsPerDay: 2,
@@ -72,8 +73,8 @@ describe("planPublishTimes", () => {
       random: noJitter,
     });
     expect(times.map((t) => t.toISOString())).toEqual([
+      "2026-06-10T10:30:00.000Z",
       "2026-06-10T15:30:00.000Z",
-      "2026-06-10T23:00:00.000Z",
     ]);
   });
 
@@ -92,13 +93,15 @@ describe("planPublishTimes", () => {
   });
 
   it("postsPerDay é limitado ao nº de janelas e ao teto de 3", () => {
+    // M-173 — saude agora tem 3 janelas (todo perfil >= MAX_POSTS_PER_DAY);
+    // postsPerDay=9 continua cortado no teto global de 3.
     const times = planPublishTimes({
-      niche: "saude", // 2 janelas
+      niche: "saude",
       postsPerDay: 9,
       now: WED_MORNING,
       random: noJitter,
     });
-    expect(times).toHaveLength(2);
+    expect(times).toHaveLength(3);
   });
 
   it("nicho com 1ª janela cedo (fitness 06:30) ainda publica: pega a PRÓXIMA janela viável", () => {

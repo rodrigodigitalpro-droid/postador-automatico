@@ -26,10 +26,16 @@ export interface NicheProfile {
 }
 
 // ── Famílias (valores compartilhados) ────────────────────────────────────
+// M-173 — TODO perfil tem >= 3 janelas: o produto permite postsPerDay até 3
+// (MAX_POSTS_PER_DAY) e planPublishTimes corta os picos em postsPerDay — com
+// 2 janelas no perfil, o 3º post do dia ia SEMPRE pra amanhã (caso real
+// 22/07: fundador subiu pra 3/dia e só 2 agendaram hoje). A 3ª janela de
+// cada família segue o hábito do público BR do nicho.
 const SAUDE = {
   videoQuery: "healthy lifestyle wellness routine",
   musicMood: "chill" as const,
-  windows: [12.5, 20.0],
+  // manhã (rotina saudável começa cedo) + almoço + noite
+  windows: [7.5, 12.5, 20.0],
 };
 const FITNESS = {
   videoQuery: "fitness workout training gym",
@@ -49,22 +55,26 @@ const BELEZA = {
 const TECH = {
   videoQuery: "person using technology computer modern",
   musicMood: "electronic" as const,
-  windows: [12.0, 19.5],
+  // almoço + meio da tarde (scroll no trabalho) + fim do expediente
+  windows: [12.0, 15.5, 19.5],
 };
 const EDUCACAO = {
   videoQuery: "studying books learning education",
   musicMood: "chill" as const,
-  windows: [12.5, 20.5],
+  // almoço + saída da aula + estudo noturno
+  windows: [12.5, 17.5, 20.5],
 };
 const GASTRO = {
   videoQuery: "cooking food kitchen preparation",
   musicMood: "acoustic" as const,
-  windows: [11.0, 18.0],
+  // pré-almoço + pré-jantar + noite (escolhendo o jantar)
+  windows: [11.0, 18.0, 20.5],
 };
 const ESPIRITUAL = {
   videoQuery: "meditation calm mindfulness zen",
   musicMood: "chill" as const,
-  windows: [7.0, 21.5],
+  // reflexão da manhã + pausa do almoço + fim do dia
+  windows: [7.0, 12.5, 21.5],
 };
 
 /**
@@ -142,7 +152,8 @@ export const DEFAULT_PROFILE: NicheProfile = {
   photoQuery: "abstract premium minimal background",
   videoQuery: "abstract digital motion technology",
   musicMood: "uplifting",
-  windows: [12.0, 19.5],
+  // M-173 — almoço + fim do expediente + prime time noturno
+  windows: [12.0, 19.5, 21.0],
 };
 
 /**
