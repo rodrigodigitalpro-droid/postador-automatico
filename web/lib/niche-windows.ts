@@ -13,17 +13,19 @@
 // (sem horário de verão desde 2019), igual a src/scheduling/optimal-time.ts.
 
 // ── Famílias de janelas (espelham as constantes do niche-profile) ──────────
-const SAUDE = [12.5, 20.0];
+// M-173 — todo perfil tem ≥3 janelas (o motor honra postsPerDay até 3);
+// espelho atualizado junto (o painel mostrava 2 picos com 3 posts/dia).
+const SAUDE = [7.5, 12.5, 20.0];
 const FITNESS = [6.5, 17.5, 19.5];
 const NEGOCIOS = [8.0, 12.0, 18.5];
 const BELEZA = [13.0, 19.0, 21.0];
-const TECH = [12.0, 19.5];
-const EDUCACAO = [12.5, 20.5];
-const GASTRO = [11.0, 18.0];
-const ESPIRITUAL = [7.0, 21.5];
+const TECH = [12.0, 15.5, 19.5];
+const EDUCACAO = [12.5, 17.5, 20.5];
+const GASTRO = [11.0, 18.0, 20.5];
+const ESPIRITUAL = [7.0, 12.5, 21.5];
 
 /** Janelas default (nicho desconhecido) — espelha DEFAULT_PROFILE.windows. */
-const DEFAULT_WINDOWS = [12.0, 19.5];
+const DEFAULT_WINDOWS = [12.0, 19.5, 21.0];
 
 /**
  * Mapa chave de nicho → janelas de pico (hora BRT decimal).
