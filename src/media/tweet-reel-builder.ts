@@ -192,12 +192,20 @@ export async function buildTweetReel(
     // alturas do CANVAS e do clipe já escalado (expressões do ffmpeg overlay);
     // TOP_RESERVED reserva o terço superior pro overlay.
     const TOP_RESERVED = Math.round(H * 0.4); // ~768px — fim do terço do texto
+    // M-180 — o clipe entra INTEIRO na área disponível (contain), nunca cortado.
+    // Caso real 23/07: demo VERTICAL do Omni Flash (fonte 9:16) escalado só pela
+    // largura virava 1080x1920 ancorado em y=768 → os 768px finais (a metade
+    // comparativa + caixa de prompt) saíam do canvas. force_original_aspect_ratio
+    // =decrease limita pela largura OU pela altura disponível (o que apertar
+    // primeiro); horizontal 16:9 fica idêntico ao comportamento antigo (1080x608).
+    const AVAIL_H = H - TOP_RESERVED; // ~1152px — altura útil abaixo do texto
     // y = TOP_RESERVED + metade do espaço livre abaixo dele, com piso em
-    // TOP_RESERVED (clipe alto demais nunca invade o texto).
-    const yExpr = `max(${TOP_RESERVED}\\,${TOP_RESERVED}+((${H}-${TOP_RESERVED})-h)/2)`;
+    // TOP_RESERVED (defesa: clipe nunca invade o texto). x centraliza clipe
+    // vertical (barras laterais pretas — o canvas já é preto).
+    const yExpr = `max(${TOP_RESERVED}\\,${TOP_RESERVED}+(${AVAIL_H}-h)/2)`;
     const vfilter =
-      `[1:v]scale=${W}:-2:flags=lanczos[clip];` +
-      `[0:v][clip]overlay=x=0:y='${yExpr}':shortest=1[bg];` +
+      `[1:v]scale=${W}:${AVAIL_H}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos[clip];` +
+      `[0:v][clip]overlay=x='(${W}-w)/2':y='${yExpr}':shortest=1[bg];` +
       `[bg][2:v]overlay=x=0:y=0[v]`;
 
     if (hasAnyAudio) {
