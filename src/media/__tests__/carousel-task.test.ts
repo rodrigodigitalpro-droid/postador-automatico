@@ -181,6 +181,69 @@ describe("carousel-task logic", () => {
   });
 });
 
+// M-179 — TEMPLATE TIPOGRÁFICO: no typographic o carrossel NÃO consome orçamento
+// de imagem (sem cascata de fundo) e compartilha o SEED de composição (texto do
+// slide 1) entre todos os slides. Espelha a decisão do carousel-task (budget só
+// nos legados; compSeedText só no typographic) sem o runtime do Trigger.dev.
+describe("carousel-task M-179 — tipográfico não consome orçamento de imagem", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  /** Reproduz o núcleo do renderContentSlide do carousel-task: no typographic,
+   *  budgetForCascade = undefined e compSeedText = slide 1 (mesmo p/ todos). */
+  async function renderCarousel(template: string, slides: string[]) {
+    const isTypographic = template === "typographic";
+    const carouselBudget = { maxShots: 3, shotsUsed: { n: 0 }, maxGemini: 3, geminiUsed: { n: 0 }, maxStock: 12, stockUsed: { n: 0 } };
+    const budgetForCascade = isTypographic ? undefined : carouselBudget;
+    const compSeedText = isTypographic ? slides[0] : undefined;
+    for (let i = 0; i < slides.length; i++) {
+      await generateImage({
+        text: slides[i],
+        width: 1080,
+        height: 1080,
+        niche: "ia",
+        slideNumber: i + 1,
+        totalSlides: slides.length,
+        template,
+        imageQuery: isTypographic ? undefined : "ai laptop",
+        logoDomain: isTypographic ? undefined : "canva.com",
+        compSeedText,
+        carouselBudget: budgetForCascade,
+      });
+    }
+  }
+
+  it("typographic: NÃO passa carouselBudget (sem cascata de imagem) em nenhum slide", async () => {
+    await renderCarousel("typographic", ["CAPA gancho", "Canva::edita", "Qual testar?::COMENTA"]);
+    const calls = (generateImage as ReturnType<typeof vi.fn>).mock.calls;
+    for (const [arg] of calls) {
+      expect(arg.carouselBudget).toBeUndefined();
+      // sem foto: nem query, nem logo por slide
+      expect(arg.imageQuery).toBeUndefined();
+      expect(arg.logoDomain).toBeUndefined();
+    }
+  });
+
+  it("typographic: TODOS os slides compartilham o MESMO compSeedText (slide 1)", async () => {
+    const slides = ["3 IAS QUE FAZEM SEU TRABALHO", "Canva::edita", "Qual testar?::COMENTA"];
+    await renderCarousel("typographic", slides);
+    const calls = (generateImage as ReturnType<typeof vi.fn>).mock.calls;
+    for (const [arg] of calls) {
+      expect(arg.compSeedText).toBe(slides[0]);
+    }
+  });
+
+  it("dramatic (legado): AINDA passa carouselBudget + imageQuery/logo (cascata de foto viva)", async () => {
+    await renderCarousel("dramatic", ["CAPA", "Canva::edita", "CTA::COMENTA"]);
+    const calls = (generateImage as ReturnType<typeof vi.fn>).mock.calls;
+    for (const [arg] of calls) {
+      expect(arg.carouselBudget).toBeDefined();
+      expect(arg.compSeedText).toBeUndefined();
+    }
+  });
+});
+
 // M-110 — SLIDE DE PROVA DOCUMENTAL: espelha a lógica de inserção da carousel-task
 // (splice na POSIÇÃO 1, após a capa; respeita o teto de 10 da Meta; proofSlide
 // curto-circuita o fundo). Testa a DECISÃO/ordem sem o runtime do Trigger.dev.

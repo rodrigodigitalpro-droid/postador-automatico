@@ -29,6 +29,9 @@ import { parseAutoPublishMode } from "../src/orchestration/auto-publish-mode.js"
 import {
   fetchAutoRadarCandidate,
   fetchAutoRadarPrintCandidate,
+  // M-179 — gate de suprimento do slot de CARROSSEL: candidato x-text que
+  // re-resolve pra 2+ fotos reais (senão o slot cai na geração normal).
+  fetchAutoRadarCarouselCandidate,
   resolveRadarPhrase,
   claimRadarCandidate,
   releaseRadarCandidate,
@@ -412,6 +415,34 @@ export const enqueueForActiveAccountsTask = schedules.task({
             }
           }
 
+          // M-179 — RADAR-FIRST NO SLOT DE CARROSSEL (follow-up do M-167): no
+          // slot de CARROSSEL, se houver candidato x-text do radar que
+          // re-resolva pra 2+ FOTOS REAIS UTILIZÁVEIS, o motor monta o tweet-
+          // print CARROSSEL (card + fotos originais + take próprio + follow — o
+          // formato M-172 que o fundador aprovou sem ressalva) EM VEZ do
+          // carrossel tipográfico gerado do zero. GATE DE SUPRIMENTO EXPLÍCITO:
+          // com candidato elegível → dispara assemble-tweet-print; SEM candidato
+          // elegível → cai no fluxo normal abaixo (enqueue-content, que após o
+          // M-179a gera o carrossel tipográfico). NUNCA regride pro tutorial
+          // ilustrado, NUNCA fura o slot. Mesmos guarda-corpos do slot de imagem
+          // (claim atômico, release no erro, radarStatusForMode, kill-switches).
+          if (
+            forceFormat === "carousel" &&
+            envFlag("RADAR_AUTOPILOT", true) &&
+            account.radarAutopilotEnabled !== false
+          ) {
+            const usedCarousel = await tryRadarCarouselSlot({
+              userId: account.userId,
+              socialAccountId: account.id,
+              autoPublishMode: account.autoPublishMode,
+              scheduledFor,
+            });
+            if (usedCarousel) {
+              enqueued++;
+              continue;
+            }
+          }
+
           // M-150 — concurrencyKey serializa a geração POR CONTA: o slot 2 só
           // gera depois do slot 1 inserir, e o anti-repetição enxerga o post
           // anterior (contas diferentes seguem paralelas).
@@ -531,6 +562,97 @@ async function tryRadarPrintSlot(input: {
       socialAccountId: input.socialAccountId,
       error: err instanceof Error ? err.message : String(err),
     });
+    return false;
+  }
+}
+
+/**
+ * M-179 — tenta preencher UM slot de CARROSSEL do autopilot com um post de
+ * TEXTO do X ('x-text') do radar que tenha 2+ FOTOS REAIS UTILIZÁVEIS: vira
+ * TWEET-PRINT CARROSSEL (card + fotos originais + take próprio + follow — o
+ * formato M-172 aprovado sem ressalva) em vez do carrossel tipográfico gerado
+ * do zero. true = disparado (slot servido); false = geração normal (o slot cai
+ * no enqueue-content, que após o M-179a monta o carrossel tipográfico). NUNCA
+ * lança.
+ *
+ * Espelha tryRadarPrintSlot (mesmos guarda-corpos: claim atômico, release no
+ * erro, radarStatusForMode, scheduledFor do slot). A ÚNICA diferença é o GATE
+ * DE SUPRIMENTO em fetchAutoRadarCarouselCandidate: o candidato só volta se
+ * re-resolver pra 2+ fotos reais — o assemble então já monta o carrossel (a
+ * mesma task decide image vs carousel pela contagem de fotos; com 2+ é
+ * carrossel por construção).
+ */
+async function tryRadarCarouselSlot(input: {
+  userId: string;
+  socialAccountId: string;
+  autoPublishMode: string | null;
+  scheduledFor: Date;
+}): Promise<boolean> {
+  try {
+    const candidate = await fetchAutoRadarCarouselCandidate(input.userId);
+    if (!candidate) {
+      logger.info(
+        "radar-carousel: sem candidato x-text com 2+ fotos — geração normal de carrossel",
+        { socialAccountId: input.socialAccountId }
+      );
+      return false;
+    }
+
+    // Claim atômico 'new'→'building' (mesmo lock do reel/print/painel):
+    // corrida com outro tick/slot do dia ou clique manual nunca monta 2x.
+    const claimed = await claimRadarCandidate(candidate.id, input.userId);
+    if (!claimed) {
+      logger.info(
+        "radar-carousel: candidato já reivindicado — geração normal de carrossel",
+        { candidateId: candidate.id }
+      );
+      return false;
+    }
+
+    const requestedStatus = radarStatusForMode(
+      parseAutoPublishMode(input.autoPublishMode)
+    );
+
+    try {
+      await assembleTweetPrint.trigger({
+        candidateId: candidate.id,
+        socialAccountId: input.socialAccountId,
+        userId: input.userId,
+        ...(candidate.suggestedPhrase
+          ? { phrase: candidate.suggestedPhrase }
+          : {}),
+        requestedStatus,
+        scheduledFor: input.scheduledFor.toISOString(),
+      });
+    } catch (err) {
+      await releaseRadarCandidate(candidate.id, input.userId);
+      logger.warn(
+        "radar-carousel: disparo da montagem falhou — candidato devolvido, geração normal",
+        {
+          candidateId: candidate.id,
+          error: err instanceof Error ? err.message : String(err),
+        }
+      );
+      return false;
+    }
+
+    logger.info(
+      `radar-carousel: candidato ${candidate.id} usado no slot de carrossel (M-179)`,
+      {
+        candidateId: candidate.id,
+        socialAccountId: input.socialAccountId,
+        requestedStatus,
+      }
+    );
+    return true;
+  } catch (err) {
+    logger.warn(
+      "radar-carousel: falha inesperada — geração normal de carrossel",
+      {
+        socialAccountId: input.socialAccountId,
+        error: err instanceof Error ? err.message : String(err),
+      }
+    );
     return false;
   }
 }

@@ -244,29 +244,38 @@ export async function produceMedia(
         slideCount: generatedContent.slides.length,
       });
 
+      // M-179 — MORTE AO TUTORIAL ILUSTRADO: o carrossel gerado é agora 100%
+      // TIPOGRÁFICO ("tweet em slides", ZERO foto, identidade Nebula da casa). O
+      // template default vira "typographic" (era "dramatic" no M-98). No fluxo
+      // tipográfico NÃO há foto, então slideQueries/slideDomains/imageQuery não
+      // são passados (o carousel-task nem chama a cascata de imagem). O env
+      // CAROUSEL_TEMPLATE continua permitindo override (ex.: voltar ao "dramatic"
+      // legado com foto, ou "thread") — nesse caso os campos de imagem voltam a
+      // viajar, pra não quebrar o caminho legado.
+      const carouselTemplate = process.env.CAROUSEL_TEMPLATE || "typographic";
+      const isTypographic = carouselTemplate === "typographic";
       const carouselResult = await tasks.carouselTask({
         slides: generatedContent.slides,
         clientConfig: rawClientConfig,
-        // M-98 — PADRÃO VISUAL ÚNICO: força o template "dramatic" (capa/manchete
-        // gigante + gradiente da marca) em TODO carrossel. Antes a IA escolhia
-        // (dramatic/thread/default) → o "default" saía feio (texto pequeno) e a
-        // mistura quebrava o padrão visual (queixa do fundador). Kill-switch
-        // CAROUSEL_TEMPLATE se um dia quisermos variar de novo.
-        template: process.env.CAROUSEL_TEMPLATE || "dramatic",
-        imageQuery: generatedContent.imageQuery,
-        slideDomains: normalizeSlideDomains(
-          generatedContent.slideDomains,
-          generatedContent.slides.length
-        ),
-        // M-103 — query de imagem POR SLIDE alinhada 1:1 a slides (trunca/preenche
-        // "" — NÃO remapToCount, que é proporcional p/ cenas do reel). Cada slide
-        // recebe a foto do SEU tema; ausente → carousel-task resolve (capa=tema).
-        slideQueries: normalizeToCount(
-          generatedContent.slideQueries,
-          generatedContent.slides.length
-        ),
+        template: carouselTemplate,
+        // M-179 — sem foto no fluxo tipográfico: os campos de imagem só viajam
+        // nos templates LEGADOS (dramatic/thread com foto), via override do env.
+        imageQuery: isTypographic ? undefined : generatedContent.imageQuery,
+        slideDomains: isTypographic
+          ? undefined
+          : normalizeSlideDomains(
+              generatedContent.slideDomains,
+              generatedContent.slides.length
+            ),
+        // M-103 — query de imagem POR SLIDE (só legado). No typographic → undefined.
+        slideQueries: isTypographic
+          ? undefined
+          : normalizeToCount(
+              generatedContent.slideQueries,
+              generatedContent.slides.length
+            ),
         // M-110 — prova documental já validada pelo motor (generate-content). O
-        // carousel-task decide se insere o slide (só template dramatic + kill-switch).
+        // carousel-task decide se insere o slide (dramatic/typographic + kill-switch).
         sourceProof: generatedContent.sourceProof,
         // M-126 — o juiz visual precisa da legenda pra julgar o post MONTADO.
         caption: generatedContent.caption,

@@ -1821,6 +1821,383 @@ def render_dramatic(args: dict, width: int, height: int, palette: dict) -> Image
     )
 
 
+# ---------------------------------------------------------------------------
+# M-179 — TEMPLATE "typographic" (MORTE AO TUTORIAL ILUSTRADO).
+#
+# POR QUÊ: o carrossel "tutorial ilustrado" (texto de passo + foto de banco
+# achada por keyword) falhou 22 remendos porque pro passo de UI NÃO EXISTE foto
+# de stock certa — o sistema pedia a genérica por design. O fundador decretou a
+# morte do formato. O carrossel GERADO vira 100% TIPOGRÁFICO ("tweet em slides"):
+# ZERO foto, 1 ideia por slide, identidade visual PRÓPRIA (Nebula: fundo escuro,
+# acento ciano+violeta — a marca da casa; ver DRAMATIC_ACCENT/DRAMATIC_HILITE e a
+# paleta de IA #0A0F2C→#241B4D). SEM foto, SEM stock, SEM screenshot de fundo.
+#
+# ANTI-"template repetido de Canva": a COMPOSIÇÃO varia de forma DETERMINÍSTICA
+# por post — um seed derivado do HASH do texto do slide 1 escolhe entre 3 famílias
+# de composição (alinhamento esquerda/centro, posição do bloco, acento ciano OU
+# violeta, presença de barra/linha de destaque). Determinístico = testável e
+# reprodutível (mesmo post → mesma arte em dev e em prod).
+# ---------------------------------------------------------------------------
+
+# Paleta Nebula (marca da casa) — independe do nicho: a identidade do carrossel
+# gerado é SEMPRE a da casa (o fundador quer UMA cara consistente, ver W-25/painel).
+NEBULA_BG1 = (10, 15, 44)      # #0A0F2C (azul-noite profundo)
+NEBULA_BG2 = (36, 27, 77)      # #241B4D (violeta escuro)
+NEBULA_CYAN = (34, 211, 238)   # #22d3ee (acento ciano da marca)
+NEBULA_VIOLET = (124, 92, 255) # #7c5cff (acento violeta da marca)
+NEBULA_INK = (245, 247, 250)   # texto claro sobre fundo escuro
+NEBULA_MUTED = (150, 158, 178) # secundário (número/handle discretos)
+
+
+def _typographic_seed(text: str) -> int:
+    """Seed DETERMINÍSTICO derivado do texto do slide 1 (o post inteiro deriva
+    dele). hashlib (não hash() nativo — este é randomizado por processo via
+    PYTHONHASHSEED e quebraria a reprodutibilidade dev↔prod). Retorna um inteiro
+    estável pro mesmo texto."""
+    import hashlib
+    h = hashlib.sha256((text or "").strip().encode("utf-8")).hexdigest()
+    return int(h[:8], 16)
+
+
+def _typographic_composition(seed: int) -> dict:
+    """Escolhe UMA das 3 famílias de composição a partir do seed (determinístico).
+    Varia: alinhamento (esquerda/centro), ancoragem vertical do bloco (baixo/
+    centro/topo), acento (ciano OU violeta) e presença de barra/linha de destaque.
+    Isto mata o "cara de template único de Canva" sem virar aleatório (o mesmo
+    post rende SEMPRE a mesma composição — testável)."""
+    variant = seed % 3
+    # Acento alterna por um bit independente do variant (mais combinações visíveis
+    # entre posts vizinhos, sem perder o determinismo).
+    accent = NEBULA_CYAN if (seed // 3) % 2 == 0 else NEBULA_VIOLET
+    if variant == 0:
+        # A — esquerda, bloco ancorado EMBAIXO, barra de destaque (editorial).
+        return {"align": "left", "anchor": "bottom", "accent": accent, "bar": True}
+    if variant == 1:
+        # B — centro, bloco CENTRADO, sem barra (poster limpo).
+        return {"align": "center", "anchor": "center", "accent": accent, "bar": False}
+    # C — esquerda, bloco no ALTO, linha de destaque acima (manchete de topo).
+    return {"align": "left", "anchor": "top", "accent": accent, "bar": True}
+
+
+def _typographic_bg(width, height, seed):
+    """Fundo Nebula: gradiente escuro da marca + grão (quebra o liso 'de IA') +
+    um brilho radial sutil de acento posicionado pelo seed (dá profundidade e
+    varia entre posts sem custo de foto). Pillow puro, determinístico."""
+    base = draw_gradient((width, height), NEBULA_BG1, NEBULA_BG2).convert("RGBA")
+    # Brilho radial suave de acento (canto derivado do seed) — leve, só atmosfera.
+    accent = NEBULA_CYAN if (seed // 3) % 2 == 0 else NEBULA_VIOLET
+    corner = seed % 4  # 4 posições possíveis do brilho
+    gx = (0.18 if corner in (0, 2) else 0.82)
+    gy = (0.20 if corner in (0, 1) else 0.80)
+    glow = Image.new("L", (width, height), 0)
+    gd = ImageDraw.Draw(glow)
+    r = int(min(width, height) * 0.55)
+    cx, cy = int(width * gx), int(height * gy)
+    gd.ellipse([cx - r, cy - r, cx + r, cy + r], fill=70)
+    glow = glow.filter(ImageFilter.GaussianBlur(int(min(width, height) * 0.16)))
+    tint = Image.new("RGBA", (width, height), accent + (0,))
+    tint.putalpha(glow)
+    base = Image.alpha_composite(base, tint)
+    return base
+
+
+def _typographic_footer(draw, width, height, handle, sn, ts, accent):
+    """Rodapé comum dos slides tipográficos: @handle discreto à esquerda,
+    "arraste →" nos não-últimos, e bolinhas de paginação centralizadas na base.
+    Espelha a gramática visual do dramatic (M-81) na identidade Nebula."""
+    s = width / 1080.0
+    if handle:
+        draw.text(
+            (int(84 * s), height - int(70 * s)),
+            f"@{handle}",
+            font=load_light_font(int(28 * s)),
+            fill=NEBULA_MUTED + (255,),
+            anchor="la",
+        )
+    if not (sn and ts):
+        return
+    if sn < ts:
+        draw.text(
+            (width - int(84 * s), height - int(70 * s)),
+            "arraste  →",
+            font=load_inter(int(28 * s), 400),
+            fill=accent + (255,),
+            anchor="ra",
+        )
+    dot_r = int(7 * s)
+    dot_gap = int(26 * s)
+    span = (ts - 1) * dot_gap
+    dx = (width - span) // 2
+    dy = height - int(44 * s)
+    for d in range(ts):
+        cx = dx + d * dot_gap
+        col = accent + (255,) if d == sn - 1 else (NEBULA_MUTED + (110,))
+        draw.ellipse([cx - dot_r, dy - dot_r, cx + dot_r, dy + dot_r], fill=col)
+
+
+def _typographic_cover(width, height, headline, handle, comp,
+                       avatar_path=None, author_name=None, sn=1, ts=1):
+    """CAPA tipográfica: o GANCHO gigante (Archivo Black CAPS) sobre o gradiente
+    Nebula. Sem foto — a força é a tipografia + a identidade da marca. Composição
+    (alinhamento/ancoragem/acento/barra) vem do seed (determinística)."""
+    s = width / 1080.0
+    seed = _typographic_seed(headline)
+    accent = comp["accent"]
+    base = _typographic_bg(width, height, seed)
+    d = ImageDraw.Draw(base, "RGBA")
+    M = int(84 * s)
+    align = comp["align"]
+    center_w = width - 2 * M
+    fnt, lines, lh = _dramatic_fit(
+        d, (headline or "").upper(), load_archivo, center_w, int(height * 0.52),
+        int(96 * s), int(48 * s), 1.05
+    )
+    block_h = len(lines) * lh
+    if comp["anchor"] == "bottom":
+        y = int(height * 0.80) - block_h
+    elif comp["anchor"] == "top":
+        y = int(height * 0.20)
+    else:
+        y = (height - block_h) // 2
+    # Barra/linha de destaque de acento (quando a composição pede).
+    if comp["bar"]:
+        bx = M if align == "left" else (width - int(90 * s)) // 2
+        by = y - int(40 * s)
+        d.rounded_rectangle(
+            [bx, by, bx + int(90 * s), by + int(12 * s)],
+            radius=int(6 * s), fill=accent + (255,),
+        )
+    _dramatic_draw_lines(
+        d, lines, fnt, M, y, lh, NEBULA_INK,
+        align=align, center_w=center_w if align == "center" else None,
+    )
+    # Chip de identidade no topo (mesmo helper do dramatic, sem selo de verificado).
+    _dramatic_brand(d, width // 2, int(height * 0.055), handle, light=True, base=base,
+                    avatar_path=avatar_path, author_name=author_name, img=base)
+    d = ImageDraw.Draw(base, "RGBA")
+    _typographic_footer(d, width, height, handle, sn, ts, accent)
+    return base.convert("RGB")
+
+
+def _typographic_numbered(width, height, number, title, subtitle, handle, comp,
+                          avatar_path=None, author_name=None, sn=1, ts=1):
+    """SLIDE DE MIOLO tipográfico: número DISCRETO de acento + a ideia (título
+    grande + subtítulo curto opcional), sobre o gradiente Nebula. Uma ideia por
+    slide, sem foto. Composição derivada do seed do próprio título."""
+    s = width / 1080.0
+    seed = _typographic_seed(title or subtitle or str(number))
+    accent = comp["accent"]
+    base = _typographic_bg(width, height, seed)
+    d = ImageDraw.Draw(base, "RGBA")
+    M = int(84 * s)
+    align = comp["align"]
+    center_w = width - 2 * M
+    # Número discreto (acento) — o "1", "2"... da lista tipográfica.
+    num_fnt = load_archivo(int(120 * s))
+    num_txt = str(number)
+    if align == "center":
+        nw = _dramatic_measure(d, num_txt, num_fnt)[0]
+        nx = (width - nw) // 2
+    else:
+        nx = M
+    ny = int(height * 0.16)
+    d.text((nx, ny), num_txt, font=num_fnt, fill=accent + (255,))
+    _, nh = _dramatic_measure(d, num_txt, num_fnt)
+    # Título grande + subtítulo curto, ancorados sob o número.
+    tfnt, tlines, tlh = _dramatic_fit(
+        d, (title or "").upper(), load_archivo, center_w, int(height * 0.28),
+        int(72 * s), int(40 * s), 1.06
+    )
+    sfnt = load_light_font(int(40 * s))
+    slines = _dramatic_wrap(d, subtitle, sfnt, center_w) if subtitle else []
+    if len(slines) > 3:
+        slines = slines[:3]
+        slines[-1] = slines[-1].rstrip(" .,;:") + "…"
+    sasc, sdesc = sfnt.getmetrics()
+    slh = int((sasc + sdesc) * 1.24)
+    gap = int(28 * s)
+    tblock = len(tlines) * tlh + (gap + len(slines) * slh if slines else 0)
+    y = ny + nh + int(48 * s)
+    # Barra de destaque entre número e título (quando a composição pede).
+    if comp["bar"]:
+        bx = M if align == "left" else (width - int(90 * s)) // 2
+        d.rounded_rectangle(
+            [bx, y - int(28 * s), bx + int(90 * s), y - int(18 * s)],
+            radius=int(5 * s), fill=accent + (255,),
+        )
+    y = _dramatic_draw_lines(
+        d, tlines, tfnt, M, y, tlh, NEBULA_INK,
+        align=align, center_w=center_w if align == "center" else None,
+    )
+    if slines:
+        y += gap
+        _dramatic_draw_lines(
+            d, slines, sfnt, M, y, slh, (215, 219, 230),
+            align=align, center_w=center_w if align == "center" else None,
+        )
+    _dramatic_brand(d, width - int(215 * s), int(70 * s), handle, scale=0.92,
+                    light=True, base=base, avatar_path=avatar_path,
+                    author_name=author_name, img=base)
+    d = ImageDraw.Draw(base, "RGBA")
+    _typographic_footer(d, width, height, handle, sn, ts, accent)
+    return base.convert("RGB")
+
+
+def _typographic_recap(width, height, text, handle, comp,
+                       avatar_path=None, author_name=None, sn=1, ts=1):
+    """PENÚLTIMO slide: RECAP salvável — a ideia inteira destilada numa linha/bloco
+    que o leitor quer guardar (screenshot-worthy), sobre o gradiente Nebula. Sem
+    número, sem foto."""
+    s = width / 1080.0
+    seed = _typographic_seed(text)
+    accent = comp["accent"]
+    base = _typographic_bg(width, height, seed)
+    d = ImageDraw.Draw(base, "RGBA")
+    M = int(84 * s)
+    center_w = width - 2 * M
+    # "PRA SALVAR" pequeno de acento no topo do bloco (assina o slide de recap).
+    kicker_fnt = load_inter(int(30 * s), 800)
+    kicker = "PRA SALVAR"
+    fnt, lines, lh = _dramatic_fit(
+        d, text or "", load_archivo, center_w, int(height * 0.44),
+        int(64 * s), int(38 * s), 1.12
+    )
+    block_h = len(lines) * lh
+    kicker_h = _dramatic_measure(d, kicker, kicker_fnt)[1] + int(30 * s)
+    total = kicker_h + block_h
+    y = (height - total) // 2
+    kx = M
+    d.text((kx, y), kicker, font=kicker_fnt, fill=accent + (255,))
+    y += kicker_h
+    _dramatic_draw_lines(d, lines, fnt, M, y, lh, NEBULA_INK)
+    _dramatic_brand(d, width // 2, int(height * 0.90), handle, light=True, base=base,
+                    avatar_path=avatar_path, author_name=author_name, img=base)
+    d = ImageDraw.Draw(base, "RGBA")
+    _typographic_footer(d, width, height, handle, sn, ts, accent)
+    return base.convert("RGB")
+
+
+def _typographic_cta(width, height, headline, accent_word, after, handle, comp,
+                     avatar_path=None, author_name=None, sn=1, ts=1):
+    """ÚLTIMO slide: CTA — pergunta + PALAVRA DE COMANDO (COMENTA/SALVA/...) numa
+    caixa de acento gigante, sobre o gradiente Nebula. Reusa a gramática do
+    _dramatic_cta (M-106 #6) na identidade tipográfica da casa (fundo escuro)."""
+    s = width / 1080.0
+    seed = _typographic_seed(headline)
+    accent = comp["accent"]
+    base = _typographic_bg(width, height, seed)
+    d = ImageDraw.Draw(base, "RGBA")
+    M = int(84 * s)
+    center_w = width - 2 * M
+    _dramatic_brand(d, width // 2, int(height * 0.075), handle, scale=1.15,
+                    light=True, base=base, avatar_path=avatar_path,
+                    author_name=author_name, img=base)
+    d = ImageDraw.Draw(base, "RGBA")
+    fnt, lines, lh = _dramatic_fit(
+        d, headline, load_archivo, center_w, int(height * 0.30),
+        int(60 * s), int(40 * s), 1.12
+    )
+    head_h = len(lines) * lh
+    gap1 = int(60 * s)
+    box_h = 0
+    box_w = 0
+    cfnt = load_archivo(int(52 * s))
+    if accent_word:
+        aw, ah = _dramatic_measure(d, accent_word, cfnt)
+        pad_x = int(40 * s)
+        pad_y = int(24 * s)
+        box_w = aw + pad_x * 2
+        box_h = ah + pad_y * 2
+    afnt = load_light_font(int(42 * s))
+    alines = _dramatic_wrap(d, after, afnt, center_w) if after else []
+    aasc, adesc = afnt.getmetrics()
+    alh = int((aasc + adesc) * 1.3)
+    gap2 = int(48 * s) if alines else 0
+    total = head_h + (gap1 + box_h if accent_word else 0) + (gap2 + len(alines) * alh)
+    y = max(int(height * 0.24), (height - total) // 2)
+    y = _dramatic_draw_lines(d, lines, fnt, M, y, lh, NEBULA_INK,
+                             align="center", center_w=center_w)
+    if accent_word:
+        y += gap1
+        bx = (width - box_w) // 2
+        d.rounded_rectangle(
+            [bx, y, bx + box_w, y + box_h],
+            radius=int(20 * s), fill=accent + (255,),
+        )
+        # Texto do comando: escuro sobre o acento claro (legível em ciano/violeta).
+        d.text((bx + int(40 * s), y + int(24 * s) - int(4 * s)), accent_word,
+               font=cfnt, fill=DRAMATIC_NEAR_BLACK)
+        y += box_h
+    if alines:
+        y += gap2
+        _dramatic_draw_lines(d, alines, afnt, M, y, alh, (215, 219, 230),
+                             align="center", center_w=center_w)
+    _typographic_footer(d, width, height, handle, sn, ts, accent)
+    return base.convert("RGB")
+
+
+def render_typographic(args: dict, width: int, height: int, palette: dict) -> Image.Image:
+    """M-179 — carrossel 100% TIPOGRÁFICO ("tweet em slides"). ZERO foto, identidade
+    Nebula (dark + ciano/violeta), 1 ideia por slide. Roteia por POSIÇÃO + "::"
+    (mesma convenção do dramatic, SEM background_path):
+      follow_slide / proof_slide  → slides SINTÉTICOS (M-107/M-110) intactos.
+      slide_number == 1           → CAPA   (gancho gigante).
+      slide_number == total       → CTA    ("Pergunta::PALAVRA::apoio").
+      slide_number == total - 1   → RECAP  (salvável, sem "::").
+      demais                      → NUMERADO ("Título::Subtítulo"; nº = sn-1).
+    A COMPOSIÇÃO (alinhamento/ancoragem/acento/barra) é DETERMINÍSTICA por post:
+    derivada do hash do texto do slide 1, para o carrossel inteiro compartilhar
+    uma mesma "família" visual (coerência) — passada via args['_comp_seed_text']
+    pelo dispatcher, com fallback pro texto do próprio slide."""
+    text = (args.get("text", "") or "").replace("**", "").replace("*", "").replace("`", "")
+    handle = (args.get("instagram_handle") or "").lstrip("@") or None
+    sn = int(args.get("slide_number") or 1)
+    ts = int(args.get("total_slides") or 1)
+    author_name = (args.get("author_name") or "").strip() or None
+    avatar_path = args.get("avatar_path")
+
+    # M-107 — slide de CONVERSÃO (follow) e M-110 — slide de PROVA seguem no
+    # visual dramatic (arte própria, sem foto): não quebra o roteamento deles.
+    if args.get("follow_slide"):
+        return _dramatic_follow(width, height, handle, author_name, avatar_path, palette)
+    proof = args.get("proof_slide")
+    if proof:
+        return _dramatic_proof(width, height, proof, handle, author_name, avatar_path, palette)
+
+    # Composição DETERMINÍSTICA compartilhada pelo carrossel: deriva do texto do
+    # slide 1 (passado pelo dispatcher). Sem ele (chamada isolada) → do slide atual.
+    comp_seed_text = args.get("_comp_seed_text") or text
+    comp = _typographic_composition(_typographic_seed(comp_seed_text))
+
+    # CAPA
+    if sn == 1:
+        return _typographic_cover(width, height, text, handle, comp,
+                                  avatar_path=avatar_path, author_name=author_name,
+                                  sn=sn, ts=ts)
+    # CTA (último)
+    if sn == ts:
+        segs = [x.strip() for x in text.split("::")]
+        headline = segs[0] if segs else text
+        accent_word = segs[1].upper() if len(segs) >= 2 else ""
+        after = segs[2] if len(segs) >= 3 else ""
+        return _typographic_cta(width, height, headline, accent_word, after, handle,
+                                comp, avatar_path=avatar_path, author_name=author_name,
+                                sn=sn, ts=ts)
+    # RECAP (penúltimo)
+    if sn == ts - 1:
+        return _typographic_recap(width, height, text, handle, comp,
+                                  avatar_path=avatar_path, author_name=author_name,
+                                  sn=sn, ts=ts)
+    # NUMERADO (demais) — número exibido = sn - 1 (capa é o slide 1). Limpa "N."
+    # que a IA tenha posto (senão numeração dupla — ver _strip_leading_number).
+    parts = text.split("::", 1)
+    title = _strip_leading_number(parts[0].strip())
+    subtitle = parts[1].strip() if len(parts) > 1 else ""
+    return _typographic_numbered(width, height, sn - 1, title, subtitle, handle, comp,
+                                 avatar_path=avatar_path, author_name=author_name,
+                                 sn=sn, ts=ts)
+
+
 def _image_headline(text: str, max_chars: int = 130) -> str:
     """M-92 — TRAVA determinística: a imagem ÚNICA mostra só o HOOK (1-2 frases
     curtas), nunca a legenda inteira. A IA às vezes ignora o "~14 palavras" do
@@ -2039,6 +2416,16 @@ def main():
         card = render_photo_slide(args, width, height, palette)
         buf = io.BytesIO()
         card.save(buf, format="PNG", optimize=True)
+        print(base64.b64encode(buf.getvalue()).decode("utf-8"), flush=True)
+        return
+
+    # --- M-179: template "typographic" — carrossel TIPOGRÁFICO (tweet em slides,
+    # ZERO foto, identidade Nebula da casa). Desvia ANTES do dramatic. ---
+    if str(args.get("template", "default")).lower() == "typographic":
+        img = render_typographic(args, width, height, palette)
+        img = apply_grain(img)  # M-100 — grão fino tira a cara de "gerado"
+        buf = io.BytesIO()
+        img.save(buf, format="PNG", optimize=True)
         print(base64.b64encode(buf.getvalue()).decode("utf-8"), flush=True)
         return
 

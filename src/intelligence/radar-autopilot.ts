@@ -36,6 +36,10 @@ import { db } from "../db/client.js";
 import { viralCandidates } from "../db/schema.js";
 import { judgeAndPhraseBatch } from "./radar-phrase.js";
 import type { AutoPublishMode } from "../orchestration/auto-publish-mode.js";
+// M-179 — o gate de suprimento do slot de CARROSSEL re-resolve as fotos reais
+// do post (não ficam no banco); a resolução vem do MESMO módulo do tweet-print
+// (uma régua anti-SSRF do CDN do X só).
+import { fetchXPostForPrint } from "../media/x-post-print.js";
 
 /** Subconjunto de viral_candidates que o autopilot usa (shape do fetch). */
 export interface AutoRadarCandidate {
@@ -50,6 +54,12 @@ export interface AutoRadarCandidate {
   sourcePlatform: string;
   title: string | null;
   author: string | null;
+  /**
+   * M-179 — permalink da fonte. O slot de CARROSSEL re-resolve as fotos reais
+   * do post por aqui (o banco não guarda a lista de fotos, só o thumb). Ausente
+   * no fetch antigo do reel — opcional pra não quebrar callers existentes.
+   */
+  sourceUrl?: string | null;
 }
 
 // M-127 — ordem de fonte do mandato (menor = mais prioritário): X > manual
@@ -134,12 +144,86 @@ export async function fetchAutoRadarPrintCandidate(
       sourcePlatform: viralCandidates.sourcePlatform,
       title: viralCandidates.title,
       author: viralCandidates.author,
+      // M-179 — o sourceUrl vem no shape pra o gate de carrossel re-resolver as
+      // fotos; inofensivo pro slot de imagem (que não usa este campo).
+      sourceUrl: viralCandidates.sourceUrl,
     })
     .from(viralCandidates)
     .where(
       and(eq(viralCandidates.userId, userId), eq(viralCandidates.status, "new"))
     );
   return pickAutoRadarPrintCandidate(rows);
+}
+
+/**
+ * M-179 — PURA: ordena os candidatos x-text 'new' do MELHOR pro pior score pro
+ * slot de CARROSSEL. Diferente do slot de IMAGEM (que só quer o TOP), o slot de
+ * carrossel testa candidatos EM ORDEM até um passar no gate de suprimento (2+
+ * fotos reais) — por isso devolve a LISTA ranqueada, não um só. Só x-text
+ * (mesmo formato do M-172: post de texto do X vira card + fotos reais).
+ */
+export function rankAutoRadarCarouselCandidates<
+  T extends Pick<AutoRadarCandidate, "status" | "score" | "sourcePlatform">,
+>(candidates: readonly T[]): T[] {
+  return (candidates ?? [])
+    .filter((c) => c.status === "new" && c.sourcePlatform === "x-text")
+    .sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+}
+
+/**
+ * M-179 — GATE DE SUPRIMENTO do slot de CARROSSEL radar-first: um candidato só
+ * é elegível se o post RE-RESOLVER pra 2+ FOTOS REAIS UTILIZÁVEIS (o M-172 já
+ * monta card + fotos originais + follow — mas SÓ vale a pena servir o slot de
+ * carrossel quando há 2+ fotos; 0-1 foto é trabalho do slot de IMAGEM/print).
+ *
+ * PORQUÊ re-resolver (M-179): as fotos NÃO ficam no banco (viral_candidates só
+ * guarda thumbnailUrl = 1ª foto). A contagem só existe consultando o fxtwitter,
+ * a MESMA fonte que a montagem usa — então o gate reflete exatamente o que o
+ * assemble-tweet-print vai conseguir montar. Testa os candidatos por ORDEM DE
+ * SCORE e retorna o PRIMEIRO com 2+ fotos (limite de tentativas pra não varrer
+ * o lote inteiro num tick — resolveXPost é I/O). NUNCA lança: falha de
+ * resolução pula o candidato; nada elegível → null (o caller cai na geração
+ * normal).
+ */
+const CAROUSEL_MIN_PHOTOS = 2;
+const CAROUSEL_SUPPLY_PROBE_LIMIT = 5;
+
+export async function fetchAutoRadarCarouselCandidate(
+  userId: string
+): Promise<AutoRadarCandidate | null> {
+  const rows = await db
+    .select({
+      id: viralCandidates.id,
+      status: viralCandidates.status,
+      videoUrl: viralCandidates.videoUrl,
+      score: viralCandidates.score,
+      suggestedPhrase: viralCandidates.suggestedPhrase,
+      sourcePlatform: viralCandidates.sourcePlatform,
+      title: viralCandidates.title,
+      author: viralCandidates.author,
+      sourceUrl: viralCandidates.sourceUrl,
+    })
+    .from(viralCandidates)
+    .where(
+      and(eq(viralCandidates.userId, userId), eq(viralCandidates.status, "new"))
+    );
+
+  const ranked = rankAutoRadarCarouselCandidates(rows);
+  let probed = 0;
+  for (const candidate of ranked) {
+    if (probed >= CAROUSEL_SUPPLY_PROBE_LIMIT) break;
+    if (!candidate.sourceUrl) continue;
+    probed++;
+    try {
+      const post = await fetchXPostForPrint(candidate.sourceUrl);
+      if ((post?.photoUrls?.length ?? 0) >= CAROUSEL_MIN_PHOTOS) {
+        return candidate;
+      }
+    } catch {
+      // Falha de resolução (rede/fxtwitter fora) → pula este candidato.
+    }
+  }
+  return null;
 }
 
 /**

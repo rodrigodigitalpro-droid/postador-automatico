@@ -343,4 +343,39 @@ describe("reviewRenderedPost (M-126 — chamada mockada ao Gemini)", () => {
     expect(prompt).toContain("UMA só chamada de ação");
     expect(prompt).toContain("cap");
   });
+
+  it("M-179 — template typographic: régua (a) NÃO exige foto coerente, julga design tipográfico", () => {
+    const prompt = buildVisualQaPrompt({
+      caption: "cap",
+      format: "carousel",
+      niche: "IA",
+      imageCount: 6,
+      template: "typographic",
+    });
+    // (a) vira DESIGN TIPOGRÁFICO — sem exigência de foto/"objeto na imagem"
+    expect(prompt).toContain("DESIGN TIPOGRÁFICO");
+    expect(prompt).toContain("sem foto");
+    expect(prompt).toContain('NUNCA aponte "imagem-incoerente" por falta de foto');
+    // o exemplo do LIVRO físico (régua de foto) NÃO entra no tipográfico
+    expect(prompt).not.toContain("LIVRO físico");
+    // as DEMAIS réguas NÃO afrouxam: entrega da promessa, CTA única, scroll-stopper
+    expect(prompt).toContain("ENTREGA DA PROMESSA");
+    expect(prompt).toContain("UMA só chamada de ação");
+    expect(prompt).toContain("SCROLL-STOPPER");
+    // o fix nunca é uma query de foto no tipográfico (não há foto)
+    expect(prompt).toContain("nunca uma query de foto");
+  });
+
+  it("M-179 — sem template (image/carrossel legado): mantém a régua de foto original", () => {
+    const prompt = buildVisualQaPrompt({
+      caption: "cap",
+      format: "carousel",
+      niche: "IA",
+      imageCount: 3,
+    });
+    // sem o campo template, a régua de COERÊNCIA DA IMAGEM (com o LIVRO) segue viva
+    expect(prompt).toContain("COERÊNCIA DA IMAGEM");
+    expect(prompt).toContain("LIVRO físico");
+    expect(prompt).not.toContain("DESIGN TIPOGRÁFICO");
+  });
 });

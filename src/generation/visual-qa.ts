@@ -119,6 +119,13 @@ export interface VisualQaInput {
   niche: string;
   /** MIME das imagens (default "image/png" — é o que as tasks renderizam). */
   mimeType?: string;
+  /**
+   * M-179 — template do carrossel. "typographic" (tweet em slides, ZERO foto)
+   * muda a régua (a): não se exige "o objeto do gancho NA imagem" (não há foto);
+   * julga-se legibilidade/hierarquia/entrega/CTA/scroll-stopper. Ausente → régua
+   * antiga (com foto), preservando image e carrosséis legados.
+   */
+  template?: string;
 }
 
 /**
@@ -131,23 +138,42 @@ export function buildVisualQaPrompt(input: {
   format: "image" | "carousel";
   niche: string;
   imageCount: number;
+  /** M-179 — "typographic" muda a régua (a): sem exigência de foto coerente. */
+  template?: string;
 }): string {
   const plural = input.imageCount === 1 ? "1 imagem" : `${input.imageCount} imagens`;
-  return `Você é o EDITOR-CHEFE VISUAL de uma marca brasileira de social media — exigente, direto e impossível de enganar. Você recebe o POST FINAL MONTADO exatamente como o seguidor verá no Instagram: as imagens RENDERIZADAS dos slides (na ordem em que aparecem; a primeira é a CAPA) + a legenda. Nicho da conta: ${input.niche}. Formato: ${input.format} (${plural}).
+  const isTypographic = input.template === "typographic";
+
+  // M-179 — no carrossel TIPOGRÁFICO não existe foto: a régua "o objeto do
+  // gancho está NA imagem, literal" não se aplica (não há imagem a julgar por
+  // coerência). Julga-se o DESIGN tipográfico: legibilidade, hierarquia, entrega
+  // da promessa, CTA única e scroll-stopper. As DEMAIS réguas NÃO afrouxam.
+  const ruleAB = isTypographic
+    ? `(a) DESIGN TIPOGRÁFICO (M-179 — este é um carrossel de TEXTO, sem foto): cada slide é tipografia grande sobre a identidade escura da marca (ciano+violeta). Julgue a HIERARQUIA e a LEITURA: a CAPA é um GANCHO curto (curiosity gap) que faz querer deslizar? O MIOLO traz UMA ideia por slide, sem parede de texto? NÃO exija foto nem "objeto do gancho na imagem" — aqui NÃO há foto, então NUNCA aponte "imagem-incoerente" por falta de foto. Um slide de texto bem hierarquizado é CORRETO.
+
+(b) MARCAS DE TERCEIROS: como não há foto de fundo, só aponte "marca-terceiro" se um logo/marca de terceiro tiver sido DESENHADO no slide SEM relação com o tema (raro no tipográfico). Texto puro sobre o gradiente da marca NÃO é marca de terceiro.`
+    : `(a) COERÊNCIA DA IMAGEM: a imagem de cada slide responde "sobre o que é este post?" em MEIO SEGUNDO, sem ler uma palavra? O OBJETO do gancho está NA imagem — literal, não metáfora nem conceito adjacente? Caso real que virou regra: um post "PARE DE LER PDF GIGANTE" saiu com foto de LIVRO físico — PDF é TELA (notebook/celular exibindo um documento), NUNCA livro de papel. Se o gancho fala de um objeto/cena, a foto tem que MOSTRAR esse objeto/cena.
+
+(b) MARCAS DE TERCEIROS: algum logo, marca ou produto de TERCEIRO está visível SEM relação com o tema do slide? Casos reais: logo do WordPress ao fundo de um post que não fala de WordPress; o livro "You Are a Badass" numa foto de mesa; selo da OpenAI num post cuja tese CRITICA depender do ChatGPT. Marca visível só é aceitável quando o slide É sobre ela.`;
+
+  const surface = isTypographic ? "os slides tipográficos" : "a foto";
+  const scrollNote = isTypographic
+    ? `(a CAPA tipográfica pára o scroll pelo GANCHO + a identidade forte da marca, não por foto)`
+    : ``;
+
+  return `Você é o EDITOR-CHEFE VISUAL de uma marca brasileira de social media — exigente, direto e impossível de enganar. Você recebe o POST FINAL MONTADO exatamente como o seguidor verá no Instagram: as imagens RENDERIZADAS dos slides (na ordem em que aparecem; a primeira é a CAPA) + a legenda. Nicho da conta: ${input.niche}. Formato: ${input.format} (${plural})${isTypographic ? " — carrossel TIPOGRÁFICO (tweet em slides, SEM foto; identidade própria da marca)" : ""}.
 
 Julgue com o checklist abaixo. Erros que um humano vê em 2 segundos NÃO podem passar:
 
-(a) COERÊNCIA DA IMAGEM: a imagem de cada slide responde "sobre o que é este post?" em MEIO SEGUNDO, sem ler uma palavra? O OBJETO do gancho está NA imagem — literal, não metáfora nem conceito adjacente? Caso real que virou regra: um post "PARE DE LER PDF GIGANTE" saiu com foto de LIVRO físico — PDF é TELA (notebook/celular exibindo um documento), NUNCA livro de papel. Se o gancho fala de um objeto/cena, a foto tem que MOSTRAR esse objeto/cena.
+${ruleAB}
 
-(b) MARCAS DE TERCEIROS: algum logo, marca ou produto de TERCEIRO está visível SEM relação com o tema do slide? Casos reais: logo do WordPress ao fundo de um post que não fala de WordPress; o livro "You Are a Badass" numa foto de mesa; selo da OpenAI num post cuja tese CRITICA depender do ChatGPT. Marca visível só é aceitável quando o slide É sobre ela.
+(c) LEGIBILIDADE: todo texto sobreposto está legível? Alguma linha colide com ${surface}, some no fundo, transborda ou aparece cortada?
 
-(c) LEGIBILIDADE: todo texto sobreposto está legível? Alguma linha colide com elementos da foto, some no fundo ou aparece cortada?
-
-(d) ENTREGA DA PROMESSA: a legenda (ou os slides) promete algo e ENTREGA o como — o passo concreto? Se promete "um truque com o Gemini", o truque tem que estar ENSINADO (onde clicar, o que escrever). Tease sem entrega é reprovação imediata.
+(d) ENTREGA DA PROMESSA: a legenda (ou os slides) promete algo e ENTREGA o como — o passo/resultado concreto? Se promete "um truque com o Gemini", o resultado tem que estar ENTREGUE (o que a ferramenta faz + por que importa). Tease sem entrega é reprovação imediata.
 
 (e) CTA: existe UMA só chamada de ação? Duas CTAs concorrentes ("comenta!" + "me segue") se canibalizam — aponte como issue.
 
-(f) SCROLL-STOPPER (0-10): honestamente, isso pararia o scroll de quem segue o nicho "${input.niche}"? 0 = passa reto; 10 = para, lê e salva. Seja honesto — nota inflada engana só a nós mesmos.
+(f) SCROLL-STOPPER (0-10): honestamente, isso pararia o scroll de quem segue o nicho "${input.niche}"? 0 = passa reto; 10 = para, lê e salva. ${scrollNote} Seja honesto — nota inflada engana só a nós mesmos.
 
 LEGENDA DO POST:
 """
@@ -155,7 +181,7 @@ ${input.caption}
 """
 
 Responda APENAS com JSON válido (sem markdown), EXATAMENTE neste formato:
-{"pass": <boolean>, "scrollStopper": <0-10>, "issues": [{"slideIndex": <índice 0-based da imagem com problema, ou null quando o problema é da legenda/post inteiro>, "type": "imagem-incoerente"|"marca-terceiro"|"legibilidade"|"tease-sem-entrega"|"cta-dupla"|"outro", "detail": "<1 frase em pt-BR: qual é o problema>", "fix": "<instrução ACIONÁVEL: quando type é imagem-incoerente ou marca-terceiro, dê a NOVA QUERY de busca de imagem EM INGLÊS com 2-4 palavras (ex.: 'pdf document laptop screen'); nos demais tipos, a correção concreta da copy>"}]}
+{"pass": <boolean>, "scrollStopper": <0-10>, "issues": [{"slideIndex": <índice 0-based da imagem com problema, ou null quando o problema é da legenda/post inteiro>, "type": "imagem-incoerente"|"marca-terceiro"|"legibilidade"|"tease-sem-entrega"|"cta-dupla"|"outro", "detail": "<1 frase em pt-BR: qual é o problema>", "fix": "<instrução ACIONÁVEL: ${isTypographic ? "para o carrossel tipográfico o fix é a correção concreta da COPY/hierarquia (nunca uma query de foto — não há foto)" : "quando type é imagem-incoerente ou marca-terceiro, dê a NOVA QUERY de busca de imagem EM INGLÊS com 2-4 palavras (ex.: 'pdf document laptop screen'); nos demais tipos, a correção concreta da copy"}>"}]}
 
 Regras do veredito: pass=false se houver QUALQUER issue de tipo imagem-incoerente, marca-terceiro ou tease-sem-entrega, OU se scrollStopper < ${VISUAL_QA_MIN_SCROLL_STOPPER}. Post sem problemas → "issues": [].`;
 }
@@ -446,6 +472,8 @@ export async function reviewRenderedPost(
     format: input.format,
     niche: input.niche,
     imageCount: images.length,
+    // M-179 — o template chega ao juiz para ele saber que NÃO há foto a julgar.
+    template: input.template,
   });
   return runVisualJudge(prompt, images, input.mimeType ?? "image/png");
 }

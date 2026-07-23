@@ -75,7 +75,7 @@ describe("produceMedia", () => {
     );
   });
 
-  it("M-98 — carrossel FORÇA o template 'dramatic' (padrão visual único), ignorando a escolha da IA", async () => {
+  it("M-179 — carrossel FORÇA o template 'typographic' (padrão único, zero foto), ignorando a escolha da IA", async () => {
     const tasks = makeTasks();
     const content: GeneratedContent = {
       format: "carousel",
@@ -87,10 +87,62 @@ describe("produceMedia", () => {
 
     await produceMedia(content, baseConfig, baseConfig, tasks);
 
-    // …mas o motor força "dramatic" (gradiente da marca + capa editorial).
+    // …mas o motor força "typographic" (tweet em slides, identidade Nebula, sem foto).
     expect(tasks.carouselTask).toHaveBeenCalledWith(
-      expect.objectContaining({ template: "dramatic", slides: ["t1", "t2"] })
+      expect.objectContaining({ template: "typographic", slides: ["t1", "t2"] })
     );
+  });
+
+  it("M-179 — no fluxo TIPOGRÁFICO não viajam slideQueries/slideDomains/imageQuery (sem foto)", async () => {
+    const tasks = makeTasks();
+    const content: GeneratedContent = {
+      format: "carousel",
+      slides: ["capa", "Canva::edita", "Notion::organiza", "CTA"],
+      caption: "cap",
+      hashtags: ["h1", "h2", "h3", "h4", "h5"],
+      // a IA ainda pode ter emitido campos de imagem (schema opcional)…
+      imageQuery: "ai workspace laptop",
+      slideDomains: ["", "canva.com", "notion.so", ""],
+      slideQueries: ["ai workspace", "canva ui", "notion ui", ""],
+    };
+
+    await produceMedia(content, baseConfig, baseConfig, tasks);
+
+    // …mas o carrossel tipográfico ignora TODOS os campos de imagem.
+    const call = (tasks.carouselTask as ReturnType<typeof vi.fn>).mock.calls[0][0];
+    expect(call.template).toBe("typographic");
+    expect(call.imageQuery).toBeUndefined();
+    expect(call.slideDomains).toBeUndefined();
+    expect(call.slideQueries).toBeUndefined();
+  });
+
+  it("M-179 — env CAROUSEL_TEMPLATE=dramatic reativa o caminho LEGADO com foto (campos de imagem voltam)", async () => {
+    const prev = process.env.CAROUSEL_TEMPLATE;
+    process.env.CAROUSEL_TEMPLATE = "dramatic";
+    try {
+      const tasks = makeTasks();
+      const content: GeneratedContent = {
+        format: "carousel",
+        slides: ["capa", "Canva::edita", "CTA"],
+        caption: "cap",
+        hashtags: ["h1", "h2", "h3", "h4", "h5"],
+        imageQuery: "ai workspace laptop",
+        slideDomains: ["", "canva.com", ""],
+        slideQueries: ["ai workspace", "canva ui", ""],
+      };
+
+      await produceMedia(content, baseConfig, baseConfig, tasks);
+
+      const call = (tasks.carouselTask as ReturnType<typeof vi.fn>).mock.calls[0][0];
+      expect(call.template).toBe("dramatic");
+      // no legado com foto os campos de imagem voltam a viajar (alinhados a slides)
+      expect(call.imageQuery).toBe("ai workspace laptop");
+      expect(call.slideDomains).toEqual(["", "canva.com", ""]);
+      expect(call.slideQueries).toEqual(["ai workspace", "canva ui", ""]);
+    } finally {
+      if (prev === undefined) delete process.env.CAROUSEL_TEMPLATE;
+      else process.env.CAROUSEL_TEMPLATE = prev;
+    }
   });
 
   it("video → { format: 'reel', mediaUrl, durationMs } (Contract 1) e script→slides (Contract 2)", async () => {

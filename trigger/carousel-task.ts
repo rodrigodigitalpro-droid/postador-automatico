@@ -128,9 +128,13 @@ export const carouselTask = task({
     // follow-card). Sem avatar/nome → chip antigo (losango+handle), gracioso.
     const isThread = payload.template === "thread";
     const isDramatic = payload.template === "dramatic";
+    // M-179 — template TIPOGRÁFICO (tweet em slides, ZERO foto). Usa a mesma
+    // identidade (chip completo) e os mesmos slides sintéticos (prova/follow) do
+    // dramatic — mas NÃO consome orçamento de imagem (sem cascata de fundo).
+    const isTypographic = payload.template === "typographic";
     let authorName: string | undefined;
     let avatarPath: string | undefined;
-    if (isThread || isDramatic) {
+    if (isThread || isDramatic || isTypographic) {
       // O token fica no BANCO (criptografado) no fluxo SaaS; o env var só existe
       // no modo single-client. Tenta o banco primeiro (decripta), cai pro env.
       // Sem isso, o avatar do fio sempre caía no monograma no SaaS.
@@ -222,6 +226,15 @@ export const carouselTask = task({
       // 3 selos idênticos da OpenAI em sequência, reprovados em bloco).
       toolVisualDomains: new Set<string>(),
     };
+    // M-179 — no TIPOGRÁFICO não há foto: o loop NÃO passa carouselBudget (é o
+    // que dispara a cascata no image-generator — sem ele, o Python renderiza o
+    // slide tipográfico direto, sem screenshot/stock/Gemini/gradiente-de-foto).
+    // O orçamento fica RESTRITO aos templates legados (dramatic/thread com foto).
+    const budgetForCascade = isTypographic ? undefined : carouselBudget;
+    // M-179 — SEED da composição tipográfica = texto do slide 1, compartilhado
+    // por TODOS os slides → o carrossel inteiro tem uma "família" visual coerente
+    // e determinística. Só o template typographic o consome.
+    const compSeedText = isTypographic ? payload.slides[0] : undefined;
     // M-103 — a IA emite `slideQueries` alinhado a slides ("" = capa/texto/CTA).
     // Regra por slide: capa (i=0) prefere a query ICÔNICA dela (M-118a: o objeto
     // que identifica o tema — "world cup trophy", nunca metáfora tipo xadrez) e
@@ -266,15 +279,22 @@ export const carouselTask = task({
         template: payload.template,
         authorName,
         avatarPath,
-        // M-103 — query casada com o PRÓPRIO slide (capa=tema; miolo=sua query).
-        imageQuery,
+        // M-179 — no tipográfico não há foto: sem imageQuery e sem logoDomain (o
+        // renderer só desenha texto sobre a identidade Nebula). Nos legados, a
+        // query/logo por slide seguem valendo.
+        imageQuery: isTypographic ? undefined : imageQuery,
         // Logo real da ferramenta deste slide (domínio alinhado por índice).
         // M-122 — capa de roundup nunca leva selo (ver trava acima).
-        logoDomain:
-          i === 0 && coverLogoBlocked ? undefined : payload.slideDomains?.[i],
-        // M-103 — orçamento compartilhado do carrossel (SEMPRE definido → a
-        // cascata respeita o teto; os caps já embutem o kill-switch slideImagesOn).
-        carouselBudget,
+        logoDomain: isTypographic
+          ? undefined
+          : i === 0 && coverLogoBlocked
+            ? undefined
+            : payload.slideDomains?.[i],
+        // M-179 — seed da composição tipográfica (mesmo pra todos os slides).
+        compSeedText,
+        // M-103 — orçamento compartilhado do carrossel (nos legados dispara a
+        // cascata respeitando o teto; NO TIPOGRÁFICO é undefined → sem cascata).
+        carouselBudget: budgetForCascade,
       });
 
     try {
@@ -331,6 +351,9 @@ export const carouselTask = task({
         caption: payload.caption ?? "",
         format: "carousel",
         niche: config.nicho,
+        // M-179 — o juiz precisa saber que o carrossel é TIPOGRÁFICO (sem foto):
+        // não exige coerência de foto, julga legibilidade/hierarquia/entrega/CTA.
+        template: payload.template,
       });
       if (visualQa && !visualQa.pass) {
         logger.warn("carousel-task: visual-qa: reprovado", {
@@ -418,6 +441,8 @@ export const carouselTask = task({
             caption: revisedCaption ?? payload.caption ?? "",
             format: "carousel",
             niche: config.nicho,
+            // M-179 — mesma régua tipográfica no re-julgamento.
+            template: payload.template,
           });
           if (reJudge) {
             // M-166 (red-team, linha da honestidade) — issue BLOQUEANTE de
@@ -465,8 +490,11 @@ export const carouselTask = task({
       // flag proofSlide também pula a cascata de fundo (o card tem arte própria).
       // Best-effort: falha NÃO derruba o carrossel. Kill-switch CAROUSEL_PROOF_SLIDE.
       // Teto da Meta: no máx. 10 imagens — sem espaço (já com 10) → pula com log.
+      // M-179 — o slide de prova também vale no tipográfico (o card sintético é
+      // arte própria, sem foto de fundo — o router typographic delega ao mesmo
+      // _dramatic_proof, mantendo a identidade da fonte).
       if (
-        isDramatic &&
+        (isDramatic || isTypographic) &&
         payload.sourceProof &&
         envFlag("CAROUSEL_PROOF_SLIDE", true)
       ) {
@@ -524,11 +552,12 @@ export const carouselTask = task({
       //      (controle do cliente; ausente/true = mantém o comportamento atual).
       //   2) env CAROUSEL_FOLLOW_SLIDE=off → kill-switch GLOBAL do operador
       //      (desliga pra todo mundo, ganha de tudo).
-      // Ou seja: sai o slide de conversão quando o template é dramatic E o cliente
-      // não desligou E o operador não matou globalmente.
+      // Ou seja: sai o slide de conversão quando o template é dramatic/typographic
+      // (M-179 — o follow-card é arte própria sem foto, delegado ao mesmo
+      // _dramatic_follow) E o cliente não desligou E o operador não matou global.
       const followSlideOnForAccount = config.followSlideEnabled !== false;
       if (
-        isDramatic &&
+        (isDramatic || isTypographic) &&
         followSlideOnForAccount &&
         envFlag("CAROUSEL_FOLLOW_SLIDE", true)
       ) {

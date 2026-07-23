@@ -94,6 +94,10 @@ export const sendWeeklyReportTask = schedules.task({
             likes: publications.likes,
             comments: publications.comments,
             saves: publications.saves,
+            // M-179 — shares ausente antes: coluna necessária para o cruzamento
+            // formato × desempenho e para o cálculo da régua viral M-141
+            // (saves+shares por post — sinal top do ranking do Instagram).
+            shares: publications.shares,
             qualityScore: publications.qualityScore,
           })
           .from(publications)

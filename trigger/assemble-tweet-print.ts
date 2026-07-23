@@ -50,100 +50,14 @@ import { envFlag } from "../src/config/env.js";
 // M-174 — janelas adaptativas por conta no slot do radar.
 import { loadLearnedWindows } from "../src/scheduling/adaptive-windows.js";
 import { windowsForNiche } from "../src/scheduling/optimal-time.js";
-
-/** Dados do post do X necessários pro PRINT (texto + identidade do autor). */
-interface XPostForPrint {
-  text: string;
-  authorName: string | null;
-  authorHandle: string | null;
-  avatarUrl: string | null;
-  /** M-158 — 1ª FOTO do post (post texto+imagem): embutida no card do print. */
-  photoUrl: string | null;
-  /**
-   * M-172 — TODAS as fotos do post (post + citado, CDN oficial, cap 4).
-   * Caso real (21/07): a notícia original tinha 3 imagens e o print publicava
-   * só a 1ª — com 2+, o post vira CARROSSEL (card + fotos originais).
-   */
-  photoUrls: string[];
-}
-
-/** M-172 — teto de fotos extras por print (1 card + 4 fotos = 5 slides). */
-const MAX_PRINT_PHOTOS = 4;
-
-/** Só CDN oficial do X (mesma régua anti-SSRF do resolvedor do painel). */
-const TWIMG_RE = /(^|\.)twimg\.com$/i;
-
-/**
- * Re-resolve o post no fxtwitter DIRETO do motor: o candidato guarda o texto
- * truncado em 500 chars e NÃO guarda nome/avatar do autor — o print precisa
- * dos três frescos. Falha → null (o caller cai no title/author do candidato).
- */
-async function fetchXPostForPrint(
-  sourceUrl: string
-): Promise<XPostForPrint | null> {
-  const m = /\/(?:[A-Za-z0-9_]{1,20}|i)\/status(?:es)?\/(\d{6,25})/.exec(
-    (() => {
-      try {
-        return new URL(sourceUrl).pathname;
-      } catch {
-        return "";
-      }
-    })()
-  );
-  if (!m) return null;
-  try {
-    const res = await fetch(`https://api.fxtwitter.com/status/${m[1]}`, {
-      signal: AbortSignal.timeout(10_000),
-      headers: { "User-Agent": "PostadorAutomatico/1.0 (tweet-print)" },
-    });
-    if (!res.ok) return null;
-    interface FxTweet {
-      text?: string;
-      author?: { screen_name?: string; name?: string; avatar_url?: string };
-      media?: { photos?: Array<{ url?: string }> };
-      quote?: FxTweet;
-    }
-    const json = (await res.json()) as { tweet?: FxTweet };
-    const t = json.tweet;
-    if (!t?.text) return null;
-    let avatarUrl: string | null = null;
-    if (t.author?.avatar_url) {
-      try {
-        if (TWIMG_RE.test(new URL(t.author.avatar_url).hostname)) {
-          avatarUrl = t.author.avatar_url;
-        }
-      } catch {
-        avatarUrl = null;
-      }
-    }
-    // M-158/M-172 — TODAS as fotos do post (e do citado), só do CDN oficial,
-    // dedup e cap. A 1ª segue embutida no card; as demais viram slides.
-    const photoUrls: string[] = [];
-    const rawPhotos = [
-      ...(t.media?.photos ?? []),
-      ...(t.quote?.media?.photos ?? []),
-    ];
-    for (const p of rawPhotos) {
-      if (!p.url || photoUrls.includes(p.url)) continue;
-      try {
-        if (TWIMG_RE.test(new URL(p.url).hostname)) photoUrls.push(p.url);
-      } catch {
-        // URL malformada — pula
-      }
-      if (photoUrls.length >= MAX_PRINT_PHOTOS) break;
-    }
-    return {
-      text: t.text.trim(),
-      authorName: t.author?.name ?? null,
-      authorHandle: t.author?.screen_name ?? null,
-      avatarUrl,
-      photoUrl: photoUrls[0] ?? null,
-      photoUrls,
-    };
-  } catch {
-    return null;
-  }
-}
+// M-179 — resolvedor do post do X (texto + fotos) extraído pra src/media pra o
+// GATE DE SUPRIMENTO do slot de carrossel (radar-autopilot) reusar a MESMA
+// régua anti-SSRF do CDN do X sem duplicar o parser do fxtwitter.
+import { fetchXPostForPrint, TWIMG_RE } from "../src/media/x-post-print.js";
+// M-179 — take (análise própria PT-BR) do carrossel de print: a Meta corta o
+// alcance de repost sem transformação desde jul/2025; a opinião/contexto conta
+// como conteúdo original. Helper puro + fallback determinístico.
+import { resolvePrintTake } from "../src/media/tweet-print-take.js";
 
 /** Baixa uma imagem do CDN oficial do X (pbs/video.twimg.com) pro temp.
  *  Falha → undefined (o card cai no monograma / o slide é pulado — nunca
@@ -374,6 +288,65 @@ export const assembleTweetPrint = task({
             `[assemble-tweet-print] M-172: render do slide de foto ${i + 2} falhou (${
               err instanceof Error ? err.message : String(err)
             }) — pulado`
+          );
+        }
+      }
+
+      // M-179 — SLIDE DE TAKE PRÓPRIO (análise/opinião "e daí?") ANTES do
+      // follow-card. PORQUÊ (inegociável): desde jul/2025 a Meta corta o
+      // alcance de conta que reposta SEM transformação — card do tweet + fotos
+      // originais é, pro algoritmo, um repost. Uma análise própria em PT-BR (1-3
+      // frases) transforma o repost em conteúdo ORIGINAL e destrava o alcance.
+      // Só no CARROSSEL (extraPngs > 0): print de 1 imagem segue imagem única.
+      // O take reusa a copy JÁ gerada (generatedCopy = análise ancorada no
+      // fato) — SEM chamada de IA extra; se a copy falhou (429/slop) o FALLBACK
+      // DETERMINÍSTICO é a suggestedPhrase do candidato (recontextualização PT-BR
+      // do radar) OU o ângulo humano. O take NUNCA é vazio: sem take viável o
+      // slide é pulado (nunca um slide em branco). Render via _dramatic_text do
+      // generate_image.py (template "dramatic" na posição penúltima ts-1 =
+      // slide de texto limpo com chip da conta) — SEM depender do template novo
+      // "typographic" (outro agente). Best-effort: falha no render → carrossel
+      // segue sem o take.
+      if (extraPngs.length > 0) {
+        const take = resolvePrintTake({
+          generatedCaption: generatedCopy?.caption ?? null,
+          suggestedPhrase: candidate.suggestedPhrase,
+          phrase: phrase || null,
+        });
+        if (take) {
+          try {
+            const takePos = 1 + extraPngs.length + 1; // card + fotos + take
+            // totalSlides = takePos + 1 força o roteamento posicional do
+            // _dramatic_text (sn == ts-1 → slide de texto limpo); a numeração
+            // real do carrossel é reescrita no INSERT (mediaUrls), então esta
+            // dica posicional é só pra escolher o layout do render.
+            const takePng = await generateImage({
+              text: take,
+              width: 1080,
+              height: 1350, // ratio idêntico aos demais slides (exigência do IG)
+              niche,
+              template: "dramatic",
+              instagramHandle: (acc?.platformUsername ?? "").replace(/^@/, "") || undefined,
+              slideNumber: takePos,
+              totalSlides: takePos + 1,
+            });
+            if (takePng && takePng.length > 10_000) {
+              extraPngs.push(takePng);
+            } else {
+              console.warn(
+                "[assemble-tweet-print] M-179: slide de take veio vazio — carrossel segue sem ele"
+              );
+            }
+          } catch (err) {
+            console.warn(
+              `[assemble-tweet-print] M-179: render do slide de take falhou (carrossel segue sem ele): ${
+                err instanceof Error ? err.message : String(err)
+              }`
+            );
+          }
+        } else {
+          console.warn(
+            "[assemble-tweet-print] M-179: sem take viável (copy e frase vazias) — carrossel segue sem o slide de análise"
           );
         }
       }

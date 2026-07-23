@@ -127,6 +127,46 @@ describe("M-125 — completude, CTA única e hashtags enxutas", () => {
   });
 });
 
+describe("M-179 — carrossel tipográfico + não copiar exemplos", () => {
+  it("o playbook do carrossel pede formato TIPOGRÁFICO (tweet em slides, zero foto)", () => {
+    const prompt = buildSystemPrompt(baseConfig);
+    // formato tipográfico declarado no format_playbook
+    expect(prompt).toContain("TYPOGRAPHIC");
+    expect(prompt).toContain("ZERO photos");
+    // capa = gancho curto de curiosity gap (não título descritivo)
+    expect(prompt).toContain("CURIOSITY GAP");
+    // slide 2 = segundo gancho independente (o IG re-serve o slide 2)
+    expect(prompt).toContain("SECOND, INDEPENDENT HOOK");
+    // 1 ideia por slide com o formato "Título::subtítulo"
+    expect(prompt).toContain("Título::subtítulo");
+    // passo-a-passo de UI virou território do reel, não do carrossel
+    expect(prompt).toContain("belongs to the REEL");
+  });
+
+  it("proíbe reproduzir os exemplos do prompt como TEMA do post (M-179)", () => {
+    const prompt = buildSystemPrompt(baseConfig);
+    expect(prompt).toContain("DO NOT COPY THE EXAMPLES");
+    expect(prompt).toContain("NEVER reproduce a prompt example as the post's theme");
+  });
+
+  it("o <deliver_the_how> não carrega mais o exemplo literal copiável do Gemini/PDF", () => {
+    const prompt = buildSystemPrompt(baseConfig);
+    // o exemplo virou pauta 2x (17/07 e 23/07): a receita literal saiu do how
+    expect(prompt).not.toContain('anexa o PDF → pede');
+    // mas a REGRA de completude (nomear ferramenta + resultado) segue firme
+    expect(prompt).toContain("<deliver_the_how>");
+    expect(prompt).toContain("name the TOOL and the CONCRETE RESULT");
+  });
+
+  it("o dramatic_format descreve tipografia sobre a identidade Nebula (sem foto)", () => {
+    const prompt = buildSystemPrompt(baseConfig);
+    expect(prompt).toContain("TYPOGRAPHIC carousel");
+    expect(prompt).toContain("Nebula");
+    // a capa antiga "over the photo" saiu — agora é "over the brand gradient"
+    expect(prompt).toContain("over the brand gradient");
+  });
+});
+
 describe("buildUserPrompt", () => {
   it('returns string containing "Generate" with no args', () => {
     const prompt = buildUserPrompt();

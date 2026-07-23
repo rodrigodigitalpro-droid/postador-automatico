@@ -1,0 +1,117 @@
+# M-179 — TESTE do template TIPOGRÁFICO (morte ao tutorial ilustrado).
+#
+# A suíte oficial é vitest (TS); o render Pillow é Python, então este gate vive
+# como script da casa (mesmo padrão de scripts/test-thread-card.py). Ele valida a
+# regra (d) da reforma: a VARIAÇÃO DE COMPOSIÇÃO é DETERMINÍSTICA por seed
+# (mesmo post → mesma arte; posts diferentes → composições variando, matando o
+# "template repetido de Canva"). Também confere que os 4 tipos de slide renderizam
+# um PNG válido (capa/miolo/recap/CTA) sem estourar.
+#
+# Uso: python scripts/test-typographic-m179.py   (exit 0 = OK, 1 = falhou)
+import os
+import sys
+import json
+import base64
+import subprocess
+
+# Windows dev: o console cai em cp1252 e quebra na seta "→"/acentos dos logs.
+# Força UTF-8 no stdout/stderr (no-op em Linux/Trigger.dev, que já é UTF-8).
+try:
+    sys.stdout.reconfigure(encoding="utf-8")
+    sys.stderr.reconfigure(encoding="utf-8")
+except Exception:
+    pass
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "src", "python"))
+import generate_image as g  # noqa: E402
+
+SCRIPT = os.path.join(ROOT, "src", "python", "generate_image.py")
+
+failures = []
+
+
+def check(cond, msg):
+    if not cond:
+        failures.append(msg)
+        print(f"[FAIL] {msg}")
+    else:
+        print(f"[ok]   {msg}")
+
+
+# ── (d1) DETERMINISMO: o mesmo texto SEMPRE dá o mesmo seed e a mesma composição.
+t = "3 IAS QUE FAZEM SEU TRABALHO DE GRAÇA"
+seed_a = g._typographic_seed(t)
+seed_b = g._typographic_seed(t)
+check(seed_a == seed_b, "seed é determinístico (mesmo texto → mesmo seed)")
+comp_a = g._typographic_composition(seed_a)
+comp_b = g._typographic_composition(seed_b)
+check(comp_a == comp_b, "composição é determinística (mesmo seed → mesma composição)")
+
+# seed NÃO usa hash() nativo (que é randomizado por processo): reproduz em prod.
+check(isinstance(seed_a, int) and seed_a >= 0, "seed é inteiro estável (sha256, não hash() nativo)")
+
+# ── (d2) VARIAÇÃO: textos diferentes produzem FAMÍLIAS de composição diferentes.
+themes = [
+    "3 IAS QUE FAZEM SEU TRABALHO DE GRAÇA",
+    "O ERRO QUE TRAVA SUA IA",
+    "PARE DE PAGAR POR CHATGPT PLUS",
+    "5 PROMPTS QUE MUDAM TUDO",
+    "A IA QUE NINGUEM TE CONTOU",
+    "SEU CONCORRENTE JA USA ISSO",
+    "O FIM DO GOOGLE COMECOU",
+    "VOCE ESTA USANDO IA ERRADO",
+]
+families = set()
+for th in themes:
+    c = g._typographic_composition(g._typographic_seed(th))
+    families.add((c["align"], c["anchor"], c["accent"], c["bar"]))
+check(len(families) >= 2, f"composições VARIAM entre posts (famílias distintas: {len(families)})")
+
+# a composição só assume valores do CONTRATO (nunca lixo).
+for th in themes:
+    c = g._typographic_composition(g._typographic_seed(th))
+    check(c["align"] in ("left", "center"), f"align válido p/ '{th[:20]}'")
+    check(c["anchor"] in ("bottom", "center", "top"), f"anchor válido p/ '{th[:20]}'")
+    check(c["accent"] in (g.NEBULA_CYAN, g.NEBULA_VIOLET), f"accent é ciano OU violeta p/ '{th[:20]}'")
+    check(isinstance(c["bar"], bool), f"bar é bool p/ '{th[:20]}'")
+
+
+# ── (d3) RENDER: os 4 tipos de slide produzem PNG válido (magic bytes) e não vazio.
+def render(text, sn, ts, seed_text):
+    args = {
+        "text": text, "width": 1080, "height": 1080,
+        "niche": "inteligencia artificial", "instagram_handle": "postador.ai",
+        "slide_number": sn, "total_slides": ts, "template": "typographic",
+        "author_name": "Rodrigo Felix", "_comp_seed_text": seed_text,
+    }
+    r = subprocess.run([sys.executable, SCRIPT, json.dumps(args)],
+                       capture_output=True, text=True)
+    if r.returncode != 0 or not r.stdout.strip():
+        return None, r.stderr[:300]
+    return base64.b64decode(r.stdout.strip()), None
+
+
+seed_text = themes[0]
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+for name, text, sn, ts in [
+    ("capa", themes[0], 1, 6),
+    ("miolo", "NotebookLM::resume qualquer PDF em segundos", 3, 6),
+    ("recap", "3 ferramentas gratis fazem o mesmo. Salva pra nao esquecer.", 5, 6),
+    ("cta", "Qual voce testa primeiro?::COMENTA::posto IA todo dia", 6, 6),
+]:
+    png, err = render(text, sn, ts, seed_text)
+    check(png is not None, f"slide '{name}' renderizou ({err or ''})")
+    if png is not None:
+        check(png.startswith(PNG_MAGIC) and len(png) > 5000,
+              f"slide '{name}' é PNG válido não-vazio ({len(png)} bytes)")
+
+# ── determinismo do RENDER: mesmo slide, 2 execuções → bytes idênticos.
+png1, _ = render(themes[0], 1, 6, seed_text)
+png2, _ = render(themes[0], 1, 6, seed_text)
+check(png1 is not None and png1 == png2, "render é determinístico (2 execuções → bytes idênticos)")
+
+if failures:
+    print(f"\n{len(failures)} FALHA(S)")
+    sys.exit(1)
+print("\nTODOS OS CHECKS PASSARAM (M-179 typographic)")

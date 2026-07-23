@@ -76,6 +76,14 @@ export interface ImageParams {
    */
   logoDomain?: string;
   /**
+   * M-179 — texto do SLIDE 1 do carrossel, usado como SEED da composição
+   * tipográfica (template "typographic"). O carousel-task passa o MESMO valor a
+   * todos os slides para o carrossel inteiro compartilhar uma "família" de
+   * composição (alinhamento/acento/barra) — coerência visual determinística.
+   * Ausente → o Python deriva o seed do texto do próprio slide (fallback).
+   */
+  compSeedText?: string;
+  /**
    * M-103 — ORÇAMENTO de imagem COMPARTILHADO entre os slides de um carrossel.
    * Os contadores são objetos-por-referência (mutados por slide) para que o teto
    * de cota valha para o carrossel INTEIRO, não por slide isolado. `maxShots`/
@@ -206,12 +214,21 @@ export async function generateImage(params: ImageParams): Promise<Buffer> {
     !params.followSlide &&
     !params.proofSlide // M-110 — o card de prova tem arte própria, não busca fundo
   ) {
-    // Degrau STOCK (M-105): Pexels primeiro, Pixabay depois — ambos COM a query do
-    // slide, orientação vertical/portrait e o PISO de relevância. Conta stockUsed
-    // no SUCESSO, respeitando o teto por carrossel. Cada fonte é fail-safe (null).
+    // Degrau STOCK (M-105 → DESLIGADO no carrossel pelo M-179): Pexels/Pixabay
+    // NUNCA MAIS entram no carrossel. A premissa "existe uma foto certa pro
+    // slide" falhou 22 remendos seguidos — pro passo de UI não há foto de stock
+    // (o sistema pedia a genérica por design). O carrossel gerado agora é 100%
+    // TIPOGRÁFICO (template typographic, ver produce-media/carousel-task) e nem
+    // chama esta cascata. Este ramo só sobrevive pra COMPAT de chamadas legadas,
+    // e mesmo nelas o stock fica morto (guard M-179 no topo) — só screenshot/
+    // Gemini/gradiente da marca permanecem. Reativação de emergência só com o
+    // env explícito CAROUSEL_STOCK_LEGACY=on (default off). Os tetos stockMinScore/
+    // stockUsed seguem na assinatura/corpo pra não mudar os call-sites.
     const tryStock = async (
       minScore: number = stockMinScore
     ): Promise<string | undefined> => {
+      // M-179 — stock morto no carrossel: a "foto certa" pra UI não existe.
+      if (!envFlag("CAROUSEL_STOCK_LEGACY", false)) return undefined;
       if (!stockEnabled) return undefined;
       if (budget.stockUsed.n >= budget.maxStock) return undefined;
       const q = params.imageQuery?.trim();
@@ -393,6 +410,10 @@ export async function generateImage(params: ImageParams): Promise<Buffer> {
     logo_path: logoPath,
     // W-28 — molde "fio" (card de tweet). O renderer ignora estes no default.
     template: params.template,
+    // M-179 — seed da composição tipográfica (texto do slide 1). O carousel-task
+    // passa o mesmo pra todos os slides → o carrossel inteiro compartilha uma
+    // "família" de composição (determinística). Só o template typographic o usa.
+    _comp_seed_text: params.compSeedText,
     author_name: params.authorName,
     avatar_path: params.avatarPath,
     // M-154 — tweet-print: card dark + manchete PT-BR no topo.

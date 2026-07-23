@@ -6,7 +6,10 @@ const {
   mockLogger,
   mockTrigger,
   mockAssembleTrigger,
+  mockAssemblePrintTrigger,
   mockFetchCandidate,
+  mockFetchPrintCandidate,
+  mockFetchCarouselCandidate,
   mockResolvePhrase,
   mockClaim,
   mockRelease,
@@ -16,7 +19,13 @@ const {
   mockTrigger: vi.fn(),
   // M-119c — radar no piloto: montagem do tweet-reel + helpers do radar.
   mockAssembleTrigger: vi.fn(),
+  // M-167/M-179 — montagem do tweet-print (slot de imagem e de carrossel).
+  mockAssemblePrintTrigger: vi.fn(),
   mockFetchCandidate: vi.fn(),
+  // M-167 — candidato x-text do slot de IMAGEM (print).
+  mockFetchPrintCandidate: vi.fn(),
+  // M-179 — candidato x-text com 2+ fotos do slot de CARROSSEL (gate suprimento).
+  mockFetchCarouselCandidate: vi.fn(),
   mockResolvePhrase: vi.fn(),
   mockClaim: vi.fn(),
   mockRelease: vi.fn(),
@@ -77,10 +86,10 @@ vi.mock("../../../trigger/assemble-tweet-reel.js", () => ({
   assembleTweetReel: { trigger: mockAssembleTrigger },
 }));
 
-// M-167 — mock da task do tweet-print (o radar-first do slot de imagem a
-// dispara em vez do enqueue-content quando há candidato x-text).
+// M-167/M-179 — mock da task do tweet-print (o radar-first dos slots de imagem
+// E de carrossel a dispara em vez do enqueue-content quando há candidato x-text).
 vi.mock("../../../trigger/assemble-tweet-print.js", () => ({
-  assembleTweetPrint: { trigger: vi.fn().mockResolvedValue({ id: "run_mock" }) },
+  assembleTweetPrint: { trigger: mockAssemblePrintTrigger },
 }));
 
 // M-119c — mock PARCIAL do radar-autopilot: as funções com I/O (fetch/frase/
@@ -92,6 +101,10 @@ vi.mock("../../intelligence/radar-autopilot.js", async (importOriginal) => {
   return {
     ...actual,
     fetchAutoRadarCandidate: mockFetchCandidate,
+    // M-167 — candidato do slot de imagem (print).
+    fetchAutoRadarPrintCandidate: mockFetchPrintCandidate,
+    // M-179 — candidato do slot de carrossel (gate de suprimento: 2+ fotos).
+    fetchAutoRadarCarouselCandidate: mockFetchCarouselCandidate,
     resolveRadarPhrase: mockResolvePhrase,
     claimRadarCandidate: mockClaim,
     releaseRadarCandidate: mockRelease,
@@ -135,10 +148,15 @@ describe("enqueue-for-active-accounts", () => {
     // seguem caindo no fluxo atual); frase e claim funcionam quando um teste
     // fornecer candidato.
     mockFetchCandidate.mockResolvedValue(null);
+    // M-167/M-179 — por padrão SEM candidato x-text nos slots de imagem/carrossel
+    // (os testes pré-radar-print/carousel seguem caindo na geração normal).
+    mockFetchPrintCandidate.mockResolvedValue(null);
+    mockFetchCarouselCandidate.mockResolvedValue(null);
     mockResolvePhrase.mockResolvedValue("Frase de recontextualização pronta.");
     mockClaim.mockResolvedValue(true);
     mockRelease.mockResolvedValue(undefined);
     mockAssembleTrigger.mockResolvedValue({ id: "run-radar" });
+    mockAssemblePrintTrigger.mockResolvedValue({ id: "run-print" });
   });
 
   afterEach(() => {
@@ -435,6 +453,148 @@ describe("enqueue-for-active-accounts", () => {
 
     expect(mockFetchCandidate).not.toHaveBeenCalled();
     expect(mockAssembleTrigger).not.toHaveBeenCalled();
+    expect(mockTrigger.mock.calls[0][0].forceFormat).toBe("carousel");
+  });
+
+  // ============================================================
+  // M-179 — RADAR-FIRST NO SLOT DE CARROSSEL: candidato x-text com 2+ fotos
+  // reais vira tweet-print CARROSSEL; sem candidato elegível → geração normal.
+  // ============================================================
+
+  /** Histórico onde 'carousel' é o formato menos usado (relativo ao peso) → o
+   *  rodízio M-69/M-141 força 'carousel' (o slot que este bloco exercita). */
+  function carouselSlotHistory(accountId = "acc-1") {
+    return [
+      { socialAccountId: accountId, format: "reel" },
+      { socialAccountId: accountId, format: "image" },
+      { socialAccountId: accountId, format: "reel" },
+      { socialAccountId: accountId, format: "image" },
+    ];
+  }
+
+  /** Candidato x-text elegível pro carrossel (o gate de suprimento já achou 2+
+   *  fotos; o mock devolve só o shape que o slot repassa ao assemble). */
+  function carouselCandidate(overrides: Record<string, unknown> = {}) {
+    return {
+      id: "cand-carousel",
+      status: "new",
+      videoUrl: null,
+      score: 900,
+      suggestedPhrase: "A notícia mostra 3 imagens do lançamento.",
+      sourcePlatform: "x-text",
+      title: "Novo modelo com 3 fotos",
+      author: "@fonte",
+      sourceUrl: "https://x.com/fonte/status/1234567890",
+      ...overrides,
+    };
+  }
+
+  it("M-179: slot de carrossel com candidato de 2+ fotos → dispara tweet-print (claim atômico, sem geração normal)", async () => {
+    dbState.activeAccounts = [makeAccount({ id: "acc-1" })];
+    dbState.recentFormats = carouselSlotHistory();
+    mockFetchCarouselCandidate.mockResolvedValue(carouselCandidate());
+
+    const result = await run();
+
+    // O slot foi servido pelo radar: nada de enqueue-content pra este horário.
+    expect(mockTrigger).not.toHaveBeenCalled();
+    expect(mockAssemblePrintTrigger).toHaveBeenCalledTimes(1);
+    expect(mockAssemblePrintTrigger).toHaveBeenCalledWith({
+      candidateId: "cand-carousel",
+      socialAccountId: "acc-1",
+      userId: "user-1",
+      phrase: "A notícia mostra 3 imagens do lançamento.",
+      // conta 'manual' (default do fixture) → publication entra 'pending'.
+      requestedStatus: "pending",
+      scheduledFor: expect.any(String),
+    });
+    // O claim atômico aconteceu (corrida com outro tick/painel evitada).
+    expect(mockClaim).toHaveBeenCalledWith("cand-carousel", "user-1");
+    // O slot conta como enfileirado (o dia não perde um post).
+    expect(result.enqueued).toBe(1);
+  });
+
+  it("M-179: conta 'auto' → requestedStatus 'approved' no carrossel do radar", async () => {
+    dbState.activeAccounts = [
+      makeAccount({ id: "acc-1", autoPublishMode: "auto" }),
+    ];
+    dbState.recentFormats = carouselSlotHistory();
+    mockFetchCarouselCandidate.mockResolvedValue(carouselCandidate());
+
+    await run();
+
+    expect(mockAssemblePrintTrigger).toHaveBeenCalledTimes(1);
+    expect(mockAssemblePrintTrigger.mock.calls[0][0].requestedStatus).toBe(
+      "approved"
+    );
+  });
+
+  it("M-179: SEM candidato elegível (gate de suprimento vazio) → cai na geração normal de carrossel", async () => {
+    dbState.activeAccounts = [makeAccount({ id: "acc-1" })];
+    dbState.recentFormats = carouselSlotHistory();
+    mockFetchCarouselCandidate.mockResolvedValue(null);
+
+    await run();
+
+    // Slot cai no fluxo normal: enqueue-content com forceFormat 'carousel'
+    // (após o M-179a, o carrossel tipográfico). Nunca fura o slot.
+    expect(mockAssemblePrintTrigger).not.toHaveBeenCalled();
+    expect(mockTrigger).toHaveBeenCalledTimes(1);
+    expect(mockTrigger.mock.calls[0][0].forceFormat).toBe("carousel");
+  });
+
+  it("M-179: claim perdido (corrida) → devolve pro fluxo normal de carrossel", async () => {
+    dbState.activeAccounts = [makeAccount({ id: "acc-1" })];
+    dbState.recentFormats = carouselSlotHistory();
+    mockFetchCarouselCandidate.mockResolvedValue(carouselCandidate());
+    mockClaim.mockResolvedValue(false);
+
+    await run();
+
+    expect(mockAssemblePrintTrigger).not.toHaveBeenCalled();
+    expect(mockTrigger).toHaveBeenCalledTimes(1);
+    expect(mockTrigger.mock.calls[0][0].forceFormat).toBe("carousel");
+  });
+
+  it("M-179: disparo da montagem falha → release do claim e cai no fluxo normal", async () => {
+    dbState.activeAccounts = [makeAccount({ id: "acc-1" })];
+    dbState.recentFormats = carouselSlotHistory();
+    mockFetchCarouselCandidate.mockResolvedValue(carouselCandidate());
+    mockAssemblePrintTrigger.mockRejectedValue(new Error("trigger indisponível"));
+
+    const result = await run();
+
+    expect(mockRelease).toHaveBeenCalledWith("cand-carousel", "user-1");
+    expect(mockTrigger).toHaveBeenCalledTimes(1);
+    expect(mockTrigger.mock.calls[0][0].forceFormat).toBe("carousel");
+    expect(result.enqueued).toBe(1);
+  });
+
+  it("M-179: killswitch RADAR_AUTOPILOT=off → carrossel do radar nem consulta candidato", async () => {
+    vi.stubEnv("RADAR_AUTOPILOT", "off");
+    dbState.activeAccounts = [makeAccount({ id: "acc-1" })];
+    dbState.recentFormats = carouselSlotHistory();
+    mockFetchCarouselCandidate.mockResolvedValue(carouselCandidate());
+
+    await run();
+
+    expect(mockFetchCarouselCandidate).not.toHaveBeenCalled();
+    expect(mockAssemblePrintTrigger).not.toHaveBeenCalled();
+    expect(mockTrigger).toHaveBeenCalledTimes(1);
+    expect(mockTrigger.mock.calls[0][0].forceFormat).toBe("carousel");
+  });
+
+  it("M-179: conta com radarAutopilotEnabled=false → carrossel do radar ignorado pra ESTA conta", async () => {
+    dbState.activeAccounts = [
+      makeAccount({ id: "acc-1", radarAutopilotEnabled: false }),
+    ];
+    dbState.recentFormats = carouselSlotHistory();
+    mockFetchCarouselCandidate.mockResolvedValue(carouselCandidate());
+
+    await run();
+
+    expect(mockFetchCarouselCandidate).not.toHaveBeenCalled();
+    expect(mockAssemblePrintTrigger).not.toHaveBeenCalled();
     expect(mockTrigger.mock.calls[0][0].forceFormat).toBe("carousel");
   });
 

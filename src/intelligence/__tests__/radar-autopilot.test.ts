@@ -19,6 +19,7 @@ import {
   pickAutoRadarCandidate,
   radarStatusForMode,
   resolveRadarPhrase,
+  rankAutoRadarCarouselCandidates,
 } from "../radar-autopilot.js";
 
 /** Candidato mínimo pro picker (shape usado pelo fetch do autopilot). */
@@ -133,6 +134,56 @@ describe("pickAutoRadarCandidate", () => {
     const nullScore = cand({ id: "n", score: null });
     const one = cand({ id: "one", score: 1 });
     expect(pickAutoRadarCandidate([nullScore, one])?.id).toBe("one");
+  });
+});
+
+describe("rankAutoRadarCarouselCandidates (M-179)", () => {
+  /** Candidato x-text mínimo pro rank do slot de carrossel. */
+  function xtext(overrides: Record<string, unknown> = {}) {
+    return {
+      id: "xt-1",
+      status: "new",
+      score: 100,
+      sourcePlatform: "x-text",
+      ...overrides,
+    };
+  }
+
+  it("só considera x-text 'new' (ignora reddit/youtube/x de vídeo e status != new)", () => {
+    const rows = [
+      xtext({ id: "ok", score: 10 }),
+      xtext({ id: "reddit", sourcePlatform: "reddit", score: 900 }),
+      xtext({ id: "xvid", sourcePlatform: "x", score: 900 }),
+      xtext({ id: "used", status: "used", score: 900 }),
+      xtext({ id: "building", status: "building", score: 900 }),
+    ];
+    const ranked = rankAutoRadarCarouselCandidates(rows);
+    expect(ranked.map((c) => c.id)).toEqual(["ok"]);
+  });
+
+  it("ordena por MAIOR score primeiro (o gate de suprimento testa nessa ordem)", () => {
+    const rows = [
+      xtext({ id: "mid", score: 300 }),
+      xtext({ id: "high", score: 900 }),
+      xtext({ id: "low", score: 50 }),
+    ];
+    expect(rankAutoRadarCarouselCandidates(rows).map((c) => c.id)).toEqual([
+      "high",
+      "mid",
+      "low",
+    ]);
+  });
+
+  it("score null conta como 0 e não quebra a ordenação", () => {
+    const rows = [xtext({ id: "n", score: null }), xtext({ id: "one", score: 1 })];
+    expect(rankAutoRadarCarouselCandidates(rows)[0].id).toBe("one");
+  });
+
+  it("lista vazia / nada elegível → []", () => {
+    expect(rankAutoRadarCarouselCandidates([])).toEqual([]);
+    expect(
+      rankAutoRadarCarouselCandidates([xtext({ sourcePlatform: "reddit" })])
+    ).toEqual([]);
   });
 });
 
