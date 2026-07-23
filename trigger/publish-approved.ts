@@ -16,6 +16,8 @@ import {
   isRateLimitMetaError,
   isDailyLimitMetaError,
   isMediaNotReadyMetaError,
+  // M-176 — defer de transitório em rede secundária exclui os fatais.
+  isFatalMetaError,
 } from "../src/publish/error-classifier.js";
 import {
   parseTargetPlatforms,
@@ -391,6 +393,8 @@ export const publishApprovedTask = schedules.task({
         // M-142 (review) — erro transitório do Zernio numa rede secundária:
         // se sobrar alvo pendente, a publicação DEFERE (não vira failed).
         let zernioTransient: unknown = null;
+        // M-176 — transitório da Meta em rede secundária (mesmo defer do Zernio).
+        let secondaryTransient: unknown = null;
         // M-143 (review) — redes que REALMENTE publicaram (pra o e-mail não
         // listar um alvo que ficou pending/failed como se tivesse saído).
         const publishedPlatformList: string[] = [];
@@ -590,6 +594,60 @@ export const publishApprovedTask = schedules.task({
               continue;
             }
 
+            // M-176 — erro TRANSITÓRIO da Meta em rede SECUNDÁRIA (Threads/
+            // Facebook): mesmo tratamento do Zernio — o alvo volta a 'pending'
+            // e a publicação defere; a idempotência por-alvo reprocessa SÓ o
+            // faltante. Caso real (22/07): "[100] Invalid parameter" pontual
+            // no carrossel do Threads virava failed TERMINAL na 1ª tentativa.
+            // Teto de 3 retentativas (marcador no failureReason — sem coluna
+            // nova): erro transitório-de-nome mas persistente-de-fato NÃO
+            // defere pra sempre.
+            const metaCodeSec = getMetaErrorCode(targetErr);
+            const isRecoverableSecondary =
+              platform !== "instagram" &&
+              metaCodeSec !== undefined &&
+              !isFatalMetaError(metaCodeSec) &&
+              !(targetErr instanceof PlatformUnavailableError);
+            if (isRecoverableSecondary) {
+              const [prev] = await db
+                .select({ failureReason: publicationTargets.failureReason })
+                .from(publicationTargets)
+                .where(
+                  and(
+                    eq(publicationTargets.publicationId, pub.id),
+                    eq(publicationTargets.platform, platform)
+                  )
+                )
+                .limit(1);
+              const prevTries = Number(
+                /\[M-176 tentativa (\d+)\]/.exec(prev?.failureReason ?? "")?.[1] ?? 0
+              );
+              if (prevTries < 3) {
+                await db
+                  .update(publicationTargets)
+                  .set({
+                    status: "pending",
+                    failureReason: `[M-176 tentativa ${prevTries + 1}] ${reason}`.slice(0, 300),
+                  })
+                  .where(
+                    and(
+                      eq(publicationTargets.publicationId, pub.id),
+                      eq(publicationTargets.platform, platform)
+                    )
+                  );
+                secondaryTransient = targetErr;
+                logger.warn(
+                  "publish-approved: M-176 — transitório em rede secundária, alvo devolvido à fila",
+                  { publicationId: pub.id, platform, metaCode: metaCodeSec, tentativa: prevTries + 1 }
+                );
+                continue;
+              }
+              logger.warn(
+                "publish-approved: M-176 — transitório PERSISTIU após 3 retentativas, alvo failed",
+                { publicationId: pub.id, platform, metaCode: metaCodeSec }
+              );
+            }
+
             await db
               .update(publicationTargets)
               .set({ status: "failed", failureReason: reason })
@@ -629,7 +687,10 @@ export const publishApprovedTask = schedules.task({
         // inteira defere: no próximo ciclo, a idempotência por-alvo
         // (buildAlreadyPublishedMap) pula as redes já publicadas e só o TikTok
         // é reprocessado (mesmo x-request-id determinístico — sem duplicar).
-        if (zernioTransient) {
+        // M-176 — o defer por-alvo vale pro Zernio E pra transitório da Meta
+        // em rede secundária (Threads/Facebook): mesmo mecanismo, mesma
+        // idempotência (só o alvo pending reprocessa no próximo ciclo).
+        if (zernioTransient || secondaryTransient) {
           const retryAt = new Date(Date.now() + NETWORK_TIMEOUT_DEFER_MS);
           await revertProcessingTargets(pub.id);
           await db
@@ -638,10 +699,11 @@ export const publishApprovedTask = schedules.task({
             .where(eq(publications.id, pub.id));
           deferred++;
           logger.warn(
-            "publish-approved: Zernio transitório — alvo pendente reprocessa no próximo ciclo",
+            "publish-approved: transitório — alvo pendente reprocessa no próximo ciclo",
             {
               publicationId: pub.id,
               anyPublished,
+              via: zernioTransient ? "zernio" : "meta-secundaria (M-176)",
               retryAt: retryAt.toISOString(),
             }
           );

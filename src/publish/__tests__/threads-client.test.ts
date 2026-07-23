@@ -234,3 +234,63 @@ describe("buildThreadsCaption (legenda enxuta text-first)", () => {
     expect(buildThreadsCaption(null, null)).toBe("");
   });
 });
+
+describe("ThreadsApiClient — M-176 retry no engasgo da CRIAÇÃO de container ([100])", () => {
+  let client: ThreadsApiClient;
+  beforeEach(() => {
+    client = new ThreadsApiClient(USER_ID, TOKEN);
+    vi.restoreAllMocks();
+  });
+
+  it("caso real 22/07: create devolve [100] pontual → retenta e publica", async () => {
+    vi.useFakeTimers();
+    try {
+      const { fn } = makeRecordingFetch([
+        { ok: false, body: { error: { code: 100, message: "Invalid parameter" } } },
+        { ok: true, body: { id: "container-1" } }, // 2ª tentativa do create
+        { ok: true, body: { id: "published-1" } }, // publish
+      ]);
+      vi.stubGlobal("fetch", fn);
+
+      const p = client.publishText("meu texto");
+      await vi.runAllTimersAsync(); // avança o backoff de 5s
+      const id = await p;
+
+      expect(id).toBe("published-1");
+      expect(fn).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("[100] PERSISTENTE (parâmetro inválido real) → desiste após 3 tentativas", async () => {
+    vi.useFakeTimers();
+    try {
+      const { fn } = makeRecordingFetch([
+        { ok: false, body: { error: { code: 100, message: "Invalid parameter" } } },
+        { ok: false, body: { error: { code: 100, message: "Invalid parameter" } } },
+        { ok: false, body: { error: { code: 100, message: "Invalid parameter" } } },
+      ]);
+      vi.stubGlobal("fetch", fn);
+
+      const p = client.publishText("meu texto").catch((e) => e);
+      await vi.runAllTimersAsync();
+      const err = await p;
+      expect(String(err)).toContain("Invalid parameter");
+      expect(fn).toHaveBeenCalledTimes(3); // 3 creates, nenhum publish
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("erro FATAL (190) no create NÃO retenta", async () => {
+    const { fn } = makeRecordingFetch([
+      { ok: false, body: { error: { code: 190, message: "Invalid OAuth token" } } },
+    ]);
+    vi.stubGlobal("fetch", fn);
+    await expect(client.publishText("meu texto")).rejects.toThrow(
+      "Invalid OAuth token"
+    );
+    expect(fn).toHaveBeenCalledTimes(1);
+  });
+});

@@ -155,6 +155,34 @@ export class ThreadsApiClient {
   private async createContainer(
     params: Record<string, string>
   ): Promise<string> {
+    // M-176 — retry in-place nos engasgos PONTUAIS da criação de container.
+    // Caso real (22/07): carrossel falhou "[100] Invalid parameter" na 1ª
+    // tentativa com as MESMAS imagens que IG/FB aceitaram — instabilidade da
+    // Meta, não parâmetro errado. 1/2 = unknown/service; 100 entra porque o
+    // Threads o emite transitoriamente em containers (custo de um 100 real:
+    // ~15s de espera extra antes do erro definitivo).
+    const TRANSIENT_CREATE_CODES = new Set([1, 2, 100]);
+    const MAX_TRIES = 3;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.createContainerOnce(params);
+      } catch (err) {
+        const code = getMetaErrorCode(err) ?? -1;
+        if (TRANSIENT_CREATE_CODES.has(code) && attempt < MAX_TRIES) {
+          console.warn(
+            `[threads] M-176: container falhou com [${code}] (tentativa ${attempt}) — retentando`
+          );
+          await new Promise((r) => setTimeout(r, 5_000 * attempt));
+          continue;
+        }
+        throw err;
+      }
+    }
+  }
+
+  private async createContainerOnce(
+    params: Record<string, string>
+  ): Promise<string> {
     const body = new URLSearchParams({
       ...params,
       access_token: this.accessToken,
