@@ -8,11 +8,21 @@ import {
 const USER_ID = "th-user-123";
 const TOKEN = "secret-threads-token-do-not-log";
 
-/** Mock de fetch que grava as chamadas (url + body) e responde em sequência. */
+/** Mock de fetch que grava as chamadas (url + body) e responde em sequência.
+ *  M-176b — GETs de STATUS de container (?fields=status) respondem FINISHED
+ *  SEM consumir a fila: o wait dos children do carrossel é transparente pros
+ *  testes de sequência (create/publish continuam na ordem esperada). */
 function makeRecordingFetch(responses: Array<{ ok: boolean; body: unknown }>) {
   const calls: Array<{ url: string; body?: URLSearchParams }> = [];
   let i = 0;
   const fn = vi.fn(async (url: string, init?: { body?: unknown }) => {
+    if (/fields=status/.test(url)) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ status: "FINISHED" }),
+      } as Response;
+    }
     calls.push({ url, body: init?.body as URLSearchParams | undefined });
     const r = responses[i] ?? responses[responses.length - 1];
     i++;
@@ -48,7 +58,7 @@ describe("ThreadsApiClient.publishCarousel", () => {
     );
 
     expect(id).toBe("published-1");
-    expect(fn).toHaveBeenCalledTimes(5); // 3 filhos + 1 carousel + 1 publish
+    expect(fn).toHaveBeenCalledTimes(8); // 3 filhos + 3 status (M-176b) + 1 carousel + 1 publish
 
     // filhos: media_type=IMAGE, is_carousel_item=true, image_url correto, SEM children
     for (let k = 0; k < 3; k++) {
@@ -94,8 +104,8 @@ describe("ThreadsApiClient.publishCarousel", () => {
 
     await client.publishCarousel(urls, "cap");
 
-    // só 7 item-containers criados (+ 1 CAROUSEL + 1 publish = 9 chamadas)
-    expect(fn).toHaveBeenCalledTimes(9);
+    // 7 item-containers + 7 status (M-176b) + 1 CAROUSEL + 1 publish = 16
+    expect(fn).toHaveBeenCalledTimes(16);
     const carouselCall = calls.find(
       (c) => c.body?.get("media_type") === "CAROUSEL"
     );

@@ -137,16 +137,24 @@ export class ThreadsApiClient {
       });
       childIds.push(childId);
     }
+    // M-176b — AGUARDAR cada item ficar FINISHED antes de criar o pai. A
+    // premissa antiga ("imagem processa síncrono, dispensa wait") era FALSA:
+    // o histórico real mostrou o carrossel→Threads falhando com [100]
+    // "Invalid parameter" desde 30/06 (8 falhas, 2 sucessos) — o container
+    // PAI era criado com children ainda processando; quanto mais/maiores as
+    // imagens, mais certa a falha (6 imgs passava às vezes, 7+ nunca). O
+    // poll retorna na hora quando o item já está pronto (custo zero no caso
+    // rápido).
+    for (const childId of childIds) {
+      await this.waitContainerReady(childId, 3_000);
+    }
     // 2. container CAROUSEL agregando os filhos (ordem = ordem do CSV) + legenda.
     const carouselId = await this.createContainer({
       media_type: "CAROUSEL",
       children: childIds.join(","),
       text: fitThreadsText(text),
     });
-    // 3. publica. Carrosséis de IMAGEM são processados de forma SÍNCRONA pela API
-    // (diferente de vídeo) → dispensam waitContainerReady, igual ao publishImage e
-    // ao publishCarousel do Instagram. Se um dia houver VÍDEO em carrossel, pollar
-    // o container CAROUSEL aqui (como publishVideo faz).
+    // 3. publica (publishContainer já retenta a corrida de indexação — M-85).
     return this.publishContainer(carouselId);
   }
 
@@ -206,8 +214,13 @@ export class ThreadsApiClient {
     return data.id!;
   }
 
-  private async waitContainerReady(containerId: string): Promise<void> {
-    // Vídeo processa em segundos~minutos; poll simples com teto.
+  // M-176b — pollMs parametrizado: vídeo processa em segundos~minutos (15s);
+  // item de IMAGEM do carrossel processa em segundos (3s). O 1º check roda
+  // ANTES de qualquer sleep — item já pronto custa 1 GET e zero espera.
+  private async waitContainerReady(
+    containerId: string,
+    pollMs = 15_000
+  ): Promise<void> {
     for (let attempt = 0; attempt < 10; attempt++) {
       const res = await fetch(
         `${THREADS_API_BASE}/${containerId}?fields=status&access_token=${encodeURIComponent(this.accessToken)}`,
@@ -226,11 +239,11 @@ export class ThreadsApiClient {
       }
       if (data.status === "FINISHED") return;
       if (data.status === "ERROR" || data.status === "EXPIRED") {
-        throw new Error(`Threads: container de vídeo falhou (${data.status})`);
+        throw new Error(`Threads: container falhou (${data.status})`);
       }
-      await new Promise((r) => setTimeout(r, 15_000));
+      await new Promise((r) => setTimeout(r, pollMs));
     }
-    throw new Error("Threads: timeout aguardando processamento do vídeo");
+    throw new Error("Threads: timeout aguardando processamento do container");
   }
 
   /**
