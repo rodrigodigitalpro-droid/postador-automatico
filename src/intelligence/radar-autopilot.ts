@@ -60,6 +60,15 @@ export interface AutoRadarCandidate {
    * no fetch antigo do reel — opcional pra não quebrar callers existentes.
    */
   sourceUrl?: string | null;
+  /**
+   * M-181 — opinião do juiz quando ele REPROVOU (M-159). Desde o M-181 o
+   * candidato reprovado também ganha `suggestedPhrase` pronta (o humano
+   * discorda e monta em 1 clique), então a frase deixou de ser o sinal de
+   * "aprovado": quem separa é ESTE campo. Não-nulo = o juiz recusou → NENHUMA
+   * lane automática pode escolhê-lo (só o clique do dono no painel).
+   * Opcional pra não quebrar callers/fixtures antigos (ausente = sem nota).
+   */
+  judgeNote?: string | null;
 }
 
 // M-127 — ordem de fonte do mandato (menor = mais prioritário): X > manual
@@ -92,13 +101,18 @@ export function radarSourcePriority(sourcePlatform: string): number {
 export function pickAutoRadarCandidate<
   T extends Pick<
     AutoRadarCandidate,
-    "status" | "videoUrl" | "score" | "sourcePlatform"
+    "status" | "videoUrl" | "score" | "sourcePlatform" | "judgeNote"
   >,
 >(candidates: readonly T[]): T | null {
   let best: T | null = null;
   for (const c of candidates ?? []) {
     if (c.status !== "new") continue;
     if (!c.videoUrl) continue;
+    // M-181 — juiz reprovou (judgeNote gravada) → fora da lane AUTOMÁTICA.
+    // A frase agora vem pronta mesmo no reprovado, então ela não serve mais
+    // de porteiro; o veto explícito do juiz serve. O card segue no painel
+    // com o aviso âmbar e o dono monta se discordar (M-159: ele decide).
+    if (c.judgeNote) continue;
     if (best === null) {
       best = c;
       continue;
@@ -119,12 +133,18 @@ export function pickAutoRadarCandidate<
  * cai na geração normal).
  */
 export function pickAutoRadarPrintCandidate<
-  T extends Pick<AutoRadarCandidate, "status" | "score" | "sourcePlatform">,
+  T extends Pick<
+    AutoRadarCandidate,
+    "status" | "score" | "sourcePlatform" | "judgeNote"
+  >,
 >(candidates: readonly T[]): T | null {
   let best: T | null = null;
   for (const c of candidates ?? []) {
     if (c.status !== "new") continue;
     if (c.sourcePlatform !== "x-text") continue;
+    // M-181 — trava anti auto-publicação (idêntica às lanes de reel/carrossel):
+    // reprovado pelo juiz só sai por clique do dono, nunca pelo cron.
+    if (c.judgeNote) continue;
     if (best === null || (c.score ?? 0) > (best.score ?? 0)) best = c;
   }
   return best;
@@ -141,6 +161,10 @@ export async function fetchAutoRadarPrintCandidate(
       videoUrl: viralCandidates.videoUrl,
       score: viralCandidates.score,
       suggestedPhrase: viralCandidates.suggestedPhrase,
+      // M-181 — a trava anti auto-publicação lê este campo (juiz
+      // reprovou = fora da lane automática); sem ele no SELECT a
+      // guarda seria cega e o robô montaria o recusado.
+      judgeNote: viralCandidates.judgeNote,
       sourcePlatform: viralCandidates.sourcePlatform,
       title: viralCandidates.title,
       author: viralCandidates.author,
@@ -163,10 +187,18 @@ export async function fetchAutoRadarPrintCandidate(
  * (mesmo formato do M-172: post de texto do X vira card + fotos reais).
  */
 export function rankAutoRadarCarouselCandidates<
-  T extends Pick<AutoRadarCandidate, "status" | "score" | "sourcePlatform">,
+  T extends Pick<
+    AutoRadarCandidate,
+    "status" | "score" | "sourcePlatform" | "judgeNote"
+  >,
 >(candidates: readonly T[]): T[] {
   return (candidates ?? [])
-    .filter((c) => c.status === "new" && c.sourcePlatform === "x-text")
+    // M-181 — mesma trava do picker de reel: reprovado pelo juiz nunca entra
+    // na lane automática do carrossel (radar-first M-179), só pelo clique.
+    .filter(
+      (c) =>
+        c.status === "new" && c.sourcePlatform === "x-text" && !c.judgeNote
+    )
     .sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
 }
 
@@ -198,6 +230,10 @@ export async function fetchAutoRadarCarouselCandidate(
       videoUrl: viralCandidates.videoUrl,
       score: viralCandidates.score,
       suggestedPhrase: viralCandidates.suggestedPhrase,
+      // M-181 — a trava anti auto-publicação lê este campo (juiz
+      // reprovou = fora da lane automática); sem ele no SELECT a
+      // guarda seria cega e o robô montaria o recusado.
+      judgeNote: viralCandidates.judgeNote,
       sourcePlatform: viralCandidates.sourcePlatform,
       title: viralCandidates.title,
       author: viralCandidates.author,
@@ -258,6 +294,10 @@ export async function fetchAutoRadarCandidate(
       videoUrl: viralCandidates.videoUrl,
       score: viralCandidates.score,
       suggestedPhrase: viralCandidates.suggestedPhrase,
+      // M-181 — a trava anti auto-publicação lê este campo (juiz
+      // reprovou = fora da lane automática); sem ele no SELECT a
+      // guarda seria cega e o robô montaria o recusado.
+      judgeNote: viralCandidates.judgeNote,
       sourcePlatform: viralCandidates.sourcePlatform,
       title: viralCandidates.title,
       author: viralCandidates.author,
@@ -307,11 +347,26 @@ export async function resolveRadarPhrase(
     const phrase = verdict?.phrase?.trim() ?? "";
     if (verdict?.relevant && isUsablePhrase(phrase)) return phrase;
     if (persistNoteTo && verdict && !verdict.relevant && verdict.note) {
+      // M-181 (mandato do fundador 24/07: "quero que ela faça a frase mesmo
+      // com o alerta") — reprovar deixava o card com o aviso âmbar e a frase
+      // VAZIA: o dono que discordasse tinha de escrever à mão. Agora a frase
+      // sugerida é GRAVADA junto com a nota (o card chega pronto pra 1 clique).
+      //
+      // SEPARAÇÃO INEGOCIÁVEL: gravar ≠ autorizar. Esta função é o caminho do
+      // AUTOPILOT — ela continua devolvendo null pra candidato reprovado (o
+      // `return null` abaixo), então o motor NUNCA monta/publica sozinho o que
+      // o juiz recusou (brand-safety do M-159/M-97 intacta). Frase preenchida
+      // é conveniência do HUMANO no painel; nunca licença pro robô.
+      const suggested = isUsablePhrase(phrase) ? phrase : undefined;
       // Mesmas guardas do enrich: ownership + status='new' (nunca sobrescreve
       // candidato em montagem). Best-effort — falha aqui não muda o fluxo.
       await db
         .update(viralCandidates)
-        .set({ judgeNote: verdict.note })
+        .set(
+          suggested
+            ? { judgeNote: verdict.note, suggestedPhrase: suggested }
+            : { judgeNote: verdict.note }
+        )
         .where(
           and(
             eq(viralCandidates.id, persistNoteTo.candidateId),

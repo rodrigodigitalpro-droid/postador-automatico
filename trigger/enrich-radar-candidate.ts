@@ -97,10 +97,19 @@ export const enrichRadarCandidate = task({
       // Juiz reprovou / frase inutilizável → NÃO descarta (o fundador colou de
       // propósito — curadoria humana já feita). M-159: em vez de silêncio, a
       // OPINIÃO do juiz vai pro card (judge_note) — o humano lê e decide.
-      if (outcome.note) {
+      if (outcome.note || outcome.phrase) {
+        // M-181 (mandato do fundador: "quero que ela faça a frase mesmo com o
+        // alerta") — o card reprovado deixa de chegar MUDO: junto da opinião
+        // vai a frase sugerida, pronta pra quem discordar montar em 1 clique.
+        // O candidato continua 'new' e FORA de toda lane automática (a trava
+        // do autopilot é a judgeNote) — sugerir não é aprovar.
         await db
           .update(viralCandidates)
-          .set({ judgeNote: outcome.note })
+          .set(
+            outcome.phrase
+              ? { judgeNote: outcome.note, suggestedPhrase: outcome.phrase }
+              : { judgeNote: outcome.note }
+          )
           .where(
             and(
               eq(viralCandidates.id, candidateId),

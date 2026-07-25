@@ -66,14 +66,47 @@ describe("enrichOutcomeFromVerdict", () => {
       action: "skip",
       reason: "juiz-reprovou",
       note: null,
+      // M-181 — sem frase do juiz, o card segue vazio (nada a sugerir).
+      phrase: null,
     });
-    // Reprovado COM frase também não grava: veredito negativo = frase fora.
+  });
+
+  // M-181 — MUDANÇA DE CONTRATO DELIBERADA (mandato do fundador 24/07: "quero
+  // que ela faça a frase mesmo com o alerta"). ANTES: reprovado COM frase
+  // descartava a frase e o card chegava MUDO — o dono tinha de escrever à mão.
+  // AGORA o skip CARREGA a frase: o card mostra alerta + sugestão e ele monta
+  // em 1 clique se discordar. Continua 'skip' de propósito — o candidato segue
+  // 'new' e nenhuma lane automática o consome (a trava é a judgeNote no picker).
+  it("M-181 — reprovado COM frase utilizável → skip CARREGA a frase (card pronto pro humano)", () => {
     expect(
       enrichOutcomeFromVerdict({
         relevant: false,
-        phrase: "Uma frase perfeitamente utilizável de quinze palavras que o juiz reprovou mesmo assim hoje.",
+        phrase:
+          "Uma frase perfeitamente utilizável de quinze palavras que o juiz reprovou mesmo assim hoje.",
+        note: "fora do nicho",
       })
-    ).toEqual({ action: "skip", reason: "juiz-reprovou", note: null });
+    ).toEqual({
+      action: "skip",
+      reason: "juiz-reprovou",
+      note: "fora do nicho",
+      phrase:
+        "Uma frase perfeitamente utilizável de quinze palavras que o juiz reprovou mesmo assim hoje.",
+    });
+  });
+
+  it("M-181 — reprovado com frase CURTA (abaixo do piso) → phrase null, nada de lixo no card", () => {
+    expect(
+      enrichOutcomeFromVerdict({
+        relevant: false,
+        phrase: "curta demais",
+        note: "fora do nicho",
+      })
+    ).toEqual({
+      action: "skip",
+      reason: "juiz-reprovou",
+      note: "fora do nicho",
+      phrase: null,
+    });
   });
 
   // M-159 — o juiz vira CONSELHEIRO: a reprova carrega a opinião (note) pro
@@ -89,10 +122,16 @@ describe("enrichOutcomeFromVerdict", () => {
       action: "skip",
       reason: "juiz-reprovou",
       note: "Conteúdo regional sem vínculo com IA — fraco pro nicho.",
+      phrase: null,
     });
     expect(
       enrichOutcomeFromVerdict({ relevant: false, phrase: null, note: "   " })
-    ).toEqual({ action: "skip", reason: "juiz-reprovou", note: null });
+    ).toEqual({
+      action: "skip",
+      reason: "juiz-reprovou",
+      note: null,
+      phrase: null,
+    });
   });
 
   it("relevante mas frase curta demais (piso de 5 palavras) → skip 'frase-inutilizavel'", () => {

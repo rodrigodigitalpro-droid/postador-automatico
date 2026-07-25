@@ -103,7 +103,16 @@ export async function judgeAndPhraseBatch(
     "NA DÚVIDA: relevant=false — MAS SEMPRE explique em 'note' (1 frase pt-BR " +
     "curta) POR QUE você não postaria; o dono da página pode discordar e " +
     "montar mesmo assim. " +
-    "Se relevante, escreva UMA frase em português do Brasil, de 15 a 25 " +
+    // M-181 (mandato do fundador 24/07, verbatim: "quero que ela faça a frase
+    // mesmo com o alerta"): o juiz é CONSELHEIRO, não porteiro do trabalho —
+    // reprovar não pode devolver campo VAZIO pro humano preencher à mão. A
+    // 'note' segue dizendo por que ele não postaria; a 'phrase' vem pronta pra
+    // quem discordar montar em 1 clique. Quem decide é o dono da página.
+    "A 'phrase' é OBRIGATÓRIA em TODO item — inclusive quando relevant=false " +
+    "(nesse caso ela é a melhor recontextualização POSSÍVEL caso o dono " +
+    "discorde da sua avaliação e queira postar mesmo assim; escreva com o " +
+    "MESMO capricho, nunca vazia, nunca um pedido de desculpas). " +
+    "Escreva UMA frase em português do Brasil, de 15 a 25 " +
     "palavras, que RECONTEXTUALIZA o vídeo pro nicho: a tradução/leitura da " +
     "piada, um reframe motivacional sobre IA, OU a ponte 'feito por IA' do " +
     "critério (e). " +
@@ -123,7 +132,7 @@ export async function judgeAndPhraseBatch(
     "— julgue pelos MESMOS critérios acima (anúncio/notícia quente de IA vale " +
     "como o critério (d)). " +
     "Responda APENAS JSON válido, sem markdown, EXATAMENTE: " +
-    '{"items":[{"i":<número>,"relevant":<true|false>,"phrase":"<frase pt-BR ou vazio>","note":"<motivo curto quando relevant=false; vazio quando true>"}]}';
+    '{"items":[{"i":<número>,"relevant":<true|false>,"phrase":"<frase pt-BR SEMPRE preenchida>","note":"<motivo curto quando relevant=false; vazio quando true>"}]}';
 
   const prompt = `Vídeos:\n${list}`;
 
@@ -180,6 +189,10 @@ export async function judgeAndPhraseBatch(
       typeof p.note === "string" ? p.note.trim().slice(0, 280) : "";
     byIndex[idx] = {
       relevant: p.relevant === true,
+      // M-181 — a frase é preservada MESMO com relevant=false (o contrato do
+      // prompt agora a exige sempre). Quem decide o que fazer com ela é o
+      // chamador: o painel MOSTRA (humano decide), o autopilot IGNORA
+      // (resolveRadarPhrase só devolve frase de candidato aprovado).
       phrase: phrase || null,
       // M-159 — a nota só interessa quando o juiz REPROVOU (vira a "opinião"
       // no card, pro humano decidir); aprovado, a própria frase já diz tudo.

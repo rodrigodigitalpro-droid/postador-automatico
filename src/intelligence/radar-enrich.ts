@@ -49,6 +49,14 @@ export type EnrichOutcome =
       action: "skip";
       reason: "juiz-reprovou" | "frase-inutilizavel" | "sem-veredito";
       note: string | null;
+      /**
+       * M-181 — frase sugerida do candidato REPROVADO (mandato do fundador:
+       * "quero que ela faça a frase mesmo com o alerta"). O skip continua sendo
+       * skip — o card NÃO vira aprovado e nenhuma lane automática o consome —
+       * mas o campo do painel chega PREENCHIDO pra quem discordar montar em 1
+       * clique. null quando o juiz não devolveu frase utilizável.
+       */
+      phrase?: string | null;
     };
 
 /**
@@ -68,7 +76,16 @@ export function enrichOutcomeFromVerdict(
   if (!verdict) return { action: "skip", reason: "sem-veredito", note: null };
   if (!verdict.relevant) {
     const note = verdict.note?.trim() || null;
-    return { action: "skip", reason: "juiz-reprovou", note };
+    // M-181 — o skip carrega a frase quando ela existe e presta: o card do
+    // reprovado chega com nota E sugestão (o dono decide se monta). Segue
+    // 'skip' de propósito — nada automático consome candidato reprovado.
+    const phrase = verdict.phrase?.trim() ?? "";
+    return {
+      action: "skip",
+      reason: "juiz-reprovou",
+      note,
+      phrase: isUsablePhrase(phrase) ? phrase : null,
+    };
   }
   const phrase = verdict.phrase?.trim() ?? "";
   if (!isUsablePhrase(phrase)) {

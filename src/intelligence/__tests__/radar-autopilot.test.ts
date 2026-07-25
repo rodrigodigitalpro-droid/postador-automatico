@@ -33,6 +33,7 @@ function cand(
     sourcePlatform: string;
     title: string | null;
     author: string | null;
+    judgeNote: string | null;
   }> = {}
 ) {
   return {
@@ -44,6 +45,8 @@ function cand(
     sourcePlatform: "reddit",
     title: "This AI video is insane",
     author: "u/someuser",
+    // M-181 — default sem nota: o juiz aprovou (ou nem opinou).
+    judgeNote: null,
     ...overrides,
   };
 }
@@ -135,6 +138,35 @@ describe("pickAutoRadarCandidate", () => {
     const one = cand({ id: "one", score: 1 });
     expect(pickAutoRadarCandidate([nullScore, one])?.id).toBe("one");
   });
+
+  // M-181 — TRAVA ANTI AUTO-PUBLICAÇÃO. Desde que o juiz passou a escrever a
+  // frase MESMO reprovando (mandato do fundador: "quero que ela faça a frase
+  // mesmo com o alerta"), a frase deixou de separar aprovado de reprovado — e
+  // sem esta guarda o cron passaria a montar/publicar sozinho, nas 5 redes, o
+  // que o juiz recusou por brand-safety. O veto é a judgeNote.
+  it("M-181 — candidato REPROVADO pelo juiz (judgeNote) fica FORA da lane automática", () => {
+    const reprovado = cand({
+      id: "reprovado",
+      score: 9000,
+      sourcePlatform: "x", // fonte de MAIOR prioridade + score altíssimo…
+      suggestedPhrase: "Frase pronta que o humano pode usar se discordar",
+      judgeNote: "Foca em hardware de robô, não em IA generativa",
+    });
+    const aprovado = cand({ id: "ok", score: 1, sourcePlatform: "youtube" });
+    // …e mesmo assim perde pro aprovado de score 1 na pior fonte.
+    expect(pickAutoRadarCandidate([reprovado, aprovado])?.id).toBe("ok");
+    // Sozinho, não é escolhido de jeito nenhum (o slot cai no reel animado).
+    expect(pickAutoRadarCandidate([reprovado])).toBeNull();
+  });
+
+  it("M-181 — judgeNote ausente/vazia não bloqueia (fixtures antigas seguem válidas)", () => {
+    const semCampo = cand({ id: "sem" });
+    delete (semCampo as { judgeNote?: unknown }).judgeNote;
+    expect(pickAutoRadarCandidate([semCampo])?.id).toBe("sem");
+    expect(pickAutoRadarCandidate([cand({ id: "vazia", judgeNote: "" })])?.id).toBe(
+      "vazia"
+    );
+  });
 });
 
 describe("rankAutoRadarCarouselCandidates (M-179)", () => {
@@ -177,6 +209,18 @@ describe("rankAutoRadarCarouselCandidates (M-179)", () => {
   it("score null conta como 0 e não quebra a ordenação", () => {
     const rows = [xtext({ id: "n", score: null }), xtext({ id: "one", score: 1 })];
     expect(rankAutoRadarCarouselCandidates(rows)[0].id).toBe("one");
+  });
+
+  // M-181 — a MESMA trava do picker de reel vale pro radar-first do carrossel:
+  // frase preenchida em reprovado é conveniência do humano, não licença do cron.
+  it("M-181 — x-text REPROVADO pelo juiz (judgeNote) sai do rank automático", () => {
+    const rows = [
+      xtext({ id: "reprovado", score: 9000, judgeNote: "tema fora do nicho" }),
+      xtext({ id: "ok", score: 1 }),
+    ];
+    expect(rankAutoRadarCarouselCandidates(rows).map((c) => c.id)).toEqual([
+      "ok",
+    ]);
   });
 
   it("lista vazia / nada elegível → []", () => {
@@ -238,5 +282,57 @@ describe("resolveRadarPhrase", () => {
   it("juiz falha (429/sem chave) → null, sem lançar", async () => {
     mockJudge.mockRejectedValueOnce(new Error("429 RESOURCE_EXHAUSTED"));
     expect(await resolveRadarPhrase(cand())).toBeNull();
+  });
+
+  // M-181 — mandato do fundador ("quero que ela faça a frase mesmo com o
+  // alerta"): reprovar não pode mais devolver campo VAZIO pro humano. A frase
+  // é GRAVADA junto com a nota (card pronto pra 1 clique) e o retorno segue
+  // null — gravar ≠ autorizar: o autopilot continua sem montar o recusado.
+  it("M-181 — juiz reprova: grava frase + nota no card e AINDA retorna null", async () => {
+    mockJudge.mockResolvedValueOnce([
+      {
+        relevant: false,
+        phrase: "O robô da Unitree corre em terreno que humano nenhum alcança.",
+        note: "Foca em hardware, não em IA generativa",
+      },
+    ]);
+    const setSpy = vi.fn().mockReturnValue({ where: vi.fn().mockResolvedValue(undefined) });
+    const dbMod = await import("../../db/client.js");
+    (dbMod.db as unknown as { update: unknown }).update = vi
+      .fn()
+      .mockReturnValue({ set: setSpy });
+
+    const phrase = await resolveRadarPhrase(cand({ suggestedPhrase: null }), {
+      candidateId: "cand-1",
+      userId: "user-1",
+    });
+
+    // A lane AUTOMÁTICA não usa o reprovado (trava intacta)…
+    expect(phrase).toBeNull();
+    // …mas o card do painel recebe nota E frase.
+    expect(setSpy).toHaveBeenCalledWith({
+      judgeNote: "Foca em hardware, não em IA generativa",
+      suggestedPhrase:
+        "O robô da Unitree corre em terreno que humano nenhum alcança.",
+    });
+  });
+
+  it("M-181 — reprovado SEM frase utilizável grava só a nota (nada de frase lixo)", async () => {
+    mockJudge.mockResolvedValueOnce([
+      { relevant: false, phrase: "curta demais", note: "fora do nicho" },
+    ]);
+    const setSpy = vi.fn().mockReturnValue({ where: vi.fn().mockResolvedValue(undefined) });
+    const dbMod = await import("../../db/client.js");
+    (dbMod.db as unknown as { update: unknown }).update = vi
+      .fn()
+      .mockReturnValue({ set: setSpy });
+
+    expect(
+      await resolveRadarPhrase(cand({ suggestedPhrase: null }), {
+        candidateId: "cand-1",
+        userId: "user-1",
+      })
+    ).toBeNull();
+    expect(setSpy).toHaveBeenCalledWith({ judgeNote: "fora do nicho" });
   });
 });
