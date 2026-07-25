@@ -762,6 +762,50 @@ export const commentDrafts = pgTable(
   ],
 );
 
+// ============================================================
+// M-183 — PERFIS DESCOBERTOS PARA A PAUTA DE COMENTÁRIOS (comment_targets)
+// O motor descobre e valida perfis-alvo do nicho via Gemini + business_discovery
+// 1× por semana. A pauta diária usa estes perfis sem curadoria manual.
+// HONESTIDADE: só entra handle validado pela API real.
+// status: 'active' (em uso) | 'rejected' (reprovado ou inativo)
+// ============================================================
+
+export const commentTargets = pgTable(
+  'comment_targets',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    // Dono da pauta — todos os dados são particionados por usuário (IDOR).
+    userId: text('user_id').notNull(),
+    // Rede social: 'instagram' por ora.
+    platform: text('platform').notNull().default('instagram'),
+    // @handle sem o @ (ex.: 'rowancheung').
+    username: text('username').notNull(),
+    // Seguidores no momento da descoberta/validação.
+    followers: integer('followers'),
+    // 'active' (aprovado e em uso) | 'rejected' (reprovado).
+    status: text('status').notNull().default('active'),
+    // Motivo de rejeição (legível; null quando status='active').
+    reason: text('reason'),
+    // Quando o motor descobriu este perfil.
+    discoveredAt: timestamp('discovered_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    // Quando a descoberta/validação rodou pela última vez (controle semanal).
+    lastCheckedAt: timestamp('last_checked_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    // Dedup: o mesmo handle não entra duas vezes pro mesmo usuário/plataforma.
+    uniqueIndex('comment_targets_user_platform_username_idx').on(
+      t.userId,
+      t.platform,
+      t.username,
+    ),
+    index('comment_targets_user_status_idx').on(t.userId, t.status),
+  ],
+);
+
 // Tipos inferidos
 export type User = typeof users.$inferSelect;
 export type NewUser = typeof users.$inferInsert;
@@ -810,6 +854,10 @@ export type ViralCandidateStatus =
   | 'used'
   | 'dismissed'
   | 'failed';
+// M-183 — Perfis descobertos para a pauta de comentários.
+export type CommentTarget = typeof commentTargets.$inferSelect;
+export type NewCommentTarget = typeof commentTargets.$inferInsert;
+export type CommentTargetStatus = 'active' | 'rejected';
 // M-182 — Pauta de comentários.
 export type CommentDraft = typeof commentDrafts.$inferSelect;
 export type NewCommentDraft = typeof commentDrafts.$inferInsert;

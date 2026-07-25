@@ -1,13 +1,28 @@
 // trigger/mount-comment-agenda.ts
 //
 // M-182 — TAREFA DIÁRIA: MONTAGEM DA PAUTA DE COMENTÁRIOS.
+// M-183 — UPGRADE: 3 FONTES, ZERO CURADORIA MANUAL.
 //
 // DOUTRINA (mandato do fundador): o motor sugere, o humano comenta — automação
 // de comentário em post de terceiro É PROIBIDA pela Meta e é gatilho de
 // shadowban. Esta task existe para dar a alavanca SEM o risco: busca posts em
-// alta do nicho em 2 fontes (IG business_discovery + X via fxtwitter), gera
-// rascunhos com a voz da marca, e entrega a lista ao fundador comentar
-// MANUALMENTE. Nada publica sozinho, nunca.
+// alta do nicho em 3 fontes (IG hashtag discovery + IG perfis descobertos +
+// X via fxtwitter), gera rascunhos com a voz da marca, e entrega a lista ao
+// fundador comentar MANUALMENTE. Nada publica sozinho, nunca.
+//
+// FONTES (ordem de prioridade):
+//   (a) Hashtag discovery (M-183): busca top_media de hashtags fixas do nicho
+//       — não depende de nenhum perfil-alvo; é a ESPINHA DORSAL.
+//   (b) business_discovery de perfis da tabela comment_targets (M-183): perfis
+//       descobertos e validados semanalmente pelo motor (sem curadoria manual).
+//   (c) business_discovery de perfis da env COMMENT_AGENDA_IG_PROFILES (M-182):
+//       watchlist manual opcional — continua funcionando como ADIÇÃO, mas nunca
+//       mais é OBRIGATÓRIA. Sistema roda 100% sem ela.
+//   (d) Watchlist do X (M-182): já existia, continua igual.
+//
+// DESCOBERTA SEMANAL DE PERFIS: antes de montar a pauta, se a última descoberta
+// de perfis (comment_targets.last_checked_at) for > 7 dias, dispara-a. Isso é
+// uma operação CARA (Gemini + N chamadas IG), portanto só 1×/semana.
 //
 // MOLDE: segue discover-viral-clips.ts — mesma estrutura de:
 //   1. kill-switch de env
@@ -17,26 +32,28 @@
 //   5. INSERT em lote com onConflictDoNothing
 //   6. expiração de itens 'new' com mais de 3 dias
 //
-// AGENDAMENTO: cron 1x/dia às 10:00 UTC (07:00 BRT) — após o pico de posts
-// matinais do nicho e antes do horário de uso do painel.
+// AGENDAMENTO: sem cron próprio (M-182b) — disparada no fim do
+// discover-viral-clips (07:00 UTC / 04:00 BRT).
 //
 // KILL-SWITCH: env COMMENT_AGENDA=0 desliga a task completamente (default on).
 //
-// ENVS NOVAS:
+// ENVS:
 //   COMMENT_AGENDA              — on/off/1/0/true/false (default on)
 //   COMMENT_AGENDA_MAX          — máx. itens na pauta por run (default 10)
-//   COMMENT_AGENDA_IG_PROFILES  — CSV de @handles IG (ex: "@rowancheung")
+//   COMMENT_AGENDA_IG_PROFILES  — CSV de @handles IG adicionais (opcional, M-182 legacy)
+//   COMMENT_AGENDA_IG_HASHTAGS  — CSV de hashtags que sobrepõe o default (opcional)
 //   COMMENT_AGENDA_X_PROFILES   — CSV de @handles X (padrão: DEFAULT_X_WATCHLIST)
 //   COMMENT_AGENDA_X_MIN_VIEWS  — piso de views X (default 15000)
 //   COMMENT_AGENDA_X_MIN_LIKES  — piso de likes X (default 300)
-//   COMMENT_AGENDA_IG_MIN_LIKES — piso de curtidas IG (default 200)
+//   COMMENT_AGENDA_IG_MIN_LIKES — piso de curtidas IG (default 100 para hashtag, 200 para biz)
 //   COMMENT_AGENDA_IG_WINDOW_HOURS — janela IG em horas (default 48)
-//   COMMENT_AGENDA_IG_MAX_PER_PROFILE — máx. posts IG por perfil (default 6)
+//   COMMENT_AGENDA_IG_MAX_PER_PROFILE — máx. posts IG por perfil biz (default 6)
+//   COMMENT_AGENDA_IG_MAX_PER_HASHTAG — máx. posts por hashtag (default 10)
 
 import { task, logger } from "@trigger.dev/sdk";
-import { and, eq, lt, desc } from "drizzle-orm";
+import { and, eq, lt, desc, max } from "drizzle-orm";
 import { db } from "../src/db/client.js";
-import { socialAccounts, commentDrafts } from "../src/db/schema.js";
+import { socialAccounts, commentDrafts, commentTargets } from "../src/db/schema.js";
 import { decryptToken } from "../src/crypto/token-crypto.js";
 import { envFlag, envInt } from "../src/config/env.js";
 import { fetchIgCommentTargets } from "../src/intelligence/ig-comment-targets.js";
@@ -50,47 +67,56 @@ import {
 } from "../src/engagement/comment-draft-writer.js";
 import { loadActiveStrategy } from "../src/orchestration/strategy-loader.js";
 import { parseCsvEnv } from "../src/intelligence/viral-radar.js";
+import {
+  deriveNicheHashtags,
+  fetchIgHashtagPosts,
+} from "../src/intelligence/ig-hashtag-discovery.js";
+import {
+  discoverNicheProfiles,
+  validateProfiles,
+  deriveFollowerRange,
+  isDiscoveryStale,
+} from "../src/intelligence/ig-profile-discovery.js";
 
 /** Janela de expiração: itens 'new' com mais de N dias viram 'expired'. */
 const EXPIRY_DAYS = 3;
 
+/** Janela de descoberta semanal de perfis. */
+const PROFILE_DISCOVERY_WINDOW_DAYS = 7;
+
 /**
- * mount-comment-agenda — M-182: pauta diária de comentários.
+ * mount-comment-agenda — M-182/M-183: pauta diária de comentários.
  *
  * Fluxo:
- *   1. Busca fontes (IG + X) em paralelo pra conta do radar (VIRAL_RADAR_USER_ID)
- *   2. Dedup por sourceUrl contra comment_drafts existentes (qualquer status)
- *   3. Ordena por engajamento, corta no teto COMMENT_AGENDA_MAX
- *   4. Gera rascunho pra cada item (skip ou unavailable → não insere)
- *   5. INSERT em comment_drafts status 'new' (onConflictDoNothing)
- *   6. Expira itens 'new' com mais de 3 dias (comentar em post velho não rende)
+ *   0. Se descoberta semanal de perfis vencida (>7 dias), dispara-a.
+ *   1. Busca 3 fontes IG (hashtags + perfis descobertos + perfis manuais) + X.
+ *   2. Dedup por sourceUrl contra comment_drafts existentes.
+ *   3. Ordena por engajamento, corta no teto COMMENT_AGENDA_MAX.
+ *   4. Gera rascunho pra cada item (skip ou unavailable → não insere).
+ *   5. INSERT em comment_drafts status 'new' (onConflictDoNothing).
+ *   6. Expira itens 'new' com mais de 3 dias.
  *
- * Returns: { enabled, igFound, xFound, drafted, skipped, expired }
+ * Returns: { enabled, hashtagFound, profilesFound, xFound, drafted, skipped, expired }
  */
 // M-182b — SEM CRON PRÓPRIO, DE PROPÓSITO: o plano do Trigger tem teto de 10
-// schedules e ele já estava cheio (o deploy falhou com "10/10 schedules"). Em
-// vez de comprar limite, a pauta é DISPARADA no fim do discover-viral-clips,
-// que já roda 07:00 UTC — mesma janela matinal, mesma conta (o dono do radar),
-// mesma natureza (descoberta). Custo: zero cron novo. Se um dia sobrar cota e
-// fizer sentido desacoplar os horários, é só voltar a schedules.task com
-// cron "0 10 * * *".
+// schedules e ele já estava cheio. Disparada no fim do discover-viral-clips.
 export const mountCommentAgendaTask = task({
   id: "mount-comment-agenda",
   run: async () => {
     // ── Kill-switch (COMMENT_AGENDA=0 desliga completamente) ──
     if (!envFlag("COMMENT_AGENDA", true)) {
       logger.info(
-        "[comment-agenda] M-182: COMMENT_AGENDA=0 — pauta desligada (no-op)"
+        "[comment-agenda] M-183: COMMENT_AGENDA=0 — pauta desligada (no-op)"
       );
-      return { enabled: false, igFound: 0, xFound: 0, drafted: 0, skipped: 0, expired: 0 };
+      return { enabled: false, hashtagFound: 0, profilesFound: 0, xFound: 0, drafted: 0, skipped: 0, expired: 0 };
     }
 
     const userId = process.env.VIRAL_RADAR_USER_ID?.trim();
     if (!userId) {
       logger.info(
-        "[comment-agenda] M-182: VIRAL_RADAR_USER_ID ausente — pauta desligada (no-op)"
+        "[comment-agenda] M-183: VIRAL_RADAR_USER_ID ausente — pauta desligada (no-op)"
       );
-      return { enabled: false, igFound: 0, xFound: 0, drafted: 0, skipped: 0, expired: 0 };
+      return { enabled: false, hashtagFound: 0, profilesFound: 0, xFound: 0, drafted: 0, skipped: 0, expired: 0 };
     }
 
     // ── Resolve a conta IG ativa do usuário ──
@@ -108,50 +134,209 @@ export const mountCommentAgendaTask = task({
 
     if (!account) {
       logger.info(
-        "[comment-agenda] M-182: sem conta Instagram ativa — pauta desligada (no-op)"
+        "[comment-agenda] M-183: sem conta Instagram ativa — pauta desligada (no-op)"
       );
-      return { enabled: false, igFound: 0, xFound: 0, drafted: 0, skipped: 0, expired: 0 };
+      return { enabled: false, hashtagFound: 0, profilesFound: 0, xFound: 0, drafted: 0, skipped: 0, expired: 0 };
     }
 
     const accessToken = decryptToken(account.accessToken);
     const igUserId = account.platformAccountId;
     const niche = account.nicho ?? "inteligência artificial";
 
-    // ── Carrega estratégia de marca (voz da conta para o gerador) ──
+    // ── Carrega estratégia de marca ──
     const strategy = await loadActiveStrategy(userId);
 
-    // ── 1. FETCH das fontes (falha isolada por fonte, já tratada internamente) ──
+    // ── 0. DESCOBERTA SEMANAL DE PERFIS (se vencida) ─────────────────────
+    // Verifica o last_checked_at mais antigo dos perfis ativos do usuário.
+    // Se vencer (>7 dias) ou nunca ter rodado, dispara a descoberta.
+    let profileDiscoveryRan = false;
+    try {
+      const [maxCheckRow] = await db
+        .select({ lastChecked: max(commentTargets.lastCheckedAt) })
+        .from(commentTargets)
+        .where(
+          and(
+            eq(commentTargets.userId, userId),
+            eq(commentTargets.platform, "instagram")
+          )
+        );
 
-    // Fonte IG: COMMENT_AGENDA_IG_PROFILES (CSV de @). Vazia → fonte não roda.
+      const lastChecked = maxCheckRow?.lastChecked ?? null;
+      const stale = isDiscoveryStale(lastChecked, Date.now(), PROFILE_DISCOVERY_WINDOW_DAYS);
+
+      if (stale) {
+        logger.info(
+          "[comment-agenda] M-183: descoberta semanal de perfis vencida — iniciando",
+          { lastChecked: lastChecked?.toISOString() ?? "nunca" }
+        );
+
+        // Lê o tamanho da própria conta para derivar a faixa de porte.
+        // Usamos followers_count da própria conta via API (não temos em banco).
+        let foundersFollowers = 0;
+        try {
+          const selfUrl =
+            `${(await import("../src/publish/meta-api-version.js")).META_GRAPH_BASE}/${igUserId}` +
+            `?fields=followers_count` +
+            `&access_token=${encodeURIComponent(accessToken)}`;
+          const selfRes = await fetch(selfUrl, { signal: AbortSignal.timeout(10_000) });
+          const selfData = (await selfRes.json()) as { followers_count?: number };
+          foundersFollowers = selfData.followers_count ?? 0;
+        } catch (err) {
+          logger.warn("[comment-agenda] M-183: não foi possível ler followers_count da conta — usando faixa absoluta", {
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+
+        // Descobre candidatos via Gemini.
+        const candidates = await discoverNicheProfiles({
+          nicho: niche,
+          idioma: account.idioma ?? "pt-BR",
+          alvoSeguidores: foundersFollowers,
+        });
+
+        if (candidates.length > 0) {
+          const { min, max: maxF } = deriveFollowerRange(foundersFollowers);
+
+          // Valida os candidatos via business_discovery.
+          const validated = await validateProfiles({
+            igUserId,
+            accessToken,
+            handles: candidates,
+            minFollowers: min,
+            maxFollowers: maxF,
+          });
+
+          logger.info("[comment-agenda] M-183: validação de perfis concluída", {
+            candidates: candidates.length,
+            approved: validated.length,
+          });
+
+          // Upsert: aprovados ficam 'active', não duplica.
+          const now = new Date();
+          for (const profile of validated) {
+            await db
+              .insert(commentTargets)
+              .values({
+                userId,
+                platform: "instagram",
+                username: profile.username,
+                followers: profile.followersCount,
+                status: "active",
+                discoveredAt: now,
+                lastCheckedAt: now,
+              })
+              .onConflictDoUpdate({
+                target: [
+                  commentTargets.userId,
+                  commentTargets.platform,
+                  commentTargets.username,
+                ],
+                set: {
+                  followers: profile.followersCount,
+                  status: "active",
+                  reason: null as unknown as string,
+                  lastCheckedAt: now,
+                },
+              });
+          }
+
+          profileDiscoveryRan = true;
+          logger.info("[comment-agenda] M-183: perfis descobertos e persistidos", {
+            count: validated.length,
+          });
+        } else {
+          logger.info(
+            "[comment-agenda] M-183: Gemini não retornou candidatos — perfis da semana anterior mantidos"
+          );
+        }
+      } else {
+        logger.info("[comment-agenda] M-183: descoberta semanal ainda válida — pulando", {
+          lastChecked: lastChecked?.toISOString(),
+        });
+      }
+    } catch (err) {
+      // Falha na descoberta semanal não derruba a pauta diária.
+      logger.warn("[comment-agenda] M-183: descoberta semanal de perfis falhou — seguindo sem ela", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+
+    // ── 1. FETCH das fontes ───────────────────────────────────────────────
+
+    // FONTE (a): Hashtag discovery — espinha dorsal, sem dependência de perfil.
+    const hashtags = deriveNicheHashtags(niche);
+    let hashtagTargets: Awaited<ReturnType<typeof fetchIgHashtagPosts>> = [];
+    try {
+      hashtagTargets = await fetchIgHashtagPosts({
+        igUserId,
+        accessToken,
+        hashtags,
+      });
+    } catch (err) {
+      logger.warn("[comment-agenda] M-183: fonte hashtag falhou — seguindo sem ela", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+
+    // FONTE (b): Perfis descobertos na tabela comment_targets (status 'active').
+    let profileTargets: Awaited<ReturnType<typeof fetchIgCommentTargets>> = [];
+    try {
+      const activeProfiles = await db
+        .select({ username: commentTargets.username })
+        .from(commentTargets)
+        .where(
+          and(
+            eq(commentTargets.userId, userId),
+            eq(commentTargets.platform, "instagram"),
+            eq(commentTargets.status, "active")
+          )
+        );
+
+      const profileHandles = activeProfiles.map((r) => r.username);
+      if (profileHandles.length > 0) {
+        profileTargets = await fetchIgCommentTargets({
+          igUserId,
+          accessToken,
+          usernames: profileHandles,
+        });
+        logger.info("[comment-agenda] M-183: fonte perfis descobertos", {
+          handles: profileHandles.length,
+          posts: profileTargets.length,
+        });
+      } else {
+        logger.info("[comment-agenda] M-183: sem perfis descobertos na tabela — fonte (b) não roda");
+      }
+    } catch (err) {
+      logger.warn("[comment-agenda] M-183: fonte perfis descobertos falhou — seguindo sem ela", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+
+    // FONTE (c): Perfis manuais via env COMMENT_AGENDA_IG_PROFILES (opcional, legacy M-182).
     const igProfilesEnv = (process.env.COMMENT_AGENDA_IG_PROFILES ?? "").trim();
-    let igTargets: Awaited<ReturnType<typeof fetchIgCommentTargets>> = [];
+    let manualProfileTargets: Awaited<ReturnType<typeof fetchIgCommentTargets>> = [];
     if (igProfilesEnv) {
       const igHandles = parseCsvEnv(igProfilesEnv, []);
       if (igHandles.length > 0) {
         try {
-          igTargets = await fetchIgCommentTargets({
+          manualProfileTargets = await fetchIgCommentTargets({
             igUserId,
             accessToken,
             usernames: igHandles,
           });
+          logger.info("[comment-agenda] M-183: fonte perfis manuais (legacy)", {
+            handles: igHandles.length,
+            posts: manualProfileTargets.length,
+          });
         } catch (err) {
-          // Falha da fonte IG não derruba o run (segue com X).
-          logger.warn("[comment-agenda] M-182: fonte IG falhou — seguindo com X", {
+          logger.warn("[comment-agenda] M-183: fonte perfis manuais falhou — seguindo sem ela", {
             error: err instanceof Error ? err.message : String(err),
           });
         }
-      } else {
-        logger.info(
-          "[comment-agenda] M-182: COMMENT_AGENDA_IG_PROFILES vazio — fonte IG não roda"
-        );
       }
-    } else {
-      logger.info(
-        "[comment-agenda] M-182: COMMENT_AGENDA_IG_PROFILES ausente — fonte IG não roda"
-      );
     }
 
-    // Fonte X: COMMENT_AGENDA_X_PROFILES (default = DEFAULT_X_WATCHLIST).
+    // FONTE (d): Watchlist do X (M-182, inalterada).
     const xHandles = parseCsvEnv(
       process.env.COMMENT_AGENDA_X_PROFILES,
       DEFAULT_X_WATCHLIST
@@ -160,14 +345,19 @@ export const mountCommentAgendaTask = task({
     try {
       xCandidates = await fetchXAgendaCandidates({ handles: xHandles });
     } catch (err) {
-      logger.warn("[comment-agenda] M-182: fonte X falhou — seguindo só com IG", {
+      logger.warn("[comment-agenda] M-183: fonte X falhou — seguindo sem ela", {
         error: err instanceof Error ? err.message : String(err),
       });
     }
 
-    const igFound = igTargets.length;
+    const hashtagFound = hashtagTargets.length;
+    const profilesFound = profileTargets.length + manualProfileTargets.length;
     const xFound = xCandidates.length;
-    logger.info("[comment-agenda] M-182: fontes coletadas", { igFound, xFound });
+    logger.info("[comment-agenda] M-183: fontes coletadas", {
+      hashtagFound,
+      profilesFound,
+      xFound,
+    });
 
     // ── 2. DEDUP por sourceUrl contra o que já existe na tabela ──
     const existingRows = await db
@@ -176,7 +366,6 @@ export const mountCommentAgendaTask = task({
       .where(eq(commentDrafts.userId, userId));
     const knownUrls = new Set(existingRows.map((r) => r.sourceUrl));
 
-    // Combina e converte para shape comum (sourceUrl, author, title, etc.)
     type AgendaItem = {
       sourceUrl: string;
       author: string;
@@ -187,8 +376,27 @@ export const mountCommentAgendaTask = task({
       platform: "instagram" | "x" | "x-text";
     };
 
+    // Combina todas as fontes IG (hashtag + perfis descobertos + perfis manuais).
     const combined: AgendaItem[] = [
-      ...igTargets.map((t) => ({
+      ...hashtagTargets.map((t) => ({
+        sourceUrl: t.sourceUrl,
+        author: t.author,
+        title: t.title,
+        likes: t.likes,
+        comments: t.comments,
+        thumbnailUrl: t.thumbnailUrl,
+        platform: "instagram" as const,
+      })),
+      ...profileTargets.map((t) => ({
+        sourceUrl: t.sourceUrl,
+        author: t.author,
+        title: t.title,
+        likes: t.likes,
+        comments: t.comments,
+        thumbnailUrl: t.thumbnailUrl,
+        platform: "instagram" as const,
+      })),
+      ...manualProfileTargets.map((t) => ({
         sourceUrl: t.sourceUrl,
         author: t.author,
         title: t.title,
@@ -208,8 +416,16 @@ export const mountCommentAgendaTask = task({
       })),
     ];
 
-    // Remove URLs já conhecidas (qualquer status — não re-sugerir o que já foi processado).
-    const fresh = combined.filter((item) => !knownUrls.has(item.sourceUrl));
+    // Dedup por URL dentro do lote combinado (fontes sobrepostas).
+    const seenUrls = new Set<string>();
+    const uniqueCombined = combined.filter((item) => {
+      if (seenUrls.has(item.sourceUrl)) return false;
+      seenUrls.add(item.sourceUrl);
+      return true;
+    });
+
+    // Remove URLs já conhecidas no banco.
+    const fresh = uniqueCombined.filter((item) => !knownUrls.has(item.sourceUrl));
 
     // Ordena por engajamento (likes + comments), maior primeiro.
     fresh.sort((a, b) => b.likes + b.comments - (a.likes + a.comments));
@@ -218,10 +434,12 @@ export const mountCommentAgendaTask = task({
     const maxItems = envInt("COMMENT_AGENDA_MAX", 10);
     const candidates = fresh.slice(0, maxItems);
 
-    logger.info("[comment-agenda] M-182: candidatos após dedup e teto", {
+    logger.info("[comment-agenda] M-183: candidatos após dedup e teto", {
       total: combined.length,
+      unique: uniqueCombined.length,
       fresh: fresh.length,
       candidates: candidates.length,
+      profileDiscoveryRan,
     });
 
     // ── 3. GERA rascunho e insere (try/catch POR ITEM) ──
@@ -242,9 +460,8 @@ export const mountCommentAgendaTask = task({
         const result = await generateCommentDraft(draftInput);
 
         if (result.kind !== "draft") {
-          // skip = modelo decidiu que não há gancho; unavailable = infra caiu.
           skipped++;
-          logger.info("[comment-agenda] M-182: rascunho omitido", {
+          logger.info("[comment-agenda] M-183: rascunho omitido", {
             kind: result.kind,
             sourceUrl: item.sourceUrl,
           });
@@ -266,18 +483,16 @@ export const mountCommentAgendaTask = task({
             commentDraft: result.text,
             status: "new",
           })
-          // Dedup no banco: corrida entre runs ou entrada manual vira no-op.
           .onConflictDoNothing();
 
         drafted++;
-        logger.info("[comment-agenda] M-182: rascunho inserido", {
+        logger.info("[comment-agenda] M-183: rascunho inserido", {
           sourceUrl: item.sourceUrl,
           author: item.author,
         });
       } catch (err) {
-        // Uma falha não derruba o lote (doutrina: try/catch POR ITEM).
         skipped++;
-        logger.warn("[comment-agenda] M-182: item falhou — pulando", {
+        logger.warn("[comment-agenda] M-183: item falhou — pulando", {
           sourceUrl: item.sourceUrl,
           error: err instanceof Error ? err.message : String(err),
         });
@@ -285,14 +500,12 @@ export const mountCommentAgendaTask = task({
     }
 
     // ── 4. EXPIRAÇÃO: itens 'new' com mais de 3 dias viram 'expired' ──
-    // Comentar em post com mais de 3 dias não rende (algoritmo penaliza).
     let expired = 0;
     try {
       const expiryThreshold = new Date(
         Date.now() - EXPIRY_DAYS * 24 * 3_600_000
       );
 
-      // Busca os IDs a expirar (só 'new' antigos).
       const toExpire = await db
         .select({ id: commentDrafts.id })
         .from(commentDrafts)
@@ -313,24 +526,24 @@ export const mountCommentAgendaTask = task({
       }
 
       if (expired > 0) {
-        logger.info("[comment-agenda] M-182: itens expirados", { expired });
+        logger.info("[comment-agenda] M-183: itens expirados", { expired });
       }
     } catch (err) {
-      // Expiração é limpeza — falha aqui não invalida os rascunhos inseridos.
-      logger.warn("[comment-agenda] M-182: expiração falhou (não crítico)", {
+      logger.warn("[comment-agenda] M-183: expiração falhou (não crítico)", {
         error: err instanceof Error ? err.message : String(err),
       });
     }
 
     const result = {
       enabled: true,
-      igFound,
+      hashtagFound,
+      profilesFound,
       xFound,
       drafted,
       skipped,
       expired,
     };
-    logger.info("[comment-agenda] M-182: concluído", result);
+    logger.info("[comment-agenda] M-183: concluído", result);
     return result;
   },
 });

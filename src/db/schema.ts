@@ -471,6 +471,43 @@ export const viralCandidates = pgTable(
   ]
 );
 
+// M-183 — PERFIS DESCOBERTOS AUTONOMAMENTE (comment_targets). Espelha web/db/schema.ts.
+// O motor descobre e VALIDA os perfis-alvo do nicho via Gemini + business_discovery
+// (uma vez por semana) e persiste aqui. A pauta diária usa estes perfis em vez de
+// exigir curadoria manual do fundador (mandato M-183: zero curadoria manual).
+//
+// Status: 'active' (aprovado e em uso) | 'rejected' (reprovado ou inativo).
+//
+// HONESTIDADE: só entra handle validado pela API real (business_discovery).
+// Handle inventado pela IA SEM confirmação API NUNCA é persistido.
+export const commentTargets = pgTable(
+  "comment_targets",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: text("user_id").notNull(),
+    platform: text("platform").notNull().default("instagram"),
+    username: text("username").notNull(), // sem @
+    followers: integer("followers"),
+    status: text("status").notNull().default("active"), // 'active' | 'rejected'
+    reason: text("reason"), // motivo de rejeição (quando status='rejected')
+    discoveredAt: timestamp("discovered_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    lastCheckedAt: timestamp("last_checked_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    // Dedup: o mesmo handle não é inserido duas vezes para o mesmo usuário/plataforma.
+    uniqueIndex("comment_targets_user_platform_username_idx").on(
+      t.userId,
+      t.platform,
+      t.username
+    ),
+    index("comment_targets_user_status_idx").on(t.userId, t.status),
+  ]
+);
+
 // M-182 — PAUTA DE COMENTÁRIOS (comment_drafts). Espelha web/db/schema.ts.
 // DOUTRINA: o motor sugere, o humano comenta — automação de comentário em post
 // de terceiro é proibida pela Meta e é gatilho de shadowban; esta tabela existe
@@ -546,6 +583,10 @@ export type ViralCandidateStatus =
   | "used"
   | "dismissed"
   | "failed";
+// M-183 — perfis descobertos para a pauta de comentários.
+export type CommentTarget = typeof commentTargets.$inferSelect;
+export type NewCommentTarget = typeof commentTargets.$inferInsert;
+export type CommentTargetStatus = "active" | "rejected";
 // M-182 — pauta de comentários.
 export type CommentDraft = typeof commentDrafts.$inferSelect;
 export type NewCommentDraft = typeof commentDrafts.$inferInsert;
