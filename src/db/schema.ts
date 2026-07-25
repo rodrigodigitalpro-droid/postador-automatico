@@ -471,6 +471,56 @@ export const viralCandidates = pgTable(
   ]
 );
 
+// M-182 — PAUTA DE COMENTÁRIOS (comment_drafts). Espelha web/db/schema.ts.
+// DOUTRINA: o motor sugere, o humano comenta — automação de comentário em post
+// de terceiro é proibida pela Meta e é gatilho de shadowban; esta tabela existe
+// para dar a alavanca SEM o risco (lista curada + rascunho; fundador comenta
+// manualmente). O motor ESCREVE aqui (mount-comment-agenda) e a web LÊ (UI).
+//
+// Status: 'new' (aguardando ação) | 'used' (fundador comentou) | 'dismissed'
+// (fundador descartou) | 'expired' (passaram 3 dias sem ação — comentar em
+// post velho não rende mais).
+//
+// Contrato FIXO (web/db/schema.ts + migration 0017 dependem deste shape —
+// NÃO altere nomes de coluna sem sincronizar com o outro agente).
+export const commentDrafts = pgTable(
+  "comment_drafts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: text("user_id").notNull(),
+    socialAccountId: text("social_account_id").notNull(),
+    // Plataforma de origem: 'instagram' | 'x' | 'x-text'
+    sourcePlatform: text("source_platform").notNull(),
+    // Permalink/URL do post — CHAVE DE DEDUP (UNIQUE com user_id).
+    sourceUrl: text("source_url").notNull(),
+    // "@handle" do autor do post-alvo.
+    sourceAuthor: text("source_author"),
+    // Caption/texto do post truncado (para contexto na UI e no gerador).
+    sourceTitle: text("source_title"),
+    sourceLikes: integer("source_likes"),
+    sourceComments: integer("source_comments"),
+    thumbnailUrl: text("thumbnail_url"),
+    // Rascunho gerado pelo motor — o fundador revisa e comenta manualmente.
+    commentDraft: text("comment_draft").notNull(),
+    // 'new' | 'used' | 'dismissed' | 'expired'
+    status: text("status").notNull().default("new"),
+    // Preenchido quando o fundador marcou como 'used'.
+    usedAt: timestamp("used_at", { withTimezone: true }),
+    discoveredAt: timestamp("discovered_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    index("comment_drafts_user_status_discovered_idx").on(
+      t.userId,
+      t.status,
+      t.discoveredAt
+    ),
+    // Dedup: mesma URL não entra duas vezes para o mesmo usuário.
+    uniqueIndex("comment_drafts_user_source_url_idx").on(t.userId, t.sourceUrl),
+  ]
+);
+
 // Tipos inferidos
 export type SocialAccount = typeof socialAccounts.$inferSelect;
 export type NewSocialAccount = typeof socialAccounts.$inferInsert;
@@ -496,3 +546,7 @@ export type ViralCandidateStatus =
   | "used"
   | "dismissed"
   | "failed";
+// M-182 — pauta de comentários.
+export type CommentDraft = typeof commentDrafts.$inferSelect;
+export type NewCommentDraft = typeof commentDrafts.$inferInsert;
+export type CommentDraftStatus = "new" | "used" | "dismissed" | "expired";

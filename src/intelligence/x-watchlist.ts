@@ -235,6 +235,89 @@ export function mapFxTimeline(
 }
 
 /**
+ * M-182 — Opções da pauta com pisos PRÓPRIOS (mais baixos que o radar).
+ * A pauta precisa de volume diário; o radar filtra 50k views / 1k likes —
+ * muito alto pra conteúdo de nicho menor que pode render comentário bom.
+ * Envs COMMENT_AGENDA_X_MIN_VIEWS / COMMENT_AGENDA_X_MIN_LIKES sobrepõem;
+ * defaults propositalmente abaixo do radar (15k views / 300 likes).
+ * NÃO altera o comportamento de fetchXWatchlistCandidates (radar M-168).
+ */
+export interface FetchXAgendaCandidatesOptions {
+  handles: string[];
+  nowMs?: number;
+  minViews?: number;
+  minLikes?: number;
+  windowHours?: number;
+}
+
+/**
+ * M-182 — Busca posts do X para a pauta de comentários com pisos próprios.
+ * Reutiliza mapFxTimeline (mesma infra do fxtwitter do radar) mas com pisos
+ * mais baixos via opts, evitando alterar a assinatura do radar (M-168).
+ * Falha POR CONTA é isolada; TODAS falhando → log destacado. Nunca lança.
+ */
+export async function fetchXAgendaCandidates(
+  opts: FetchXAgendaCandidatesOptions
+): Promise<RadarCandidate[]> {
+  const {
+    handles,
+    nowMs = Date.now(),
+    minViews = Number(process.env.COMMENT_AGENDA_X_MIN_VIEWS ?? "15000"),
+    minLikes = Number(process.env.COMMENT_AGENDA_X_MIN_LIKES ?? "300"),
+    windowHours = 48,
+  } = opts;
+
+  const mapOpts: MapFxTimelineOptions = {
+    nowMs,
+    minViews: Number.isFinite(minViews) && minViews >= 0 ? minViews : 15_000,
+    minLikes: Number.isFinite(minLikes) && minLikes >= 0 ? minLikes : 300,
+    windowHours,
+  };
+
+  const all: RadarCandidate[] = [];
+  let failures = 0;
+
+  for (const raw of handles) {
+    const handle = raw.trim().replace(/^@/, "");
+    if (!handle) continue;
+    try {
+      const res = await fetch(
+        `https://api.fxtwitter.com/2/profile/${encodeURIComponent(handle)}/statuses`,
+        {
+          headers: { "User-Agent": FX_USER_AGENT },
+          signal: AbortSignal.timeout(15_000),
+        }
+      );
+      if (!res.ok) {
+        failures++;
+        console.warn(
+          `[x-watchlist] M-182: @${handle} respondeu ${res.status} — pulando`
+        );
+        continue;
+      }
+      const json = await res.json();
+      all.push(...mapFxTimeline(json, handle, mapOpts));
+    } catch (err) {
+      failures++;
+      console.warn(
+        `[x-watchlist] M-182: @${handle} falhou (${
+          err instanceof Error ? err.message : String(err)
+        }) — pulando`
+      );
+    }
+  }
+
+  if (handles.length > 0 && failures >= handles.length) {
+    console.warn(
+      "[x-watchlist] M-182: TODAS as contas falharam — fxtwitter possivelmente " +
+        "quebrado/rotacionado. Fonte X zerada neste run da pauta."
+    );
+  }
+
+  return all;
+}
+
+/**
  * Busca os posts recentes das contas da watchlist via fxtwitter. Falha POR
  * CONTA é isolada (loga e segue); TODAS as contas falhando no mesmo run gera
  * o log destacado de "fxtwitter possivelmente quebrado" — o sinal pra trocar

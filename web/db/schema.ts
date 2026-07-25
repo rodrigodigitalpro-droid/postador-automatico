@@ -704,6 +704,64 @@ export const viralCandidates = pgTable(
   ],
 );
 
+// ============================================================
+// M-182 — PAUTA DE COMENTÁRIOS (comment_drafts)
+// Motor descobre posts em alta do nicho, escreve um rascunho de comentário
+// e entrega aqui. O FUNDADOR lê, ajusta, COPIA e comenta MANUALMENTE na rede.
+// A automação de comentário é proibida pela Meta (shadowban): o Postador
+// NUNCA comenta por ele — este produto é uma PAUTA, não um bot.
+//
+// status: 'new'       → rascunho novo, aguardando a rotina diária
+//       | 'used'      → copiado e usado (marcado via server action)
+//       | 'dismissed' → dispensado pelo fundador
+// ============================================================
+
+export const commentDrafts = pgTable(
+  'comment_drafts',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    // Dono da pauta — todos os dados são particionados por usuário (IDOR).
+    userId: text('user_id').notNull(),
+    // Conta social vinculada (o nicho da conta orienta a descoberta).
+    socialAccountId: text('social_account_id').notNull(),
+    // 'instagram' | 'x' — rede onde o post-fonte foi encontrado.
+    sourcePlatform: text('source_platform').notNull(),
+    // Link do post original (creditado na pauta; o fundador abre pra comentar).
+    sourceUrl: text('source_url').notNull(),
+    // @autor do post-fonte (ex.: '@diegoalmeida.ia').
+    sourceAuthor: text('source_author'),
+    // Título/trecho do post original (para contexto no card).
+    sourceTitle: text('source_title'),
+    // Curtidas do post-fonte (sinal de engajamento que justifica comentar).
+    sourceLikes: integer('source_likes'),
+    // Comentários do post-fonte.
+    sourceComments: integer('source_comments'),
+    // Thumbnail do post-fonte (imagem de capa do carrossel ou frame do reel).
+    thumbnailUrl: text('thumbnail_url'),
+    // Rascunho de comentário escrito pela IA — editável no card.
+    // Regra de produto (M-182): comentário que agrega. Nunca "top!", nunca @.
+    commentDraft: text('comment_draft').notNull(),
+    // 'new' | 'used' | 'dismissed'
+    status: text('status').notNull().default('new'),
+    // Quando o rascunho foi copiado+usado (null enquanto 'new'/'dismissed').
+    usedAt: timestamp('used_at', { withTimezone: true }),
+    // Quando o motor descobriu este post — ordena a pauta diária.
+    discoveredAt: timestamp('discovered_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    // Query quente da pauta: rascunhos 'new' do usuário, mais recentes/engajados.
+    index('comment_drafts_user_status_discovered_idx').on(
+      t.userId,
+      t.status,
+      t.discoveredAt,
+    ),
+    // Dedup: o motor não duplica o mesmo post-fonte pra um mesmo usuário.
+    uniqueIndex('comment_drafts_user_source_url_idx').on(t.userId, t.sourceUrl),
+  ],
+);
+
 // Tipos inferidos
 export type User = typeof users.$inferSelect;
 export type NewUser = typeof users.$inferInsert;
@@ -752,3 +810,7 @@ export type ViralCandidateStatus =
   | 'used'
   | 'dismissed'
   | 'failed';
+// M-182 — Pauta de comentários.
+export type CommentDraft = typeof commentDrafts.$inferSelect;
+export type NewCommentDraft = typeof commentDrafts.$inferInsert;
+export type CommentDraftStatus = 'new' | 'used' | 'dismissed';

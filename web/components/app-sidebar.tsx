@@ -15,6 +15,7 @@ import {
   ShieldCheck,
   Zap,
   Radar,
+  MessageCircle,
 } from 'lucide-react';
 import { SignOutButton } from '@/components/sign-out-button';
 
@@ -46,6 +47,9 @@ const SECTIONS: Array<{
     items: [
       { href: '/insights', label: 'Desempenho', icon: BarChart3 },
       { href: '/history', label: 'Histórico', icon: History },
+      // M-182 — Pauta de comentários: rotina diária de engajamento ativo.
+      // Posts em alta do nicho + rascunho pronto → fundador comenta manualmente.
+      { href: '/engajar', label: 'Pauta de comentários', icon: MessageCircle },
     ],
   },
   {
