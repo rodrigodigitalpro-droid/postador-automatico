@@ -33,7 +33,7 @@
 //   COMMENT_AGENDA_IG_WINDOW_HOURS — janela IG em horas (default 48)
 //   COMMENT_AGENDA_IG_MAX_PER_PROFILE — máx. posts IG por perfil (default 6)
 
-import { schedules, logger } from "@trigger.dev/sdk";
+import { task, logger } from "@trigger.dev/sdk";
 import { and, eq, lt, desc } from "drizzle-orm";
 import { db } from "../src/db/client.js";
 import { socialAccounts, commentDrafts } from "../src/db/schema.js";
@@ -67,10 +67,15 @@ const EXPIRY_DAYS = 3;
  *
  * Returns: { enabled, igFound, xFound, drafted, skipped, expired }
  */
-export const mountCommentAgendaTask = schedules.task({
+// M-182b — SEM CRON PRÓPRIO, DE PROPÓSITO: o plano do Trigger tem teto de 10
+// schedules e ele já estava cheio (o deploy falhou com "10/10 schedules"). Em
+// vez de comprar limite, a pauta é DISPARADA no fim do discover-viral-clips,
+// que já roda 07:00 UTC — mesma janela matinal, mesma conta (o dono do radar),
+// mesma natureza (descoberta). Custo: zero cron novo. Se um dia sobrar cota e
+// fizer sentido desacoplar os horários, é só voltar a schedules.task com
+// cron "0 10 * * *".
+export const mountCommentAgendaTask = task({
   id: "mount-comment-agenda",
-  // 10:00 UTC = 07:00 BRT — após pico matinal de posts do nicho.
-  cron: "0 10 * * *",
   run: async () => {
     // ── Kill-switch (COMMENT_AGENDA=0 desliga completamente) ──
     if (!envFlag("COMMENT_AGENDA", true)) {

@@ -37,6 +37,9 @@ import {
   DEFAULT_X_WATCHLIST,
 } from "../src/intelligence/x-watchlist.js";
 import { envFlag } from "../src/config/env.js";
+// M-182b — a pauta de comentários não tem cron próprio (teto de 10 schedules
+// do plano); é disparada no fim deste run. Ver o comentário no passo 6.
+import { mountCommentAgendaTask } from "./mount-comment-agenda.js";
 
 /** Score mínimo do Reddit (upvotes) pra um post entrar no radar. Env sobrepõe. */
 const REDDIT_MIN_SCORE = Number(process.env.VIRAL_REDDIT_MIN_SCORE ?? "150");
@@ -259,6 +262,29 @@ export const discoverViralClipsTask = schedules.task({
       });
     }
 
+    // ── 6. M-182b — a PAUTA DE COMENTÁRIOS pega carona neste cron ──
+    // O plano do Trigger tem teto de 10 schedules e já estava cheio (o deploy
+    // do M-182 falhou com "10/10 schedules"). Em vez de comprar limite, a
+    // pauta é disparada AQUI: mesma janela matinal, mesma conta (o dono do
+    // radar), mesma natureza (descobrir o que está em alta). Dispara e
+    // ESQUECE (sem triggerAndWait): a pauta é independente — se ela falhar, a
+    // descoberta do radar já está persistida e o retorno abaixo segue honesto.
+    // Falha do próprio disparo só loga (nunca derruba o run do radar).
+    let commentAgendaRunId: string | null = null;
+    try {
+      const handle = await mountCommentAgendaTask.trigger();
+      commentAgendaRunId = handle.id;
+      logger.info(
+        "[comment-agenda] M-182b: pauta de comentários disparada pelo radar",
+        { runId: handle.id }
+      );
+    } catch (err) {
+      logger.warn(
+        "[comment-agenda] M-182b: disparo da pauta falhou (o radar segue OK)",
+        { error: err instanceof Error ? err.message : String(err) }
+      );
+    }
+
     const result = {
       enabled: true,
       redditFound: reddit.length,
@@ -268,6 +294,7 @@ export const discoverViralClipsTask = schedules.task({
       inserted,
       phrasesGenerated,
       expired,
+      commentAgendaRunId,
     };
     logger.info("discover-viral-clips: concluído", result);
     return result;
