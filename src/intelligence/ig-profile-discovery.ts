@@ -119,6 +119,10 @@ export function extractHandlesFromText(text: string): string[] {
  * função devolve [] — o mesmo rigor do market-intel M-118. Prefere pauta
  * menor a perfil inventado.
  *
+ * M-184 — DIAGNÓSTICO: logs em cada etapa do pipeline para não repetir o
+ * "profilesFound: 0 mudo". Saberemos exatamente quantos handles o Gemini
+ * sugeriu, se a busca real foi usada, e por que descartou.
+ *
  * NUNCA lança — retorna [] em qualquer falha.
  */
 export async function discoverNicheProfiles(
@@ -141,6 +145,11 @@ export async function discoverNicheProfiles(
   const { min, max } = alvoSeguidores !== undefined
     ? deriveFollowerRange(alvoSeguidores)
     : { min: 5_000, max: 200_000 };
+
+  // M-184: log da faixa que será enviada ao Gemini — diagnóstico de "faixa apertada demais?"
+  console.info(
+    `[ig-profile-discovery] M-184: iniciando descoberta — nicho="${nicho}", idioma=${idioma}, faixa=[${min.toLocaleString()}, ${max.toLocaleString()}] seguidores`
+  );
 
   const prompt = `You are a social-media research assistant. Find 10 to 15 active Instagram accounts focused on the niche "${nicho}" that post content in ${idioma} or aimed at the Brazilian market.
 
@@ -166,22 +175,41 @@ Return 10 to 15 handles. Real accounts only. Do not invent handles.`;
 
     const result = await model.generateContent(prompt);
 
-    // Exige evidência de busca real (M-118: mesma regra do market-intel).
+    // M-184: diagnóstico de grounding — diferencia "sem busca" de "busca vazia".
     const meta = result.response.candidates?.[0]?.groundingMetadata;
-    const usedSearch = Boolean(
-      (meta?.groundingChunks?.length ?? 0) > 0 ||
-        (meta?.webSearchQueries?.length ?? 0) > 0
+    const groundingChunks = meta?.groundingChunks?.length ?? 0;
+    const webSearchQueries = meta?.webSearchQueries?.length ?? 0;
+    const usedSearch = Boolean(groundingChunks > 0 || webSearchQueries > 0);
+
+    console.info(
+      `[ig-profile-discovery] M-184: Gemini respondeu — groundingChunks=${groundingChunks}, webSearchQueries=${webSearchQueries}, usedSearch=${usedSearch}`
     );
 
+    // Exige evidência de busca real (M-118: mesma regra do market-intel).
     if (!usedSearch) {
       console.warn(
-        "[ig-profile-discovery] M-183: resposta Gemini sem busca real (memória de treino) — descartada (honestidade M-118)"
+        "[ig-profile-discovery] M-183/M-184: resposta Gemini SEM busca real (memória de treino) — descartada (honestidade M-118). " +
+        "Se isso ocorrer toda semana, considerar: (1) quota do Gemini esgotada? (2) modelo sem acesso a grounding? " +
+        "(3) MARKET_INTEL_MODEL configurado para modelo sem suporte a Google Search grounding?"
       );
       return [];
     }
 
     const text = result.response.text();
     const handles = extractHandlesFromText(text);
+
+    // M-184: log do texto bruto truncado — ajuda a depurar parse falho.
+    console.info(
+      `[ig-profile-discovery] M-184: Gemini com grounding — handles extraídos: ${handles.length}. ` +
+      `Prévia do texto (400 chars): ${text.slice(0, 400).replace(/\n/g, " ")}`
+    );
+
+    if (handles.length === 0) {
+      console.warn(
+        "[ig-profile-discovery] M-184: Gemini respondeu mas extractHandlesFromText não encontrou @handles. " +
+        "Possível causa: modelo retornou formato diferente (sem @). Releia o texto acima."
+      );
+    }
 
     console.info(
       `[ig-profile-discovery] M-183: Gemini com grounding encontrou ${handles.length} handles candidatos para "${nicho}"`
@@ -218,6 +246,9 @@ interface BizDiscoveryValidationResponse {
  *   - Fora da faixa de tamanho [minFollowers, maxFollowers]
  *   - Sem post nos últimos activityWindowDays (default 7)
  *
+ * M-184 — DIAGNÓSTICO: contabiliza rejeições por motivo e loga o resumo ao
+ * final. Sem isso, um "profilesFound: 0" fica mudo e impossível de depurar.
+ *
  * Falha POR HANDLE é isolada (loga e segue). NUNCA lança.
  */
 export async function validateProfiles(
@@ -235,6 +266,20 @@ export async function validateProfiles(
 
   const windowMs = activityWindowDays * 24 * 3_600_000;
   const approved: DiscoveredProfile[] = [];
+
+  // M-184: contadores diagnósticos por motivo de rejeição.
+  const stats = {
+    total: handles.length,
+    notBusiness: 0,
+    faixaApertada: 0,
+    inativo: 0,
+    erroApi: 0,
+    erroFetch: 0,
+  };
+
+  console.info(
+    `[ig-profile-discovery] M-184: iniciando validação de ${handles.length} handles — faixa=[${minFollowers.toLocaleString()}, ${maxFollowers.toLocaleString()}], janela=${activityWindowDays}d`
+  );
 
   for (const rawHandle of handles) {
     const handle = rawHandle.trim().replace(/^@/, "").toLowerCase();
@@ -256,10 +301,12 @@ export async function validateProfiles(
         const code = data.error.code ?? 0;
         const isExpected = [100, 803, 10, 200].includes(code);
         if (isExpected) {
+          stats.notBusiness++;
           console.info(
             `[ig-profile-discovery] M-183: @${handle} não é Business/Creator ou inacessível (${code}) — rejeitado`
           );
         } else {
+          stats.erroApi++;
           console.warn(
             `[ig-profile-discovery] M-183: @${handle} erro inesperado (${code}: ${data.error.message ?? ""}) — pulando`
           );
@@ -269,6 +316,7 @@ export async function validateProfiles(
 
       const biz = data.business_discovery;
       if (!biz) {
+        stats.notBusiness++;
         console.info(
           `[ig-profile-discovery] M-183: @${handle} sem business_discovery — não é Business/Creator — rejeitado`
         );
@@ -279,6 +327,7 @@ export async function validateProfiles(
 
       // Faixa de tamanho.
       if (followers < minFollowers || followers > maxFollowers) {
+        stats.faixaApertada++;
         console.info(
           `[ig-profile-discovery] M-183: @${handle} fora da faixa (${followers.toLocaleString()} seguidores, esperado [${minFollowers.toLocaleString()}, ${maxFollowers.toLocaleString()}]) — rejeitado`
         );
@@ -288,6 +337,7 @@ export async function validateProfiles(
       // Atividade recente: último post deve estar dentro da janela.
       const lastPostTs = biz.media?.data?.[0]?.timestamp;
       if (!lastPostTs) {
+        stats.inativo++;
         console.info(
           `[ig-profile-discovery] M-183: @${handle} sem posts visíveis — rejeitado`
         );
@@ -295,6 +345,7 @@ export async function validateProfiles(
       }
       const lastPostMs = new Date(lastPostTs).getTime();
       if (!Number.isFinite(lastPostMs) || nowMs - lastPostMs > windowMs) {
+        stats.inativo++;
         console.info(
           `[ig-profile-discovery] M-183: @${handle} inativo há mais de ${activityWindowDays} dias — rejeitado`
         );
@@ -306,12 +357,34 @@ export async function validateProfiles(
       );
       approved.push({ username: handle, followersCount: followers });
     } catch (err) {
+      stats.erroFetch++;
       console.warn(
         `[ig-profile-discovery] M-183: @${handle} falhou (${
           err instanceof Error ? err.message : String(err)
         }) — pulando`
       );
     }
+  }
+
+  // M-184: resumo diagnóstico — nunca mais um "profilesFound: 0" mudo.
+  console.info(
+    `[ig-profile-discovery] M-184: validação concluída — ` +
+    `total=${stats.total} | aprovados=${approved.length} | ` +
+    `não-business=${stats.notBusiness} | fora-da-faixa=${stats.faixaApertada} | ` +
+    `inativos=${stats.inativo} | erros-api=${stats.erroApi} | erros-fetch=${stats.erroFetch}`
+  );
+
+  if (approved.length === 0 && stats.total > 0) {
+    // Ajuda o operador a entender qual motivo dominou o zero.
+    const dominante =
+      stats.notBusiness >= stats.faixaApertada && stats.notBusiness >= stats.inativo
+        ? "maioria não é Business/Creator (code 100/803 — conta pessoal ou handle errado)"
+        : stats.faixaApertada >= stats.inativo
+        ? `maioria fora da faixa [${minFollowers.toLocaleString()}, ${maxFollowers.toLocaleString()}] — considerar ajustar faixa ou alvoSeguidores`
+        : "maioria inativa — Gemini pode estar sugerindo contas abandonadas";
+    console.warn(
+      `[ig-profile-discovery] M-184: zero perfis aprovados — causa provável: ${dominante}`
+    );
   }
 
   return approved;

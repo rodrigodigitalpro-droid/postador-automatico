@@ -36,6 +36,9 @@ import {
   claimRadarCandidate,
   releaseRadarCandidate,
   radarStatusForMode,
+  // M-185 — carrega legendas recentes da conta pra detectar colisão de assunto
+  // antes de escolher o candidato do radar (trava determinística, sem IA).
+  loadRecentCaptionsForAccount,
 } from "../src/intelligence/radar-autopilot.js";
 import { enqueueContentTask } from "./enqueue-content.js";
 import { assembleTweetReel } from "./assemble-tweet-reel.js";
@@ -339,6 +342,27 @@ export const enqueueForActiveAccountsTask = schedules.task({
         // revisão no mesmo dia. Conteúdo de terceiro é tempero, não prato.
         let radarUsedThisAccount = false;
 
+        // M-185 — carrega ANTES do loop de slots: 1 query por conta, não por
+        // slot. As legendas dos últimos 5 dias alimentam a trava de assunto das
+        // 3 lanes (reel, print, carousel). Falha graciosa → []: as lanes não
+        // travam candidato nenhum (conservador: melhor repetir raramente que
+        // ficar sem conteúdo). Log [radar] M-185: prefixo auditável.
+        let radarRecentCaptions: string[] = [];
+        if (envFlag("RADAR_AUTOPILOT", true) && account.radarAutopilotEnabled !== false) {
+          try {
+            radarRecentCaptions = await loadRecentCaptionsForAccount(account.id);
+            if (radarRecentCaptions.length > 0) {
+              logger.info("[radar] M-185: legendas recentes carregadas para trava de assunto", {
+                socialAccountId: account.id,
+                count: radarRecentCaptions.length,
+              });
+            }
+          } catch {
+            // Falha de query: trava desativada nesta conta neste run.
+            radarRecentCaptions = [];
+          }
+        }
+
         for (const scheduledFor of publishTimes) {
           // review M-138 — janela já ocupada (ex.: reel do radar agendado) →
           // pula o slot; a vaga do dia está servida.
@@ -385,6 +409,7 @@ export const enqueueForActiveAccountsTask = schedules.task({
               socialAccountId: account.id,
               autoPublishMode: account.autoPublishMode,
               scheduledFor,
+              recentCaptions: radarRecentCaptions,
             });
             if (usedRadar) {
               radarUsedThisAccount = true;
@@ -408,6 +433,7 @@ export const enqueueForActiveAccountsTask = schedules.task({
               socialAccountId: account.id,
               autoPublishMode: account.autoPublishMode,
               scheduledFor,
+              recentCaptions: radarRecentCaptions,
             });
             if (usedPrint) {
               enqueued++;
@@ -436,6 +462,7 @@ export const enqueueForActiveAccountsTask = schedules.task({
               socialAccountId: account.id,
               autoPublishMode: account.autoPublishMode,
               scheduledFor,
+              recentCaptions: radarRecentCaptions,
             });
             if (usedCarousel) {
               enqueued++;
@@ -494,19 +521,29 @@ export const enqueueForActiveAccountsTask = schedules.task({
  * lança. O ângulo/manchete usa a cascata do assemble (frase do juiz → 1ª
  * frase da copy) — a frase NÃO é obrigatória pro print (o texto do post É a
  * notícia), diferente do reel.
+ *
+ * M-185 — `recentCaptions` repassadas ao fetch para excluir candidatos com
+ * mesmo assunto de posts recentes (trava determinística, sem IA).
  */
 async function tryRadarPrintSlot(input: {
   userId: string;
   socialAccountId: string;
   autoPublishMode: string | null;
   scheduledFor: Date;
+  recentCaptions: readonly string[];
 }): Promise<boolean> {
   try {
-    const candidate = await fetchAutoRadarPrintCandidate(input.userId);
+    const candidate = await fetchAutoRadarPrintCandidate(input.userId, input.recentCaptions);
     if (!candidate) {
       logger.info(
+        // [radar] M-185: quando recentCaptions estava presente e todos os
+        // candidatos colidiram com assunto recente, o fetch devolveu null e o
+        // slot cai corretamente na geração normal (sem vazio, sem repetição).
         "radar-print: sem candidato x-text — geração normal de imagem",
-        { socialAccountId: input.socialAccountId }
+        {
+          socialAccountId: input.socialAccountId,
+          recentCaptionsCount: input.recentCaptions.length,
+        }
       );
       return false;
     }
@@ -581,19 +618,27 @@ async function tryRadarPrintSlot(input: {
  * re-resolver pra 2+ fotos reais — o assemble então já monta o carrossel (a
  * mesma task decide image vs carousel pela contagem de fotos; com 2+ é
  * carrossel por construção).
+ *
+ * M-185 — `recentCaptions` repassadas ao fetch para excluir candidatos com
+ * mesmo assunto de posts recentes (mesma trava das outras lanes).
  */
 async function tryRadarCarouselSlot(input: {
   userId: string;
   socialAccountId: string;
   autoPublishMode: string | null;
   scheduledFor: Date;
+  recentCaptions: readonly string[];
 }): Promise<boolean> {
   try {
-    const candidate = await fetchAutoRadarCarouselCandidate(input.userId);
+    const candidate = await fetchAutoRadarCarouselCandidate(input.userId, input.recentCaptions);
     if (!candidate) {
       logger.info(
         "radar-carousel: sem candidato x-text com 2+ fotos — geração normal de carrossel",
-        { socialAccountId: input.socialAccountId }
+        {
+          socialAccountId: input.socialAccountId,
+          // [radar] M-185: recentCaptionsCount indica se a trava de assunto estava ativa.
+          recentCaptionsCount: input.recentCaptions.length,
+        }
       );
       return false;
     }
@@ -665,18 +710,25 @@ async function tryRadarCarouselSlot(input: {
  *
  * Ordem deliberada: frase ANTES do claim — se a frase falhar, o candidato
  * continua 'new' pra curadoria manual no painel (nada pra desfazer).
+ *
+ * M-185 — `recentCaptions` repassadas ao fetch para excluir candidatos com
+ * mesmo assunto de posts recentes. Candidato sobre evento já coberto → null →
+ * slot cai no reel animado (geração normal). Caso Jensen Huang / IA aberta.
  */
 async function tryRadarAutopilotSlot(input: {
   userId: string;
   socialAccountId: string;
   autoPublishMode: string | null;
   scheduledFor: Date;
+  recentCaptions: readonly string[];
 }): Promise<boolean> {
   try {
-    const candidate = await fetchAutoRadarCandidate(input.userId);
+    const candidate = await fetchAutoRadarCandidate(input.userId, input.recentCaptions);
     if (!candidate) {
       logger.info("radar-autopilot: sem candidato utilizável — reel animado", {
         socialAccountId: input.socialAccountId,
+        // [radar] M-185: indica se a trava de assunto estava ativa neste slot.
+        recentCaptionsCount: input.recentCaptions.length,
       });
       return false;
     }

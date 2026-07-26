@@ -185,12 +185,15 @@ export interface FetchIgHashtagPostsOptions {
   accessToken: string;
   /** Lista de hashtags (sem #). Defaults para deriveNicheHashtags(nicho). */
   hashtags: readonly string[];
-  /** Piso de curtidas para filtrar posts (default 100 — menor que business_discovery
-   * pois top_media já é curado pela própria API). */
+  /** Piso de curtidas para filtrar posts (default 50 — M-184: baixado de 100 pra dar
+   * volume maior no mercado BR, onde hashtags de nicho têm engajamento menor que EN).
+   * top_media já é curado pela API, então o piso serve só pra filtrar ruído real. */
   minLikes?: number;
-  /** Janela de frescor em horas (default 48). */
+  /** Janela de frescor em horas (default 72 — M-184: ampliada de 48h pra 72h;
+   * post de 3 dias ainda rende comentário relevante, 48h estava cortando cedo demais). */
   windowHours?: number;
-  /** Máx. resultados por hashtag (default 10; teto da API é 50). */
+  /** Máx. resultados por hashtag (default 15 — M-184: subido de 10 pra 15; com 12
+   * hashtags × 15 = 180 candidatos brutos, folga suficiente pra 10 itens finais bons). */
   maxPerHashtag?: number;
   /** Âncora de tempo em ms (injetável para testes). */
   nowMs?: number;
@@ -258,9 +261,11 @@ export async function fetchIgHashtagPosts(
     igUserId,
     accessToken,
     hashtags,
-    minLikes = envInt("COMMENT_AGENDA_IG_MIN_LIKES", 100),
-    windowHours = envInt("COMMENT_AGENDA_IG_WINDOW_HOURS", 48),
-    maxPerHashtag = envInt("COMMENT_AGENDA_IG_MAX_PER_HASHTAG", 10),
+    // M-184: piso baixado 100→50 (volume BR); janela ampliada 48→72h (mais candidatos);
+    // max por hashtag subido 10→15 (garante funil com folga pra 10 itens finais).
+    minLikes = envInt("COMMENT_AGENDA_IG_MIN_LIKES", 50),
+    windowHours = envInt("COMMENT_AGENDA_IG_WINDOW_HOURS", 72),
+    maxPerHashtag = envInt("COMMENT_AGENDA_IG_MAX_PER_HASHTAG", 15),
     nowMs = Date.now(),
   } = opts;
 

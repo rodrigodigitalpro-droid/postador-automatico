@@ -30,6 +30,11 @@ import {
   EXPIRED_FAIL_REASON,
   type RadarCandidate,
 } from "../src/intelligence/viral-radar.js";
+// M-185 — DIVERSIDADE DENTRO DA VARREDURA: quando a watchlist traz N posts
+// sobre o MESMO evento (caso real: vários sobre a coalizão de IA aberta),
+// agrupamos por assunto e mantemos só o de MAIOR score. Os demais entram como
+// dismissed com motivo legível no log — invisibilidade era o problema central.
+import { groupByTopic } from "../src/intelligence/topic-overlap.js";
 // M-168 — watchlist do X (fxtwitter): a fonte que replica o fluxo manual
 // comprovado, depois que o Reddit negou a API (request 18088301, 21/07).
 import {
@@ -147,7 +152,32 @@ export const discoverViralClipsTask = schedules.task({
       });
     }
 
-    let fresh = dedupeCandidates(heuristicPass, knownUrls);
+    // M-185 — DIVERSIDADE DENTRO DA VARREDURA: agrupa candidatos por ASSUNTO
+    // e mantém só o de MAIOR score de cada grupo. Caso real: a coalizão de IA
+    // aberta gerou 5+ posts da watchlist sobre o MESMO evento (Jensen Huang /
+    // NVIDIA / IA aberta) — todos com URLs distintas, então o dedup por URL
+    // não ajudava. Com o groupByTopic, só o melhor entra; os demais são
+    // logados com motivo legível (prefixo [radar] M-185: auditável no painel).
+    // IMPORTANTE: roda APÓS a heurística (evita gastar groupBy em spam) e
+    // ANTES do dedup por URL (o dedup remove o já visto; o group remove o
+    // duplicado dentro da MESMA varredura).
+    const { winners: heuristicGrouped, dismissed: dismissedByTopic } =
+      groupByTopic(heuristicPass);
+    if (dismissedByTopic.length > 0) {
+      logger.info(
+        "[radar] M-185: candidatos descartados por assunto duplicado na varredura",
+        {
+          dismissed: dismissedByTopic.length,
+          details: dismissedByTopic.map((d) => ({
+            sourceUrl: d.candidate.sourceUrl,
+            reason: d.reason,
+            winnerUrl: d.winnerUrl,
+          })),
+        }
+      );
+    }
+
+    let fresh = dedupeCandidates(heuristicGrouped, knownUrls);
     // Teto de custo: no máximo N novos por run (o Gemini gera as frases em lote).
     if (fresh.length > MAX_NEW_PER_RUN) {
       fresh = fresh.slice(0, MAX_NEW_PER_RUN);

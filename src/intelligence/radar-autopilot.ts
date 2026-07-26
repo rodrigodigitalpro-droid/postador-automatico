@@ -31,15 +31,26 @@
 // As funções PURAS (pickAutoRadarCandidate, radarStatusForMode) são testáveis
 // sem rede/DB; as com I/O (fetch/claim/release/resolve) isolam o acesso a banco
 // pra o cron de enqueue não ganhar queries novas difíceis de mockar.
-import { and, eq } from "drizzle-orm";
+//
+// M-185 — ANTI-REPETIÇÃO DE ASSUNTO NO RADAR: as três lanes (reel, print,
+// carousel) agora recebem `recentCaptions` opcionais (legendas dos posts
+// publicados/agendados dos últimos 5 dias) e usam detectTopicOverlap pra
+// pular candidatos cujo assunto já foi coberto. Caso Jensen Huang / IA aberta
+// (25/07 publicado, 26/07 quase igual aprovado) não se repete.
+import { and, eq, gte, inArray } from "drizzle-orm";
 import { db } from "../db/client.js";
-import { viralCandidates } from "../db/schema.js";
+import { viralCandidates, publications } from "../db/schema.js";
 import { judgeAndPhraseBatch } from "./radar-phrase.js";
 import type { AutoPublishMode } from "../orchestration/auto-publish-mode.js";
 // M-179 — o gate de suprimento do slot de CARROSSEL re-resolve as fotos reais
 // do post (não ficam no banco); a resolução vem do MESMO módulo do tweet-print
 // (uma régua anti-SSRF do CDN do X só).
 import { fetchXPostForPrint } from "../media/x-post-print.js";
+// M-185 — anti-repetição de assunto: detectTopicOverlap é DETERMINÍSTICO (sem
+// IA — é decisão de fila). TOPIC_OVERLAP_WINDOW_DAYS define a janela de
+// proteção (5 dias). Caso motivador: Jensen Huang / IA aberta publicado em
+// 25/07 e quase idêntico aprovado em 26/07.
+import { detectTopicOverlap, TOPIC_OVERLAP_WINDOW_DAYS } from "./topic-overlap.js";
 
 /** Subconjunto de viral_candidates que o autopilot usa (shape do fetch). */
 export interface AutoRadarCandidate {
@@ -97,22 +108,47 @@ export function radarSourcePriority(sourcePlatform: string): number {
  * escada; score alto no YouTube NÃO fura a fila). Dentro da mesma fonte, MAIOR
  * score; empate total → o primeiro na ordem recebida (ordem de descoberta).
  * Retorna null quando nada serve (o chamador desce pro 2º degrau: reel b-roll).
+ *
+ * M-185 — `recentCaptions`: legendas dos posts publicados/agendados dos últimos
+ * TOPIC_OVERLAP_WINDOW_DAYS dias. Quando fornecidas, candidatos cujo assunto
+ * colide com posts recentes são pulados (trava determinística, sem IA). Se TODOS
+ * os candidatos colidirem, retorna null e o slot cai na geração normal.
+ * Caso motivador: Jensen Huang / IA aberta publicado 25/07 → 26/07 quase igual.
  */
 export function pickAutoRadarCandidate<
   T extends Pick<
     AutoRadarCandidate,
-    "status" | "videoUrl" | "score" | "sourcePlatform" | "judgeNote"
+    "status" | "videoUrl" | "score" | "sourcePlatform" | "judgeNote" | "title" | "suggestedPhrase"
   >,
->(candidates: readonly T[]): T | null {
-  let best: T | null = null;
+>(candidates: readonly T[], recentCaptions: readonly string[] = []): T | null {
+  // Primeiro, aplica a trava M-185: monta a lista de candidatos elegíveis SEM
+  // colisão de assunto. A prioridade de fonte ainda decide a ordem final.
+  const eligible: T[] = [];
   for (const c of candidates ?? []) {
     if (c.status !== "new") continue;
     if (!c.videoUrl) continue;
     // M-181 — juiz reprovou (judgeNote gravada) → fora da lane AUTOMÁTICA.
-    // A frase agora vem pronta mesmo no reprovado, então ela não serve mais
-    // de porteiro; o veto explícito do juiz serve. O card segue no painel
-    // com o aviso âmbar e o dono monta se discordar (M-159: ele decide).
     if (c.judgeNote) continue;
+    // M-185 — trava anti-repetição de assunto: candidato sobre evento já
+    // coberto nos últimos TOPIC_OVERLAP_WINDOW_DAYS dias é pulado.
+    if (recentCaptions.length > 0) {
+      // Texto do candidato: título preferido (tem entidades); frase de reconto
+      // como fallback (também carrega o assunto); sem nenhum → não bloqueamos.
+      const candText = c.title ?? c.suggestedPhrase ?? "";
+      if (candText) {
+        const overlap = detectTopicOverlap(candText, recentCaptions as string[]);
+        if (overlap.collides) {
+          // Log [radar] M-185: emitido pelo CALLER (que tem o logger do Trigger)
+          // pra não acoplar este módulo puro ao logger da infra.
+          continue;
+        }
+      }
+    }
+    eligible.push(c);
+  }
+
+  let best: T | null = null;
+  for (const c of eligible) {
     if (best === null) {
       best = c;
       continue;
@@ -131,13 +167,16 @@ export function pickAutoRadarCandidate<
  * os dados validaram) substitui a imagem genérica gerada. Maior score (views)
  * vence; empate → ordem de descoberta. Retorna null quando não há (o chamador
  * cai na geração normal).
+ *
+ * M-185 — `recentCaptions`: mesma trava de assunto das outras lanes. Candidatos
+ * cujo title colide com posts recentes são pulados (sem IA, determinístico).
  */
 export function pickAutoRadarPrintCandidate<
   T extends Pick<
     AutoRadarCandidate,
-    "status" | "score" | "sourcePlatform" | "judgeNote"
+    "status" | "score" | "sourcePlatform" | "judgeNote" | "title"
   >,
->(candidates: readonly T[]): T | null {
+>(candidates: readonly T[], recentCaptions: readonly string[] = []): T | null {
   let best: T | null = null;
   for (const c of candidates ?? []) {
     if (c.status !== "new") continue;
@@ -145,14 +184,58 @@ export function pickAutoRadarPrintCandidate<
     // M-181 — trava anti auto-publicação (idêntica às lanes de reel/carrossel):
     // reprovado pelo juiz só sai por clique do dono, nunca pelo cron.
     if (c.judgeNote) continue;
+    // M-185 — trava anti-repetição de assunto (mesma régua das outras lanes).
+    if (recentCaptions.length > 0 && c.title) {
+      const overlap = detectTopicOverlap(c.title, recentCaptions as string[]);
+      if (overlap.collides) continue;
+    }
     if (best === null || (c.score ?? 0) > (best.score ?? 0)) best = c;
   }
   return best;
 }
 
-/** M-167 — fetch + picker do candidato de PRINT (x-text) pro slot de imagem. */
+/**
+ * M-185 — Carrega as legendas dos posts publicados/agendados da conta nos
+ * últimos TOPIC_OVERLAP_WINDOW_DAYS dias. Usado pelas três lanes pra detectar
+ * colisão de assunto antes de escolher um candidato do radar.
+ *
+ * Falha graciosa: [] em qualquer erro (nunca derruba a escolha do candidato).
+ * O campo `caption` pode ser null (post sem legenda) — filtrado antes de retornar.
+ */
+export async function loadRecentCaptionsForAccount(
+  socialAccountId: string
+): Promise<string[]> {
+  try {
+    const since = new Date(
+      Date.now() - TOPIC_OVERLAP_WINDOW_DAYS * 24 * 60 * 60 * 1000
+    );
+    const rows = await db
+      .select({ caption: publications.caption })
+      .from(publications)
+      .where(
+        and(
+          eq(publications.socialAccountId, socialAccountId),
+          inArray(publications.status, ["published", "approved", "pending"]),
+          gte(publications.createdAt, since)
+        )
+      );
+    return rows
+      .map((r) => r.caption)
+      .filter((c): c is string => typeof c === "string" && c.length > 0);
+  } catch {
+    // Banco indisponível: não bloqueia o slot (comportamento conservador).
+    return [];
+  }
+}
+
+/** M-167 — fetch + picker do candidato de PRINT (x-text) pro slot de imagem.
+ *
+ * M-185 — aceita `recentCaptions` pré-carregadas (pelo caller que já tem o
+ * socialAccountId) para repassar ao picker e aplicar a trava de assunto.
+ */
 export async function fetchAutoRadarPrintCandidate(
-  userId: string
+  userId: string,
+  recentCaptions: readonly string[] = []
 ): Promise<AutoRadarCandidate | null> {
   const rows = await db
     .select({
@@ -176,7 +259,7 @@ export async function fetchAutoRadarPrintCandidate(
     .where(
       and(eq(viralCandidates.userId, userId), eq(viralCandidates.status, "new"))
     );
-  return pickAutoRadarPrintCandidate(rows);
+  return pickAutoRadarPrintCandidate(rows, recentCaptions);
 }
 
 /**
@@ -185,20 +268,31 @@ export async function fetchAutoRadarPrintCandidate(
  * carrossel testa candidatos EM ORDEM até um passar no gate de suprimento (2+
  * fotos reais) — por isso devolve a LISTA ranqueada, não um só. Só x-text
  * (mesmo formato do M-172: post de texto do X vira card + fotos reais).
+ *
+ * M-185 — `recentCaptions`: candidatos cujo title colide com posts recentes são
+ * excluídos da lista antes de rankear (mesma trava das outras lanes).
  */
 export function rankAutoRadarCarouselCandidates<
   T extends Pick<
     AutoRadarCandidate,
-    "status" | "score" | "sourcePlatform" | "judgeNote"
+    "status" | "score" | "sourcePlatform" | "judgeNote" | "title"
   >,
->(candidates: readonly T[]): T[] {
+>(candidates: readonly T[], recentCaptions: readonly string[] = []): T[] {
   return (candidates ?? [])
     // M-181 — mesma trava do picker de reel: reprovado pelo juiz nunca entra
     // na lane automática do carrossel (radar-first M-179), só pelo clique.
-    .filter(
-      (c) =>
-        c.status === "new" && c.sourcePlatform === "x-text" && !c.judgeNote
-    )
+    .filter((c) => {
+      if (c.status !== "new") return false;
+      if (c.sourcePlatform !== "x-text") return false;
+      if (c.judgeNote) return false;
+      // M-185 — trava anti-repetição de assunto: exclui candidatos sobre evento
+      // já coberto nos últimos TOPIC_OVERLAP_WINDOW_DAYS dias.
+      if (recentCaptions.length > 0 && c.title) {
+        const overlap = detectTopicOverlap(c.title, recentCaptions as string[]);
+        if (overlap.collides) return false;
+      }
+      return true;
+    })
     .sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
 }
 
@@ -221,7 +315,8 @@ const CAROUSEL_MIN_PHOTOS = 2;
 const CAROUSEL_SUPPLY_PROBE_LIMIT = 5;
 
 export async function fetchAutoRadarCarouselCandidate(
-  userId: string
+  userId: string,
+  recentCaptions: readonly string[] = []
 ): Promise<AutoRadarCandidate | null> {
   const rows = await db
     .select({
@@ -244,7 +339,8 @@ export async function fetchAutoRadarCarouselCandidate(
       and(eq(viralCandidates.userId, userId), eq(viralCandidates.status, "new"))
     );
 
-  const ranked = rankAutoRadarCarouselCandidates(rows);
+  // M-185 — recentCaptions repassadas ao rank para excluir assuntos cobertos.
+  const ranked = rankAutoRadarCarouselCandidates(rows, recentCaptions);
   let probed = 0;
   for (const candidate of ranked) {
     if (probed >= CAROUSEL_SUPPLY_PROBE_LIMIT) break;
@@ -283,9 +379,12 @@ export function radarStatusForMode(
  * 'new' vivos por usuário (NEW_CANDIDATES_CAP, aplicado na descoberta) limita
  * o resultado — sem necessidade de LIMIT aqui, e o ranking fica em UM lugar
  * testado (pickAutoRadarCandidate). Retorna null quando nada é utilizável.
+ *
+ * M-185 — `recentCaptions` repassadas ao picker para aplicar trava de assunto.
  */
 export async function fetchAutoRadarCandidate(
-  userId: string
+  userId: string,
+  recentCaptions: readonly string[] = []
 ): Promise<AutoRadarCandidate | null> {
   const rows = await db
     .select({
@@ -309,7 +408,7 @@ export async function fetchAutoRadarCandidate(
         eq(viralCandidates.status, "new")
       )
     );
-  return pickAutoRadarCandidate(rows);
+  return pickAutoRadarCandidate(rows, recentCaptions);
 }
 
 /**

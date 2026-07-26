@@ -177,6 +177,9 @@ describe("rankAutoRadarCarouselCandidates (M-179)", () => {
       status: "new",
       score: 100,
       sourcePlatform: "x-text",
+      // M-185 — title necessário para a trava de assunto (null = sem tokens
+      // identificáveis = candidato não bloqueado, comportamento conservador).
+      title: null as string | null,
       ...overrides,
     };
   }

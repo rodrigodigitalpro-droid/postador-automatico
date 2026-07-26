@@ -2,6 +2,7 @@
 //
 // M-182 — TAREFA DIÁRIA: MONTAGEM DA PAUTA DE COMENTÁRIOS.
 // M-183 — UPGRADE: 3 FONTES, ZERO CURADORIA MANUAL.
+// M-184 — CORREÇÃO DE DESIGN: X desligado por default + checagem de conta ativa por fonte.
 //
 // DOUTRINA (mandato do fundador): o motor sugere, o humano comenta — automação
 // de comentário em post de terceiro É PROIBIDA pela Meta e é gatilho de
@@ -9,6 +10,17 @@
 // alta do nicho em 3 fontes (IG hashtag discovery + IG perfis descobertos +
 // X via fxtwitter), gera rascunhos com a voz da marca, e entrega a lista ao
 // fundador comentar MANUALMENTE. Nada publica sozinho, nunca.
+//
+// M-184 — PRINCÍPIO DE DESIGN (mandato do fundador, verbatim):
+//   "Por que tá buscando no X se as contas que a gente tem no postador são
+//    Instagram, TikTok e página do Facebook? Qual o sentido disso?"
+//   → A pauta só deve trazer post de rede onde o fundador TEM CONTA ATIVA pra
+//     comentar. O X era reusado por conveniência técnica do radar (M-168), onde
+//     serve como FONTE de conteúdo viral pra transformar em post DELE. Na pauta
+//     ele é DESTINO de comentário — e o fundador não tem conta lá.
+//   → REGRA: antes de rodar cada fonte, verificar que existe conta ATIVA daquela
+//     plataforma para o usuário (tabela social_accounts). Fonte sem conta ativa
+//     é pulada com log claro. Evita que o erro se repita ao adicionar nova fonte.
 //
 // FONTES (ordem de prioridade):
 //   (a) Hashtag discovery (M-183): busca top_media de hashtags fixas do nicho
@@ -18,7 +30,9 @@
 //   (c) business_discovery de perfis da env COMMENT_AGENDA_IG_PROFILES (M-182):
 //       watchlist manual opcional — continua funcionando como ADIÇÃO, mas nunca
 //       mais é OBRIGATÓRIA. Sistema roda 100% sem ela.
-//   (d) Watchlist do X (M-182): já existia, continua igual.
+//   (d) Watchlist do X (M-182): DESLIGADA POR DEFAULT (M-184). Liga via
+//       COMMENT_AGENDA_X=on SOMENTE se o fundador tiver conta ativa no X.
+//       Veja comentário detalhado antes da FONTE (d) abaixo.
 //
 // DESCOBERTA SEMANAL DE PERFIS: antes de montar a pauta, se a última descoberta
 // de perfis (comment_targets.last_checked_at) for > 7 dias, dispara-a. Isso é
@@ -42,13 +56,14 @@
 //   COMMENT_AGENDA_MAX          — máx. itens na pauta por run (default 10)
 //   COMMENT_AGENDA_IG_PROFILES  — CSV de @handles IG adicionais (opcional, M-182 legacy)
 //   COMMENT_AGENDA_IG_HASHTAGS  — CSV de hashtags que sobrepõe o default (opcional)
+//   COMMENT_AGENDA_X            — liga a fonte X (default OFF — M-184; só ligar se tiver conta no X)
 //   COMMENT_AGENDA_X_PROFILES   — CSV de @handles X (padrão: DEFAULT_X_WATCHLIST)
 //   COMMENT_AGENDA_X_MIN_VIEWS  — piso de views X (default 15000)
 //   COMMENT_AGENDA_X_MIN_LIKES  — piso de likes X (default 300)
-//   COMMENT_AGENDA_IG_MIN_LIKES — piso de curtidas IG (default 100 para hashtag, 200 para biz)
-//   COMMENT_AGENDA_IG_WINDOW_HOURS — janela IG em horas (default 48)
+//   COMMENT_AGENDA_IG_MIN_LIKES — piso de curtidas IG (default 50 para hashtag, 200 para biz — M-184)
+//   COMMENT_AGENDA_IG_WINDOW_HOURS — janela IG em horas (default 72 — M-184, era 48)
 //   COMMENT_AGENDA_IG_MAX_PER_PROFILE — máx. posts IG por perfil biz (default 6)
-//   COMMENT_AGENDA_IG_MAX_PER_HASHTAG — máx. posts por hashtag (default 10)
+//   COMMENT_AGENDA_IG_MAX_PER_HASHTAG — máx. posts por hashtag (default 15 — M-184, era 10)
 
 import { task, logger } from "@trigger.dev/sdk";
 import { and, eq, lt, desc, max } from "drizzle-orm";
@@ -336,18 +351,51 @@ export const mountCommentAgendaTask = task({
       }
     }
 
-    // FONTE (d): Watchlist do X (M-182, inalterada).
-    const xHandles = parseCsvEnv(
-      process.env.COMMENT_AGENDA_X_PROFILES,
-      DEFAULT_X_WATCHLIST
-    );
+    // FONTE (d): Watchlist do X — DESLIGADA POR DEFAULT (M-184).
+    //
+    // POR QUÊ DESLIGADA: a pauta serve pra o fundador COMENTAR posts de terceiros.
+    // Ele só pode comentar onde TEM CONTA ATIVA. As contas conectadas ao Postador
+    // são Instagram, TikTok e página do Facebook — não X. Com a fonte X ligada, os
+    // 28 posts do X dominaram as 10 vagas da pauta (engajamento muito maior), que
+    // saiu 100% em inglês num lugar onde ele não pode comentar de jeito nenhum.
+    //
+    // O X CONTINUA EXISTINDO como fonte de CONTEÚDO no radar (M-168), onde faz
+    // sentido: pega post viral e transforma em conteúdo DELE. Na pauta é destino
+    // de COMENTÁRIO — papel diferente, conta diferente.
+    //
+    // COMO RELIGAR: se um dia o fundador abrir conta no X e conectar ao Postador,
+    // setar COMMENT_AGENDA_X=on na env do Trigger. O código aqui não muda.
+    //
+    // PRINCÍPIO GERAL (M-184): cada fonte deve checar se existe conta ATIVA da
+    // plataforma antes de rodar. Isso evita que o erro se repita ao adicionar
+    // uma fonte nova no futuro.
+    const xEnabled = envFlag("COMMENT_AGENDA_X", false); // M-184: default OFF
     let xCandidates: Awaited<ReturnType<typeof fetchXAgendaCandidates>> = [];
-    try {
-      xCandidates = await fetchXAgendaCandidates({ handles: xHandles });
-    } catch (err) {
-      logger.warn("[comment-agenda] M-183: fonte X falhou — seguindo sem ela", {
-        error: err instanceof Error ? err.message : String(err),
-      });
+    if (!xEnabled) {
+      logger.info(
+        "[comment-agenda] M-184: fonte X desligada por default — fundador não tem conta no X para comentar. " +
+        "Setar COMMENT_AGENDA_X=on para religar (apenas quando houver conta ativa no X)."
+      );
+    } else {
+      // Mesmo com X ligado via env, aplicamos o princípio geral M-184:
+      // a pauta só traz rede onde existe conta ATIVA do usuário.
+      // O X não está na tabela social_accounts (plataforma não suportada para
+      // publicação), então não há como verificar via banco. A env COMMENT_AGENDA_X=on
+      // serve como afirmação explícita do operador de que a conta existe.
+      logger.info(
+        "[comment-agenda] M-184: fonte X ligada via COMMENT_AGENDA_X=on — assumindo conta X ativa (operador confirma)"
+      );
+      const xHandles = parseCsvEnv(
+        process.env.COMMENT_AGENDA_X_PROFILES,
+        DEFAULT_X_WATCHLIST
+      );
+      try {
+        xCandidates = await fetchXAgendaCandidates({ handles: xHandles });
+      } catch (err) {
+        logger.warn("[comment-agenda] M-183: fonte X falhou — seguindo sem ela", {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
     }
 
     const hashtagFound = hashtagTargets.length;
