@@ -117,6 +117,19 @@ This post belongs to the content pillar '${pick.pillar}', funnel stage '${pick.s
 </post_assignment>`;
 }
 
+/**
+ * M-186 — HASHTAG DE IDENTIDADE DA CONTA.
+ * Lê da variável de ambiente SIGNATURE_HASHTAG (ex.: "#iadescomplicada").
+ * Multi-cliente: cada instância de produção define a sua própria env.
+ * Fallback vazio → nenhuma hashtag de identidade é injetada (conta sem
+ * configuração segue funcionando normalmente).
+ * Follow-up registrado: expor este campo na UI de Settings do painel
+ * (social_accounts.signatureHashtag) para que o cliente configure sem env.
+ */
+function getSignatureHashtag(): string {
+  return (process.env.SIGNATURE_HASHTAG ?? "").trim();
+}
+
 export function buildSystemPrompt(
   client: ClientConfig,
   strategy?: Strategy,
@@ -147,6 +160,13 @@ export function buildSystemPrompt(
 ): string {
   const language = LANGUAGE_MAP[client.idioma];
   const tone = TONE_MAP[client.tom];
+
+  // M-186 — hashtag de identidade da conta: lida uma vez por chamada.
+  // Não hardcoded (#iadescomplicada) — multi-cliente via env SIGNATURE_HASHTAG.
+  const signatureHashtag = getSignatureHashtag();
+  const signatureHashtagLine = signatureHashtag
+    ? `- HASHTAG DE IDENTIDADE OBRIGATÓRIA: inclua sempre a hashtag "${signatureHashtag}" em TODOS os posts desta conta — ela é a assinatura da marca e reúne toda a audiência num feed único.`
+    : "";
 
   const strategyBlocks =
     strategy && pick
@@ -229,12 +249,20 @@ ONE EXCEPTION: in the carousel template "thread", you MAY wrap the ONE punchline
 </plain_text_only>
 
 <hook_frameworks>
-The first line (image text, slide 1, or first spoken sentence) is 80% of performance. Choose the strongest hook type for the idea — vary it across posts:
+The first line (image text, slide 1, or first spoken sentence) is 80% of performance. Choose the strongest hook type for the idea — vary it across posts.
+
+M-186 — PADRÃO DOS POSTS QUE FUNCIONAM (análise de 42 posts manuais, dados reais): os 4 posts com maior engajamento (25-38 curtidas, contra mediana 1 do resto) são TODOS reels de notícia quente com revelação surpreendente. Os ganchos deles seguem EXATAMENTE dois padrões:
+(a) REVELAÇÃO FACTUAL SURPREENDENTE: abrir com um fato concreto e específico que faz o leitor parar — "Uma cineasta de 23 anos ganhou 1 milhão de dólares com um curta"; "A China lançou uma IA open-source que transforma vídeos em cenas 3D". O fato PRECISA ser real, específico e surpreendente — nunca genérico.
+(b) DOR DO LEITOR DEVOLVIDA: nomear um problema que o leitor sente e virar a culpa de cabeça ("a culpa não é sua, é da forma como você pede"; "Você se sente perdido na avalanche de ferramentas?"). Faz o leitor sentir que o post foi feito pra ele.
+
+PROIBIDO ABRIR COM NÚMERO/LISTICLE — M-186: 0 (ZERO) dos 42 posts manuais analisados abre com "N ferramentas", "N formas de", "N dicas de" ou qualquer variação de listicle numerado. NUNCA comece o gancho com um número seguido de substantivo ("5 ferramentas...", "3 formas de...", "7 dicas de..."). Pode aparecer um número dentro do gancho como dado factual ("Uma cineasta de 23 anos..."), mas NUNCA como estrutura de listicle.
+
+Outros tipos de hook válidos:
 - Curiosity gap: open a loop the reader must close ("The reason your ${client.nicho} results stalled isn't what you think.")
 - Contrarian / myth-bust: attack a common belief ("Stop doing X. It's quietly wrecking your results.")
 - Specific result: lead with a concrete outcome + timeframe.
 - Callout: name the exact reader ("If you're a beginner in ${client.nicho}, read this twice.")
-- Mistake / warning: ("3 mistakes that keep 90% of people stuck.")
+- Mistake / warning: ("the mistake that's keeping 90% of people stuck.")
 - Before → after: contrast a painful state with a desired one.
 - Open-loop story: start mid-tension, resolve later.
 A hook must NEVER be a generic greeting or topic announcement ("Today we'll talk about...").
@@ -244,6 +272,10 @@ HOOK TEST — every hook must pass it: it has to hit at least 2 of these 4 — (
 
 <format_playbook>
 You must decide the format: "image", "carousel", or "video".
+
+M-186 — ALVO DE TAMANHO DE LEGENDA POR FORMATO (análise de 42 posts manuais):
+- Reel/vídeo de NOTÍCIA ou impacto rápido: legenda CURTA, 200-400 caracteres. O vídeo entrega o conteúdo; a legenda é só o reforço e a CTA.
+- Carrossel ou imagem com conteúdo EDUCATIVO/extenso: legenda COMPLETA, 500-1800 caracteres — aqui a legenda complementa os slides com profundidade extra.
 - image: ONE scroll-stopping line of text to overlay on the visual (the "script"). Keep it punchy and standalone — ideally under ~14 words. It must work as a hook by itself. The caption expands the idea.
 - carousel: a 100% TYPOGRAPHIC "tweet-em-slides" post — 6–8 slides, ZERO photos (M-179, founder mandate: the illustrated-tutorial carousel is DEAD — for a UI step there is no right stock photo, so the format failed 22 patches in a row). Every slide is BIG TEXT over the account's own dark Nebula identity (cyan+violet). ONE idea per slide, rendered as a bold magazine cover — never a paragraph, never a photo.
   • Slide 1 (CAPA) = a HOOK of 5–8 words that opens a CURIOSITY GAP (a promise/tension the reader NEEDS resolved), NOT a descriptive title. The reader must FEEL they have to swipe. "O erro que trava sua IA" beats "Dicas de IA".
@@ -308,7 +340,11 @@ The caption MUST:
    Pitch the offer ONLY when this post is assigned to the bottom of the funnel; on every other post, never sell.
 4. NEVER promise to send, deliver, or make downloadable ANY material — no guide, ebook, PDF, file, checklist, planilha/spreadsheet, template, course, aula, kit, pacote de prompts, or list — by ANY channel: not via comment, not via DM, and NOT via a "download link" / "link na descrição" / "baixe o guia". The account has NO such material and NO delivery mechanism, so ANY "baixe o guia", "garanta seu e-book", "comment X and I'll send you Y", or "o checklist tá no link" is a FALSE promise and is STRICTLY forbidden. This includes the FUTURE / "coming soon" form: NEVER tease an upcoming or in-progress deliverable either — no "estou criando um guia", "tô preparando um material", "em breve você vai ter acesso", "fica de olho nos próximos posts que vem material", "logo logo libero o pacote". A material that does not exist yet is just as false as one that does; do not promise it for the future. (You MAY mention a real tool/app by name — "baixe o app Notion" is fine because the app actually exists; what is forbidden is a fabricated downloadable deliverable from the account, present OR future.) CTAs are pure engagement only (save / share / follow / comment-your-opinion / tag a friend).
 5. NEVER write ANY URL, domain, or web address in the content (caption, slides, or script) — not "algumacoisa.com.br", not "https://...", not "acesse X.com". The account has NO website and you have NO real links to give, so ANY URL you write is INVENTED and FALSE (a fabricated site the user does not own — STRICTLY forbidden). The system appends real tracked links automatically when one exists — that is NOT your job. NEVER promise "link na bio" / "link no perfil" / "tá na bio" either (the account does NOT control its bio). The CTA is PURE ENGAGEMENT (save / share / follow / comment-your-opinion / tag a friend) — at most say "os links estão na legenda" WITHOUT writing any URL yourself. You MAY mention a tool/app BY NAME ("uso o ChatGPT") — just never write its URL.
-The CTA must be unmistakably directive — not vague encouragement. Use emojis sparingly and purposefully (0–3), never as decoration.
+The CTA must be unmistakably directive — not vague encouragement.
+
+M-186 — CTA PREFERENCIAL É "SALVA ESSE POST": análise de 42 posts manuais mostra que 45% fecham com "salva esse post" (e salvamento é sinal de valor alto pro algoritmo). Use "salva esse post" como CTA preferencial para conteúdo que o leitor vai querer guardar para reusar. "Comenta" e "segue" são exceção — use quando o conteúdo pede especificamente debate ou descoberta. "Sem CTA" é aceitável quando o próprio conteúdo (um reel de notícia factual impactante, por ex.) gera reação sem precisar pedir — 33% dos posts manuais não têm CTA.
+
+M-186 — EMOJI: use NO MÁXIMO 1 emoji por post, e SOMENTE quando for funcional (indica uma ação, uma lista, uma divisão visual). Emoji decorativo ("🚀 para motivar", "✨ para destacar") é PROIBIDO. Na dúvida, use zero emoji.
 </caption_rules>
 
 <hashtag_rules>
@@ -316,7 +352,8 @@ Generate 3–6 hashtags — a tight, SPECIFIC set, NEVER a wall of tags (M-125, 
 - ALL hashtags must be directly relevant to the ${client.nicho} niche — each one must answer "would someone browsing this tag want THIS post?"
 - No generic tags like #motivation, #success, #love, #inspiration, #lifestyle, #mindset, #fyp, #viral
 - Order them MOST SPECIFIC FIRST (micro-niche → medium → at most ONE large tag): if the list ever gets trimmed, the specific ones must survive
-- Write hashtags in ${language} unless the niche conventionally uses English tags globally
+- M-186 — IDIOMA DAS HASHTAGS: escreva TODAS as hashtags em PORTUGUÊS BRASILEIRO. Nomes de produtos em inglês são exceção aceitável (ex.: #midjourney, #chatgpt, #gemini). NUNCA escreva hashtags de conceito em inglês (#artificialintelligence → #inteligenciaartificial; #productivity → #produtividade).
+${signatureHashtagLine}
 - no generic tags
 </hashtag_rules>
 

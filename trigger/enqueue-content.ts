@@ -329,6 +329,39 @@ export const enqueueContentTask = task({
       }
     );
 
+    // === Step 2.2 (M-187): SEM MATERIAL REAL → NÃO CRIA PUBLICAÇÃO ===
+    // Mandato do fundador (27/07): "não quero mais esse modelo cru de
+    // carrosséis e reels que já se provaram fracassados, não repita esse tipo
+    // de criação genérica em hipótese alguma".
+    //
+    // O produce-media devolve 'none' quando o formato exigiria INVENTAR um
+    // visual (carrossel tipográfico de gradiente, imagem gerada do zero, reel
+    // sem vídeo real). Aqui o slot MORRE em silêncio deliberado: nenhuma
+    // publication é criada, nada aparece na fila pro humano triar, e o log diz
+    // o motivo. É a inversão consciente do "agenda nunca fura" (M-137) para
+    // "qualidade nunca cai" — publicar genérico derruba o alcance médio da
+    // conta (dados: 0-3 curtidas no genérico vs 25-38 no reel com vídeo real),
+    // então o slot vazio é o resultado MELHOR, não uma falha.
+    //
+    // ONDE O SLOT AINDA É PREENCHIDO: o radar-first (M-167/M-179) roda ANTES
+    // deste caminho no enqueue-for-active-accounts — quando há candidato com
+    // material real, ele já virou post e este código nem executa.
+    if (produced.format === "none") {
+      logger.info(
+        "enqueue-content: M-187 — slot sem material real; nenhuma publicação criada",
+        {
+          clientId: clientConfig.clientId,
+          formatoPretendido: generatedContent.format,
+          motivo: produced.reason,
+        }
+      );
+      return {
+        ok: true as const,
+        skipped: true as const,
+        reason: produced.reason,
+      };
+    }
+
     // === Step 2.5 (M-166): LEGENDA AUTO-CORRIGIDA pelo Editor Visual ===
     // O carousel-task pode ter reescrito a legenda aplicando as notas do juiz
     // (tease-sem-entrega/cta-dupla — o retry de imagem não as conserta). A

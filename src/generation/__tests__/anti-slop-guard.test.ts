@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  countEmojis,
   detectHardSlopInText,
   evaluateAntiSlop,
   evaluateGeneratedContent,
@@ -287,5 +288,124 @@ describe("clichê 'segredo que ninguém conta' (M-141)", () => {
       hashtags: ["gemini"],
     } as never);
     expect(report.hardViolations).not.toContain("hook:cliche-de-abertura");
+  });
+});
+
+// M-186 — LISTICLE NUMERADO: 0 de 42 posts manuais abrem com número
+describe("M-186 — gancho com número/listicle é violação DURA de abertura", () => {
+  it("'5 ferramentas de IA que...' no gancho = violação dura", () => {
+    const r = evaluateAntiSlop({
+      hook: "5 ferramentas de IA que vão mudar seu trabalho hoje",
+      body: "lista aqui",
+    });
+    expect(r.hardViolations).toContain("hook:cliche-de-abertura");
+    expect(hasHardSlop(r)).toBe(true);
+  });
+
+  it("'3 formas de usar o Gemini' no gancho = violação dura", () => {
+    const r = evaluateAntiSlop({
+      hook: "3 formas de usar o Gemini para produzir mais",
+      body: "dica 1, dica 2",
+    });
+    expect(r.hardViolations).toContain("hook:cliche-de-abertura");
+  });
+
+  it("'7 dicas de produtividade' no gancho = violação dura", () => {
+    const r = evaluateAntiSlop({
+      hook: "7 dicas de produtividade com IA que funcionam",
+      body: "veja aqui",
+    });
+    expect(r.hardViolations).toContain("hook:cliche-de-abertura");
+  });
+
+  it("número como fato factual dentro do gancho NÃO dispara (ex.: 'Uma cineasta de 23 anos...')", () => {
+    // Um número que é dado factual (não listicle) não deve ser banido
+    const r = evaluateAntiSlop({
+      hook: "Uma cineasta de 23 anos ganhou 1 milhão de dólares com um curta",
+      body: "e ela usou apenas IA aberta para fazer isso",
+    });
+    expect(r.hardViolations).not.toContain("hook:cliche-de-abertura");
+  });
+
+  it("gancho com revelação factual surpreendente passa limpo", () => {
+    const r = evaluateAntiSlop({
+      hook: "A China lançou uma IA open-source que transforma vídeos em cenas 3D",
+      body: "o modelo é gratuito e já está no GitHub",
+    });
+    expect(hasHardSlop(r)).toBe(false);
+  });
+
+  it("gancho com dor do leitor devolvida passa limpo", () => {
+    const r = evaluateAntiSlop({
+      hook: "Você se sente perdido na avalanche de ferramentas?",
+      body: "a culpa não é sua",
+    });
+    expect(hasHardSlop(r)).toBe(false);
+  });
+
+  it("avaliação em GeneratedContent: hookFrase listicle = violação dura no reel", () => {
+    const report = evaluateGeneratedContent({
+      format: "video",
+      hookFrase: "5 FERRAMENTAS DE IA GRÁTIS QUE MUDAM SEU DIA",
+      script: "veja essas ferramentas",
+      caption: "Confira a lista.",
+      hashtags: ["#ia"],
+    } as never);
+    expect(report.hardViolations).toContain("hook:cliche-de-abertura");
+  });
+});
+
+// M-186 — EMOJI: mediana 0, média 0,6 nos posts manuais; guarda determinística
+describe("M-186 — contagem de emojis e guarda de excesso", () => {
+  it("countEmojis: texto sem emoji → 0", () => {
+    expect(countEmojis("Texto limpo sem emoji nenhum.")).toBe(0);
+  });
+
+  it("countEmojis: conta emojis corretamente", () => {
+    expect(countEmojis("Salva 👇 esse post 🔥 e segue ✨")).toBe(3);
+  });
+
+  it("countEmojis: emoji funcional único → 1", () => {
+    expect(countEmojis("Salva esse post 👇")).toBe(1);
+  });
+
+  it("evaluateAntiSlop: acima de 2 emojis vira soft 'emoji-excessivo'", () => {
+    const r = evaluateAntiSlop({
+      hook: "O Gemini faz isso 🔥 e também aquilo ✨",
+      body: "e ainda tem mais 👇 uma feature incrível 🚀",
+    });
+    expect(r.softViolations).toContain("emoji-excessivo");
+    // Soft NÃO bloqueia sozinho
+    expect(hasHardSlop(r)).toBe(false);
+  });
+
+  it("evaluateAntiSlop: 2 emojis ou menos NÃO vira violação", () => {
+    const r = evaluateAntiSlop({
+      hook: "O Gemini faz isso 🔥",
+      body: "e salva esse post 👇",
+    });
+    expect(r.softViolations).not.toContain("emoji-excessivo");
+  });
+
+  it("evaluateAntiSlop: zero emojis → sem violação de emoji", () => {
+    const r = evaluateAntiSlop({
+      hook: "Uma cineasta de 23 anos ganhou 1 milhão com um curta",
+      body: "ela usou IA aberta disponível hoje",
+    });
+    expect(r.softViolations).not.toContain("emoji-excessivo");
+  });
+
+  it("emoji no append do motor (🎥 via @autor) NÃO conta — avaliação roda antes do append", () => {
+    // O anti-slop roda no GeneratedContent RAW (sem appends do motor).
+    // O 🎥 só aparece depois no enqueue. Testamos que o conteúdo limpo da IA
+    // com 1 emoji funcional (👇) passa sem violar.
+    const report = evaluateGeneratedContent({
+      format: "video",
+      hookFrase: "A CHINA LANÇOU UMA IA QUE TRANSFORMA VÍDEOS",
+      script: "A China lançou uma IA open-source. Salva esse vídeo 👇",
+      caption: "Incrível o que saiu hoje.",
+      hashtags: ["#ia"],
+    } as never);
+    expect(report.softViolations).not.toContain("emoji-excessivo");
   });
 });

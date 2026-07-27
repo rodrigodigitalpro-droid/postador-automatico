@@ -379,3 +379,41 @@ describe("QUALITY_GATE_THRESHOLD", () => {
     expect(QUALITY_GATE_THRESHOLD).toBe(75);
   });
 });
+
+// M-186 — CTA ausente não é penalizada quando o conteúdo é auto-suficiente
+describe("M-186 — rubrica de CTA no quality-gate", () => {
+  it("o critério 5 (Instagram) aceita ausência de CTA quando conteúdo é auto-suficiente", () => {
+    const p = buildQualityGatePrompt(
+      {
+        format: "video",
+        script: "A China lançou uma IA open-source que transforma vídeos em cenas 3D.",
+        caption: "Impressionante. Isso muda o jogo do vídeo gerado.",
+        hashtags: ["#ia"],
+      } as GeneratedContent,
+      "inteligencia artificial"
+    );
+    // A rubrica deve deixar claro que ausência de CTA é aceitável (33% dos posts manuais)
+    expect(p).toContain("AUSÊNCIA DE CTA EXPLÍCITA é aceitável");
+    expect(p).toContain("33%");
+  });
+
+  it("o critério 5 (Instagram) define 'salva esse post' como CTA preferencial", () => {
+    const p = buildQualityGatePrompt(
+      { format: "carousel", slides: ["Hook"], caption: "Salva!", hashtags: [] } as GeneratedContent,
+      "ia"
+    );
+    expect(p).toContain("salva esse post");
+    expect(p).toContain("45%");
+  });
+
+  it("o Threads mantém o contrato de CTA leve/opcional (sem mudança)", () => {
+    const p = buildQualityGatePrompt(
+      { format: "text", caption: "IA não é mágica. É código." } as GeneratedContent,
+      "ia"
+    );
+    // Threads permanece com seu próprio critério
+    expect(p).toContain("post de TEXTO NATIVO do Threads");
+    // E NÃO tem o critério de Instagram
+    expect(p).not.toContain("COMPARTILHABILIDADE + CTA (0-15) [M-141");
+  });
+});

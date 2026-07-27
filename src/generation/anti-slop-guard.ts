@@ -102,6 +102,14 @@ const CLICHE_OPENERS: RegExp[] = [
   // nicho. Vira violação DURA de gancho (o prompt também proíbe).
   /\b(?:o\s+)?segred(?:o|inho)s?\s+que\s+(?:ningu[ée]m|nunca)\s+(?:te\s+)?(?:conta|contou|revela|ensina)\b/i,
   /\bsecrets?\s+(?:that\s+)?nobody\s+(?:tells|knows|shares)\b/i,
+  // M-186 — LISTICLE NUMERADO: 0 (ZERO) dos 42 posts manuais de alto
+  // engajamento do criador abrem com número. O formato "N ferramentas /
+  // N formas de / N dicas de / N razões para" é o padrão de conteúdo
+  // genérico mais óbvio do nicho e treina o algoritmo a ignorar a conta.
+  // Regex: linha que COMEÇA com 2-2 dígitos seguido de palavras de listicle.
+  // Estreita (≥2 palavras depois do número) para não casar fatos numéricos
+  // legítimos dentro da frase ("Uma cineasta de 23 anos").
+  /^\d+\s+(?:ferramentas?|formas?\s+de|dicas?\s+(?:de|para?)|raz[oõ]es?\s+para?|maneiras?\s+de|passos?\s+para?|erros?\s+que|truques?\s+(?:de|para?)|segredos?\s+(?:de|para?)|apps?\s+(?:de|que)|ias?\s+(?:de|que|para?)|t[eé]cnicas?\s+(?:de|para?))\b/i,
 ];
 
 /**
@@ -215,6 +223,25 @@ const TEMPORAL_HEDGING: RegExp[] = [
   /\b(?:may|might)\s+have\s+(?:already\s+)?(?:ended|happened|passed)\b/i,
   /\bif\s+(?:one|it|any)\s+(?:occurred|happened)\b/i,
 ];
+
+// M-186 — GUARDA DE EMOJI: análise de 42 posts manuais mostra mediana 0 e
+// média 0,6 emojis por post. Emoji decorativo é sinal de AI-slop e destoa do
+// padrão do criador. Regra: no máximo 2 no texto escrito pela IA (acima disso
+// = soft violation com penalidade no quality-gate — nunca bloqueia post bom).
+// NOTA: os appends determinísticos do motor (🎥 via @autor, 💬 funil DM) NÃO
+// são contados aqui porque evaluateAntiSlop roda ANTES de eles serem adicionados
+// ao caption (são inseridos no enqueue/publish, depois desta checagem).
+const EMOJI_RE =
+  /\p{Emoji_Presentation}|\p{Extended_Pictographic}/gu;
+
+/**
+ * Conta emojis num texto (M-186). PURA e testável.
+ * Usa a propriedade Unicode Emoji_Presentation / Extended_Pictographic
+ * para casar todos os emojis modernos (incluindo variantes ZWJ).
+ */
+export function countEmojis(text: string): number {
+  return (text.match(EMOJI_RE) ?? []).length;
+}
 
 const NUMBER_RE = /\d/;
 const CAPITALIZED_RE = /^[A-ZÁÉÍÓÚÂÊÔÃÕÇ][\wÀ-ÿ]+/;
@@ -344,6 +371,17 @@ export function evaluateAntiSlop(input: {
   // 3. SOFT — sem nenhum sinal de especificidade (nem número nem coisa nomeada).
   if (full.length > 0 && !hasSpecificitySignal(full)) {
     softViolations.push("sem-especificidade");
+  }
+
+  // 3.5 M-186 — EMOJI EXCESSIVO (soft): o padrão dos posts manuais de alto
+  // engajamento é mediana 0, média 0,6 emojis. Acima de 2 emojis no texto
+  // escrito pela IA é sinal de AI-slop decorativo — vira soft violation (não
+  // bloqueia, mas penaliza no gate). Hard cap = 2 (1 extra de tolerância sobre
+  // o "máximo 1" do prompt, para não rejeitar post bom por 1 emoji a mais).
+  // Os appends do motor (🎥 crédito de fonte, 💬 funil DM) são adicionados APÓS
+  // esta checagem, portanto não são contados (doutrina M-160/stripSystemAppends).
+  if (full.length > 0 && countEmojis(full) > 2) {
+    softViolations.push("emoji-excessivo");
   }
 
   // 4. Hashtags: limpa as genéricas + teto duro de 8 (M-125). O sinal soft usa

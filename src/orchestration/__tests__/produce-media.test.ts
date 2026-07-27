@@ -1,4 +1,4 @@
-import { describe, it, expect, vi } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { produceMedia, type ProduceMediaTasks } from "../produce-media.js";
 import type { GeneratedContent } from "../../schemas/generated-content.js";
 import type { ClientConfig } from "../../schemas/client-config.js";
@@ -32,6 +32,32 @@ function makeTasks(overrides: Partial<ProduceMediaTasks> = {}): ProduceMediaTask
 }
 
 describe("produceMedia", () => {
+  // M-187 — SEM MATERIAL REAL, NÃO PRODUZ. O default do motor agora é NÃO
+  // gerar visual inventado (carrossel tipográfico, imagem do zero, fallback
+  // reel→imagem). Os caminhos legados continuam no código atrás de
+  // kill-switches, e os testes abaixo os exercitam LIGANDO os switches — a
+  // cobertura do caminho legado é preservada de propósito (se um dia for
+  // preciso reabrir, sabemos que ainda funciona). Os testes do comportamento
+  // DEFAULT (retornar 'none') estão no bloco "M-187" no fim do arquivo.
+  const M187_ENVS = [
+    "CAROUSEL_GENERATED",
+    "IMAGE_GENERATED",
+    "REEL_IMAGE_FALLBACK",
+  ] as const;
+  const m187Prev: Record<string, string | undefined> = {};
+  beforeEach(() => {
+    for (const k of M187_ENVS) {
+      m187Prev[k] = process.env[k];
+      process.env[k] = "on";
+    }
+  });
+  afterEach(() => {
+    for (const k of M187_ENVS) {
+      if (m187Prev[k] === undefined) delete process.env[k];
+      else process.env[k] = m187Prev[k];
+    }
+  });
+
   it("image → { format: 'image', mediaUrl } e chama só imageTask", async () => {
     const tasks = makeTasks();
     const content: GeneratedContent = {
@@ -265,14 +291,16 @@ describe("produceMedia", () => {
       caption: "cap",
       hashtags: ["h1", "h2", "h3", "h4", "h5"],
     };
-    await expect(
-      produceMedia(content, baseConfig, baseConfig, tasks)
-    ).rejects.toThrow(/video-task falhou/);
+    // M-187 — contrato NOVO: "não havia material" é resultado legítimo
+    // ('none'), não exceção. Lançar aqui acionava a escada de regeneração do
+    // M-137 e o motor acabava entregando o post genérico que o fundador vetou.
+    const semMaterial = await produceMedia(content, baseConfig, baseConfig, tasks);
+    expect(semMaterial.format).toBe("none");
   });
 
   it("M-86: kill-switch REEL_IMAGE_FALLBACK=off → video falha lança sem tentar imagem", async () => {
     const prev = process.env.REEL_IMAGE_FALLBACK;
-    process.env.REEL_IMAGE_FALLBACK = "off";
+    process.env.REEL_IMAGE_FALLBACK = "off"; // M-187: agora devolve none (antes lançava)
     try {
       const tasks = makeTasks({
         videoTask: vi.fn<ProduceMediaTasks["videoTask"]>(async () => ({
@@ -286,9 +314,10 @@ describe("produceMedia", () => {
         caption: "cap",
         hashtags: ["h1", "h2", "h3", "h4", "h5"],
       };
-      await expect(
-        produceMedia(content, baseConfig, baseConfig, tasks)
-      ).rejects.toThrow(/video-task falhou/);
+      // M-187 — com o fallback desligado devolve 'none' e a imagem genérica
+      // NUNCA é tentada.
+      const semFallback = await produceMedia(content, baseConfig, baseConfig, tasks);
+      expect(semFallback.format).toBe("none");
       expect(tasks.imageTask).toHaveBeenCalledTimes(0);
     } finally {
       if (prev === undefined) delete process.env.REEL_IMAGE_FALLBACK;
@@ -445,5 +474,63 @@ describe("produceMedia", () => {
     expect(
       result.format === "reel" ? result.visualQa : "wrong-format"
     ).toBeUndefined();
+  });
+});
+
+// M-187 — SEM MATERIAL REAL, NÃO PRODUZ (mandato do fundador 27/07: "não
+// quero mais esse modelo cru de carrosséis e reels que já se provaram
+// fracassados, não repita esse tipo de criação genérica em hipótese alguma").
+// Estes testes travam o DEFAULT: sem kill-switch, os 3 caminhos que inventavam
+// visual devolvem 'none'. Regressão aqui = o genérico voltou.
+describe("produceMedia — M-187 (default, sem kill-switch)", () => {
+  const ENVS = ["CAROUSEL_GENERATED", "IMAGE_GENERATED", "REEL_IMAGE_FALLBACK"] as const;
+  const prev: Record<string, string | undefined> = {};
+  beforeEach(() => {
+    for (const k of ENVS) { prev[k] = process.env[k]; delete process.env[k]; }
+  });
+  afterEach(() => {
+    for (const k of ENVS) {
+      if (prev[k] === undefined) delete process.env[k];
+      else process.env[k] = prev[k];
+    }
+  });
+
+  it("carrossel gerado do zero → none (o formato passa a ser só do radar)", async () => {
+    const tasks = makeTasks();
+    const content = { format: "carousel", slides: ["a", "b"], caption: "cap",
+      hashtags: ["h1"] } as unknown as GeneratedContent;
+    const out = await produceMedia(content, baseConfig, baseConfig, tasks);
+    expect(out.format).toBe("none");
+    expect(tasks.carouselTask).toHaveBeenCalledTimes(0);
+  });
+
+  it("imagem gerada do zero → none (o slot é do tweet-print do radar)", async () => {
+    const tasks = makeTasks();
+    const content = { format: "image", script: "t", caption: "cap",
+      hashtags: ["h1"] } as unknown as GeneratedContent;
+    const out = await produceMedia(content, baseConfig, baseConfig, tasks);
+    expect(out.format).toBe("none");
+    expect(tasks.imageTask).toHaveBeenCalledTimes(0);
+  });
+
+  it("reel que falha NÃO vira imagem genérica → none", async () => {
+    const tasks = makeTasks({
+      videoTask: vi.fn<ProduceMediaTasks["videoTask"]>(async () => ({
+        ok: false, error: "sem b-roll real",
+      })),
+    });
+    const content = { format: "video", script: "roteiro", caption: "cap",
+      hashtags: ["h1"] } as unknown as GeneratedContent;
+    const out = await produceMedia(content, baseConfig, baseConfig, tasks);
+    expect(out.format).toBe("none");
+    expect(tasks.imageTask).toHaveBeenCalledTimes(0);
+  });
+
+  it("texto puro do Threads segue intacto (dispensa visual por natureza)", async () => {
+    const tasks = makeTasks();
+    const content = { format: "text", caption: "cap",
+      hashtags: ["h1"] } as unknown as GeneratedContent;
+    const out = await produceMedia(content, baseConfig, baseConfig, tasks);
+    expect(out.format).toBe("text");
   });
 });

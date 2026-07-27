@@ -241,3 +241,73 @@ describe("buildSystemPrompt — condicionado pela estratégia (Fase 1B)", () => 
     expect(prompt).toContain("Mentoria 12 semanas");
   });
 });
+
+describe("M-186 — padrões do criador (42 posts manuais analisados)", () => {
+  it("proíbe abertura com número/listicle (0 de 42 posts manuais abrem assim)", () => {
+    const prompt = buildSystemPrompt(baseConfig);
+    expect(prompt).toContain("PROIBIDO ABRIR COM NÚMERO/LISTICLE");
+    expect(prompt).toContain("0 (ZERO) dos 42 posts manuais analisados");
+    expect(prompt).toContain("N ferramentas");
+  });
+
+  it("instrui os 2 padrões de gancho dominantes (revelação factual + dor devolvida)", () => {
+    const prompt = buildSystemPrompt(baseConfig);
+    expect(prompt).toContain("REVELAÇÃO FACTUAL SURPREENDENTE");
+    expect(prompt).toContain("DOR DO LEITOR DEVOLVIDA");
+  });
+
+  it("instrui emoji máximo 1 e somente funcional", () => {
+    const prompt = buildSystemPrompt(baseConfig);
+    expect(prompt).toContain("NO MÁXIMO 1 emoji por post");
+    expect(prompt).toContain("Emoji decorativo");
+  });
+
+  it("instrui CTA preferencial 'salva esse post' (45% dos posts manuais)", () => {
+    const prompt = buildSystemPrompt(baseConfig);
+    expect(prompt).toContain("salva esse post");
+    expect(prompt).toContain("45%");
+  });
+
+  it("permite ausência de CTA quando o conteúdo é auto-suficiente (33% sem CTA)", () => {
+    const prompt = buildSystemPrompt(baseConfig);
+    expect(prompt).toContain("Sem CTA");
+    expect(prompt).toContain("33%");
+  });
+
+  it("instrui hashtags em português (não inglês genérico)", () => {
+    const prompt = buildSystemPrompt(baseConfig);
+    expect(prompt).toContain("PORTUGUÊS BRASILEIRO");
+    expect(prompt).toContain("IDIOMA DAS HASHTAGS");
+  });
+
+  it("instrui tamanho de legenda diferente por formato", () => {
+    const prompt = buildSystemPrompt(baseConfig);
+    expect(prompt).toContain("ALVO DE TAMANHO DE LEGENDA POR FORMATO");
+    expect(prompt).toContain("200-400 caracteres");
+    expect(prompt).toContain("500-1800 caracteres");
+  });
+
+  it("injeta hashtag de identidade quando SIGNATURE_HASHTAG está configurada", () => {
+    const orig = process.env.SIGNATURE_HASHTAG;
+    process.env.SIGNATURE_HASHTAG = "#iadescomplicada";
+    try {
+      const prompt = buildSystemPrompt(baseConfig);
+      expect(prompt).toContain("#iadescomplicada");
+      expect(prompt).toContain("HASHTAG DE IDENTIDADE OBRIGATÓRIA");
+    } finally {
+      if (orig === undefined) delete process.env.SIGNATURE_HASHTAG;
+      else process.env.SIGNATURE_HASHTAG = orig;
+    }
+  });
+
+  it("NÃO injeta hashtag de identidade quando SIGNATURE_HASHTAG está ausente", () => {
+    const orig = process.env.SIGNATURE_HASHTAG;
+    delete process.env.SIGNATURE_HASHTAG;
+    try {
+      const prompt = buildSystemPrompt(baseConfig);
+      expect(prompt).not.toContain("HASHTAG DE IDENTIDADE OBRIGATÓRIA");
+    } finally {
+      if (orig !== undefined) process.env.SIGNATURE_HASHTAG = orig;
+    }
+  });
+});

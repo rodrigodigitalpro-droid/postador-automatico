@@ -182,7 +182,31 @@ export type ProducedMedia =
       visualQa?: VisualQaVerdict | null;
     }
   // Post de texto puro (Threads): sem mídia — o corpo é a caption.
-  | { format: "text" };
+  | { format: "text" }
+  /**
+   * M-187 — SEM MATERIAL REAL, NÃO PRODUZ (mandato do fundador 27/07, verbatim:
+   * "não quero mais esse modelo cru de carrosséis e reels que já se provaram
+   * fracassados, não repita esse tipo de criação genérica em hipótese alguma").
+   *
+   * CONTEXTO: dois posts na fila motivaram isto — um carrossel TIPOGRÁFICO
+   * (gradiente + texto, sem foto) e um reel de SLIDES ESTÁTICOS (o juiz visual
+   * deu 3/10: "sem cenas de vídeo reais ou movimento"). Os dois são a mesma
+   * doença: sem matéria-prima real (vídeo/foto de verdade), o motor INVENTAVA
+   * um visual — e os dados da conta dizem que isso rende 0-3 curtidas, contra
+   * 25-38 do reel de notícia com vídeo real.
+   *
+   * HISTÓRICO QUE NÃO PODE SE REPETIR: o carrossel gradiente já tinha sido
+   * feito (M-98) e revertido pelo fundador; o reel de slides já tinha sido
+   * vetado (M-127, "os mesmos slides dos carrosséis formando um vídeo não têm
+   * fundamento"). O M-179 recriou o primeiro com outro nome. Este retorno
+   * existe pra que a decisão seja ESTRUTURAL, não uma regra de prompt que a
+   * próxima refatoração esquece.
+   *
+   * O chamador NÃO cria publication: o slot fica vazio (ou vira texto puro no
+   * Threads, que dispensa visual). Publicar genérico é pior que não publicar —
+   * post ruim derruba o alcance médio da conta e não constrói audiência.
+   */
+  | { format: "none"; reason: string };
 
 /** Logger mínimo opcional (compatível com logger do Trigger.dev). */
 export interface ProduceMediaLogger {
@@ -208,6 +232,25 @@ export async function produceMedia(
 ): Promise<ProducedMedia> {
   switch (generatedContent.format) {
     case "image": {
+      // M-187 — IMAGEM GERADA DO ZERO TAMBÉM NÃO EXISTE MAIS.
+      // Mesma doença do carrossel tipográfico: sem foto real, a image-task
+      // monta texto sobre gradiente/stock — "criação genérica" vetada pelo
+      // fundador em 27/07. O slot de IMAGEM já tem quem o atenda com material
+      // REAL desde o M-167: o radar-first monta o tweet-print (card real de um
+      // post real do X, com o texto e o avatar verdadeiros). Sem candidato do
+      // radar, o slot fica vazio. Kill-switch: IMAGE_GENERATED=on reabre.
+      if ((process.env.IMAGE_GENERATED ?? "").toLowerCase() !== "on") {
+        logger?.info(
+          "produce-media: M-187 — imagem gerada do zero está desativada (sem material real); o slot só é atendido pelo radar (tweet-print)",
+          { clientId: clientConfig.clientId }
+        );
+        return {
+          format: "none",
+          reason:
+            "imagem gerada do zero não tem material real (M-187) — só o radar atende este formato",
+        };
+      }
+
       logger?.info("produce-media: roteando para image-task", {
         clientId: clientConfig.clientId,
       });
@@ -254,6 +297,30 @@ export async function produceMedia(
       // viajar, pra não quebrar o caminho legado.
       const carouselTemplate = process.env.CAROUSEL_TEMPLATE || "typographic";
       const isTypographic = carouselTemplate === "typographic";
+
+      // M-187 — CARROSSEL GERADO DO ZERO NÃO EXISTE MAIS.
+      // O typographic (M-179) é gradiente + texto: material INVENTADO. O
+      // fundador rejeitou ao ver na prática ("modelo cru... já se provaram
+      // fracassados") — e ele tinha rejeitado o equivalente antes (M-98,
+      // carrossel 100% gradiente). O caminho legado com foto de banco também
+      // não volta: a cascata de stock foi banida no M-179 justamente por
+      // entregar foto tangencial.
+      // O QUE SOBRA (e é o que funciona): o slot de carrossel é atendido pelo
+      // RADAR — post real com 2+ fotos REAIS da fonte (M-172/M-179), o único
+      // carrossel que o fundador aprovou sem ressalva. Sem candidato do radar,
+      // o slot fica vazio em vez de virar gradiente.
+      // Kill-switch de emergência: CAROUSEL_GENERATED=on reabre o caminho.
+      if ((process.env.CAROUSEL_GENERATED ?? "").toLowerCase() !== "on") {
+        logger?.info(
+          "produce-media: M-187 — carrossel gerado do zero está desativado (sem material real); o slot só é atendido pelo radar",
+          { clientId: clientConfig.clientId, template: carouselTemplate }
+        );
+        return {
+          format: "none",
+          reason:
+            "carrossel gerado do zero não tem material real (M-187) — só o radar atende este formato",
+        };
+      }
       const carouselResult = await tasks.carouselTask({
         slides: generatedContent.slides,
         clientConfig: rawClientConfig,
@@ -376,8 +443,15 @@ export async function produceMedia(
         // sobrava 1 post/dia. NÃO é degradação silenciosa: logamos como erro e a
         // linha entra como 'image' (visível no painel). Kill-switch:
         // REEL_IMAGE_FALLBACK=off volta a falhar o slot (comportamento antigo).
+        // M-187 — a rede de segurança M-86 vira OPT-IN (default OFF).
+        // O reel falhou = não há vídeo real. Cair pra IMAGEM significa gerar um
+        // visual do zero (gradiente/stock) — exatamente a "criação genérica"
+        // que o fundador vetou em 27/07. O motivo original do M-86 (o slot
+        // morria e sobrava 1 post/dia) foi resolvido por outro caminho: hoje o
+        // radar abastece os slots com material REAL. Melhor slot vazio que post
+        // que derruba o alcance. REEL_IMAGE_FALLBACK=on reabre se necessário.
         const fallbackEnabled =
-          (process.env.REEL_IMAGE_FALLBACK ?? "").toLowerCase() !== "off";
+          (process.env.REEL_IMAGE_FALLBACK ?? "").toLowerCase() === "on";
         if (fallbackEnabled) {
           logger?.error(
             "produce-media: rede de segurança M-86 — caindo de reel → imagem",
@@ -407,9 +481,19 @@ export async function produceMedia(
             { clientId: clientConfig.clientId, error: imageFallback.error }
           );
         }
-        throw new Error(
-          `video-task falhou: ${JSON.stringify(videoResult.error)}`
+        // M-187 — reel sem vídeo real não vira post: devolve 'none' (slot
+        // vazio, decisão consciente e logada) em vez de LANÇAR. Lançar aqui
+        // fazia o erro subir como falha de infra e disparava a escada de
+        // regeneração do M-137 — que tentava de novo e acabava produzindo o
+        // genérico. 'none' é um resultado LEGÍTIMO: "não havia material".
+        logger?.info(
+          "produce-media: M-187 — reel sem vídeo real; slot fica vazio (nada de imagem genérica)",
+          { clientId: clientConfig.clientId }
         );
+        return {
+          format: "none",
+          reason: "reel sem material de vídeo real (M-187) — slot vazio",
+        };
       }
 
       // Contract 1: "video" → "reel" + Contract 3: url → mediaUrl
