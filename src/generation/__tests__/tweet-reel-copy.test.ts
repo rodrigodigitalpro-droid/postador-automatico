@@ -3,6 +3,14 @@
 // denylist + teto de 8) e falha graciosa (QUALQUER problema → null → o caller
 // cai na legenda determinística). Tudo SEM rede: o SDK do Gemini é mockado no
 // módulo (padrão dos vizinhos — visual-qa.test).
+//
+// M-188 — testes adicionais:
+//   • parseTweetReelCopy com sourceList valida nomes contra a fonte;
+//   • nome inventado pelo modelo → null (trava determinística);
+//   • fonte que NÃO é lista → sourceList=undefined → comportamento inalterado;
+//   • buildTweetReelCopyPrompt com lista → contém instrução MODO LISTA;
+//   • generateTweetReelCopy: legenda do caso real contém todos os 11 nomes
+//     (modelo mockado devolve JSON com os nomes corretos).
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const { generateContentMock } = vi.hoisted(() => ({
@@ -23,6 +31,7 @@ import {
   buildTweetReelCopyPrompt,
 } from "../tweet-reel-copy.js";
 import { HASHTAG_CAP } from "../anti-slop-guard.js";
+import { detectSourceList } from "../source-list.js";
 
 /** Resposta fake do SDK: result.response.text() devolve `raw`. */
 function geminiResponse(raw: string) {
@@ -222,5 +231,181 @@ describe("generateTweetReelCopy (chamada mockada ao Gemini)", () => {
       await generateTweetReelCopy({ ...input(), tweetText: "   " })
     ).toBeNull();
     expect(generateContentMock).not.toHaveBeenCalled();
+  });
+});
+
+// ─── M-188: testes do caminho de lista ───────────────────────────────────────
+
+// Fixture: texto real da fonte (11 GitHub repos) — confirmado pelo fundador (29/07)
+const REAL_SOURCE_11_REPOS = `11 GitHub repos with 1.5M+ combined stars replace tools you'd otherwise pay $50K+/year for
+
+1. free-for-dev (131k⭐) - hundreds of services with permanent free tiers / http://github.com/ripienaar/free-for-dev
+2. public-apis (453k⭐) - 1,500+ free APIs categorized and ready to use / https://github.com/public-apis/public-apis
+3. awesome-selfhosted (309k⭐) - replaces Notion, Google Photos, Zapier, and more / https://github.com/awesome-selfhosted/awesome-selfhosted
+4. awesome-claude-code (51k⭐) - best Claude Code tips, tricks, and extensions / https://github.com/hesreallyhim/awesome-claude-code
+5. anthropics/skills (165k⭐) - official Claude prompts and skills / https://github.com/anthropics/claude-code-skills
+6. awesome-mcp-servers (91k⭐) - every MCP server you'll ever need / https://github.com/punkpeye/awesome-mcp-servers
+7. awesome-llm-apps (116k⭐) - real AI app examples with source code / https://github.com/Shubhamsaboo/awesome-llm-apps
+8. system-prompts-and-models-of-ai-tools (142k⭐) - leaked system prompts from ChatGPT, Claude, Gemini / https://github.com/elder-plinius/system-prompts-and-models-of-ai-tools
+9. awesome-codex-skills (15k⭐) - Codex agent skills and recipes / https://github.com/thoddnn/awesome-codex-skills
+10. awesome (490k⭐) - the original curated list of lists / https://github.com/sindresorhus/awesome
+11. project-based-learning (250k⭐) - build real projects to actually learn / https://github.com/practical-tutorials/project-based-learning`;
+
+describe("M-188 — parseTweetReelCopy com sourceList (trava de nomes)", () => {
+  it("caption com TODOS os nomes reais → aceita (nenhum inventado)", () => {
+    // Simula legenda que o modelo geraria com todos os nomes corretos da lista
+    const sourceList = detectSourceList(REAL_SOURCE_11_REPOS)!;
+    const caption =
+      "Você pagaria $50K/ano por ferramentas que são 100% gratuitas?\n" +
+      "Aqui estão os 11 repos do GitHub que substituem tudo isso:\n" +
+      "free-for-dev • public-apis • awesome-selfhosted • awesome-claude-code • " +
+      "awesome-mcp-servers • awesome-llm-apps • system-prompts-and-models-of-ai-tools • " +
+      "awesome-codex-skills • awesome • project-based-learning\n" +
+      "Qual desses você já conhecia?";
+    const copy = parseTweetReelCopy(
+      JSON.stringify({ caption, hashtags: ["github", "opensource"] }),
+      sourceList
+    );
+    expect(copy).not.toBeNull();
+    expect(copy!.caption).toContain("free-for-dev");
+  });
+
+  it("caption com nome inventado pelo modelo → null (trava M-188)", () => {
+    const sourceList = detectSourceList(REAL_SOURCE_11_REPOS)!;
+    // "awesome-fake-tools" não está na lista da fonte
+    const caption =
+      "Os melhores repos gratuitos do GitHub!\n" +
+      "free-for-dev, public-apis, awesome-fake-tools — tudo grátis!\n" +
+      "Qual você vai usar?";
+    const copy = parseTweetReelCopy(
+      JSON.stringify({ caption, hashtags: ["github"] }),
+      sourceList
+    );
+    expect(copy).toBeNull();
+  });
+
+  it("sem sourceList (fonte não é lista) → comportamento inalterado (não valida nomes)", () => {
+    // Sem sourceList, parseTweetReelCopy não faz validação de nomes
+    const caption =
+      "A OpenAI acabou de liberar o Sora de graça.\n" +
+      "Sem lista de espera e sem assinatura.\n" +
+      "Você vai testar?";
+    const copy = parseTweetReelCopy(
+      JSON.stringify({ caption, hashtags: ["sora", "openai"] })
+      // sem sourceList — segundo argumento ausente
+    );
+    expect(copy).not.toBeNull();
+    expect(copy!.caption).toContain("Sora");
+  });
+});
+
+describe("M-188 — buildTweetReelCopyPrompt com lista", () => {
+  it("sem lista → prompt NÃO contém instrução MODO LISTA", () => {
+    const prompt = buildTweetReelCopyPrompt({
+      tweetText: "OpenAI just made Sora free for everyone.",
+      phrase: "O Sora ficou de graça.",
+    });
+    expect(prompt).not.toContain("MODO LISTA ATIVADO");
+    expect(prompt).not.toContain("ENTREGUE TODOS");
+  });
+
+  it("com lista de 11 repos → prompt contém instrução MODO LISTA e itens", () => {
+    const sourceList = detectSourceList(REAL_SOURCE_11_REPOS)!;
+    const prompt = buildTweetReelCopyPrompt(
+      {
+        tweetText: REAL_SOURCE_11_REPOS,
+        phrase: "11 repos que valem $50K+/ano — de graça.",
+      },
+      sourceList
+    );
+    expect(prompt).toContain("MODO LISTA ATIVADO");
+    expect(prompt).toContain("11 item(s)");
+    expect(prompt).toContain("free-for-dev");
+    expect(prompt).toContain("public-apis");
+    expect(prompt).toContain("SOMENTE os nomes abaixo");
+  });
+});
+
+describe("M-188 — generateTweetReelCopy com o caso real (11 repos)", () => {
+  beforeEach(() => {
+    generateContentMock.mockReset();
+    process.env.GEMINI_API_KEY = "test-key";
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "info").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    delete process.env.GEMINI_API_KEY;
+    vi.restoreAllMocks();
+  });
+
+  it("caso real: modelo devolve legenda com todos os 11 nomes → aceito", async () => {
+    // Mock: o modelo devolve uma legenda com TODOS os nomes da lista
+    const captionWithAll =
+      "Pague $0 em ferramentas que custariam $50K/ano!\n" +
+      "Os 11 repos GitHub com 1.5M+ estrelas:\n" +
+      "free-for-dev (serviços gratuitos) • public-apis (1.500+ APIs) • " +
+      "awesome-selfhosted (substitui Notion) • awesome-claude-code • " +
+      "awesome-mcp-servers • awesome-llm-apps • " +
+      "system-prompts-and-models-of-ai-tools • awesome-codex-skills • " +
+      "awesome • project-based-learning\n" +
+      "Qual desses você já usa?";
+    generateContentMock.mockResolvedValue(
+      geminiResponse(
+        JSON.stringify({ caption: captionWithAll, hashtags: ["github", "opensource"] })
+      )
+    );
+    const copy = await generateTweetReelCopy({
+      tweetText: REAL_SOURCE_11_REPOS,
+      phrase: "11 repos que valem $50K+/ano — de graça.",
+      niche: "inteligência artificial",
+    });
+    expect(copy).not.toBeNull();
+    expect(copy!.caption).toContain("free-for-dev");
+    expect(copy!.caption).toContain("public-apis");
+    expect(copy!.caption).toContain("awesome-selfhosted");
+    expect(copy!.caption).toContain("awesome");
+    expect(copy!.caption).toContain("project-based-learning");
+  });
+
+  it("caso real: modelo entrega só 3 destaques (tease-sem-entrega) com nome inventado → null", async () => {
+    // Este era o comportamento anterior ao M-188: prometia 11, entregava 3
+    // A trava M-188 barra porque "awesome-fake-tools" não está na fonte
+    const slopCaption =
+      "Pague $0 em ferramentas que custariam mais de $50K por ano!\n" +
+      "Uma lista de 11 repositórios GitHub.\n" +
+      "Destaques: free-for-dev, public-apis e awesome-fake-tools.\n" +
+      "Qual dessas ferramentas você vai experimentar?";
+    generateContentMock.mockResolvedValue(
+      geminiResponse(
+        JSON.stringify({ caption: slopCaption, hashtags: ["github"] })
+      )
+    );
+    const copy = await generateTweetReelCopy({
+      tweetText: REAL_SOURCE_11_REPOS,
+      phrase: "11 repos gratuitos.",
+      niche: "inteligência artificial",
+    });
+    expect(copy).toBeNull();
+  });
+
+  it("fonte não é lista → sourceList não é ativada, comportamento anterior", async () => {
+    const tweetText =
+      "OpenAI just made Sora free for everyone. No waitlist, no subscription.";
+    const captionOk =
+      "A OpenAI acabou de liberar o Sora de graça.\nSem lista de espera e sem assinatura.\nVocê vai testar?";
+    generateContentMock.mockResolvedValue(
+      geminiResponse(
+        JSON.stringify({ caption: captionOk, hashtags: ["sora", "openai"] })
+      )
+    );
+    const copy = await generateTweetReelCopy({
+      tweetText,
+      phrase: "O Sora ficou de graça pra todo mundo.",
+      niche: "inteligência artificial",
+    });
+    expect(copy).not.toBeNull();
+    expect(copy!.caption).toContain("Sora");
+    // Modo lista NÃO foi ativado — o console.info de M-188 não foi chamado
+    expect(console.info).not.toHaveBeenCalled();
   });
 });

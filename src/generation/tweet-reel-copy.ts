@@ -1,17 +1,34 @@
 // src/generation/tweet-reel-copy.ts
 //
 // M-129 — LEGENDA ESPECÍFICA DA NOTÍCIA pro tweet-reel.
+// M-188 — ENTREGA A LISTA quando a fonte é uma lista enumerada.
 //
-// PROBLEMA: a legenda do tweet-reel era genérica (frase + crédito + CTA fixa
-// "Curtiu? Salva e compartilha.") — desperdiça a notícia que o próprio reel
-// carrega. O texto do tweet É a notícia (title do candidato, capturado pelo
-// resolvedor fxtwitter): UMA chamada Gemini gera copy própria (gancho + o que
-// aconteceu + CTA de engajamento) + hashtags específicas do assunto.
+// PROBLEMA ORIGINAL (M-129): a legenda do tweet-reel era genérica (frase +
+// crédito + CTA fixa) — desperdiça a notícia que o próprio reel carrega.
+//
+// PROBLEMA M-188 (queixa do fundador, 29/07): "essa notícia deveria listar os
+// 11 git e seus links como descreve a notícia mas não veio". O motor recebia
+// um tweet que ERA uma lista enumerada (11 GitHub repos) e gerava uma legenda
+// que prometia "uma lista de 11" mas entregava apenas 3 destaques —
+// tease-sem-entrega. Quando a FONTE É UMA LISTA, o VALOR É A LISTA.
 //
 // REGRAS DA CASA (inegociáveis, espelhadas no prompt E em validação
 // determinística — defesa dupla):
 //   • GROUNDING DURO: só fatos presentes no texto do tweet — nada inventado,
 //     nenhum número/data que não esteja lá;
+//   • M-188 LISTA: quando detectSourceList acha N itens, o prompt instrui a IA
+//     a entregar TODOS os N itens (nome + o que faz). Se a lista completa não
+//     couber (≤IG_CAPTION_LIMIT chars), entrega quantos couberem + aviso
+//     honesto de que o restante está na fonte;
+//   • TRAVA DE NOMES (M-188): os nomes na legenda são validados deterministicamente
+//     contra o texto da fonte (caixa/acento normalizados). Nome inventado pela
+//     IA é descartado no parseTweetReelCopy com log. SOMENTE nomes que existem
+//     na fonte passam — nunca a IA pode fabricar um projeto que não está lá;
+//   • LINKS (decisão M-188): no Instagram, links na legenda NÃO são clicáveis.
+//     11 URLs longas poluem e não agregam. A legenda entrega NOME + descrição
+//     (pesquisável). O "Fonte original:" do bloco de crédito já aponta o
+//     usuário para o post onde todos os links estão listados. Não colocamos
+//     URLs da IA (inventadas) nem URLs extraídas na legenda — só na fonte;
 //   • CTA HONESTA: 1 CTA de engajamento (pergunta OU salvar) — NUNCA
 //     link-na-bio/DM/prometer material (detectHardSlopInText barra);
 //   • o CRÉDITO da fonte NUNCA vem da IA — o motor appenda deterministicamente
@@ -25,6 +42,11 @@ import { GoogleGenerativeAI } from "@google/generative-ai";
 import { withModelFallback } from "./gemini-client.js";
 import { detectHardSlopInText, sanitizeHashtags } from "./anti-slop-guard.js";
 import { stripMarkdown } from "../orchestration/publication-row.js";
+import {
+  detectSourceList,
+  formatSourceListForPrompt,
+  type SourceListResult,
+} from "./source-list.js";
 
 export interface TweetReelCopyInput {
   /** Texto do tweet — a NOTÍCIA (title do candidato). Única fonte de fatos. */
@@ -38,6 +60,11 @@ export interface TweetReelCopyInput {
   /** Idioma da legenda. Default: português do Brasil. */
   language?: string;
 }
+
+// M-188 — limite de caracteres do Instagram (2200). A legenda do tweet-reel
+// actual é ~508 chars; uma lista de 11 itens curtos cabe folgado (~800-1000).
+// O piso garante que não cortamos por erro de cálculo.
+const IG_CAPTION_LIMIT = 2200;
 
 export interface TweetReelCopy {
   /** Legenda curta (2-4 linhas) específica da notícia — SEM crédito/URL. */
@@ -82,8 +109,25 @@ const TWEET_REEL_COPY_SYSTEM =
   "Responda APENAS JSON válido, sem markdown, EXATAMENTE: " +
   '{"caption":"<legenda>","hashtags":["<tag1>","<tag2>"]}';
 
+// M-188 — instrução adicional ao system quando a fonte é uma LISTA enumerada.
+// Bloco separado para facilitar leitura e teste do modo lista.
+const TWEET_REEL_LIST_SYSTEM_ADDON =
+  " MODO LISTA (instrução prioritária, prevalece sobre as anteriores quando " +
+  "aplicável): a fonte é uma LISTA ENUMERADA. O VALOR É A LISTA — entregar " +
+  'só "destaques" mata o motivo de salvar o post. ENTREGUE TODOS os itens ' +
+  "que couberem (nome + o que faz em 1 frase curta), na ordem original. " +
+  "SOMENTE os nomes que estão na lista de itens fornecida — NUNCA invente " +
+  "nomes que não estejam lá. Se a lista completa não couber na legenda, " +
+  "entregue quantos couberem e adicione uma linha honesta dizendo que os " +
+  "restantes estão na fonte original (ex.: '+ X mais na fonte original.'). " +
+  "NUNCA prometa 'uma lista de N' e entregue menos SEM esse aviso. " +
+  "PROIBIDO escrever URLs — só nomes (pesquisáveis) e descrições curtas.";
+
 /** Prompt do usuário (PURA, exportada p/ teste — padrão dos vizinhos). */
-export function buildTweetReelCopyPrompt(input: TweetReelCopyInput): string {
+export function buildTweetReelCopyPrompt(
+  input: TweetReelCopyInput,
+  sourceList?: SourceListResult
+): string {
   const lines = [
     `Idioma da legenda: ${input.language?.trim() || "português do Brasil"}.`,
     input.niche?.trim() ? `Nicho da página: ${input.niche.trim()}.` : "",
@@ -92,8 +136,23 @@ export function buildTweetReelCopyPrompt(input: TweetReelCopyInput): string {
       : "",
     `Frase de recontextualização que já aparece NO VÍDEO (não repita literalmente): """${input.phrase.trim()}"""`,
     `Texto do tweet (a notícia — sua ÚNICA fonte de fatos):\n"""${input.tweetText.trim()}"""`,
-  ].filter(Boolean);
-  return lines.join("\n");
+  ];
+
+  // M-188 — quando a fonte é lista, injeta os itens extraídos como instrução
+  // explícita. A IA recebe a lista pré-processada e deve incluir TODOS os nomes
+  // que couberem — o grounding é duplo: prompt instrui + parseTweetReelCopy
+  // valida deterministicamente que os nomes existem na fonte.
+  if (sourceList && sourceList.items.length > 0) {
+    const itemsBlock = formatSourceListForPrompt(sourceList);
+    lines.push(
+      `\nMODO LISTA ATIVADO: a fonte anuncia ${sourceList.announcedCount} itens. ` +
+        `Foram extraídos ${sourceList.items.length} item(s). ` +
+        `ENTREGUE TODOS na legenda (nome + o que faz). ` +
+        `SOMENTE os nomes abaixo — NUNCA invente outros:\n${itemsBlock}`
+    );
+  }
+
+  return lines.filter(Boolean).join("\n");
 }
 
 /**
@@ -105,8 +164,16 @@ export function buildTweetReelCopyPrompt(input: TweetReelCopyInput): string {
  *     URL inventada, clichê de IA, hedging temporal) via detectHardSlopInText;
  * Hashtags são toleradas ausentes ([] — a caption é o núcleo) e SEMPRE passam
  * por sanitizeHashtags (genéricas fora + teto de 8).
+ *
+ * M-188 — quando sourceList é fornecida, valida deterministicamente que os
+ * nomes citados na caption EXISTEM na fonte (normalização de caixa/acento).
+ * Nomes inventados pela IA são loggados e a validação falha → null. Isso
+ * garante grounding mesmo que o modelo fabrique um projeto que não está na lista.
  */
-export function parseTweetReelCopy(raw: string): TweetReelCopy | null {
+export function parseTweetReelCopy(
+  raw: string,
+  sourceList?: SourceListResult
+): TweetReelCopy | null {
   const cleaned = raw
     .trim()
     .replace(/^```(?:json)?\n?/, "")
@@ -136,6 +203,24 @@ export function parseTweetReelCopy(raw: string): TweetReelCopy | null {
   // custo de falso-positivo é baixo e seguro).
   if (detectHardSlopInText(caption).length > 0) return null;
 
+  // M-188 — TRAVA DE NOMES: quando a fonte é lista, verifica que os nomes
+  // citados na caption EXISTEM na fonte original. A IA pode alucinar nomes de
+  // projetos que não estão na lista — isso é a mesma família do bug
+  // "iadescomplicada.com.br" (M-73/M-160): fabricação de referência externa.
+  // Normaliza caixa e acentos antes de comparar (casar "Free-For-Dev" → "free-for-dev").
+  if (sourceList && sourceList.items.length > 0) {
+    const sourceNames = new Set(
+      sourceList.items.map((item) => normalizeForNameCheck(item.name))
+    );
+    const invented = findInventedNames(caption, sourceNames);
+    if (invented.length > 0) {
+      console.warn(
+        `[tweet-reel-copy] M-188 trava de nomes: modelo citou nome(s) não encontrado(s) na fonte: ${invented.join(", ")} — descartando copy (fallback pra legenda determinística)`
+      );
+      return null;
+    }
+  }
+
   const rawTags = Array.isArray(obj.hashtags)
     ? obj.hashtags
         .filter((t): t is string => typeof t === "string")
@@ -147,11 +232,99 @@ export function parseTweetReelCopy(raw: string): TweetReelCopy | null {
   return { caption, hashtags };
 }
 
+// ─── Auxiliares de validação de nomes (M-188) ────────────────────────────────
+
+/**
+ * M-188 — normaliza string para comparação de nomes:
+ *   lower-case + remove acentos + colapsa espaços/hifens.
+ * "Free-For-Dev" → "free for dev"; "awesome-selfhosted" → "awesome selfhosted".
+ * Conservadora: só normaliza, nunca descarta nome válido por detalhe tipográfico.
+ */
+function normalizeForNameCheck(s: string): string {
+  return s
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "") // remove acentos
+    .replace(/[-_]/g, " ")           // hifens/underscore → espaço
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * M-188 — extrai tokens candidatos a "nomes de projeto" de uma caption e
+ * devolve os que NÃO existem na lista de nomes da fonte.
+ *
+ * Estratégia MUITO CONSERVADORA (evita falsos positivos):
+ *   • Só examina tokens que contêm hífen OU underscore — padrão de slug de
+ *     repos GitHub (ex.: "free-for-dev", "public-apis", "awesome-selfhosted").
+ *     Palavras comuns em português (ferramentas, gratuitas, repos) NÃO têm
+ *     hífen e portanto NÃO são candidatos.
+ *   • Um token é "inventado" SE e SOMENTE SE NÃO pode ser encontrado
+ *     (normalizado) na lista da fonte como substring nem a lista como
+ *     substring do token.
+ *   • Se não há candidatos → sem violação (não bloqueia caption sem slugs).
+ *   • Palavras-cola seguras (preposições/artigos solo): "de", "da", "do",
+ *     "para", "em" não aparecem como slugs isolados (têm menos de 4 chars
+ *     com hífen nos dois lados, já coberto pelo mínimo de 4 chars no regex).
+ *
+ * Esta função é PURA e NUNCA lança.
+ */
+function findInventedNames(caption: string, sourceNames: Set<string>): string[] {
+  // Extrai APENAS tokens que contêm pelo menos um hífen ou underscore
+  // (formato slug de repositório: "free-for-dev", "public-apis")
+  const slugTokens =
+    caption.match(/\b[a-z0-9][a-z0-9]*[-_][a-z0-9][-a-z0-9_]*\b/gi) ?? [];
+
+  // Índice invertido: para cada nome da fonte, as suas partes "palavras" (tokens
+  // separados por espaço após normalização). Permite casar "free for dev" com
+  // "free-for-dev" sem deixar "awesome" sozinho casar com "awesome-fake-tools".
+  // A comparação é BIDIRECIONAL mas EXATA: token normalizado ↔ nome normalizado.
+  const sourceNamesArr = [...sourceNames];
+
+  const invented: string[] = [];
+  for (const token of slugTokens) {
+    const norm = normalizeForNameCheck(token);
+    // MATCH EXATO (após normalização): "free for dev" == "free for dev"
+    // OU o nome da fonte é prefixo/sufixo exato do token normalizado (para
+    // permitir variações menores como "anthropics/skills" → "anthropics skills").
+    // NÃO usa substring genérica: "awesome" NÃO casa "awesome fake tools".
+    const foundInSource = sourceNamesArr.some((sourceName) => {
+      if (sourceName === norm) return true;
+      // Permite que o nome da fonte seja mais longo e contenha o token como
+      // parte inteira (ex.: token "public-apis" == "public apis" está em
+      // "public apis" — match exato já cobre)
+      // Permite que o token seja mais específico e contenha o nome da fonte
+      // como prefixo de palavra: "awesome-selfhosted" normalizado é
+      // "awesome selfhosted" e "awesome selfhosted" está em sourceNames → exato.
+      // O único caso onde norm.includes(sourceName) faz sentido SEGURO é quando
+      // sourceName tem pelo menos metade dos caracteres de norm (evita "awesome"
+      // casando "awesome-fake-tools").
+      if (norm.includes(sourceName) && sourceName.length >= norm.length * 0.7) {
+        return true;
+      }
+      if (sourceName.includes(norm) && norm.length >= sourceName.length * 0.7) {
+        return true;
+      }
+      return false;
+    });
+    if (!foundInSource) {
+      invented.push(token);
+    }
+  }
+  return invented;
+}
+
 /**
  * Gera a copy específica da notícia em UMA chamada Gemini (withModelFallback —
  * free tier resiliente: 429 → backoff + flash-lite). NUNCA lança: qualquer
  * falha/indisponibilidade → null e o caller usa a legenda determinística atual
  * (buildTweetReelCaption) — a montagem jamais trava por causa da copy.
+ *
+ * M-188 — quando a fonte é lista enumerada, detectSourceList é executado aqui
+ * (antes da chamada Gemini) e:
+ *   1. O system prompt recebe o addon de MODO LISTA;
+ *   2. O prompt do usuário recebe os itens extraídos (formatSourceListForPrompt);
+ *   3. parseTweetReelCopy recebe o sourceList para validar nomes deterministicamente.
  */
 export async function generateTweetReelCopy(
   input: TweetReelCopyInput
@@ -167,21 +340,39 @@ export async function generateTweetReelCopy(
   // específica não faz sentido; o caller segue com a determinística.
   if (!(input.tweetText ?? "").trim()) return null;
 
+  // M-188 — detecta se a fonte é uma lista enumerada ANTES de chamar o modelo.
+  // null → comportamento exatamente igual ao anterior (fonte não é lista).
+  const sourceList = detectSourceList(input.tweetText);
+  if (sourceList) {
+    console.info(
+      `[tweet-reel-copy] M-188 modo lista: ${sourceList.announcedCount} anunciados, ` +
+        `${sourceList.items.length} extraídos — (${sourceList.items.map((i) => i.name).join(", ")})`
+    );
+  }
+
+  // M-188 — quando é lista, o system instruction recebe o addon de MODO LISTA
+  // (instrução para entregar todos os itens, nunca só "destaques").
+  const systemInstruction = sourceList
+    ? TWEET_REEL_COPY_SYSTEM + TWEET_REEL_LIST_SYSTEM_ADDON
+    : TWEET_REEL_COPY_SYSTEM;
+
   try {
     const genAI = new GoogleGenerativeAI(apiKey);
     const result = await withModelFallback((modelName) =>
       genAI
         .getGenerativeModel({
           model: modelName,
-          systemInstruction: TWEET_REEL_COPY_SYSTEM,
+          systemInstruction,
           generationConfig: {
             responseMimeType: "application/json",
             temperature: COPY_TEMPERATURE,
           },
         })
-        .generateContent(buildTweetReelCopyPrompt(input))
+        // M-188 — passa sourceList para o prompt injetar os itens extraídos
+        .generateContent(buildTweetReelCopyPrompt(input, sourceList ?? undefined))
     );
-    const copy = parseTweetReelCopy(result.response.text());
+    // M-188 — passa sourceList para validar nomes deterministicamente no parse
+    const copy = parseTweetReelCopy(result.response.text(), sourceList ?? undefined);
     if (!copy) {
       console.warn(
         "[tweet-reel-copy] resposta fora do contrato/slop — fallback pra legenda determinística"
