@@ -4,7 +4,7 @@ SaaS de automação de marketing de conteúdo para Instagram: estratégia de mar
 
 ## Mapa do monorepo
 
-- **Raiz** — motor TypeScript (Trigger.dev SDK 4.4.3): `src/` (módulos puros + testes Vitest), `trigger/` (tasks agendadas), `src/python/` (renderização de imagem com Pillow). Deploy: `npx trigger.dev@4.4.3 deploy` (manual).
+- **Raiz** — motor TypeScript (Trigger.dev SDK 4.4.3): `src/` (módulos puros + testes Vitest), `trigger/` (tasks agendadas), `src/python/` (renderização de imagem com Pillow). Deploy: `npm run deploy` (manual; o hook `predeploy` roda o gate de render Python antes — nunca chamar `npx trigger.dev deploy` direto, pula o gate).
 - **`web/`** — dashboard Next.js 15 App Router (Better Auth, Drizzle + Neon Postgres, Stripe), deploy automático na Vercel via push.
 - **Schema canônico:** `web/db/schema.ts` · espelho read-only do motor: `src/db/schema.ts` (manter em sincronia; migração via drizzle-kit a partir de `web/`).
 
@@ -16,7 +16,7 @@ SaaS de automação de marketing de conteúdo para Instagram: estratégia de mar
 
 ## Regras do repositório
 
-- Testes do motor: `npm test` na raiz (Vitest). Web: `npm run build` em `web/` antes de push (Vercel deploya o que chegar).
+- Testes do motor: `npm test` na raiz (Vitest) + `npm run test:render` (gate Python do carrossel tipográfico M-179; roda no CI e automático antes de `npm run deploy`). Web: `npm run build` em `web/` antes de push (Vercel deploya o que chegar).
 - Comandos da Meta Graph API usam a versão única exportada em `src/publish/meta-api-version.ts`.
 - **Nunca** commitar valores de segredos nem escrevê-los em docs — apenas NOMES de env vars (`.env.example` e `web/.env.local.example` são o inventário).
 - Idioma do produto e dos docs: português do Brasil.

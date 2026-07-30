@@ -26,6 +26,14 @@ jobs:
       - run: npm run typecheck
       # tts-generator excluído: sensível a ambiente/rede (M-20 no MELHORIAS.md).
       - run: npx vitest run --exclude "**/tts-generator.test.ts"
+      # M-179 follow-up (a) — gate Python do render tipográfico: a suíte vitest é
+      # TS-only, então regressão em src/python/generate_image.py passaria batida.
+      # Só Pillow: requirements.txt puxa yt-dlp+plugins, desnecessário pro render.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install "Pillow>=10.0.0"
+      - run: npm run test:render
 
   web:
     name: Web (lint + build)
