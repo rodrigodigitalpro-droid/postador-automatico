@@ -199,3 +199,44 @@ describe("DEFAULT_X_WATCHLIST", () => {
     }
   });
 });
+
+// M-189 — REGRESSÃO DO POST-LISTA DECAPITADO. Caso real (30/07): o post-fonte
+// trazia os 11 repos do GitHub completos (~1.400 chars) e o cap de 500 chars
+// guardava só 2,5 itens — o detector do M-188 via "11 anunciados" e 2
+// extraídos, e a legenda não tinha o que entregar. O fundador reportou duas
+// vezes ("novamente não puxou os links"). O dado chegava mutilado NA ORIGEM.
+describe("mapFxTimeline — M-189: post longo (lista) não pode ser decapitado", () => {
+  it("preserva post-lista de ~1.400 chars inteiro (11 itens sobrevivem)", () => {
+    const itens = Array.from({ length: 11 }, (_, i) =>
+      `${i + 1}. repo-numero-${i + 1} (${100 + i}k) - descricao suficientemente longa do item para simular o post real do X
+
+https://github.com/org/repo-numero-${i + 1}`
+    ).join("\n\n");
+    const textoLongo = `11 GitHub repos with 1.5M+ combined stars replace tools you'd otherwise pay $50K+/year for
+
+${itens}`;
+    expect(textoLongo.length).toBeGreaterThan(1000);
+
+    const out = mapFxTimeline(
+      { code: 200, results: [tweet({ text: textoLongo, views: 200_000 })] },
+      "unicodef1wn",
+      OPTS
+    );
+
+    expect(out).toHaveLength(1);
+    const title = out[0].title ?? "";
+    // O ÚLTIMO item tem de sobreviver — era exatamente o que o cap de 500 comia.
+    expect(title).toContain("repo-numero-11");
+    expect(title.length).toBeGreaterThan(1000);
+  });
+
+  it("o cap ainda existe como guarda contra payload absurdo", () => {
+    const absurdo = "x".repeat(9000);
+    const out = mapFxTimeline(
+      { code: 200, results: [tweet({ text: absurdo, views: 200_000 })] },
+      "alguem",
+      OPTS
+    );
+    expect((out[0].title ?? "").length).toBeLessThanOrEqual(3000);
+  });
+});

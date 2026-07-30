@@ -149,7 +149,19 @@ export function mapFxTimeline(
       outer && quoted && outer !== quoted
         ? `${outer}\n\n[post citado] ${quoted}`
         : outer || quoted;
-    const title = combined ? combined.slice(0, 500) : null;
+    // M-189 — CAP DE 500 DECAPITAVA POST-LISTA (caso real do fundador,
+    // 30/07: "novamente não puxou os links na legenda"). O post-fonte trazia
+    // os 11 repos do GitHub COMPLETOS (nome + estrelas + descrição + URL de
+    // cada, ~1.400 chars); o corte em 500 guardava só 2,5 itens — o detector
+    // do M-188 via "11 anunciados" no cabeçalho e 2 extraídos, e a legenda
+    // não tinha o que entregar. A causa NÃO estava no M-188: o dado já
+    // chegava mutilado na origem.
+    //
+    // 3.000 é folgado pro teto do X (posts longos batem ~2.500 com quote) e
+    // barato: este texto vai pro PROMPT (poucos tokens) e pro card do
+    // tweet-print, que já trunca VISUALMENTE por conta própria no render.
+    // O cap continua existindo como guarda contra payload absurdo.
+    const title = combined ? combined.slice(0, 3000) : null;
 
     // Vídeo do próprio post ou do citado (mesmo fallback do resolvedor).
     const rawVideo =

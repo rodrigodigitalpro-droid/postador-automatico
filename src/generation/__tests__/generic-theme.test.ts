@@ -64,22 +64,23 @@ describe("detectGenericTheme (M-167)", () => {
 describe("pickAutoRadarPrintCandidate (M-167)", () => {
   it("escolhe o x-text 'new' de maior score; ignora outras fontes e status", () => {
     const picked = pickAutoRadarPrintCandidate([
-      { status: "new", score: 900, sourcePlatform: "x" },
-      { status: "new", score: 100, sourcePlatform: "x-text" },
-      { status: "new", score: 500, sourcePlatform: "x-text" },
-      { status: "used", score: 9999, sourcePlatform: "x-text" },
+      { status: "new", score: 900, sourcePlatform: "x", title: "com vídeo" },
+      { status: "new", score: 100, sourcePlatform: "x-text", title: "fraco" },
+      { status: "new", score: 500, sourcePlatform: "x-text", title: "o eleito" },
+      { status: "used", score: 9999, sourcePlatform: "x-text", title: "já usado" },
     ]);
     expect(picked).toEqual({
       status: "new",
       score: 500,
       sourcePlatform: "x-text",
+      title: "o eleito",
     });
   });
 
   it("sem x-text novo → null (geração normal)", () => {
     expect(
       pickAutoRadarPrintCandidate([
-        { status: "new", score: 10, sourcePlatform: "reddit" },
+        { status: "new", score: 10, sourcePlatform: "reddit", title: "post do reddit" },
       ])
     ).toBeNull();
   });
