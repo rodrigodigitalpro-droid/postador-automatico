@@ -245,6 +245,17 @@
   to { opacity: 1; transform: none; }
 }
 
+/* W-27 — overlay do drawer de navegação mobile (painel logado). */
+@keyframes mobile-nav-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  [style*="mobile-nav-fade-in"] {
+    animation: none !important;
+  }
+}
+
 /* CTA primário com "respiração" muito sutil (glow pulsa, NÃO move/pisca). */
 @media (prefers-reduced-motion: no-preference) {
   .lp-premium .cta-breathe {

@@ -1,5 +1,5 @@
 import { ThemeProvider } from 'next-themes';
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import { Inter, Space_Grotesk } from 'next/font/google';
 import './globals.css';
 
@@ -27,6 +27,31 @@ export const metadata: Metadata = {
   // promessa aqui (aguardando aprovação das APIs oficiais).
   description:
     'Um estrategista com IA que estuda sua marca, pesquisa o que está em alta agora e transforma isso em conteúdo pronto e publicado no Instagram, Threads e YouTube Shorts. Da estratégia ao post publicado — você decide o quanto quer participar.',
+  // W-27 — PWA: ícone Apple Touch (180x180) para "Adicionar à tela de início" no iOS.
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: 'black-translucent',
+    title: 'Postador',
+  },
+  icons: {
+    apple: '/icons/apple-touch-icon.png',
+  },
+  other: {
+    'mobile-web-app-capable': 'yes',
+  },
+};
+
+// W-27 — viewport e themeColor exportados via `viewport` (Next 15).
+// ATENÇÃO: em Next 15 themeColor pertence ao Viewport, NÃO ao Metadata.
+// Colocar themeColor dentro de `metadata` gera warning no build.
+export const viewport: Viewport = {
+  // theme_color: ciano Nebula (--brand) — hex do oklch(0.797 0.134 211.5).
+  themeColor: '#22d3cb',
+  width: 'device-width',
+  initialScale: 1,
+  // Evita zoom automático no iOS ao focar inputs (padrão UX mobile).
+  maximumScale: 1,
+  userScalable: false,
 };
 
 export default function RootLayout({

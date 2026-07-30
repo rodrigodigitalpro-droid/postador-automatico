@@ -1,0 +1,66 @@
+// W-27 — FONTE ÚNICA DOS ITENS DE NAVEGAÇÃO.
+//
+// Extraído do app-sidebar.tsx para ser compartilhado com o MobileNav (drawer
+// mobile). Garante que sidebar e menu mobile NUNCA divirjam quando uma feature
+// nova adiciona uma rota. Quem quiser alterar o menu altera SÓ AQUI.
+
+import {
+  LayoutDashboard,
+  Target,
+  CalendarDays,
+  Clapperboard,
+  BarChart3,
+  History,
+  CreditCard,
+  Settings,
+  UserRound,
+  ShieldCheck,
+  Radar,
+  MessageCircle,
+} from 'lucide-react';
+
+export type NavItem = {
+  href: string;
+  label: string;
+  icon: typeof LayoutDashboard;
+};
+
+export type NavSection = {
+  label: string;
+  items: NavItem[];
+};
+
+export const NAV_SECTIONS: NavSection[] = [
+  {
+    label: 'Estúdio',
+    items: [
+      { href: '/dashboard', label: 'Fila de conteúdo', icon: LayoutDashboard },
+      { href: '/strategy', label: 'Estratégia', icon: Target },
+      { href: '/radar', label: 'Radar', icon: Radar },
+      { href: '/roteiros', label: 'Roteiros', icon: Clapperboard },
+      { href: '/calendar', label: 'Calendário', icon: CalendarDays },
+    ],
+  },
+  {
+    label: 'Crescimento',
+    items: [
+      { href: '/insights', label: 'Desempenho', icon: BarChart3 },
+      { href: '/history', label: 'Histórico', icon: History },
+      { href: '/engajar', label: 'Pauta de comentários', icon: MessageCircle },
+    ],
+  },
+  {
+    label: 'Conta',
+    items: [
+      { href: '/perfil', label: 'Perfil', icon: UserRound },
+      { href: '/billing', label: 'Planos', icon: CreditCard },
+      { href: '/settings', label: 'Configurações', icon: Settings },
+    ],
+  },
+];
+
+// Seção extra para admins (cosmética — a trava real é server-side em /admin).
+export const NAV_SECTION_ADMIN: NavSection = {
+  label: 'Interno',
+  items: [{ href: '/admin', label: 'Admin', icon: ShieldCheck }],
+};

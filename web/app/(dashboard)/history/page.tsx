@@ -336,20 +336,23 @@ export default async function HistoryPage({
           )}
         </div>
       ) : (
+        /* W-27 — overflow-x-auto para tabela do histórico não estourar em 390px.
+            Colunas Formato e Motivo ocultas em mobile (menos críticas). */
         <TooltipProvider>
         <div className="rounded-lg border bg-card overflow-hidden">
-          <table className="w-full text-sm">
+          <div className="overflow-x-auto">
+          <table className="w-full min-w-[520px] text-sm">
             <thead>
               <tr className="border-b bg-muted/40 text-left text-xs text-muted-foreground">
                 {/* M-108 #C3 — miniatura da mídia do post (capa/1ª imagem). */}
                 <th className="px-4 py-2 font-medium">Post</th>
                 <th className="px-4 py-2 font-medium">Data</th>
-                <th className="px-4 py-2 font-medium">Formato</th>
+                <th className="hidden px-4 py-2 font-medium sm:table-cell">Formato</th>
                 {/* M-108 #C1 — as REDES do post (chips), não mais só a conta-base. */}
                 <th className="px-4 py-2 font-medium">Redes</th>
                 <th className="px-4 py-2 font-medium">Status</th>
                 {/* P1.9 — coluna Motivo: por que uma publicação falhou. */}
-                <th className="px-4 py-2 font-medium">Motivo</th>
+                <th className="hidden px-4 py-2 font-medium sm:table-cell">Motivo</th>
               </tr>
             </thead>
             <tbody>
@@ -447,7 +450,7 @@ export default async function HistoryPage({
                       )}
                     </td>
                     <td className="px-4 py-3 whitespace-nowrap">{formatDate(pub.date)}</td>
-                    <td className="px-4 py-3">{FORMAT_LABEL[pub.format] ?? pub.format}</td>
+                    <td className="hidden px-4 py-3 sm:table-cell">{FORMAT_LABEL[pub.format] ?? pub.format}</td>
                     {/* M-108 #C1 — chips por rede (a INTENÇÃO do post). A conta-base
                         (username) vira texto secundário + tooltip, não some. */}
                     <td className="px-4 py-3">
@@ -504,8 +507,9 @@ export default async function HistoryPage({
                     </td>
                     {/* P1.9/M-108 #C2 — célula Motivo: falha TOTAL mostra o
                         failureReason (trunca + tooltip se longo); falha PARCIAL
-                        lista o motivo por rede, prefixado pela plataforma. */}
-                    <td className="max-w-[280px] px-4 py-3 align-top text-xs text-destructive">
+                        lista o motivo por rede, prefixado pela plataforma.
+                        W-27: hidden em mobile (o status já sinaliza a falha). */}
+                    <td className="hidden max-w-[280px] px-4 py-3 align-top text-xs text-destructive sm:table-cell">
                       {reason ? (
                         isLong ? (
                           <Tooltip>
@@ -538,6 +542,7 @@ export default async function HistoryPage({
               })}
             </tbody>
           </table>
+          </div>
         </div>
 
         {/* AUD-F9 — rodapé de paginação: Anterior/Próxima via ?page=N. Só aparece

@@ -52,11 +52,15 @@ function AlertDialogContent({ className, children, ...props }: React.HTMLAttribu
   return (
     <AlertDialogPortal>
       <AlertDialogOverlay />
+      {/* W-27 — dialog mobile-safe: mx-4 garante margens em 390px; max-h e
+          overflow-y-auto evitam que o dialog passe da tela em celulares pequenos. */}
       <div
         role="alertdialog"
         aria-modal="true"
         className={cn(
-          "fixed left-[50%] top-[50%] z-50 translate-x-[-50%] translate-y-[-50%] w-full max-w-lg rounded-lg border bg-background p-6 shadow-lg",
+          "fixed left-[50%] top-[50%] z-50 translate-x-[-50%] translate-y-[-50%]",
+          "w-[calc(100vw-2rem)] max-w-lg max-h-[90dvh] overflow-y-auto",
+          "rounded-lg border bg-background p-6 shadow-lg",
           className
         )}
         onClick={(e) => e.stopPropagation()}

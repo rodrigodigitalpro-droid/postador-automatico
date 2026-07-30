@@ -2,22 +2,12 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import {
-  LayoutDashboard,
-  Target,
-  CalendarDays,
-  Clapperboard,
-  BarChart3,
-  History,
-  CreditCard,
-  Settings,
-  UserRound,
-  ShieldCheck,
-  Zap,
-  Radar,
-  MessageCircle,
-} from 'lucide-react';
+import { Zap } from 'lucide-react';
 import { SignOutButton } from '@/components/sign-out-button';
+// W-27 — estrutura de navegação extraída para módulo compartilhado com
+// o MobileNav. Alterar rotas/ícones aqui (nav-sections.ts) atualiza
+// automaticamente tanto a sidebar desktop quanto o menu mobile.
+import { NAV_SECTIONS, NAV_SECTION_ADMIN } from '@/components/nav-sections';
 
 // ============================================================
 // APP SIDEBAR — "console de estúdio" (visão Creator × Tech)
@@ -25,42 +15,6 @@ import { SignOutButton } from '@/components/sign-out-button';
 // nos estados ativos, seções com eyebrows de estúdio. O contraste com o
 // conteúdo em pergaminho é a assinatura visual do produto.
 // ============================================================
-
-const SECTIONS: Array<{
-  label: string;
-  items: Array<{ href: string; label: string; icon: typeof LayoutDashboard }>;
-}> = [
-  {
-    label: 'Estúdio',
-    items: [
-      { href: '/dashboard', label: 'Fila de conteúdo', icon: LayoutDashboard },
-      { href: '/strategy', label: 'Estratégia', icon: Target },
-      // M-111 — Radar de virais: vitrine de curadoria (visível pra todos; a
-      // página mostra empty-state honesto pra quem ainda não tem o radar ligado).
-      { href: '/radar', label: 'Radar', icon: Radar },
-      { href: '/roteiros', label: 'Roteiros', icon: Clapperboard },
-      { href: '/calendar', label: 'Calendário', icon: CalendarDays },
-    ],
-  },
-  {
-    label: 'Crescimento',
-    items: [
-      { href: '/insights', label: 'Desempenho', icon: BarChart3 },
-      { href: '/history', label: 'Histórico', icon: History },
-      // M-182 — Pauta de comentários: rotina diária de engajamento ativo.
-      // Posts em alta do nicho + rascunho pronto → fundador comenta manualmente.
-      { href: '/engajar', label: 'Pauta de comentários', icon: MessageCircle },
-    ],
-  },
-  {
-    label: 'Conta',
-    items: [
-      { href: '/perfil', label: 'Perfil', icon: UserRound },
-      { href: '/billing', label: 'Planos', icon: CreditCard },
-      { href: '/settings', label: 'Configurações', icon: Settings },
-    ],
-  },
-];
 
 interface AppSidebarProps {
   /** Nome ou e-mail exibido no rodapé do rail. */
@@ -78,16 +32,11 @@ export function AppSidebar({ userLabel, userImage, isAdmin }: AppSidebarProps) {
   const pathname = usePathname();
   const initial = (userLabel.trim()[0] ?? '?').toUpperCase();
 
+  // W-27 — consome a fonte única de seções (nav-sections.ts).
   // Seções fixas + (cosmético) seção Interno só para admins.
   const sections = isAdmin
-    ? [
-        ...SECTIONS,
-        {
-          label: 'Interno',
-          items: [{ href: '/admin', label: 'Admin', icon: ShieldCheck }],
-        },
-      ]
-    : SECTIONS;
+    ? [...NAV_SECTIONS, NAV_SECTION_ADMIN]
+    : NAV_SECTIONS;
 
   return (
     <aside className="hidden w-64 shrink-0 border-r border-sidebar-border bg-sidebar text-sidebar-foreground md:flex md:flex-col">

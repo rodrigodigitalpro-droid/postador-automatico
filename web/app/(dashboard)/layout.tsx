@@ -5,6 +5,8 @@ import { auth } from '@/lib/auth';
 import { isAdminEmail } from '@/lib/admin';
 import { getUserAccess } from '@/lib/access';
 import { AppSidebar } from '@/components/app-sidebar';
+// W-27 — menu hambúrguer mobile (visível apenas em <md).
+import { MobileNav } from '@/components/mobile-nav';
 
 // M-148 — rotas que o usuário SUSPENSO (sem plano/trial vencido) ainda pode
 // ver: reativar o pagamento e mexer na própria conta. Todo o resto redireciona
@@ -43,16 +45,38 @@ export default async function DashboardLayout({
     }
   }
 
+  const userLabel = session.user.name || session.user.email;
+  const userImage = session.user.image;
+  const isAdmin = isAdminEmail(session.user.email);
+
   return (
-    <div className="flex min-h-screen">
-      {/* Console de estúdio (Creator × Tech) */}
+    <div className="flex min-h-screen flex-col md:flex-row">
+      {/* Console de estúdio desktop (Creator × Tech) — oculto em mobile */}
       <AppSidebar
-        userLabel={session.user.name || session.user.email}
-        userImage={session.user.image}
-        isAdmin={isAdminEmail(session.user.email)}
+        userLabel={userLabel}
+        userImage={userImage}
+        isAdmin={isAdmin}
       />
-      {/* Main content */}
-      <main className="min-w-0 flex-1 p-6 md:p-8">{children}</main>
+
+      {/* W-27 — coluna principal: header mobile (hambúrguer) + conteúdo */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* Header mobile: visível APENAS em <md. Em desktop a sidebar já tem a marca. */}
+        <header className="flex h-14 shrink-0 items-center gap-3 border-b border-border bg-background px-4 md:hidden">
+          <MobileNav
+            userLabel={userLabel}
+            userImage={userImage}
+            isAdmin={isAdmin}
+          />
+          {/* Nome da marca no centro do header mobile */}
+          <span className="font-heading text-sm font-bold text-foreground">
+            Postador
+          </span>
+        </header>
+
+        {/* Conteúdo das páginas */}
+        <main className="min-w-0 flex-1 p-4 md:p-8">{children}</main>
+      </div>
+
       {/* W-06 — feedback visual de ações (sonner) */}
       <Toaster richColors position="top-right" />
     </div>

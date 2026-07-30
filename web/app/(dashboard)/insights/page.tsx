@@ -409,7 +409,8 @@ export default async function InsightsPage() {
             </div>
           )}
 
-          {/* Top posts */}
+          {/* Top posts — W-27: overflow-x-auto pra mobile; colunas secundárias
+              (Pilar, Etapa, Coletado) ocultas em telas < sm. */}
           {topPosts.length > 0 && (
             <div className="overflow-hidden rounded-lg border bg-card">
               <div className="border-b bg-muted/40 px-4 py-3">
@@ -418,40 +419,42 @@ export default async function InsightsPage() {
                   As 5 de maior engajamento.
                 </p>
               </div>
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b text-left text-xs text-muted-foreground">
-                    <th className="px-4 py-2 font-medium">Publicação</th>
-                    <th className="px-4 py-2 font-medium">Pilar</th>
-                    <th className="px-4 py-2 font-medium">Etapa</th>
-                    <th className="px-4 py-2 text-right font-medium">Alcance</th>
-                    <th className="px-4 py-2 text-right font-medium">Engajamento</th>
-                    <th className="px-4 py-2 text-right font-medium">Cliques</th>
-                    {/* P2 — quando cada post teve as métricas coletadas. */}
-                    <th className="px-4 py-2 text-right font-medium">Coletado</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {topPosts.map((r) => (
-                    <tr key={r.id} className="border-b last:border-0">
-                      <td className="max-w-[240px] truncate px-4 py-3">
-                        {r.caption?.split('\n')[0] || FORMAT_LABEL[r.format] || r.format}
-                      </td>
-                      <td className="px-4 py-3">{r.pillar ?? '—'}</td>
-                      <td className="px-4 py-3">
-                        {r.funnelStage ? STAGE_LABEL[r.funnelStage] ?? r.funnelStage : '—'}
-                      </td>
-                      <td className="px-4 py-3 text-right">{num(r.reach)}</td>
-                      <td className="px-4 py-3 text-right font-medium">{pct(rateOf(r))}</td>
-                      <td className="px-4 py-3 text-right">{num(clicksByPub.get(r.id) ?? 0)}</td>
-                      {/* P2 — coleta pendente (null) em vez de zero enganoso. */}
-                      <td className="px-4 py-3 text-right text-xs text-muted-foreground">
-                        {relativeSince(r.metricsCollectedAt) ?? 'coleta pendente'}
-                      </td>
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[480px] text-sm">
+                  <thead>
+                    <tr className="border-b text-left text-xs text-muted-foreground">
+                      <th className="px-4 py-2 font-medium">Publicação</th>
+                      <th className="hidden px-4 py-2 font-medium sm:table-cell">Pilar</th>
+                      <th className="hidden px-4 py-2 font-medium sm:table-cell">Etapa</th>
+                      <th className="px-4 py-2 text-right font-medium">Alcance</th>
+                      <th className="px-4 py-2 text-right font-medium">Eng.</th>
+                      <th className="hidden px-4 py-2 text-right font-medium sm:table-cell">Cliques</th>
+                      {/* P2 — quando cada post teve as métricas coletadas. */}
+                      <th className="hidden px-4 py-2 text-right font-medium sm:table-cell">Coletado</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {topPosts.map((r) => (
+                      <tr key={r.id} className="border-b last:border-0">
+                        <td className="max-w-[140px] truncate px-4 py-3 sm:max-w-[240px]">
+                          {r.caption?.split('\n')[0] || FORMAT_LABEL[r.format] || r.format}
+                        </td>
+                        <td className="hidden px-4 py-3 sm:table-cell">{r.pillar ?? '—'}</td>
+                        <td className="hidden px-4 py-3 sm:table-cell">
+                          {r.funnelStage ? STAGE_LABEL[r.funnelStage] ?? r.funnelStage : '—'}
+                        </td>
+                        <td className="px-4 py-3 text-right">{num(r.reach)}</td>
+                        <td className="px-4 py-3 text-right font-medium">{pct(rateOf(r))}</td>
+                        <td className="hidden px-4 py-3 text-right sm:table-cell">{num(clicksByPub.get(r.id) ?? 0)}</td>
+                        {/* P2 — coleta pendente (null) em vez de zero enganoso. */}
+                        <td className="hidden px-4 py-3 text-right text-xs text-muted-foreground sm:table-cell">
+                          {relativeSince(r.metricsCollectedAt) ?? 'coleta pendente'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
         </>
@@ -485,41 +488,44 @@ function SegmentTable({
 }) {
   const maxRate = Math.max(...segments.map((s) => s.avgRate ?? 0), 0.0001);
   return (
+    // W-27 — overflow-x-auto para tabelas em mobile (390px).
     <div className="overflow-hidden rounded-lg border bg-card">
       <div className="border-b bg-muted/40 px-4 py-3">
         <h2 className="text-base font-semibold">{title}</h2>
         <p className="text-xs text-muted-foreground">{description}</p>
       </div>
-      <table className="w-full text-sm">
-        <thead>
-          <tr className="border-b text-left text-xs text-muted-foreground">
-            <th className="px-4 py-2 font-medium">{labelHeader}</th>
-            <th className="px-4 py-2 text-right font-medium">Posts</th>
-            <th className="px-4 py-2 text-right font-medium">Alcance</th>
-            <th className="px-4 py-2 font-medium">Engajamento médio</th>
-          </tr>
-        </thead>
-        <tbody>
-          {segments.map((seg) => (
-            <tr key={seg.key} className="border-b last:border-0">
-              <td className="px-4 py-3 font-medium">{renderLabel(seg.key)}</td>
-              <td className="px-4 py-3 text-right">{num(seg.posts)}</td>
-              <td className="px-4 py-3 text-right">{num(seg.totalReach)}</td>
-              <td className="px-4 py-3">
-                <div className="flex items-center gap-2">
-                  <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
-                    <div
-                      className="h-full rounded-full bg-primary"
-                      style={{ width: `${((seg.avgRate ?? 0) / maxRate) * 100}%` }}
-                    />
-                  </div>
-                  <span className="w-14 text-right font-medium">{pct(seg.avgRate)}</span>
-                </div>
-              </td>
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[400px] text-sm">
+          <thead>
+            <tr className="border-b text-left text-xs text-muted-foreground">
+              <th className="px-4 py-2 font-medium">{labelHeader}</th>
+              <th className="hidden px-4 py-2 text-right font-medium sm:table-cell">Posts</th>
+              <th className="hidden px-4 py-2 text-right font-medium sm:table-cell">Alcance</th>
+              <th className="px-4 py-2 font-medium">Engajamento médio</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {segments.map((seg) => (
+              <tr key={seg.key} className="border-b last:border-0">
+                <td className="px-4 py-3 font-medium">{renderLabel(seg.key)}</td>
+                <td className="hidden px-4 py-3 text-right sm:table-cell">{num(seg.posts)}</td>
+                <td className="hidden px-4 py-3 text-right sm:table-cell">{num(seg.totalReach)}</td>
+                <td className="px-4 py-3">
+                  <div className="flex items-center gap-2">
+                    <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
+                      <div
+                        className="h-full rounded-full bg-primary"
+                        style={{ width: `${((seg.avgRate ?? 0) / maxRate) * 100}%` }}
+                      />
+                    </div>
+                    <span className="w-14 text-right font-medium">{pct(seg.avgRate)}</span>
+                  </div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
