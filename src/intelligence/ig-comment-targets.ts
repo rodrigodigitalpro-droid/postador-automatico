@@ -107,8 +107,9 @@ export function mapBizDiscoveryMedia(
     const comments =
       typeof item.comments_count === "number" ? item.comments_count : 0;
 
-    // Caption truncada a 400 chars — suficiente para o gerador de rascunho.
-    const title = item.caption ? item.caption.slice(0, 400) : null;
+    // Caption truncada a 2000 chars (cap do IG é 2200) — 400 era insuficiente
+    // para posts densos (listas, tutoriais), gerando rascunhos sobre fragmento.
+    const title = item.caption ? item.caption.slice(0, 2000) : null;
 
     // Thumbnail: vídeos devolvem thumbnail_url; imagens não precisam.
     const thumbnailUrl = item.thumbnail_url ?? null;

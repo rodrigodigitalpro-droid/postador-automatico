@@ -194,7 +194,8 @@ export function parseTweetReelCopy(
   // stripMarkdown na frase do buildTweetReelCaption).
   const caption =
     typeof obj.caption === "string" ? stripMarkdown(obj.caption).trim() : "";
-  if (caption.length < MIN_CAPTION_CHARS || caption.length > MAX_CAPTION_CHARS) {
+  const maxCaptionChars = sourceList ? IG_CAPTION_LIMIT : MAX_CAPTION_CHARS;
+  if (caption.length < MIN_CAPTION_CHARS || caption.length > maxCaptionChars) {
     return null;
   }
 

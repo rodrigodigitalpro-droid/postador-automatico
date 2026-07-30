@@ -409,3 +409,59 @@ describe("M-188 — generateTweetReelCopy com o caso real (11 repos)", () => {
     expect(console.info).not.toHaveBeenCalled();
   });
 });
+
+// M-189b — A LEGENDA-LISTA MORRIA NO PARSER POR TAMANHO. Irmão do M-189: o cap
+// de 500 chars mutilava a fonte na ENTRADA; este teto de 600 no parser matava a
+// entrega na SAÍDA. Uma lista de 11 itens com descrição passa de 800 chars, e
+// parseTweetReelCopy devolvia null — o caller caía no fallback determinístico
+// genérico (a assinatura que o fundador viu: hashtags #inteligenciaartificial
+// #viral #reels). As DUAS causas estavam empilhadas no mesmo post real.
+describe("M-189b — legenda longa sobrevive quando a fonte é LISTA", () => {
+  const itensLongos = [
+    "free-for-dev (109k) — serviços gratuitos pra quem constrói software",
+    "public-apis (398k) — APIs públicas de todas as categorias",
+    "awesome-selfhosted (270k) — software livre pra hospedar você mesmo",
+    "awesome-claude-code (12k) — comandos e workflows do Claude Code",
+    "awesome-mcp-servers (85k) — servidores MCP prontos pra usar",
+    "awesome-llm-apps (75k) — apps de LLM com RAG e agentes",
+    "system-prompts-and-models-of-ai-tools (98k) — prompts internos vazados",
+    "awesome-codex-skills (3k) — skills prontas pro Codex",
+    "awesome (415k) — a lista das listas",
+    "project-based-learning (250k) — aprenda construindo projetos reais",
+  ].join("\n");
+
+  const captionLonga =
+    "Você pagaria $50 mil por ano por ferramentas que são 100% gratuitas?\n" +
+    "Os 11 repositórios do GitHub que substituem tudo isso:\n" +
+    itensLongos +
+    "\nQual desses você já conhecia?";
+
+  it("caption de ~800 chars com a lista inteira → ACEITA em modo lista", () => {
+    expect(captionLonga.length).toBeGreaterThan(600);
+    const sourceList = detectSourceList(REAL_SOURCE_11_REPOS)!;
+    const copy = parseTweetReelCopy(
+      JSON.stringify({ caption: captionLonga, hashtags: ["github", "opensource"] }),
+      sourceList
+    );
+    expect(copy).not.toBeNull();
+    // o ÚLTIMO item precisa estar lá — era o que o teto de 600 comia
+    expect(copy!.caption).toContain("project-based-learning");
+  });
+
+  it("a MESMA caption longa sem fonte-lista → segue rejeitada (teto de 600 intacto)", () => {
+    const copy = parseTweetReelCopy(
+      JSON.stringify({ caption: captionLonga, hashtags: ["github"] })
+    );
+    expect(copy).toBeNull();
+  });
+
+  it("modo lista não vira barra livre: acima do limite do Instagram → null", () => {
+    const sourceList = detectSourceList(REAL_SOURCE_11_REPOS)!;
+    const absurda = "free-for-dev public-apis " + "x".repeat(2400);
+    const copy = parseTweetReelCopy(
+      JSON.stringify({ caption: absurda, hashtags: ["github"] }),
+      sourceList
+    );
+    expect(copy).toBeNull();
+  });
+});

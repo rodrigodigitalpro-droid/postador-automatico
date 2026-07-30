@@ -117,11 +117,20 @@ describe("mapBizDiscoveryMedia (M-182 — fonte IG)", () => {
     expect(result[0].thumbnailUrl).toBe("https://cdninstagram.com/thumb.jpg");
   });
 
-  it("trunca caption a 400 chars", () => {
-    const longCaption = "A".repeat(600);
-    const item = mediaItem({ id: "long", caption: longCaption });
+  // M-189b — o cap era 400 e decapitava post denso: o rascunho de comentário
+  // saía escrito sobre um quinto do post-alvo. Mesma doença do M-189 (cap que
+  // fazia sentido pra ranquear vira bug quando o campo vira matéria-prima).
+  // 2000 acomoda o post real do Instagram (limite da rede é 2200).
+  it("post denso chega INTEIRO ao gerador de rascunho", () => {
+    const item = mediaItem({ id: "densa", caption: "A".repeat(1800) });
     const result = mapBizDiscoveryMedia([item], "alguem", OPTS);
-    expect(result[0].title).toHaveLength(400);
+    expect(result[0].title).toHaveLength(1800);
+  });
+
+  it("o cap ainda existe como guarda contra caption absurda", () => {
+    const item = mediaItem({ id: "long", caption: "A".repeat(3000) });
+    const result = mapBizDiscoveryMedia([item], "alguem", OPTS);
+    expect(result[0].title).toHaveLength(2000);
   });
 
   it("conta não-business que não retorna mídia → lista vazia (sem crash)", () => {
