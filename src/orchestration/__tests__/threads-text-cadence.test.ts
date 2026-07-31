@@ -118,6 +118,56 @@ describe("parseThreadsWindow / isWithinThreadsWindow (M-141)", () => {
   });
 });
 
+// ── M-190 — DESLIGAMENTO DO TEXTO PURO (conta @inteligenciafelix, 30/07/2026) ──
+// Dado real: 11 posts de texto puro no período, ZERO curtidas, alcance 1-68.
+// Decisão do fundador: desligar por enquanto. A forma correta é via configuração
+// DE CONTA (threadsTextIntervalHours = -1), NÃO no código nem no env:
+//   • código = afeta todos os clientes do SaaS (produto multi-tenant).
+//   • env global = afeta contas que não escolheram desligar; além disso, -1
+//     na coluna ignora o env (sentinela F2/M-108 foi implementada exatamente
+//     pra isso: '0' no painel caia no env; '-1' corta antes).
+//   • coluna da conta = decisão isolada, reversível no painel /settings,
+//     sem redeploy, sem impacto em outros clientes.
+// Quando o fundador quiser religar: painel /settings → "Threads — texto puro"
+// → selecionar o intervalo desejado (ex: "4h"). Isso grava um valor > 0 na
+// coluna e o cron volta a funcionar na próxima hora.
+// Comando SQL para produção (precisa autorização do orquestrador antes de rodar):
+//   UPDATE social_accounts
+//   SET threads_text_interval_hours = -1
+//   WHERE platform = 'instagram'
+//     AND user_id = '<userId-do-Rodrigo>';
+// (A coluna fica na conta INSTAGRAM — ela é a "fonte do tom de marca" que o
+//  enqueue-threads-text itera; a conta Threads é só o destino de publicação.)
+
+describe("M-190 — desligamento do texto puro por conta (multi-tenant safe)", () => {
+  it("threadsTextIntervalHours = -1 → resolveThreadsTextIntervalHours retorna 0 (sem post)", () => {
+    // Com 0, o trigger exclui a conta do intervalByAccount → skipped++, sem IA,
+    // sem inserção no banco. Isso é o contrato de "nenhum texto puro enfileirado".
+    expect(resolveThreadsTextIntervalHours(-1, 0)).toBe(0);
+  });
+
+  it("env positivo NÃO reativa a conta desligada (isolamento multi-tenant)", () => {
+    // Se outro cliente tiver THREADS_TEXT_INTERVAL_HOURS=4 no env, a conta do
+    // fundador com -1 AINDA fica desligada. O sentinela corta ANTES do fallback.
+    expect(resolveThreadsTextIntervalHours(-1, 4)).toBe(0);
+    expect(resolveThreadsTextIntervalHours(-1, 24)).toBe(0);
+  });
+
+  it("religar: qualquer valor > 0 na coluna retoma a cadência normalmente", () => {
+    // Quando o fundador quiser religar no painel, basta selecionar um intervalo.
+    expect(resolveThreadsTextIntervalHours(4, 0)).toBe(4);
+    expect(resolveThreadsTextIntervalHours(6, 0)).toBe(6);
+    expect(resolveThreadsTextIntervalHours(24, 0)).toBe(24);
+  });
+
+  it("conta com coluna 0 (default) segue usando o env — outros clientes intactos", () => {
+    // Contas que nunca tocaram no painel (default 0) continuam recebendo posts
+    // caso o admin coloque THREADS_TEXT_INTERVAL_HOURS no env. Isolamento correto.
+    expect(resolveThreadsTextIntervalHours(0, 4)).toBe(4);
+    expect(resolveThreadsTextIntervalHours(null, 4)).toBe(4);
+  });
+});
+
 // ── review M-141 — folga de cron (mata o drift de +1h/dia) ──
 import { THREADS_DUE_SLACK_MS } from "../threads-text-cadence.js";
 

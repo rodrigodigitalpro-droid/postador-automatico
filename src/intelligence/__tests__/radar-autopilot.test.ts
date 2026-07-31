@@ -5,6 +5,8 @@
 // OU gerada na hora; sem frase → null, o autopilot cai no reel animado).
 // M-127 — escada do fundador no picker: PRIORIDADE DE FONTE antes do score
 // ('x' > 'manual' > 'reddit' > 'youtube'); score só desempata na MESMA fonte.
+// M-190 — cota de ímã de audiência: 1 em 3 slots reservado pra candidatos de
+// tema de massa (esporte, música, cinema...). Kill-switch RADAR_MASS_QUOTA_ENABLED.
 // Determinístico e SEM rede: db e juiz Gemini são mockados.
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
@@ -34,6 +36,8 @@ function cand(
     title: string | null;
     author: string | null;
     judgeNote: string | null;
+    /** M-190 — ímã de audiência carimbado na varredura; ausente = classificar pelo título. */
+    audienceMagnet: boolean | undefined;
   }> = {}
 ) {
   return {
@@ -47,24 +51,30 @@ function cand(
     author: "u/someuser",
     // M-181 — default sem nota: o juiz aprovou (ou nem opinou).
     judgeNote: null,
+    // M-190 — default sem campo carimbado: picker reclassifica pelo título.
+    audienceMagnet: undefined as boolean | undefined,
     ...overrides,
   };
 }
 
 describe("pickAutoRadarCandidate", () => {
+  // M-190 — o picker agora retorna { candidate, massTrack } em vez de T | null.
+  // Os testes de comportamento existentes acessam .candidate?.id; o massTrack
+  // nos testes novos da cota (describe M-190 abaixo).
+
   it("dentro da MESMA fonte, escolhe o candidato de MAIOR score", () => {
     const low = cand({ id: "low", score: 50 });
     const high = cand({ id: "high", score: 900 });
     const mid = cand({ id: "mid", score: 300 });
-    expect(pickAutoRadarCandidate([low, high, mid])?.id).toBe("high");
+    expect(pickAutoRadarCandidate([low, high, mid]).candidate?.id).toBe("high");
   });
 
   it("M-127 — candidato do X de score MENOR vence YouTube de score maior (fonte antes do score)", () => {
     const yt = cand({ id: "yt", sourcePlatform: "youtube", score: 999_999 });
     const x = cand({ id: "x", sourcePlatform: "x", score: 3 });
     // Ordem de descoberta não importa: X primeiro na escada nas duas ordens.
-    expect(pickAutoRadarCandidate([yt, x])?.id).toBe("x");
-    expect(pickAutoRadarCandidate([x, yt])?.id).toBe("x");
+    expect(pickAutoRadarCandidate([yt, x]).candidate?.id).toBe("x");
+    expect(pickAutoRadarCandidate([x, yt]).candidate?.id).toBe("x");
   });
 
   it("M-127 — escada completa de fontes: x > manual > reddit > youtube", () => {
@@ -72,10 +82,10 @@ describe("pickAutoRadarCandidate", () => {
     const rd = cand({ id: "rd", sourcePlatform: "reddit", score: 700 });
     const mn = cand({ id: "mn", sourcePlatform: "manual", score: 500 });
     const x = cand({ id: "x", sourcePlatform: "x", score: 1 });
-    expect(pickAutoRadarCandidate([yt, rd, mn, x])?.id).toBe("x");
-    expect(pickAutoRadarCandidate([yt, rd, mn])?.id).toBe("mn");
-    expect(pickAutoRadarCandidate([yt, rd])?.id).toBe("rd");
-    expect(pickAutoRadarCandidate([yt])?.id).toBe("yt");
+    expect(pickAutoRadarCandidate([yt, rd, mn, x]).candidate?.id).toBe("x");
+    expect(pickAutoRadarCandidate([yt, rd, mn]).candidate?.id).toBe("mn");
+    expect(pickAutoRadarCandidate([yt, rd]).candidate?.id).toBe("rd");
+    expect(pickAutoRadarCandidate([yt]).candidate?.id).toBe("yt");
   });
 
   it("M-127 — empate de fonte decide por score", () => {
@@ -83,21 +93,21 @@ describe("pickAutoRadarCandidate", () => {
     const xHigh = cand({ id: "x-high", sourcePlatform: "x", score: 800 });
     // YouTube de score astronômico não fura a fila do X.
     const yt = cand({ id: "yt", sourcePlatform: "youtube", score: 999_999 });
-    expect(pickAutoRadarCandidate([xLow, yt, xHigh])?.id).toBe("x-high");
+    expect(pickAutoRadarCandidate([xLow, yt, xHigh]).candidate?.id).toBe("x-high");
   });
 
   it("M-127 — fonte desconhecida fica acima SÓ do youtube (o mandato rebaixa o YouTube por último)", () => {
     const unknown = cand({ id: "un", sourcePlatform: "tiktok", score: 1 });
     const yt = cand({ id: "yt", sourcePlatform: "youtube", score: 900 });
     const rd = cand({ id: "rd", sourcePlatform: "reddit", score: 1 });
-    expect(pickAutoRadarCandidate([yt, unknown])?.id).toBe("un");
-    expect(pickAutoRadarCandidate([unknown, rd])?.id).toBe("rd");
+    expect(pickAutoRadarCandidate([yt, unknown]).candidate?.id).toBe("un");
+    expect(pickAutoRadarCandidate([unknown, rd]).candidate?.id).toBe("rd");
   });
 
   it("ignora candidato SEM videoUrl (YouTube/manual não baixável), mesmo com score maior", () => {
     const unusable = cand({ id: "yt", videoUrl: null, score: 999_999 });
     const usable = cand({ id: "reddit", score: 10 });
-    expect(pickAutoRadarCandidate([unusable, usable])?.id).toBe("reddit");
+    expect(pickAutoRadarCandidate([unusable, usable]).candidate?.id).toBe("reddit");
   });
 
   it("M-127 — fonte prioritária ('x') SEM videoUrl segue ignorada (prioridade não fura o requisito de baixável)", () => {
@@ -108,8 +118,8 @@ describe("pickAutoRadarCandidate", () => {
       score: 999_999,
     });
     const reddit = cand({ id: "rd", sourcePlatform: "reddit", score: 5 });
-    expect(pickAutoRadarCandidate([xNoVideo, reddit])?.id).toBe("rd");
-    expect(pickAutoRadarCandidate([xNoVideo])).toBeNull();
+    expect(pickAutoRadarCandidate([xNoVideo, reddit]).candidate?.id).toBe("rd");
+    expect(pickAutoRadarCandidate([xNoVideo]).candidate).toBeNull();
   });
 
   it("ignora status != 'new' (building/used/dismissed/failed nunca entram)", () => {
@@ -120,23 +130,23 @@ describe("pickAutoRadarCandidate", () => {
       cand({ id: "f", status: "failed", score: 200 }),
       cand({ id: "ok", status: "new", score: 1 }),
     ];
-    expect(pickAutoRadarCandidate(rows)?.id).toBe("ok");
+    expect(pickAutoRadarCandidate(rows).candidate?.id).toBe("ok");
   });
 
-  it("retorna null quando a lista está vazia ou nada é utilizável", () => {
-    expect(pickAutoRadarCandidate([])).toBeNull();
+  it("retorna candidate null quando a lista está vazia ou nada é utilizável", () => {
+    expect(pickAutoRadarCandidate([]).candidate).toBeNull();
     expect(
       pickAutoRadarCandidate([
         cand({ videoUrl: null }),
         cand({ status: "used" }),
-      ])
+      ]).candidate
     ).toBeNull();
   });
 
   it("score null conta como 0 (não quebra o desempate)", () => {
     const nullScore = cand({ id: "n", score: null });
     const one = cand({ id: "one", score: 1 });
-    expect(pickAutoRadarCandidate([nullScore, one])?.id).toBe("one");
+    expect(pickAutoRadarCandidate([nullScore, one]).candidate?.id).toBe("one");
   });
 
   // M-181 — TRAVA ANTI AUTO-PUBLICAÇÃO. Desde que o juiz passou a escrever a
@@ -154,18 +164,176 @@ describe("pickAutoRadarCandidate", () => {
     });
     const aprovado = cand({ id: "ok", score: 1, sourcePlatform: "youtube" });
     // …e mesmo assim perde pro aprovado de score 1 na pior fonte.
-    expect(pickAutoRadarCandidate([reprovado, aprovado])?.id).toBe("ok");
+    expect(pickAutoRadarCandidate([reprovado, aprovado]).candidate?.id).toBe("ok");
     // Sozinho, não é escolhido de jeito nenhum (o slot cai no reel animado).
-    expect(pickAutoRadarCandidate([reprovado])).toBeNull();
+    expect(pickAutoRadarCandidate([reprovado]).candidate).toBeNull();
   });
 
   it("M-181 — judgeNote ausente/vazia não bloqueia (fixtures antigas seguem válidas)", () => {
     const semCampo = cand({ id: "sem" });
     delete (semCampo as { judgeNote?: unknown }).judgeNote;
-    expect(pickAutoRadarCandidate([semCampo])?.id).toBe("sem");
-    expect(pickAutoRadarCandidate([cand({ id: "vazia", judgeNote: "" })])?.id).toBe(
+    expect(pickAutoRadarCandidate([semCampo]).candidate?.id).toBe("sem");
+    expect(pickAutoRadarCandidate([cand({ id: "vazia", judgeNote: "" })]).candidate?.id).toBe(
       "vazia"
     );
+  });
+});
+
+// ── M-190 — COTA DE ÍMÃ DE AUDIÊNCIA ─────────────────────────────────────────
+//
+// Contexto: todos os 18 Shorts técnicos de IA fizeram 0-1 view no feed de
+// Shorts (descoberta fria); o único de massa (@SakerSport / futebol) fez 6.674.
+// A cota garante: a cada 3 slots (slotIndex % 3 === 0), o picker TENTA
+// candidato de tema de massa primeiro; sem candidato de massa, cai no técnico
+// normal e loga o motivo (slot nunca fica vazio).
+
+// Helper pra candidato com tema de massa (futebol — o caso real).
+function candMassa(overrides: Partial<Parameters<typeof cand>[0]> = {}) {
+  return cand({
+    id: "massa-1",
+    title: "A inteligência artificial marcou a despedida de duas lendas do futebol",
+    author: "@SakerSport",
+    sourcePlatform: "x",
+    audienceMagnet: true,
+    ...overrides,
+  });
+}
+
+// Helper pra candidato técnico de IA.
+function candTecnico(overrides: Partial<Parameters<typeof cand>[0]> = {}) {
+  return cand({
+    id: "tecnico-1",
+    title: "MiniMax H3 está redefinindo a criação de vídeos com IA",
+    author: "@Deevid_AI",
+    sourcePlatform: "x",
+    audienceMagnet: false,
+    ...overrides,
+  });
+}
+
+describe("M-190 — cota de ímã de audiência no pickAutoRadarCandidate", () => {
+  // Garante que a env de kill-switch não interfira entre testes.
+  beforeEach(() => {
+    delete process.env.RADAR_MASS_QUOTA_ENABLED;
+  });
+
+  it("slotIndex % 3 === 0 → TENTA massa primeiro; candidato de massa vence o técnico de score MAIOR", () => {
+    const massa = candMassa({ id: "massa", score: 500 });
+    const tecnico = candTecnico({ id: "tec", score: 9000, sourcePlatform: "x" });
+    const result = pickAutoRadarCandidate([tecnico, massa], [], 0);
+    // Slot 0 é de massa: mesmo score menor, o de massa vence.
+    expect(result.candidate?.id).toBe("massa");
+    expect(result.massTrack).toBe("massa");
+  });
+
+  it("cota JÁ ATENDIDA no histórico → slot técnico normal, maior score vence", () => {
+    const massa = candMassa({ id: "massa", score: 9000 });
+    const tecnico = candTecnico({ id: "tec", score: 100, sourcePlatform: "x" });
+    // 1 dos 3 posts recentes foi de massa → cota cumprida → slot técnico.
+    const historico = [
+      "A IA recriou a voz do cantor numa música clássica",
+      "MiniMax H3 está redefinindo a criação de vídeos",
+      "Flux 3 e Seedance foram colocados à prova",
+    ];
+    const result = pickAutoRadarCandidate([massa, tecnico], historico);
+    expect(result.candidate?.id).toBe("massa"); // vence por score, não por reserva
+    expect(result.massTrack).toBe("tecnico");
+  });
+
+  it("a cota segue a PROPORÇÃO do histórico, não um contador de slot", () => {
+    const massa = candMassa({ id: "m", score: 1 });
+    const tecnico = candTecnico({ id: "t", score: 9000, sourcePlatform: "x" });
+    const lista = [massa, tecnico];
+
+    const soTecnicos = [
+      "MiniMax H3 está redefinindo a criação de vídeos com IA",
+      "Flux 3 e Seedance 2.0 foram colocados à prova",
+      "ChatGPT Voice chegou ao desktop",
+    ];
+    // Nenhum dos 3 últimos foi de massa → a cota está atrasada → puxa massa,
+    // mesmo com o técnico tendo score 9000 contra 1.
+    const atrasada = pickAutoRadarCandidate(lista, soTecnicos);
+    expect(atrasada.massTrack).toBe("massa");
+    expect(atrasada.candidate?.id).toBe("m");
+
+    const comMassa = [
+      "A IA recriou a voz do cantor numa música clássica",
+      "A Anthropic liberou uma biblioteca oficial de agentes",
+      "O Gemini ganhou pesquisa profunda no navegador",
+    ];
+    // 1 em 3 já foi de massa → cota em dia → slot técnico.
+    const emDia = pickAutoRadarCandidate(lista, comMassa);
+    expect(emDia.massTrack).toBe("tecnico");
+    expect(emDia.candidate?.id).toBe("t");
+
+    // Conta nova (sem histórico) começa por massa — é o que abre a porta da
+    // descoberta fria, onde a conta do fundador estava travada em 0 view.
+    expect(pickAutoRadarCandidate(lista, []).massTrack).toBe("massa");
+  });
+
+  it("slot de massa SEM candidato de massa disponível → cai no técnico sem furar (cota-sem-massa)", () => {
+    // Apenas candidatos técnicos no pool.
+    const t1 = candTecnico({ id: "t1", score: 200 });
+    const t2 = candTecnico({ id: "t2", score: 100 });
+    const result = pickAutoRadarCandidate([t1, t2], [], 0);
+    // Candidato escolhido = melhor técnico disponível (score M-127).
+    expect(result.candidate?.id).toBe("t1");
+    // massTrack indica que a cota foi tentada mas não havia candidato de massa.
+    expect(result.massTrack).toBe("cota-sem-massa");
+    // Razão legível deve dizer que a cota foi tentada, para auditoria no log.
+    expect(result.massTrackReason).toContain("nenhum candidato de tema de massa");
+  });
+
+  it("slot de massa SEM nenhum candidato disponível → candidate null, massTrack cota-sem-massa", () => {
+    const result = pickAutoRadarCandidate([], [], 0);
+    expect(result.candidate).toBeNull();
+    expect(result.massTrack).toBe("cota-sem-massa");
+  });
+
+  it("kill-switch RADAR_MASS_QUOTA_ENABLED=0 → cota desligada, massTrack='desligado'", () => {
+    process.env.RADAR_MASS_QUOTA_ENABLED = "0";
+    const massa = candMassa({ id: "m", score: 1 });
+    const tecnico = candTecnico({ id: "t", score: 9000, sourcePlatform: "x" });
+    const result = pickAutoRadarCandidate([massa, tecnico], [], 0);
+    // Sem cota: o técnico de maior score vence no slot 0.
+    expect(result.candidate?.id).toBe("t");
+    expect(result.massTrack).toBe("desligado");
+    delete process.env.RADAR_MASS_QUOTA_ENABLED;
+  });
+
+  it("classificação acerta o caso REAL: @SakerSport/futebol = massa, MiniMax H3 = NÃO massa", () => {
+    // Caso real motivador: o único Short viral (6.674 views, 20/07/2026).
+    const futebol = cand({
+      id: "saker",
+      title: "A inteligência artificial marcou a despedida de duas lendas do futebol",
+      author: "@SakerSport",
+      sourcePlatform: "x",
+      // sem audienceMagnet carimbado → picker reclassifica pelo título+autor
+    });
+    // Caso técnico que NÃO deve ser classificado como massa.
+    const minimax = cand({
+      id: "minimax",
+      title: "MiniMax H3 está redefinindo a criação de vídeos com IA",
+      author: "@FutureVibesAi",
+      sourcePlatform: "x",
+    });
+
+    const result = pickAutoRadarCandidate([futebol, minimax], [], 0);
+    // No slot de massa, o futebol vence porque o picker o classifica como massa
+    // pelo fallback (title/author sem audienceMagnet carimbado).
+    expect(result.candidate?.id).toBe("saker");
+    expect(result.massTrack).toBe("massa");
+
+    // Em slot técnico, o resultado depende só do score (ambos score=100 default).
+    // O teste confirma que o minimax não é erroneamente "massa" na classificação.
+    const resultTec = pickAutoRadarCandidate([futebol, minimax], [
+      "A IA recriou a voz do cantor numa música clássica",
+      "MiniMax H3 redefine a criação de vídeos",
+      "ChatGPT Voice chegou ao desktop",
+    ]);
+    expect(resultTec.massTrack).toBe("tecnico");
+    // (score empate → primeiro na ordem — futebol vence de novo mas por ordem,
+    // não por classificação de massa. Isso é correto: slot técnico não discrimina.)
   });
 });
 

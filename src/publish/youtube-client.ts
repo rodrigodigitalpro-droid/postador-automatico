@@ -20,16 +20,99 @@ export function sanitizeYouTubeText(text: string): string {
   return text.replace(/[<>]/g, "'");
 }
 
-/** Título do Short a partir da legenda: 1ª linha, ≤95 chars, com #Shorts. */
+/**
+ * Título do Short derivado deterministicamente da legenda.
+ *
+ * Por que mudou (M-190 / 30/07/2026):
+ *   A versão anterior pegava a 1ª linha da legenda e cortava em 86 chars.
+ *   O resultado real no canal era "A capacidade das IAs de vídeo em tempo real
+ *   está evoluindo rápido! #Shorts" — isso é legenda de Instagram, não título
+ *   de YouTube. Títulos de Short devem ser ganchos curtos (30-50 chars ideais).
+ *
+ * Estratégia (determinística — sem chamar IA):
+ *   1. Limpa a legenda e extrai o primeiro parágrafo (antes da 1ª linha em branco).
+ *   2. Dentro do parágrafo, encontra a primeira sentença (até `!`, `?`, `.`
+ *      ou `…`), descartando reticências vagas que não encerram o pensamento.
+ *   3. Se a sentença couber em ≤50 chars, usa ela inteira (gancho curto ideal).
+ *   4. Se for maior, corta no LIMITE DE CHARS (não bytes — título não tem
+ *      restrição de bytes como a descrição) sem partir palavra no meio, teto 92.
+ *   5. Acrescenta " #Shorts" se o resultado total couber no teto do YouTube
+ *      (100 chars). O YouTube rejeita títulos vazios, então fallback é "Novo vídeo".
+ *
+ * Teto real do YouTube: 100 CHARS (contados por codepoint, não bytes; emojis
+ * valem 1 char na API mas 2 bytes UTF-16 — usamos .length que conta UTF-16,
+ * o que é conservador e nunca estoura na prática com PT-BR).
+ */
+const SHORT_TITLE_MAX = 100;
+const SHORT_TITLE_SUFFIX = " #Shorts";
+// Teto do texto base antes de adicionar o sufixo
+const SHORT_TITLE_BASE_MAX = SHORT_TITLE_MAX - SHORT_TITLE_SUFFIX.length; // 92
+
 export function buildShortTitle(caption: string | null): string {
-  const firstLine =
-    sanitizeYouTubeText(caption ?? "")
-      .split("\n")
-      .map((l) => l.trim())
-      .find(Boolean) ?? "Novo vídeo";
-  const base =
-    firstLine.length > 86 ? `${firstLine.slice(0, 85).trimEnd()}…` : firstLine;
-  return `${base} #Shorts`;
+  // Extrai o primeiro parágrafo não-vazio (antes de linha em branco dupla)
+  const sanitized = sanitizeYouTubeText(caption ?? "");
+  const firstParagraph =
+    sanitized
+      .split(/\n\s*\n/)
+      .map((p) => p.replace(/\n/g, " ").trim())
+      .find(Boolean) ?? "";
+
+  // Encontra a primeira sentença: corta em `!`, `?` ou `.` (seguido de espaço).
+  // `…` (reticências) não encerra pensamento → deliberadamente excluído.
+  // Só usa a pontuação se a sentença resultante não for trivialmente curta (>5 chars).
+  const sentenceMatch = firstParagraph.match(/^(.+?[!?.])\s/);
+  const sentence =
+    sentenceMatch && sentenceMatch[1].length > 5
+      ? sentenceMatch[1]
+      : firstParagraph;
+
+  // Sem nenhum texto útil → fallback
+  if (!sentence) return `Novo vídeo${SHORT_TITLE_SUFFIX}`;
+
+  let base: string;
+  if (sentence.length <= SHORT_TITLE_BASE_MAX) {
+    base = sentence;
+  } else {
+    // Corta sem partir palavra no meio (retrocede até o último espaço)
+    let cut = sentence.slice(0, SHORT_TITLE_BASE_MAX);
+    const lastSpace = cut.lastIndexOf(" ");
+    if (lastSpace > 0) cut = cut.slice(0, lastSpace);
+    base = cut.trimEnd();
+  }
+
+  // Acrescenta sufixo somente se couber no teto total
+  const withSuffix = `${base}${SHORT_TITLE_SUFFIX}`;
+  return withSuffix.length <= SHORT_TITLE_MAX ? withSuffix : base;
+}
+
+/**
+ * Extrai as hashtags da legenda e as devolve como array de strings sem `#`.
+ *
+ * Por que: o campo `snippet.tags` da Data API v3 melhora a categorização do
+ * vídeo no algoritmo de descoberta. As hashtags já existem na legenda — extraí-
+ * las aqui é grátis e determinístico (M-190 / 30/07/2026).
+ *
+ * Limite: a API aceita até 500 chars SOMADOS de todas as tags. Mantemos as
+ * primeiras que couberem. Tags vazias ou puramente numéricas são descartadas
+ * (o Studio rejeita e marcaria o vídeo como spam).
+ * PURA (exportada para teste).
+ */
+const TAGS_MAX_TOTAL_CHARS = 500;
+
+export function extractHashtags(text: string): string[] {
+  const raw = (text.match(/#([A-Za-zÀ-ÖØ-öø-ÿ0-9_]+)/g) ?? []).map((t) =>
+    t.slice(1)
+  );
+  // Descarta tags puramente numéricas (ex.: #2024 confunde a categorização)
+  const filtered = raw.filter((t) => /[A-Za-zÀ-ÖØ-öø-ÿ_]/.test(t));
+  const tags: string[] = [];
+  let total = 0;
+  for (const tag of filtered) {
+    if (total + tag.length > TAGS_MAX_TOTAL_CHARS) break;
+    tags.push(tag);
+    total += tag.length;
+  }
+  return tags;
 }
 
 /** Teto oficial da descrição: 5000 BYTES (não chars). Margem de segurança. */
@@ -41,6 +124,17 @@ const DESCRIPTION_MAX_BYTES = 4900;
  * legenda PT-BR com acento/emoji perto do teto estourava invalidDescription).
  * PURA (exportada p/ teste). Corta no limite de caractere, nunca no meio de
  * um code point (Buffer.byteLength decide, slice progressivo).
+ *
+ * NOTA sobre "Fonte original: https://x.com/..." na descrição (M-190):
+ *   O canal @inteligenciafelix não é verificado, então links na descrição não
+ *   são clicáveis (o Studio avisa isso). Mesmo assim, o crédito textual FICA —
+ *   a doutrina M-73/M-160 é inegociável: conteúdo de terceiro leva crédito
+ *   determinístico. A URL não-clicável ainda identifica a fonte de forma legível
+ *   e demonstra boa-fé. Remover a URL e manter apenas "@autor" seria aceitável
+ *   editorialmente, mas exigiria mudança na buildSourceCreditBlock (tweet-reel-
+ *   caption.ts) que afeta TODAS as plataformas — risco fora do escopo desta
+ *   frente. Quando o canal for verificado, os links passarão a ser clicáveis
+ *   automaticamente sem precisar de nenhuma mudança aqui.
  */
 export function buildShortDescription(caption: string): string {
   const suffix = "\n\n#Shorts";
@@ -98,6 +192,48 @@ async function refreshAccessToken(refreshToken: string): Promise<string> {
 }
 
 /**
+ * Monta o objeto `status` do payload do videos.insert.
+ * Exportada para teste (PURA — lê env no momento da chamada).
+ *
+ * Frente-3 (30/07/2026): inclui containsSyntheticMedia por padrão, com
+ * kill-switch por env. Ver comentário inline para o raciocínio completo.
+ */
+export function buildShortStatus(): {
+  privacyStatus: string;
+  selfDeclaredMadeForKids: boolean;
+  containsSyntheticMedia: boolean;
+} {
+  return {
+    privacyStatus: "public",
+    selfDeclaredMadeForKids: false,
+    // Frente-3 (30/07/2026) — declaração proativa de conteúdo IA/sintético.
+    //
+    // Política do YouTube (a partir de 27/05/2026): conteúdo que usa IA para
+    // alterar rostos, vozes, eventos reais ou criar cenas que nunca ocorreram
+    // DEVE ser declarado. Quem declara proativamente não sofre penalidade de
+    // alcance. Quem NÃO declara e é detectado pelo YouTube recebe rotulagem
+    // forçada e pode ter distribuição algorítmica reduzida.
+    //
+    // O canal @inteligenciafelix já acumulou vários Shorts com o aviso
+    // "Este vídeo tem um marcador de IA — um rótulo de IA foi aplicado a esse
+    // vídeo. Revise a declaração para verificar", prova de que o YouTube
+    // detectou e rotulou à força. Esta declaração elimina esse risco.
+    //
+    // Campo oficial: status.containsSyntheticMedia (boolean, writable em
+    // videos.insert e videos.update).
+    // Fonte: https://developers.google.com/youtube/v3/docs/videos#status.containsSyntheticMedia
+    // Histórico da API: https://developers.google.com/youtube/v3/revision_history
+    // (entrada de 30/10/2024 — "identify videos with altered or synthetic content")
+    //
+    // Kill-switch: YOUTUBE_DISABLE_SYNTHETIC_DECLARATION=true desliga a
+    // declaração sem deploy (útil se a API mudar de comportamento ou se
+    // o campo começar a causar rejeição em conteúdo não-IA).
+    containsSyntheticMedia:
+      process.env.YOUTUBE_DISABLE_SYNTHETIC_DECLARATION !== "true",
+  };
+}
+
+/**
  * Publica um Short. Retorna o videoId.
  * @param videoUrl URL pública (R2) do MP4 vertical
  * @param caption  legenda completa (vira descrição; 1ª linha vira título)
@@ -125,12 +261,28 @@ export async function publishShort(
       // M-139 — sanitizado ('<'/'>' rejeitam) e cortado por BYTES (teto
       // oficial de 5000 bytes; chars UTF-16 estouravam com acento/emoji).
       description: buildShortDescription(caption),
-      categoryId: "22", // People & Blogs (neutra)
+      // M-190 (30/07/2026): era "22" (People & Blogs). O canal era de
+      // tecnologia/IA e a categoria genérica mandava sinal errado ao algoritmo.
+      // PORÉM hardcodar "28" (Science & Technology) quebraria clientes de outros
+      // nichos (gastronomia, fitness, beleza, etc.) com a categoria igualmente
+      // errada — apenas invertendo o problema.
+      //
+      // Solução: YOUTUBE_CATEGORY_ID no ambiente da instância, default "22"
+      // (People & Blogs — neutro; o YouTube aceita qualquer categoria válida e
+      // a ausência de categoria não penaliza; categoria errada penaliza mais que
+      // a genérica). O fundador seta YOUTUBE_CATEGORY_ID=28 no .env da sua
+      // instância (@inteligenciafelix = Science & Technology). Clientes novos
+      // recebem o default neutro até configurar o próprio.
+      //
+      // Categorias comuns: "1"=Film&TV, "10"=Music, "17"=Sports, "22"=People&Blogs,
+      // "23"=Comedy, "24"=Entertainment, "26"=HowTo&Style, "27"=Education,
+      // "28"=Science&Technology.
+      categoryId: process.env.YOUTUBE_CATEGORY_ID ?? "22",
+      // M-190: tags extraídas das hashtags da legenda (determinístico,
+      // sem custo extra). Melhora a categorização no algoritmo de descoberta.
+      tags: extractHashtags(caption),
     },
-    status: {
-      privacyStatus: "public",
-      selfDeclaredMadeForKids: false,
-    },
+    status: buildShortStatus(),
   };
 
   // Multipart related: JSON + binário.

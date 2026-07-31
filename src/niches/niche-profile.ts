@@ -55,8 +55,15 @@ const BELEZA = {
 const TECH = {
   videoQuery: "person using technology computer modern",
   musicMood: "electronic" as const,
-  // almoço + meio da tarde (scroll no trabalho) + fim do expediente
-  windows: [12.0, 15.5, 19.5],
+  // M-190 (30/07/2026) — dado REAL da conta @inteligenciafelix:
+  // 21h BRT = alcance médio 538 (melhor horário verificado, feed de Shorts
+  // é descoberta fria — brasileiro está no prime time). 18h BRT = 195.
+  // Janela anterior (19.5h) era próxima ao ideal mas subestimava o 21h.
+  // 3ª janela (15h) mantida pra flexibilidade quando postsPerDay=3:
+  // tarde de semana (scroll no trabalho) ainda captura público de nicho.
+  // Atenção: janelas aprendidas (M-174) têm PRECEDÊNCIA sobre estas
+  // quando a conta acumula histórico de engajamento suficiente.
+  windows: [15.0, 18.0, 21.0],
 };
 const EDUCACAO = {
   videoQuery: "studying books learning education",

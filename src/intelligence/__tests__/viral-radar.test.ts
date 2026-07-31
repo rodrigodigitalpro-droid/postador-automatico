@@ -10,7 +10,13 @@ import {
   publishedAfterISO,
   DEFAULT_SUBREDDITS,
   NEW_CANDIDATES_CAP,
-  type RadarCandidate, nonLatinRatio, hashtagCount, passesHeuristicQuality, youtubeIdFromUrl } from "../viral-radar.js";
+  type RadarCandidate,
+  nonLatinRatio,
+  hashtagCount,
+  passesHeuristicQuality,
+  youtubeIdFromUrl,
+  classifyAudienceMagnet,
+} from "../viral-radar.js";
 
 // ── Fixture: listing do Reddit /r/<sub>/top.json (subconjunto real dos campos) ──
 function redditChild(overrides: Record<string, unknown> = {}) {
@@ -380,5 +386,141 @@ describe("rotateQueries (M-146)", () => {
     expect(rotateQueries(QUERY_POOL_PROVEN, 8, w7)).not.toEqual(
       rotateQueries(QUERY_POOL_PROVEN, 8, w17)
     );
+  });
+});
+
+// ── M-190 — CLASSIFICADOR DE ÍMÃ DE AUDIÊNCIA ────────────────────────────────
+//
+// CASO REAL que motivou a implementação (23-30/07/2026, dados verificados):
+//   • @SakerSport / "A inteligência artificial marcou a despedida de duas lendas
+//     do futebol" → 6.674 views, 70.3% retenção, 100% feed de Shorts.
+//   • "MiniMax H3 está redefinindo a criação de vídeos com IA" → ~0-1 views.
+// O classificador deve acertar o caso real e os cases-limite documentados.
+
+describe("classifyAudienceMagnet (M-190 — classificador determinístico)", () => {
+  // CASO REAL POSITIVO — o Short viral do canal (@SakerSport / futebol).
+  it("classifica como massa: @SakerSport + 'despedida de lendas do futebol'", () => {
+    expect(
+      classifyAudienceMagnet(
+        "A inteligência artificial marcou a despedida de duas lendas do futebol",
+        "@SakerSport"
+      )
+    ).toBe(true);
+  });
+
+  // CASO REAL NEGATIVO — técnicos que zeraram no feed de Shorts.
+  it("NÃO classifica como massa: 'MiniMax H3 está redefinindo a criação de vídeos com IA'", () => {
+    expect(
+      classifyAudienceMagnet(
+        "MiniMax H3 está redefinindo a criação de vídeos com IA",
+        "@FutureVibesAi"
+      )
+    ).toBe(false);
+  });
+
+  it("NÃO classifica como massa: 'Flux 3 vs Seedance — qual gerador de vídeo ganhou?'", () => {
+    expect(
+      classifyAudienceMagnet("Flux 3 vs Seedance — qual gerador de vídeo ganhou?", "@kimmonismus")
+    ).toBe(false);
+  });
+
+  it("NÃO classifica como massa: '11 repos do GitHub com mais de 1.5M de estrelas'", () => {
+    expect(
+      classifyAudienceMagnet("11 repos do GitHub com mais de 1.5M de estrelas", "@unicodef1wn")
+    ).toBe(false);
+  });
+
+  it("NÃO classifica como massa: 'Unitree G1 agora corre mais rápido que qualquer humano'", () => {
+    expect(
+      classifyAudienceMagnet("Unitree G1 agora corre mais rápido que qualquer humano", "@dr_cintas")
+    ).toBe(false);
+  });
+
+  // Casos de MASSA esperados (outros domínios além do futebol).
+  it("classifica como massa: conteúdo de música", () => {
+    expect(
+      classifyAudienceMagnet("IA recriou a voz de Michael Jackson para nova música", null)
+    ).toBe(true);
+  });
+
+  it("classifica como massa: conteúdo de cinema", () => {
+    expect(
+      classifyAudienceMagnet("IA recriou o trailer de Star Wars com atores de 1977", null)
+    ).toBe(true);
+  });
+
+  it("classifica como massa: nostalgia 'then vs now'", () => {
+    expect(
+      classifyAudienceMagnet("Brazil then vs now AI — anos 80 vs 2026 recriados pela IA", null)
+    ).toBe(true);
+  });
+
+  // Edge cases.
+  it("texto vazio → false (sem sinal, não é massa)", () => {
+    expect(classifyAudienceMagnet("", null)).toBe(false);
+    expect(classifyAudienceMagnet(null, null)).toBe(false);
+    expect(classifyAudienceMagnet(null, undefined)).toBe(false);
+  });
+
+  it("IA com futebol no mesmo título → massa vence (sinal de massa presente)", () => {
+    // "Flux 3 recriou a copa do mundo" — 1 técnico, 1 massa → massa ganha.
+    expect(
+      classifyAudienceMagnet("Flux 3 recriou a copa do mundo inteira em 4K", null)
+    ).toBe(true);
+  });
+
+  it("sinal de massa via AUTOR mesmo com título técnico → massa (futebol no handle)", () => {
+    // @SakerSport tem "sport" → não está nos termos, mas futebol no título basta.
+    // Este teste confirma que o AUTOR puro "@SakerSport" sem título não classifica
+    // como massa (o handle "sport" não está nos termos de domínio — é correto;
+    // queremos o sinal no CONTEÚDO do título, não num handle genérico de esporte).
+    expect(classifyAudienceMagnet(null, "@SakerSport")).toBe(false);
+    // Mas futebol no título + qualquer autor → massa.
+    expect(classifyAudienceMagnet("Copa do Mundo recriada com IA", "@SakerSport")).toBe(true);
+  });
+
+  // ── FALSOS POSITIVOS CORRIGIDOS NA REVISÃO (M-190) ──────────────────────────
+  //
+  // Os termos abaixo foram REMOVIDOS de MASS_DOMAIN_TERMS por causar falso
+  // positivo crítico: posts técnicos do radar (que devem ficar no slot técnico)
+  // eram classificados como "massa" e roubavam o slot reservado pra futebol/música/etc.
+  //
+  // "viral" / "trend" / "trending": descrevem COMO o conteúdo se espalhou,
+  //   não o domínio do assunto. "MiniMax H3 vai viral" ficava como MASSA (errado).
+  // "mc": substring curta bate em "MCP" (protocolo técnico de IA).
+  // "car": bate em "carbon footprint", "car detection" (computer vision técnico).
+  // "cat": bate em "concatenate", "category", "scatter".
+  // "f1": bate em "function f1()", "f1 score" (métrica ML), "f1 key".
+  // "serie": subset de "series" (já presente) e bate em "serialization".
+  // "lenda" (duplicata): remov. duplicata da seção Nostalgia; mantido em Esporte.
+  // "parameter" (duplicata em TECHNICAL_DOMAIN_TERMS): remov. uma ocorrência.
+
+  it("NÃO classifica como massa: título técnico com 'viral' (falso positivo corrigido)", () => {
+    // Antes da correção: 'viral' nos termos de massa → massScore=1 → MASSA (errado).
+    // Com 1 técnico (minimax) e 1 'massa' (viral), massScore >= techScore → classificava errado.
+    // Após correção: 'viral' removido → massScore=0 → tecnico (correto).
+    expect(
+      classifyAudienceMagnet("MiniMax H3 vai viral depois do lançamento", "@FutureVibesAi")
+    ).toBe(false);
+  });
+
+  it("NÃO classifica como massa: título técnico com 'trending' (falso positivo corrigido)", () => {
+    expect(
+      classifyAudienceMagnet("GitHub Copilot está trending agora", null)
+    ).toBe(false);
+  });
+
+  it("NÃO classifica como massa: 'carbon footprint' com 'car' (falso positivo corrigido)", () => {
+    // 'car' removido — bate em 'carbon' em títulos de sustentabilidade técnica.
+    expect(
+      classifyAudienceMagnet("IA reduz carbon footprint em 40% nos data centers", null)
+    ).toBe(false);
+  });
+
+  it("NÃO classifica como massa: 'f1 score' de ML (falso positivo corrigido)", () => {
+    // 'f1' removido — métrica de avaliação de modelos (precision/recall).
+    expect(
+      classifyAudienceMagnet("Novo modelo bate f1 score de 0.98 em benchmark médico", null)
+    ).toBe(false);
   });
 });

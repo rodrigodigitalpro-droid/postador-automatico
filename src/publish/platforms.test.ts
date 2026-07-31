@@ -90,16 +90,25 @@ describe("fitThreadsText", () => {
 });
 
 describe("buildShortTitle", () => {
-  it("usa a 1ª linha não-vazia + #Shorts", () => {
+  it("usa o primeiro parágrafo (sem pontuação de fim) + #Shorts", () => {
+    // M-190 (30/07/2026): o comportamento mudou de propósito.
+    // Antes: pegava a 1ª linha e cortava em 86 chars.
+    // Agora: extrai a 1ª SENTENÇA (até pontuação forte); sem pontuação, usa o
+    // parágrafo inteiro. Resultado para "Hook forte aqui" (sem ponto/!/?):
+    // sentence = "Hook forte aqui" → base = "Hook forte aqui" → com sufixo ok.
     expect(buildShortTitle("Hook forte aqui\n\nresto da legenda")).toBe(
       "Hook forte aqui #Shorts"
     );
   });
 
-  it("trunca títulos longos e ainda anexa #Shorts", () => {
+  it("trunca títulos longos sem partir palavra no meio, dentro do teto de 100 chars", () => {
+    // M-190: o teto correto é 100 chars (limite real da API do YouTube),
+    // não 95. O teste antigo usava 95 porque o sufixo " #Shorts" (8 chars)
+    // somado ao base de 86 chars = 94. A nova lógica usa SHORT_TITLE_BASE_MAX
+    // = 92 + 8 = 100 exatos, que é o teto real. Valor atualizado de 95 → 100.
     const t = buildShortTitle("a".repeat(200));
     expect(t.endsWith("#Shorts")).toBe(true);
-    expect(t.length).toBeLessThanOrEqual(95);
+    expect(t.length).toBeLessThanOrEqual(100);
   });
 
   it("caption nula → título default", () => {

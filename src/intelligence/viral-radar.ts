@@ -178,6 +178,155 @@ export interface RadarCandidate {
    * humana)? Decide o default do juiz caído (fail-closed). NÃO persiste —
    * só vive no lote em memória da varredura. */
   openDiscovery?: boolean;
+  /**
+   * M-190 — ÍMÃ DE AUDIÊNCIA: este candidato é IA aplicada a um tema de MASSA
+   * (esporte, música, cinema/série, celebridade, nostalgia, animais, culinária,
+   * automobilismo)? Carimbado pelo classifyAudienceMagnet() na varredura e
+   * reaproveitado pelo picker de slot sem reclassificar. NÃO persiste no banco
+   * (só vive no lote em memória) — o picker usa o title quando ausente.
+   *
+   * Por que guardar no candidato em vez de no banco: a regra é sobre ESCOLHA
+   * de slot (1 em 3), não sobre o candidato per se; o banco já está cheio de
+   * colunas voláteis e o campo não acrescenta nada pra triagem humana.
+   */
+  audienceMagnet?: boolean;
+}
+
+// ============================================================
+// M-190 — CLASSIFICADOR DE ÍMÃ DE AUDIÊNCIA (determinístico).
+//
+// CONTEXTO: a watchlist de 14 contas técnicas de IA (instalada no M-168,
+// 21/07/2026) passou a ocupar quase todos os slots do radar. O único Short
+// que decolou de verdade (6.674 views, 70.3% retenção, 20/07/2026) era
+// "A inteligência artificial marcou a despedida de duas lendas do futebol"
+// (fonte @SakerSport) — IA como VEÍCULO de um assunto de massa. O feed de
+// Shorts é DESCOBERTA FRIA: jargão técnico de IA não segura brasileiro
+// aleatório; futebol segura.
+//
+// DESIGN: dicionários de termos de domínio MASSA vs TÉCNICO extraídos dos
+// casos reais. O algoritmo é de bag-of-words: pontua acertos em cada
+// categoria e declara "massa" quando a pontuação de massa > 0 E a pontuação
+// técnica é baixa (limiar 2). Sem IA — é decisão de fila.
+//
+// Por que bag-of-words e não regex: os títulos vêm em EN e PT-BR, em vários
+// estilos. Um match simples de substring é mais robusto que regex com âncoras
+// pra textos heterogêneos (e mais legível pro time).
+// ============================================================
+
+/**
+ * Termos de domínio MASSA: IA aplicada a tema que qualquer brasileiro conhece.
+ * Caso motivador: "despedida de lendas do futebol" (@SakerSport, 6.674 views).
+ * Agrupados por categoria pra facilitar manutenção futura.
+ */
+export const MASS_DOMAIN_TERMS = [
+  // Esporte — a categoria de maior alcance no Brasil
+  "futebol", "soccer", "football", "neymar", "messi", "ronaldo", "cr7",
+  "copa", "world cup", "olimpiadas", "olympics", "nba", "nfl",
+  // ATENÇÃO: "f1" omitido — substring curta demais; bate em "function f1()",
+  // "f1 score", "f1 key" em títulos técnicos. Use "formula 1" / "formula one".
+  "formula 1", "formula one", "moto gp", "ufc", "boxing", "wrestl",
+  "athlete", "atleta", "jogador", "campeao", "campeonato",
+  // "lenda" aparece duplicado abaixo (nostalgia); mantido só aqui (esporte).
+  "lenda",
+  // Música — 2º maior alcance em viralização
+  "music", "musica", "song", "cancao", "singer", "cantor", "cantora",
+  "album", "remix", "taylorswift", "taylor swift", "beyonce",
+  "drake", "billie", "ariana", "anitta",
+  // "mc" e "hit" omitidos — "mc" bate em "MCP" (protocolo técnico);
+  // "hit" bate em "github" e outros jargões tech. Risco alto de falso positivo.
+  // Cinema e séries — nostalgia forte no Shorts
+  "movie", "filme", "series", "netflix", "disney", "marvel",
+  "star wars", "game of thrones", "breaking bad", "trailer", "oscar",
+  "animation", "animacao", "pixar", "dreamworks", "cartoon",
+  // "serie" omitido — "series" já cobre; "serie" bate em "serialization" etc.
+  // Celebridades / pop culture
+  "celebrity", "celebridade", "kardashian", "influencer", "youtuber",
+  "streamer", "podcast",
+  // "viral", "trend", "trending" REMOVIDOS — descrevem COMO o conteúdo se
+  // espalhou, não o domínio do assunto. Causam falso positivo crítico:
+  // "MiniMax H3 vai viral" → massScore=1, techScore=1 → classificado como
+  // MASSA (errado). O post técnico roubaria o slot de massa do futebol real.
+  // Nostalgia / "then vs now"
+  "then vs now", "anos 80", "anos 90", "nostalgia", "retro", "vintage",
+  "childhood", "infancia", "classic", "classico", "legend",
+  // "lenda" removido daqui (duplicata — já aparece em Esporte acima).
+  // Animais — alto CTR universal
+  "animal", "dog", "cachorro", "gato", "lion", "leao", "tiger",
+  // "cat" omitido — bate em "concatenate", "category", "scatter" etc.
+  // Culinária
+  "food", "comida", "recipe", "receita", "chef", "cooking", "culinaria",
+  // Automobilismo (além do F1 já listado)
+  "carro", "supercar", "lamborghini", "ferrari", "tesla",
+  // "car" omitido — bate em "carbon", "carbon footprint", "scar", "cardiac" etc.
+] as const;
+
+/**
+ * Termos de domínio TÉCNICO: ferramentas, modelos, benchmarks e jargão
+ * que só o público especializado de IA processa. Caso motivador: "MiniMax H3",
+ * "Flux 3 vs Seedance", "Unitree G1", "11 repos do GitHub" — todos zeraram
+ * no feed de Shorts (descoberta fria).
+ *
+ * Regra: se o candidato tem 2+ termos técnicos E nenhum de massa, é técnico.
+ */
+export const TECHNICAL_DOMAIN_TERMS = [
+  "minimax", "seedance", "unitree", "flux 3", "sora", "kling", "veo",
+  "higgsfield", "runway", "pika", "hailuo", "luma", "midjourney",
+  "benchmark", "parameter", "llm", "llama", "mistral",
+  "gemini", "gpt-4", "gpt-5", "claude", "anthropic", "openai",
+  "hugging face", "huggingface", "github", "repo", "open source",
+  "weight", "fine-tun", "rlhf", "rag", "vector", "embedding",
+  "token", "inference", "latency", "throughput", "api", "sdk",
+  "robotics", "drone tech", "computer vision", "diffusion model",
+] as const;
+
+/** Pontuação mínima de termos técnicos pra um candidato ser classificado
+ * como "técnico" (quando não há sinal de massa). */
+const TECHNICAL_SCORE_THRESHOLD = 2;
+
+/**
+ * M-190 — Classifica se um candidato é "ímã de audiência" (tema de massa)
+ * com base em bag-of-words DETERMINÍSTICA sobre o título e o autor.
+ *
+ * Retorna `true` quando o texto contém ao menos 1 termo de domínio massa
+ * E a pontuação técnica NÃO é alta demais (ou seja: "IA no futebol" é massa,
+ * mas "Flux 3 rendeu 50k views no campeonato" é técnico com sinal de massa —
+ * neste caso a MASSA ganha, porque o tema principal é o campeonato).
+ *
+ * PURA: sem I/O, sem IA. Testável.
+ *
+ * @param text - Título do candidato (ou qualquer texto de contexto).
+ * @param author - Handle/nome do autor (ex.: "@SakerSport" classifica esporte).
+ */
+export function classifyAudienceMagnet(
+  text: string | null | undefined,
+  author: string | null | undefined = null
+): boolean {
+  // Normaliza em NFD e remove diacríticos pra "música" bater em "musica",
+  // "futebol" bater em "futebol", etc. — títulos chegam em PT-BR com acentos.
+  const haystack = `${text ?? ""} ${author ?? ""}`
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "");
+  if (!haystack.trim()) return false;
+
+  let massScore = 0;
+  for (const term of MASS_DOMAIN_TERMS) {
+    if (haystack.includes(term)) massScore++;
+  }
+
+  // Sem nenhum sinal de massa → técnico por padrão.
+  if (massScore === 0) return false;
+
+  // Com sinal de massa: só é técnico SE a pontuação técnica for alta o
+  // suficiente para SUPERAR o sinal de massa. Na prática, um título como
+  // "Flux 3 recriou a Copa do Mundo" tem 1 técnico + 1 massa → massa vence.
+  let techScore = 0;
+  for (const term of TECHNICAL_DOMAIN_TERMS) {
+    if (haystack.includes(term)) techScore++;
+  }
+
+  // Massa vence a menos que o sinal técnico seja muito mais forte.
+  return techScore < TECHNICAL_SCORE_THRESHOLD || massScore >= techScore;
 }
 
 /**

@@ -17,6 +17,76 @@ const JITTER_MINUTES = 8;
 /** Teto de posts por dia (proteção de custo/quota). */
 export const MAX_POSTS_PER_DAY = 3;
 
+// ── M-190 — PISO ANTI-MADRUGADA ────────────────────────────────────────
+// Dado real (23-30/07/2026): alcance médio do reel em BRT: 21h=538, 18h=195,
+// 1h da manhã=80. Quatro reels saíram entre 01:32 e 01:42 — 20% da produção
+// no pior horário possível.
+//
+// CAUSA RAIZ: nextFreeSlot (M-138) para dias futuros chama planPublishTimes
+// com dayNow = meia-noite BRT, tornando QUALQUER janela >= 0h45 BRT "viável"
+// naquele dia. Se as janelas aprendidas (M-174) incluírem 1h BRT (histórico de
+// posts manuais de madrugada), o slot de amanhã é agendado para 1h BRT.
+// O mesmo vale para scheduleTimes fixos com horário de madrugada.
+//
+// PISO: todo slot gerado entre 0h00 e 8h00 BRT é BLOQUEADO — o post espera
+// a próxima janela boa em vez de sair na madrugada (para qualquer origem:
+// janela aprendida, pico do nicho ou scheduleTimes fixo).
+// Kill-switch: NO_NIGHT_FLOOR=1 desliga o piso (testes de staging, etc.).
+//
+// Por que 8h e não menos? A janela útil mais cedo dos perfis de nicho é 6h30
+// (fitness). O piso em 8h cobre com folga o intervalo de baixo alcance sem
+// cortar o fitness. Pode ser ajustado pelo env NIGHT_FLOOR_START_BRT (inteiro
+// 0-23, default 0) e NIGHT_FLOOR_END_BRT (inteiro 1-23, default 8).
+const NIGHT_FLOOR_ENABLED =
+  process.env.NO_NIGHT_FLOOR !== "1" &&
+  process.env.NO_NIGHT_FLOOR !== "true";
+const NIGHT_FLOOR_START_BRT = Math.max(
+  0,
+  Math.min(23, Number(process.env.NIGHT_FLOOR_START_BRT ?? 0))
+);
+const NIGHT_FLOOR_END_BRT = Math.max(
+  1,
+  Math.min(23, Number(process.env.NIGHT_FLOOR_END_BRT ?? 8))
+);
+
+/**
+ * PURA (lógica interna extraída para testabilidade sem deps de env).
+ * Retorna true se `brtHour` cai dentro do intervalo proibido [start, end).
+ *
+ * Guard START == END: significa "piso nulo" (env mal configurado). Sem o guard,
+ * o branch circular `h >= X || h < X` seria always-true e vaziaria a agenda.
+ * Intervalo circular (START > END): e.g. 22h-6h — cobre cruzamento de meia-noite.
+ * Exportada para testes.
+ */
+export function isNightInterval(
+  brtHour: number,
+  start: number,
+  end: number
+): boolean {
+  if (start === end) return false;
+  const h = ((brtHour % 24) + 24) % 24;
+  if (start < end) return h >= start && h < end;
+  return h >= start || h < end;
+}
+
+/**
+ * PURA — retorna true se a hora BRT cai dentro do intervalo proibido (noite).
+ * O intervalo é [START, END) em horas BRT decimais (e.g. 0h até 8h exclusive).
+ * Exportada para testes.
+ */
+export function isNightFloorHour(brtHour: number): boolean {
+  if (!NIGHT_FLOOR_ENABLED) return false;
+  return isNightInterval(brtHour, NIGHT_FLOOR_START_BRT, NIGHT_FLOOR_END_BRT);
+}
+
+/**
+ * PURA — retorna a hora BRT decimal de um instante UTC.
+ * Exportada para testes (evita duplicação com brtHourOf de adaptive-windows).
+ */
+export function brtHourOfDate(d: Date): number {
+  return (((d.getUTCHours() * 60 + d.getUTCMinutes()) / 60 + BRT_OFFSET_HOURS) % 24 + 24) % 24;
+}
+
 /** Dia da semana em BRT (0=domingo ... 6=sábado). */
 export function brtWeekday(now: Date): number {
   const brt = new Date(now.getTime() + BRT_OFFSET_HOURS * 60 * 60 * 1000);
@@ -136,6 +206,11 @@ export function planPublishTimes(opts: {
   const viable = sourceHours
     .map((h) => brtHourToUtcDate(now, h))
     .filter((d) => d.getTime() >= earliest)
+    // M-190 — PISO ANTI-MADRUGADA: descarta slots no intervalo proibido
+    // (default 0h-8h BRT). Isso bloqueia janelas aprendidas ou scheduleTimes
+    // fixos com horário de madrugada, tanto para hoje quanto para dias futuros
+    // (nextFreeSlot chama planPublishTimes com meia-noite BRT de cada dia).
+    .filter((d) => !isNightFloorHour(brtHourOfDate(d)))
     .sort((a, b) => a.getTime() - b.getTime());
 
   // Fixos: o usuário pediu ESTES horários — usa todos os viáveis.
@@ -147,6 +222,10 @@ export function planPublishTimes(opts: {
   return chosen.map((base) => {
     const jitterMs = (random() * 2 - 1) * JITTER_MINUTES * 60 * 1000;
     const jittered = new Date(base.getTime() + jitterMs);
+    // M-190 — verifica também o jitter: se o jitter negativo empurrar o
+    // horário para dentro da madrugada (raro, mas possível em janelas perto de
+    // 8h), retorna a base sem jitter (o piso mantém).
+    if (isNightFloorHour(brtHourOfDate(jittered))) return base;
     return jittered.getTime() < earliest ? base : jittered;
   });
 }

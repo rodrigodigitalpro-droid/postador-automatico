@@ -51,6 +51,12 @@ import { fetchXPostForPrint } from "../media/x-post-print.js";
 // proteção (5 dias). Caso motivador: Jensen Huang / IA aberta publicado em
 // 25/07 e quase idêntico aprovado em 26/07.
 import { detectTopicOverlap, TOPIC_OVERLAP_WINDOW_DAYS } from "./topic-overlap.js";
+// M-190 — classificador determinístico de "ímã de audiência" (tema de massa).
+// O feed de Shorts é descoberta FRIA: 1 em 3 slots é reservado pra candidatos
+// de massa (esporte, música, cinema...). Caso motivador: @SakerSport / futebol
+// → 6.674 views vs. média 0-1 dos técnicos de IA.
+import { classifyAudienceMagnet } from "./viral-radar.js";
+import { envFlag } from "../config/env.js";
 
 /** Subconjunto de viral_candidates que o autopilot usa (shape do fetch). */
 export interface AutoRadarCandidate {
@@ -99,6 +105,37 @@ export function radarSourcePriority(sourcePlatform: string): number {
   return SOURCE_PRIORITY[sourcePlatform] ?? UNKNOWN_SOURCE_PRIORITY;
 }
 
+// ============================================================
+// M-190 — COTA DE ÍMÃ DE AUDIÊNCIA: 1 slot em cada 3 é reservado pra
+// candidatos de TEMA DE MASSA (esporte, música, cinema...). Motivação:
+// todos os 18 Shorts técnicos de IA fizeram 0-1 view no feed de Shorts;
+// o único de massa (IA + futebol, @SakerSport) fez 6.674 views com 70.3%
+// de retenção. O feed de Shorts é DESCOBERTA FRIA — jargão técnico não
+// prende o brasileiro aleatório.
+//
+// COMO A COTA É DECIDIDA (e por que não é um contador):
+//   olha as 3 legendas mais recentes e classifica cada uma. Se MENOS de 1 em 3
+//   foi de tema de massa, este slot é de massa; senão segue técnico normal.
+//   Sem candidato de massa disponível → cai pro técnico (slot nunca fica vazio).
+//   A 1ª versão usava um índice de slot, mas ele chegava sempre 0 do enqueue e
+//   TODO slot virava de massa. Histórico não depende de ninguém propagar nada.
+//
+// Kill-switch: RADAR_MASS_QUOTA_ENABLED=0 desabilita a cota (todos os slots
+// seguem o algoritmo técnico original, M-127).
+// ============================================================
+
+/**
+ * M-190 — Resultado do pick com informação de trilha para log auditável.
+ * O caller (que tem acesso ao logger do Trigger) registra `massTrack`.
+ */
+export interface PickAutoRadarResult<T> {
+  candidate: T | null;
+  /** Trilha efetiva usada: 'massa' | 'tecnico' | 'cota-sem-massa' | 'desligado'. */
+  massTrack: "massa" | "tecnico" | "cota-sem-massa" | "desligado";
+  /** Motivo legível quando a cota de massa não foi atendida. */
+  massTrackReason?: string;
+}
+
 /**
  * PURA — escolhe o melhor candidato UTILIZÁVEL do lote: status 'new' (aguardando
  * triagem; 'building'/'used'/'dismissed'/'failed' nunca entram) e videoUrl
@@ -114,13 +151,33 @@ export function radarSourcePriority(sourcePlatform: string): number {
  * colide com posts recentes são pulados (trava determinística, sem IA). Se TODOS
  * os candidatos colidirem, retorna null e o slot cai na geração normal.
  * Caso motivador: Jensen Huang / IA aberta publicado 25/07 → 26/07 quase igual.
+ *
+ * M-190 — COTA DE TEMA DE MASSA (1 em cada 3), decidida pelo HISTÓRICO.
+ * Regra do fundador (30/07/2026) depois da prova real: o mesmo pipeline fez
+ * 6.674 views no Shorts com "IA homenageia lendas do futebol" (@SakerSport) e
+ * 0-1 view com "MiniMax H3", "Flux 3", "Unitree G1". O feed de Shorts e o do
+ * TikTok são DESCOBERTA FRIA — jargão técnico não segura desconhecido; o
+ * Instagram tolera porque entrega aos seguidores do nicho primeiro.
+ *
+ * A cota é derivada das `recentCaptions` (as mesmas que o M-185 já traz até
+ * aqui) e NÃO de um contador de slot. A primeira versão usava `slotIndex % 3`,
+ * mas o índice chegava sempre 0 do enqueue e TODO slot virava slot de massa —
+ * o oposto do pedido. Índice propagado por N camadas quebra silenciosamente
+ * assim que um caller esquece de passá-lo; o histórico está sempre certo e é
+ * auto-corrigente (se a cota atrasou, o próximo slot puxa massa sozinho).
+ * `slotIndex` fica aceito e ignorado só para não quebrar callers existentes.
+ * Kill-switch: RADAR_MASS_QUOTA_ENABLED=0.
  */
 export function pickAutoRadarCandidate<
   T extends Pick<
     AutoRadarCandidate,
     "status" | "videoUrl" | "score" | "sourcePlatform" | "judgeNote" | "title" | "suggestedPhrase"
-  >,
->(candidates: readonly T[], recentCaptions: readonly string[] = []): T | null {
+  > & { audienceMagnet?: boolean },
+>(
+  candidates: readonly T[],
+  recentCaptions: readonly string[] = [],
+  slotIndex: number = 0
+): PickAutoRadarResult<T> {
   // Primeiro, aplica a trava M-185: monta a lista de candidatos elegíveis SEM
   // colisão de assunto. A prioridade de fonte ainda decide a ordem final.
   const eligible: T[] = [];
@@ -147,18 +204,59 @@ export function pickAutoRadarCandidate<
     eligible.push(c);
   }
 
-  let best: T | null = null;
-  for (const c of eligible) {
-    if (best === null) {
-      best = c;
-      continue;
+  // M-190 — helper interno: escolhe o MELHOR por prioridade de fonte (M-127).
+  function bestOf(pool: T[]): T | null {
+    let best: T | null = null;
+    for (const c of pool) {
+      if (best === null) { best = c; continue; }
+      const cRank = radarSourcePriority(c.sourcePlatform);
+      const bestRank = radarSourcePriority(best.sourcePlatform);
+      if (cRank < bestRank) best = c;
+      else if (cRank === bestRank && (c.score ?? 0) > (best.score ?? 0)) best = c;
     }
-    const cRank = radarSourcePriority(c.sourcePlatform);
-    const bestRank = radarSourcePriority(best.sourcePlatform);
-    if (cRank < bestRank) best = c;
-    else if (cRank === bestRank && (c.score ?? 0) > (best.score ?? 0)) best = c;
+    return best;
   }
-  return best;
+
+  // M-190 — kill-switch: cota desligada → algoritmo original.
+  const massQuotaEnabled = envFlag("RADAR_MASS_QUOTA_ENABLED", true);
+  if (!massQuotaEnabled) {
+    return { candidate: bestOf(eligible), massTrack: "desligado" };
+  }
+
+  // M-190 — a cota olha os 3 posts mais recentes e pergunta: "menos de 1 em 3
+  // foi de tema de massa?". Se sim, este slot é de massa. Sem histórico (conta
+  // nova) começa por massa — é o que abre a porta da descoberta fria.
+  const JANELA_COTA = 3;
+  const recentes = recentCaptions.slice(0, JANELA_COTA);
+  const deMassa = recentes.filter((c) => classifyAudienceMagnet(c, null)).length;
+  const isMassSlot = recentes.length === 0 || deMassa * JANELA_COTA < recentes.length;
+
+  if (isMassSlot) {
+    // Classifica candidatos: 'audienceMagnet' carimbado na varredura tem
+    // prioridade; quando ausente (banco antigo / pick manual), reclassifica
+    // pelo título + autor usando classifyAudienceMagnet (puro, barato).
+    const massPool = eligible.filter((c) => {
+      if (c.audienceMagnet !== undefined) return c.audienceMagnet;
+      // Fallback: classifica na hora (candidatos do banco sem campo carimbado).
+      return classifyAudienceMagnet(c.title, null);
+    });
+
+    if (massPool.length > 0) {
+      return { candidate: bestOf(massPool), massTrack: "massa" };
+    }
+
+    // Nenhum candidato de massa disponível: cota cai pro técnico (slot não
+    // fica vazio). Log legível pro caller auditar o motivo.
+    return {
+      candidate: bestOf(eligible),
+      massTrack: "cota-sem-massa",
+      massTrackReason:
+        `slot de massa (cota do histórico) mas nenhum candidato de tema de massa disponível — usando melhor técnico`,
+    };
+  }
+
+  // Slot técnico normal (M-127 original).
+  return { candidate: bestOf(eligible), massTrack: "tecnico" };
 }
 
 /**
@@ -381,11 +479,16 @@ export function radarStatusForMode(
  * testado (pickAutoRadarCandidate). Retorna null quando nada é utilizável.
  *
  * M-185 — `recentCaptions` repassadas ao picker para aplicar trava de assunto.
+ * M-190 — `slotIndex` repassado ao picker para a cota de tema de massa.
+ *   O retorno inclui `massTrack` + `massTrackReason` para o caller logar.
+ *   `fetchAutoRadarCandidate` mantém assinatura retrocompat (retorna só o
+ *   candidato); use `fetchAutoRadarCandidateWithTrack` para obter o log da trilha.
  */
-export async function fetchAutoRadarCandidate(
+export async function fetchAutoRadarCandidateWithTrack(
   userId: string,
-  recentCaptions: readonly string[] = []
-): Promise<AutoRadarCandidate | null> {
+  recentCaptions: readonly string[] = [],
+  slotIndex: number = 0
+): Promise<PickAutoRadarResult<AutoRadarCandidate>> {
   const rows = await db
     .select({
       id: viralCandidates.id,
@@ -408,7 +511,22 @@ export async function fetchAutoRadarCandidate(
         eq(viralCandidates.status, "new")
       )
     );
-  return pickAutoRadarCandidate(rows, recentCaptions);
+  return pickAutoRadarCandidate(rows, recentCaptions, slotIndex);
+}
+
+/**
+ * Wrapper retrocompat: retorna só o candidato (sem massTrack).
+ * Callers antigos (trigger/enqueue-for-active-accounts.ts) não mudam.
+ * Internamente usa slotIndex=0 (primeiro slot → pode ser massa, dependendo
+ * do kill-switch), mas o log de trilha não é emitido aqui — use
+ * fetchAutoRadarCandidateWithTrack quando o caller precisa logar a trilha.
+ */
+export async function fetchAutoRadarCandidate(
+  userId: string,
+  recentCaptions: readonly string[] = []
+): Promise<AutoRadarCandidate | null> {
+  const result = await fetchAutoRadarCandidateWithTrack(userId, recentCaptions, 0);
+  return result.candidate;
 }
 
 /**
