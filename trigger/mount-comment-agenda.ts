@@ -279,8 +279,17 @@ export const mountCommentAgendaTask = task({
     // ── 1. FETCH das fontes ───────────────────────────────────────────────
 
     // FONTE (a): Hashtag discovery — espinha dorsal, sem dependência de perfil.
+    // M-191: log do tamanho da lista de hashtags antes da chamada para confirmar
+    // que deriveNicheHashtags está retornando corretamente (causa candidata #1
+    // do zero absoluto: lista vazia faz fetchIgHashtagPosts retornar [] silencioso).
     const hashtags = deriveNicheHashtags(niche);
+    logger.info("[comment-agenda] M-191: fonte hashtag — iniciando", {
+      hashtagCount: hashtags.length,
+      hashtags: hashtags.slice(0, 5).join(", ") + (hashtags.length > 5 ? "…" : ""),
+      igUserId,
+    });
     let hashtagTargets: Awaited<ReturnType<typeof fetchIgHashtagPosts>> = [];
+    let hashtagError: string | null = null;
     try {
       hashtagTargets = await fetchIgHashtagPosts({
         igUserId,
@@ -288,9 +297,25 @@ export const mountCommentAgendaTask = task({
         hashtags,
       });
     } catch (err) {
+      hashtagError = err instanceof Error ? err.message : String(err);
       logger.warn("[comment-agenda] M-183: fonte hashtag falhou — seguindo sem ela", {
-        error: err instanceof Error ? err.message : String(err),
+        error: hashtagError,
       });
+    }
+    // M-191: se a espinha dorsal retornou vazio, loga contexto suficiente para
+    // diagnosticar em produção sem novo deploy (hipóteses: cota esgotada, token
+    // sem permissão instagram_manage_insights, ou ig_hashtag_search fora do plano).
+    if (hashtagTargets.length === 0 && !hashtagError) {
+      logger.warn(
+        "[comment-agenda] M-191: ATENÇÃO — fonte hashtag retornou 0 posts SEM erro de catch. " +
+        "Hipóteses por ordem de probabilidade: " +
+        "(1) todos os posts das 12 hashtags foram filtrados pela janela/piso (windowHours=72h, minLikes=50); " +
+        "(2) ig_hashtag_search retornou erro que foi engolido internamente (verifique stdout); " +
+        "(3) token sem permissão business_basic/instagram_manage_insights para hashtag API.",
+        { hashtagCount: hashtags.length, igUserId }
+      );
+    } else if (hashtagTargets.length > 0) {
+      logger.info("[comment-agenda] M-191: fonte hashtag OK", { posts: hashtagTargets.length });
     }
 
     // FONTE (b): Perfis descobertos na tabela comment_targets (status 'active').

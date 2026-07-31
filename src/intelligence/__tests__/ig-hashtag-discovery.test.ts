@@ -8,6 +8,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import {
   deriveNicheHashtags,
   mapHashtagMedia,
+  fetchIgHashtagPosts,
 } from "../ig-hashtag-discovery.js";
 
 /** Âncora de tempo fixa: 25/07/2026 12:00 UTC */
@@ -163,10 +164,18 @@ describe("mapHashtagMedia (M-183)", () => {
     expect(result[0].title).toBeNull();
   });
 
-  it("trunca caption a 400 chars", () => {
-    const long = hashtagItem({ id: "long", caption: "A".repeat(600) });
+  // M-191 — o cap era 400 e decapitava post denso antes de virar prompt do
+  // gerador de rascunho (mesma doença do M-189). Agora 2000 (teto do IG: 2200).
+  it("post denso chega inteiro ao gerador de rascunho", () => {
+    const long = hashtagItem({ id: "long", caption: "A".repeat(1500) });
     const result = mapHashtagMedia([long], "ia", OPTS);
-    expect(result[0].title).toHaveLength(400);
+    expect(result[0].title).toHaveLength(1500);
+  });
+
+  it("o cap ainda existe como guarda (2000)", () => {
+    const long = hashtagItem({ id: "long", caption: "A".repeat(3000) });
+    const result = mapHashtagMedia([long], "ia", OPTS);
+    expect(result[0].title).toHaveLength(2000);
   });
 
   it("inclui media_url como thumbnailUrl quando presente (IMAGE)", () => {
@@ -185,5 +194,88 @@ describe("mapHashtagMedia (M-183)", () => {
   it("timestamp inválido é pulado sem crash", () => {
     const bad = hashtagItem({ id: "bad", timestamp: "not-a-date" });
     expect(mapHashtagMedia([bad], "ia", OPTS)).toHaveLength(0);
+  });
+});
+
+// M-191 — A FONTE DE HASHTAGS NASCIA VAZIA E NINGUEM VIA. Medido na API real em
+// 30/07/2026: com limit=15, tres de quatro hashtags do nicho responderam erro
+// codigo 1 ("Please reduce the amount of data you're asking for"). O erro caia
+// num console.warn, a hashtag era pulada, e a pauta de comentarios ficava vazia
+// sem sinal nenhum — por isso comment_drafts so tinha itens vindos do X.
+describe("fetchIgHashtagPosts — M-191: erro 1 da Meta nao pode matar a hashtag", () => {
+  const original = globalThis.fetch;
+  afterEach(() => {
+    globalThis.fetch = original;
+    vi.restoreAllMocks();
+  });
+
+  it("erro 1 no limit alto → repete com limit=3 e aproveita os posts", async () => {
+    const recente = new Date(NOW_MS - 3600e3).toISOString();
+    const limitesPedidos: string[] = [];
+
+    globalThis.fetch = vi.fn(async (url: any) => {
+      const u = String(url);
+      if (u.includes("ig_hashtag_search")) {
+        return { json: async () => ({ data: [{ id: "hash1" }] }) } as any;
+      }
+      const limite = new URL(u).searchParams.get("limit") ?? "?";
+      limitesPedidos.push(limite);
+      if (limite !== "3") {
+        return { json: async () => ({ error: { code: 1, message: "Please reduce the amount of data" } }) } as any;
+      }
+      return {
+        json: async () => ({
+          data: [
+            {
+              id: "p1",
+              caption: "post real do nicho",
+              like_count: 900,
+              comments_count: 12,
+              permalink: "https://instagram.com/p/p1",
+              timestamp: recente,
+              media_type: "IMAGE",
+            },
+          ],
+        }),
+      } as any;
+    }) as any;
+
+    const alvos = await fetchIgHashtagPosts({
+      igUserId: "17841470056022201",
+      accessToken: "tok",
+      hashtags: ["inteligenciaartificial"],
+      nowMs: NOW_MS,
+    });
+
+    expect(limitesPedidos).toContain("3");
+    expect(alvos).toHaveLength(1);
+    expect(alvos[0].sourceUrl).toContain("/p/p1");
+  });
+
+  it("piso de curtidas default aceita post mediano do nicho BR (mediana medida = 4)", async () => {
+    const recente = new Date(NOW_MS - 3600e3).toISOString();
+    globalThis.fetch = vi.fn(async (url: any) => {
+      const u = String(url);
+      if (u.includes("ig_hashtag_search")) {
+        return { json: async () => ({ data: [{ id: "hash1" }] }) } as any;
+      }
+      return {
+        json: async () => ({
+          data: [
+            { id: "ok", caption: "passa", like_count: 40, comments_count: 2, permalink: "https://instagram.com/p/ok", timestamp: recente, media_type: "IMAGE" },
+            { id: "ruido", caption: "ruido", like_count: 2, comments_count: 0, permalink: "https://instagram.com/p/ruido", timestamp: recente, media_type: "IMAGE" },
+          ],
+        }),
+      } as any;
+    }) as any;
+
+    const alvos = await fetchIgHashtagPosts({
+      igUserId: "1", accessToken: "t", hashtags: ["agentesdeia"], nowMs: NOW_MS,
+    });
+
+    // 40 curtidas passaria a existir na pauta (com o piso antigo de 50, nao passava)
+    expect(alvos.map((a) => a.sourceUrl)).toContain("https://instagram.com/p/ok");
+    // ruido puro continua fora
+    expect(alvos.map((a) => a.sourceUrl)).not.toContain("https://instagram.com/p/ruido");
   });
 });

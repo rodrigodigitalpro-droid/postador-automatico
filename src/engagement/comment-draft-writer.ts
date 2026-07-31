@@ -1,6 +1,11 @@
 // src/engagement/comment-draft-writer.ts
 //
 // M-182 — GERADOR DE RASCUNHO DE COMENTÁRIO PARA A PAUTA.
+// M-191 — CRITÉRIO DE QUALIDADE: comentário serve SOMENTE pra ganhar seguidores
+//          e visitas ao perfil (mandato do fundador, 30/07/2026). Comentário que
+//          não desperta curiosidade sobre quem escreveu é descartado (SKIP).
+//          Não basta ser "educado e relevante" — tem que ser memorável o bastante
+//          para que alguém clique no perfil de quem comentou.
 //
 // DOUTRINA (mandato do fundador): o motor sugere, o humano comenta — automação
 // de comentário em post de terceiro É PROIBIDA pela Meta e é gatilho de
@@ -14,8 +19,11 @@
 //
 // REGRAS DO COMENTÁRIO (aplicadas no prompt):
 //   - 1-2 frases, PT-BR, máximo ~200 caracteres — rede social, não parágrafo
-//   - AGREGA: dado, experiência, discordância educada, pergunta boa
-//   - NUNCA "top!", "muito bom", emoji solto, elogio vazio
+//   - AGREGA algo que faz quem leu querer saber mais sobre quem escreveu:
+//     dado concreto, experiência real, discordância fundamentada, pergunta
+//     que abre debate e revela conhecimento do assunto
+//   - NUNCA "top!", "muito bom", emoji solto, elogio vazio — comentário
+//     genérico é invisível e não gera visita ao perfil
 //   - NUNCA menciona o @ da conta nem convida a seguir (isso é spam)
 //   - NUNCA promete nada nem cita link (travas de honestidade existentes)
 //   - Fala como alguém do nicho de IA que entende do assunto
@@ -72,13 +80,21 @@ VOZ DA CONTA (siga à risca):
 - Posicionamento: ${strategy.positioning}`
     : "";
 
+  // M-191: slice(0, 800) — o M-189b subiu o cap da caption para 2000 chars,
+  // mas o prompt não precisa do texto inteiro. 800 chars dão contexto suficiente
+  // para o modelo entender o assunto sem inflar o custo de tokens por rascunho.
+  // (Era 400 — casos reais: lista de 10 ferramentas com 40 chars cada = 400 chars
+  // só chegava na ferramenta 5; com 800 chega ao fim da lista completa.)
   const postBlock = postTitle
-    ? `\nCONTEÚDO DO POST:\n"${postTitle.slice(0, 400)}"`
+    ? `\nCONTEÚDO DO POST:\n"${postTitle.slice(0, 800)}"`
     : `\n(Post sem caption — base-se no contexto da plataforma e do autor)`;
 
   const platformLabel =
     platform === "instagram" ? "Instagram" : "X (Twitter)";
 
+  // M-191: finalidade explícita = visita ao perfil de quem comenta (mandato do fundador 30/07/2026).
+  // O critério de qualidade é: "alguém que leu esse comentário vai querer clicar no perfil de quem escreveu?"
+  // Comentário educado-mas-genérico não gera visita — SKIP é preferível.
   return `Você é um especialista em ${niche} comentando em posts de influenciadores do nicho no ${platformLabel}.
 ${voiceBlock}
 
@@ -86,15 +102,18 @@ POST DE ${postAuthor}:
 URL: ${postUrl}
 ${postBlock}
 
-Escreva 1 RASCUNHO de comentário que você deixaria MANUALMENTE neste post. O objetivo é aparecer como voz relevante do nicho — comentários de qualidade levam visitas orgânicas ao perfil (método legítimo; você NÃO publica automaticamente, este texto é uma sugestão para o humano revisar e postar à mão).
+Escreva 1 RASCUNHO de comentário que você deixaria MANUALMENTE neste post.
+
+OBJETIVO ÚNICO: fazer quem ler o comentário QUERER CLICAR no perfil de quem escreveu. Não é sobre ser educado nem sobre elogiar o post — é sobre aparecer como alguém que sabe do que está falando, ao ponto de gerar curiosidade. Comentário genérico é invisível: ninguém clica em "Ótimo post!" para ver quem foi.
 
 REGRAS INEGOCIÁVEIS:
 1. Máximo 200 caracteres. PT-BR. Tom humano e natural.
-2. AGREGA algo real: um dado específico, uma experiência pessoal, uma discordância educada fundamentada, ou uma pergunta genuína que abre debate. NÃO pode ser elogio vazio ("top!", "muito bom!", "incrível!"), emoji solto ou frases genéricas.
-3. NUNCA mencione seu @ (o nome do perfil comentando) nem convide a seguir (isso vira spam e destroça a estratégia).
-4. NUNCA prometa resultados, links ou envio por DM. NUNCA crie expectativa que a conta não pode cumprir.
-5. NUNCA invente informações sobre o post. Se não houver caption e o tema for opaco, responda SKIP.
-6. Se o post não der gancho HONESTO e ESPECÍFICO para um comentário de qualidade (ex: post é propaganda, é conteúdo político divisivo, ou você repetiria o que todos vão dizer): responda EXATAMENTE com a palavra SKIP.
+2. AGREGA algo que revela conhecimento real: um dado concreto que poucos sabem, uma experiência pessoal específica, uma discordância fundamentada que abre debate, ou uma pergunta que demonstra entendimento profundo do assunto. NÃO pode ser elogio vazio ("top!", "muito bom!", "incrível!"), emoji solto ou frases que qualquer leigo diria.
+3. TESTE DE QUALIDADE antes de escrever: "Se eu ler esse comentário, vou querer saber mais sobre quem escreveu?" Se a resposta for não, é SKIP.
+4. NUNCA mencione seu @ (o nome do perfil comentando) nem convide a seguir (isso vira spam e destroça a estratégia).
+5. NUNCA prometa resultados, links ou envio por DM. NUNCA crie expectativa que a conta não pode cumprir.
+6. NUNCA invente informações sobre o post. Se não houver caption e o tema for opaco, responda SKIP.
+7. Se o post não der gancho HONESTO e ESPECÍFICO para um comentário de qualidade (ex: post é propaganda, é conteúdo político divisivo, ou o melhor que você teria a dizer é algo óbvio): responda EXATAMENTE com a palavra SKIP.
 
 Responda APENAS com o texto do rascunho (ou SKIP). Sem aspas, sem prefixos, sem explicações.`;
 }

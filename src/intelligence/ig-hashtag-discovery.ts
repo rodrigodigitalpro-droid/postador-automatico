@@ -185,15 +185,22 @@ export interface FetchIgHashtagPostsOptions {
   accessToken: string;
   /** Lista de hashtags (sem #). Defaults para deriveNicheHashtags(nicho). */
   hashtags: readonly string[];
-  /** Piso de curtidas para filtrar posts (default 50 — M-184: baixado de 100 pra dar
-   * volume maior no mercado BR, onde hashtags de nicho têm engajamento menor que EN).
-   * top_media já é curado pela API, então o piso serve só pra filtrar ruído real. */
+  /** Piso de curtidas (default 12 — M-191). O 50 do M-184 continuava ALTO DEMAIS, e
+   * agora isso foi MEDIDO em chamada real à API (30/07/2026): #agentesdeia devolveu
+   * 15 posts com MEDIANA DE 4 CURTIDAS (máximo 8723 — distribuição muito assimétrica).
+   * Com piso 50, exatamente 1 post de 15 passava; com isso a pauta não se sustenta.
+   * top_media JÁ vem curado pela API, então o piso serve só pra cortar ruído puro. */
   minLikes?: number;
   /** Janela de frescor em horas (default 72 — M-184: ampliada de 48h pra 72h;
    * post de 3 dias ainda rende comentário relevante, 48h estava cortando cedo demais). */
   windowHours?: number;
-  /** Máx. resultados por hashtag (default 15 — M-184: subido de 10 pra 15; com 12
-   * hashtags × 15 = 180 candidatos brutos, folga suficiente pra 10 itens finais bons). */
+  /** Máx. resultados por hashtag (default 6 — M-191). Era 15, e ISSO QUEBRAVA A FONTE:
+   * a Meta responde erro código 1 ("Please reduce the amount of data you're asking
+   * for") em hashtag grande quando limit×fields passa do orçamento interno dela.
+   * Medido em 30/07/2026: com limit=15, #inteligenciaartificial, #iagenerativa e
+   * #chatgptbrasil TODAS falharam; só #agentesdeia (pequena) respondeu. O erro caía
+   * num console.warn e a hashtag era pulada em silêncio — daí a pauta nascer vazia
+   * sem ninguém perceber. 6 × 12 hashtags ainda dá 72 candidatos brutos. */
   maxPerHashtag?: number;
   /** Âncora de tempo em ms (injetável para testes). */
   nowMs?: number;
@@ -225,7 +232,12 @@ export function mapHashtagMedia(
     const comments =
       typeof item.comments_count === "number" ? item.comments_count : 0;
 
-    const title = item.caption ? item.caption.slice(0, 400) : null;
+    // M-191 — TERCEIRA ocorrência da doença do M-189 (cap que servia pra ranquear
+    // vira bug quando o campo vira matéria-prima). Este title é o CONTEÚDO DO POST
+    // que o gerador de rascunho lê pra escrever o comentário: com 400 chars, um
+    // post denso chegava pela quinta parte e a IA comentava sobre o que não viu.
+    // 2000 acomoda o post real (o teto do Instagram é 2200).
+    const title = item.caption ? item.caption.slice(0, 2000) : null;
 
     // Para imagens, a API pode devolver media_url diretamente.
     const thumbnailUrl = item.media_url ?? null;
@@ -261,11 +273,12 @@ export async function fetchIgHashtagPosts(
     igUserId,
     accessToken,
     hashtags,
-    // M-184: piso baixado 100→50 (volume BR); janela ampliada 48→72h (mais candidatos);
-    // max por hashtag subido 10→15 (garante funil com folga pra 10 itens finais).
-    minLikes = envInt("COMMENT_AGENDA_IG_MIN_LIKES", 50),
+    // M-191: os dois defaults do M-184 foram calibrados contra a API REAL (ver os
+    // comentários das opções). Piso 50→12 (mediana medida = 4 curtidas) e limit
+    // 15→6 (limit alto = erro 1 da Meta e hashtag pulada em silêncio).
+    minLikes = envInt("COMMENT_AGENDA_IG_MIN_LIKES", 12),
     windowHours = envInt("COMMENT_AGENDA_IG_WINDOW_HOURS", 72),
-    maxPerHashtag = envInt("COMMENT_AGENDA_IG_MAX_PER_HASHTAG", 15),
+    maxPerHashtag = envInt("COMMENT_AGENDA_IG_MAX_PER_HASHTAG", 6),
     nowMs = Date.now(),
   } = opts;
 
@@ -297,18 +310,33 @@ export async function fetchIgHashtagPosts(
       const hashtagId = await resolveHashtagId(igUserId, accessToken, cleanTag);
       if (!hashtagId) continue;
 
-      const url =
-        `${META_GRAPH_BASE}/${hashtagId}/top_media` +
-        `?user_id=${encodeURIComponent(igUserId)}` +
-        `&fields=${encodeURIComponent(mediaFields)}` +
-        `&limit=${maxPerHashtag}` +
-        `&access_token=${encodeURIComponent(accessToken)}`;
-
-      const res = await fetch(url, { signal: AbortSignal.timeout(15_000) });
-      const data = (await res.json()) as {
-        data?: HashtagMediaItem[];
-        error?: { code?: number; message?: string };
+      // M-191 — RETRY COM LIMIT MENOR NO ERRO 1. A Meta responde código 1 ("Please
+      // reduce the amount of data you're asking for") em hashtag GRANDE quando
+      // limit×fields passa do orçamento interno dela — e o tamanho que ela aceita
+      // varia por hashtag e por momento, então não existe limit fixo seguro.
+      // Medido em 30/07/2026: com limit=15, 3 das 4 hashtags testadas falharam.
+      // Antes deste retry o erro virava "pular a hashtag", e a pauta nascia vazia.
+      const buscarTopMedia = async (limite: number) => {
+        const url =
+          `${META_GRAPH_BASE}/${hashtagId}/top_media` +
+          `?user_id=${encodeURIComponent(igUserId)}` +
+          `&fields=${encodeURIComponent(mediaFields)}` +
+          `&limit=${limite}` +
+          `&access_token=${encodeURIComponent(accessToken)}`;
+        const r = await fetch(url, { signal: AbortSignal.timeout(15_000) });
+        return (await r.json()) as {
+          data?: HashtagMediaItem[];
+          error?: { code?: number; message?: string };
+        };
       };
+
+      let data = await buscarTopMedia(maxPerHashtag);
+      if (data.error?.code === 1 && maxPerHashtag > 3) {
+        console.warn(
+          `[ig-hashtag-discovery] M-191: #${cleanTag} estourou o orçamento da Meta com limit=${maxPerHashtag} — repetindo com limit=3`
+        );
+        data = await buscarTopMedia(3);
+      }
 
       if (data.error) {
         console.warn(

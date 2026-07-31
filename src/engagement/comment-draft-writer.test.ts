@@ -92,6 +92,36 @@ describe("buildCommentDraftPrompt (M-182)", () => {
       buildCommentDraftPrompt({ ...BASE_INPUT, platform: "x" })
     ).toContain("X (Twitter)");
   });
+
+  // M-191 — CRITÉRIO DE QUALIDADE: o prompt deve orientar que o objetivo é
+  // ganhar seguidores/visitas ao perfil, não apenas "ser relevante". Um comentário
+  // que não desperta curiosidade sobre quem escreveu deve ser descartado (SKIP).
+  it("M-191: prompt expressa o objetivo de fazer o leitor querer visitar o perfil", () => {
+    const prompt = buildCommentDraftPrompt(BASE_INPUT);
+    // O objetivo deve ser explícito: gerar curiosidade/visita, não só ser educado.
+    expect(prompt).toMatch(/clic[ae]r no perfil|visita[rs]? ao perfil|clicar no perfil/i);
+  });
+
+  it("M-191: prompt inclui teste de qualidade explícito (critério anti-genérico)", () => {
+    const prompt = buildCommentDraftPrompt(BASE_INPUT);
+    // Deve haver um critério de teste: "vai querer saber mais sobre quem escreveu?"
+    expect(prompt).toMatch(/querer saber mais|querer clicar|TESTE DE QUALIDADE/i);
+  });
+
+  it("M-191: caption de até 800 chars chega inteira ao prompt", () => {
+    // Garante que posts com 700 chars chegam ao modelo sem truncagem.
+    const longTitle = "A".repeat(700);
+    const prompt = buildCommentDraftPrompt({ ...BASE_INPUT, postTitle: longTitle });
+    expect(prompt).toContain("A".repeat(700));
+  });
+
+  it("M-191: caption acima de 800 chars é truncada no prompt (protege custo de tokens)", () => {
+    const veryLongTitle = "B".repeat(1200);
+    const prompt = buildCommentDraftPrompt({ ...BASE_INPUT, postTitle: veryLongTitle });
+    // 800 chars de "B" devem estar presentes, mas não 1200
+    expect(prompt).toContain("B".repeat(800));
+    expect(prompt).not.toContain("B".repeat(801));
+  });
 });
 
 describe("parseCommentDraft (M-182)", () => {
