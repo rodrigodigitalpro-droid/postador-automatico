@@ -570,18 +570,26 @@ describe("enqueue-for-active-accounts", () => {
     expect(result.enqueued).toBe(1);
   });
 
-  it("M-179: killswitch RADAR_AUTOPILOT=off → carrossel do radar nem consulta candidato", async () => {
+  it("M-179: killswitch RADAR_AUTOPILOT=off → carrossel do radar nem consulta candidato E carousel sai do rodízio (M-192)", async () => {
+    // M-192 (comportamento novo): com RADAR_AUTOPILOT=off E CAROUSEL_GENERATED
+    // não setado (off por default do M-187), o filtro de produzibilidade REMOVE
+    // carousel do rodízio — não há lane funcional para ele. O rodízio escolhe
+    // 'video' (reel) no lugar. Antes do M-192 o rodízio ainda sorteava 'carousel'
+    // e o slot morria em 'none' silenciosamente — era o defeito de 31/07/2026.
     vi.stubEnv("RADAR_AUTOPILOT", "off");
+    // CAROUSEL_GENERATED não setado = off (default do M-187)
     dbState.activeAccounts = [makeAccount({ id: "acc-1" })];
     dbState.recentFormats = carouselSlotHistory();
     mockFetchCarouselCandidate.mockResolvedValue(carouselCandidate());
 
     await run();
 
+    // O radar de carrossel nunca é consultado (porque forceFormat nunca vira carousel).
     expect(mockFetchCarouselCandidate).not.toHaveBeenCalled();
     expect(mockAssemblePrintTrigger).not.toHaveBeenCalled();
+    // M-192: o rodízio escolhe 'video' (único formato produzível neste cenário).
     expect(mockTrigger).toHaveBeenCalledTimes(1);
-    expect(mockTrigger.mock.calls[0][0].forceFormat).toBe("carousel");
+    expect(mockTrigger.mock.calls[0][0].forceFormat).toBe("video");
   });
 
   it("M-179: conta com radarAutopilotEnabled=false → carrossel do radar ignorado pra ESTA conta", async () => {

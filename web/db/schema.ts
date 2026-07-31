@@ -862,3 +862,91 @@ export type CommentTargetStatus = 'active' | 'rejected';
 export type CommentDraft = typeof commentDrafts.$inferSelect;
 export type NewCommentDraft = typeof commentDrafts.$inferInsert;
 export type CommentDraftStatus = 'new' | 'used' | 'dismissed';
+
+// ============================================================
+// M-192 — TELEMETRIA DO ENQUEUE (enqueue_runs + enqueue_run_slots)
+//
+// Problema (31/07/2026): motor sem publicar é detectado apenas quando o
+// fundador repara — o único registro fica nos logs do Trigger.dev, que exige
+// credencial de produção. A causa (rodízio caindo em formatos desligados)
+// passou despercebida por dias.
+//
+// Solução: cada execução do cron grava o cabeçalho (enqueue_runs) e o detalhe
+// de CADA slot (enqueue_run_slots), com o MOTIVO LEGÍVEL em PT-BR quando o
+// slot ficou vazio. O painel e qualquer SELECT SQL alcançam esses dados sem
+// precisar de acesso ao Trigger.
+//
+// Retenção: 30 dias (limpeza best-effort no próprio cron, antes de gravar).
+// Inserção: best-effort — falha na telemetria nunca para o enqueue.
+// ============================================================
+
+export const enqueueRuns = pgTable(
+  'enqueue_runs',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    // Conta social que foi processada (pode ser null quando o run está no nível
+    // global, antes de entrar no loop de contas — ex.: erro de query inicial).
+    socialAccountId: text('social_account_id').notNull(),
+    // Dono da conta.
+    userId: text('user_id').notNull(),
+    // Quando o enqueue rodou (UTC).
+    ranAt: timestamp('ran_at', { withTimezone: true }).defaultNow().notNull(),
+    // Quantos slots foram PLANEJADOS para este run (tamanho de publishTimes).
+    slotsPlanned: integer('slots_planned').notNull().default(0),
+    // Quantos slots viraram publication de fato (enqueued++ no loop).
+    slotsEnqueued: integer('slots_enqueued').notNull().default(0),
+    // Motivo pelo qual a CONTA foi pulada inteiramente (null = não foi pulada).
+    // Ex.: "sem plano ativo", "fora dos dias da agenda", "ClientConfig inválido".
+    skipReason: text('skip_reason'),
+  },
+  (t) => [
+    // Query quente: runs recentes de uma conta (painel / diagnóstico SQL).
+    index('enqueue_runs_account_ran_idx').on(t.socialAccountId, t.ranAt),
+    // Query quente: runs recentes de um usuário.
+    index('enqueue_runs_user_ran_idx').on(t.userId, t.ranAt),
+  ],
+);
+
+export const enqueueRunSlots = pgTable(
+  'enqueue_run_slots',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    // FK lógica para enqueue_runs (sem constraint FK para zero risco de deadlock
+    // durante a limpeza; a integridade é garantida pela lógica da aplicação).
+    runId: uuid('run_id').notNull(),
+    // Horário que este slot deveria publicar (UTC).
+    scheduledFor: timestamp('scheduled_for', { withTimezone: true }).notNull(),
+    // Formato que o rodízio sorteou: 'image' | 'carousel' | 'video'.
+    // Null quando o slot foi pulado por slot ocupado (sem sorteio).
+    formatPicked: text('format_picked'),
+    // Lane que SERVIU o slot:
+    //   'tweet-reel'       → radar-autopilot (M-119c)
+    //   'tweet-print'      → radar-print (M-167)
+    //   'carousel-radar'   → radar-carousel (M-179)
+    //   'geracao-normal'   → enqueue-content (geração IA do zero)
+    //   'slot-ocupado'     → janela já ocupada por post agendado (M-138)
+    //   'vazio'            → nenhuma lane serviu (ver emptyReason)
+    laneUsed: text('lane_used'),
+    // Motivo legível em PT-BR quando laneUsed = 'vazio' ou 'slot-ocupado'.
+    // É o coração desta feature: permite diagnóstico sem acessar logs do Trigger.
+    emptyReason: text('empty_reason'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    // Query quente: todos os slots de um run (join para diagnóstico detalhado).
+    index('enqueue_run_slots_run_idx').on(t.runId),
+  ],
+);
+
+export type EnqueueRun = typeof enqueueRuns.$inferSelect;
+export type NewEnqueueRun = typeof enqueueRuns.$inferInsert;
+export type EnqueueRunSlot = typeof enqueueRunSlots.$inferSelect;
+export type NewEnqueueRunSlot = typeof enqueueRunSlots.$inferInsert;
+// Lane que serviu o slot — vocabulário canônico usado pelo motor e pelo painel.
+export type EnqueueLane =
+  | 'tweet-reel'
+  | 'tweet-print'
+  | 'carousel-radar'
+  | 'geracao-normal'
+  | 'slot-ocupado'
+  | 'vazio';

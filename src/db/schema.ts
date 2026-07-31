@@ -591,3 +591,66 @@ export type CommentTargetStatus = "active" | "rejected";
 export type CommentDraft = typeof commentDrafts.$inferSelect;
 export type NewCommentDraft = typeof commentDrafts.$inferInsert;
 export type CommentDraftStatus = "new" | "used" | "dismissed" | "expired";
+
+// M-192 — TELEMETRIA DO ENQUEUE (enqueue_runs + enqueue_run_slots).
+// O motor ESCREVE aqui (enqueue-for-active-accounts); a web e consultas SQL LÊM.
+// Espelha web/db/schema.ts — manter em sincronia (mesmas colunas, mesmos índices).
+// Retenção: 30 dias (limpeza best-effort no próprio cron, ANTES de gravar).
+export const enqueueRuns = pgTable(
+  "enqueue_runs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    socialAccountId: text("social_account_id").notNull(),
+    userId: text("user_id").notNull(),
+    ranAt: timestamp("ran_at", { withTimezone: true }).defaultNow().notNull(),
+    slotsPlanned: integer("slots_planned").notNull().default(0),
+    slotsEnqueued: integer("slots_enqueued").notNull().default(0),
+    // null = conta não foi pulada; texto = motivo pelo qual foi pulada.
+    skipReason: text("skip_reason"),
+  },
+  (t) => [
+    index("enqueue_runs_account_ran_idx").on(t.socialAccountId, t.ranAt),
+    index("enqueue_runs_user_ran_idx").on(t.userId, t.ranAt),
+  ]
+);
+
+export const enqueueRunSlots = pgTable(
+  "enqueue_run_slots",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    // FK lógica para enqueue_runs (sem constraint FK — zero risco de deadlock).
+    runId: uuid("run_id").notNull(),
+    scheduledFor: timestamp("scheduled_for", { withTimezone: true }).notNull(),
+    // Formato sorteado pelo rodízio: 'image' | 'carousel' | 'video'.
+    // Null quando o slot foi pulado por slot já ocupado (sem sorteio).
+    formatPicked: text("format_picked"),
+    // Lane que serviu o slot:
+    //   'tweet-reel'     → radar-autopilot (M-119c)
+    //   'tweet-print'    → radar-print (M-167)
+    //   'carousel-radar' → radar-carousel (M-179)
+    //   'geracao-normal' → enqueue-content (geração do zero)
+    //   'slot-ocupado'   → janela ocupada por post agendado (M-138)
+    //   'vazio'          → nenhuma lane serviu (ver emptyReason)
+    laneUsed: text("lane_used"),
+    // Motivo legível PT-BR quando laneUsed = 'vazio' ou 'slot-ocupado'.
+    // Coração da feature: responde "por que não saiu post?" sem logs do Trigger.
+    emptyReason: text("empty_reason"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [index("enqueue_run_slots_run_idx").on(t.runId)]
+);
+
+export type EnqueueRun = typeof enqueueRuns.$inferSelect;
+export type NewEnqueueRun = typeof enqueueRuns.$inferInsert;
+export type EnqueueRunSlot = typeof enqueueRunSlots.$inferSelect;
+export type NewEnqueueRunSlot = typeof enqueueRunSlots.$inferInsert;
+// Lane que serviu o slot — vocabulário canônico (espelha web/db/schema.ts).
+export type EnqueueLane =
+  | "tweet-reel"
+  | "tweet-print"
+  | "carousel-radar"
+  | "geracao-normal"
+  | "slot-ocupado"
+  | "vazio";

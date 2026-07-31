@@ -17,7 +17,7 @@ import {
 // M-174 — janelas adaptativas por conta (fallback: picos do nicho).
 import { loadLearnedWindows } from "../src/scheduling/adaptive-windows.js";
 import { windowsForNiche } from "../src/scheduling/optimal-time.js";
-import { pickNextFormat } from "../src/generation/format-rotation.js";
+import { pickNextFormat, producibleFromAllowed } from "../src/generation/format-rotation.js";
 import {
   resolveNicheProfile,
   DEFAULT_PROFILE,
@@ -28,6 +28,7 @@ import { parseAutoPublishMode } from "../src/orchestration/auto-publish-mode.js"
 // src/intelligence pra este cron não ganhar queries difíceis de testar).
 import {
   fetchAutoRadarCandidate,
+  loadRadarSupply,
   fetchAutoRadarPrintCandidate,
   // M-179 — gate de suprimento do slot de CARROSSEL: candidato x-text que
   // re-resolve pra 2+ fotos reais (senão o slot cai na geração normal).
@@ -43,6 +44,13 @@ import {
 import { enqueueContentTask } from "./enqueue-content.js";
 import { assembleTweetReel } from "./assemble-tweet-reel.js";
 import { assembleTweetPrint } from "./assemble-tweet-print.js";
+// M-192 — TELEMETRIA DO ENQUEUE: grava no banco o que aconteceu em cada run
+// (slots planejados, lane usada, motivo legível quando o slot ficou vazio).
+// A gravação é best-effort — falha nunca interrompe o enqueue.
+import {
+  recordEnqueueRun,
+  type SlotRecord,
+} from "../src/orchestration/enqueue-telemetry.js";
 
 /**
  * AUD-F7 — o nicho casa com uma chave do registro do motor (perfil dedicado)
@@ -208,6 +216,13 @@ export const enqueueForActiveAccountsTask = schedules.task({
           logger.info("enqueue-for-active-accounts: pulada (sem plano ativo)", {
             socialAccountId: account.id,
           });
+          // M-188 — telemetria: conta pulada por ausência de plano ativo.
+          void recordEnqueueRun({
+            socialAccountId: account.id,
+            userId: account.userId,
+            slots: [],
+            skipReason: "sem plano ativo",
+          });
           continue;
         }
 
@@ -216,6 +231,13 @@ export const enqueueForActiveAccountsTask = schedules.task({
           skipped++;
           logger.info("enqueue-for-active-accounts: fora dos dias da agenda", {
             socialAccountId: account.id,
+          });
+          // M-188 — telemetria: conta pulada por não ser dia de publicação.
+          void recordEnqueueRun({
+            socialAccountId: account.id,
+            userId: account.userId,
+            slots: [],
+            skipReason: "fora dos dias da agenda",
           });
           continue;
         }
@@ -227,6 +249,13 @@ export const enqueueForActiveAccountsTask = schedules.task({
           logger.warn("enqueue-for-active-accounts: conta pulada", {
             socialAccountId: account.id,
             reason: skipReason,
+          });
+          // M-188 — telemetria: conta pulada por erro de configuração (ClientConfig).
+          void recordEnqueueRun({
+            socialAccountId: account.id,
+            userId: account.userId,
+            slots: [],
+            skipReason: skipReason ?? "configuração inválida (accountToClientConfig)",
           });
           continue;
         }
@@ -242,6 +271,13 @@ export const enqueueForActiveAccountsTask = schedules.task({
               error: parsed.error.message,
             }
           );
+          // M-188 — telemetria: conta pulada por schema inválido.
+          void recordEnqueueRun({
+            socialAccountId: account.id,
+            userId: account.userId,
+            slots: [],
+            skipReason: `ClientConfig inválido: ${parsed.error.message}`,
+          });
           continue;
         }
 
@@ -271,6 +307,43 @@ export const enqueueForActiveAccountsTask = schedules.task({
         allowedFormats = allowedFormats.filter((f) => f !== "reel");
       }
 
+        // M-192 — filtra allowedFormats pelos formatos EFETIVAMENTE produzíveis:
+        // kill-switches do M-187 + lanes radar-first + SUPRIMENTO REAL. Calculado
+        // UMA VEZ por conta (não por slot); a consulta de suprimento é 1 query
+        // por conta por run do cron (1x/dia), custo irrelevante.
+        // PORQUÊ o suprimento importa: sem ele o filtro só sabia que a LANE
+        // existe, e com RADAR_AUTOPILOT ligado (default) todo formato passava —
+        // o filtro ficava inócuo. Foi assim que 31/07 virou um dia sem post:
+        // o rodízio sorteou formato sem candidato e o M-187 devolveu 'none'.
+        const radarSupply = await loadRadarSupply(account.userId);
+        const producibleFormats = producibleFromAllowed(allowedFormats, radarSupply);
+        if (producibleFormats.length < allowedFormats.length) {
+          logger.info(
+            "enqueue-for-active-accounts: M-192 — formatos excluídos do rodízio (sem lane produzível ativa)",
+            {
+              socialAccountId: account.id,
+              allowedByPlan: allowedFormats,
+              producible: producibleFormats,
+              excluidos: allowedFormats.filter(
+                (f) => !producibleFormats.includes(f)
+              ),
+              dica: "ligue CAROUSEL_GENERATED=on / IMAGE_GENERATED=on ou mantenha RADAR_AUTOPILOT=on para reativar",
+            }
+          );
+        }
+        if (producibleFormats.length === 0) {
+          // Proteção de último recurso: producibleFromAllowed nunca devolve []
+          // (ela retorna o original quando o filtro zeraria tudo — veja a
+          // proteção em format-rotation.ts). Se chegarmos aqui, a invariante
+          // quebrou; logamos para investigação. O rodízio recebe producibleFormats
+          // que, neste caso impossível, seria [] — e pickNextFormat cairia no
+          // fallback 'image' (piso do produto).
+          logger.warn(
+            "enqueue-for-active-accounts: M-192 — NENHUM formato produzível encontrado (invariante quebrada em producibleFromAllowed; verifique os kill-switches)",
+            { socialAccountId: account.id, allowedFormats }
+          );
+        }
+
         // v4.3 AGENDA: horários do dia — fixos do usuário OU janelas
         // APRENDIDAS do engajamento da conta (M-174) OU picos do nicho
         // (fallback frio). 1 post gerado POR HORÁRIO.
@@ -293,17 +366,25 @@ export const enqueueForActiveAccountsTask = schedules.task({
           // perfil default, ainda tem janelas, mas sinalizamos pra investigar) e
           // (b) todas as janelas do dia já passaram / agenda vazia.
           const nicheKnown = isNicheKnown(niche);
+          const noTimesReason = nicheKnown
+            ? "todas as janelas do dia já passaram ou agenda vazia"
+            : `nicho '${niche || "(vazio)"}' não reconhecido — perfil default e todas as janelas já passaram / agenda vazia`;
           logger.warn(
             "enqueue-for-active-accounts: conta SEM horários de publicação — nenhum post será gerado hoje",
             {
               socialAccountId: account.id,
               nicho: niche || "(vazio)",
               nichoReconhecido: nicheKnown,
-              motivo: nicheKnown
-                ? "todas as janelas do dia já passaram ou agenda vazia"
-                : `nicho '${niche || "(vazio)"}' não reconhecido no registro — perfil default e todas as janelas já passaram / agenda vazia`,
+              motivo: noTimesReason,
             }
           );
+          // M-188 — telemetria: conta pulada por ausência de horários de publicação.
+          void recordEnqueueRun({
+            socialAccountId: account.id,
+            userId: account.userId,
+            slots: [],
+            skipReason: noTimesReason,
+          });
           continue;
         }
 
@@ -342,6 +423,11 @@ export const enqueueForActiveAccountsTask = schedules.task({
         // revisão no mesmo dia. Conteúdo de terceiro é tempero, não prato.
         let radarUsedThisAccount = false;
 
+        // M-188 — acumula o detalhe de cada slot para gravar no banco ao final
+        // da conta. A gravação (recordEnqueueRun) é best-effort: não pode
+        // interromper o enqueue mesmo se o banco estiver indisponível.
+        const slotRecords: SlotRecord[] = [];
+
         // M-185 — carrega ANTES do loop de slots: 1 query por conta, não por
         // slot. As legendas dos últimos 5 dias alimentam a trava de assunto das
         // 3 lanes (reel, print, carousel). Falha graciosa → []: as lanes não
@@ -377,6 +463,13 @@ export const enqueueForActiveAccountsTask = schedules.task({
                 scheduledFor: scheduledFor.toISOString(),
               }
             );
+            // M-188 — slot já ocupado: registra sem formato sorteado (o sorteio
+            // ainda não aconteceu neste ponto do fluxo).
+            slotRecords.push({
+              scheduledFor,
+              laneUsed: "slot-ocupado",
+              emptyReason: "janela já ocupada por post agendado (M-138)",
+            });
             continue;
           }
 
@@ -385,7 +478,12 @@ export const enqueueForActiveAccountsTask = schedules.task({
           let forceFormat: string | undefined;
           if (FORMAT_ROTATION_ON) {
             // M-109 — o rodízio respeita a escada do plano (allowedFormats).
-            forceFormat = pickNextFormat(rotationHistory, allowedFormats);
+            // M-192 — passa producibleFormats como effectiveAllowed: o rodízio
+            // só sorteia formatos com lane funcional (já filtrado por conta,
+            // não relê process.env aqui). allowedFormats fica como referência
+            // do plano (sem este parâmetro, pickNextFormat chamaria
+            // producibleFromAllowed internamente — idêntico, mas com log já feito).
+            forceFormat = pickNextFormat(rotationHistory, allowedFormats, producibleFormats);
             rotationHistory.push(forceFormat === "video" ? "reel" : forceFormat);
           }
 
@@ -414,6 +512,12 @@ export const enqueueForActiveAccountsTask = schedules.task({
             if (usedRadar) {
               radarUsedThisAccount = true;
               enqueued++;
+              // M-188 — slot servido pelo radar de reel (tweet-reel M-119c).
+              slotRecords.push({
+                scheduledFor,
+                formatPicked: forceFormat,
+                laneUsed: "tweet-reel",
+              });
               continue;
             }
           }
@@ -437,6 +541,12 @@ export const enqueueForActiveAccountsTask = schedules.task({
             });
             if (usedPrint) {
               enqueued++;
+              // M-188 — slot servido pelo radar de imagem (tweet-print M-167).
+              slotRecords.push({
+                scheduledFor,
+                formatPicked: forceFormat,
+                laneUsed: "tweet-print",
+              });
               continue;
             }
           }
@@ -466,6 +576,12 @@ export const enqueueForActiveAccountsTask = schedules.task({
             });
             if (usedCarousel) {
               enqueued++;
+              // M-188 — slot servido pelo radar de carrossel (M-179).
+              slotRecords.push({
+                scheduledFor,
+                formatPicked: forceFormat,
+                laneUsed: "carousel-radar",
+              });
               continue;
             }
           }
@@ -484,6 +600,19 @@ export const enqueueForActiveAccountsTask = schedules.task({
             { concurrencyKey: parsed.data.clientId }
           );
           enqueued++;
+          // M-188 — slot DISPARADO para geração normal (enqueue-content).
+          // LIMITAÇÃO CONHECIDA: enqueueContentTask.trigger() é fire-and-forget
+          // — o enqueue não aguarda o resultado. Se o M-187 devolver 'none'
+          // dentro da task (sem material real), a telemetria registra
+          // 'geracao-normal' mesmo que nenhuma publication seja criada.
+          // Para saber se o slot virou post, cruze com a tabela publications
+          // (scheduled_for + social_account_id). Corrigir exigiria tornar o
+          // disparo síncrono — refatoração fora do escopo do M-188.
+          slotRecords.push({
+            scheduledFor,
+            formatPicked: forceFormat,
+            laneUsed: "geracao-normal",
+          });
           logger.info("enqueue-for-active-accounts: conteúdo enfileirado", {
             socialAccountId: account.id,
             clientId: parsed.data.clientId,
@@ -493,11 +622,29 @@ export const enqueueForActiveAccountsTask = schedules.task({
             forceFormat: forceFormat ?? "(ia escolhe)",
           });
         }
+
+        // M-188 — telemetria: grava o run completo da conta ao sair do loop de
+        // slots. best-effort: recordEnqueueRun NUNCA lança (internamente captura
+        // todas as exceções e loga como warn). O `void` descarta a Promise —
+        // o cron não precisa aguardar a gravação para avançar para a próxima conta.
+        void recordEnqueueRun({
+          socialAccountId: account.id,
+          userId: account.userId,
+          slots: slotRecords,
+        });
       } catch (error) {
         skipped++;
         logger.error("enqueue-for-active-accounts: falha ao processar conta", {
           socialAccountId: account.id,
           error: error instanceof Error ? error.message : String(error),
+        });
+        // M-188 — telemetria: grava o run como falha catastrófica (erro não
+        // antecipado no processamento da conta — raro, mas auditável).
+        void recordEnqueueRun({
+          socialAccountId: account.id,
+          userId: account.userId,
+          slots: [],
+          skipReason: `erro inesperado: ${error instanceof Error ? error.message : String(error)}`,
         });
       }
     }

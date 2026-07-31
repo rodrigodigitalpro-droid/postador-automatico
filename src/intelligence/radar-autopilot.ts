@@ -57,6 +57,9 @@ import { detectTopicOverlap, TOPIC_OVERLAP_WINDOW_DAYS } from "./topic-overlap.j
 // → 6.674 views vs. média 0-1 dos técnicos de IA.
 import { classifyAudienceMagnet } from "./viral-radar.js";
 import { envFlag } from "../config/env.js";
+// M-192 — o filtro de produzibilidade do rodízio precisa saber se há MATERIAL,
+// não só se a lane existe. Ver loadRadarSupply no fim deste módulo.
+import type { RadarSupply } from "../generation/format-rotation.js";
 
 /** Subconjunto de viral_candidates que o autopilot usa (shape do fetch). */
 export interface AutoRadarCandidate {
@@ -651,5 +654,48 @@ export async function releaseRadarCandidate(
         err instanceof Error ? err.message : String(err)
       }`
     );
+  }
+}
+
+/**
+ * M-192 — SUPRIMENTO do radar por conta, em UMA query.
+ *
+ * O incidente de 31/07/2026 (dia inteiro sem post) aconteceu porque o rodízio
+ * sorteava formato cuja LANE existia mas que não tinha CANDIDATO — e o M-187,
+ * corretamente, devolvia 'none' em vez de publicar genérico. Saber que a lane
+ * existe não basta; o filtro de produzibilidade precisa saber se há material.
+ *
+ * NUNCA lança: qualquer erro devolve suprimento "otimista" (tudo disponível),
+ * que reproduz o comportamento anterior — falha de telemetria/consulta não pode
+ * encolher a agenda.
+ */
+export async function loadRadarSupply(userId: string): Promise<RadarSupply> {
+  try {
+    const rows = await db
+      .select({
+        sourcePlatform: viralCandidates.sourcePlatform,
+        videoUrl: viralCandidates.videoUrl,
+        suggestedPhrase: viralCandidates.suggestedPhrase,
+        judgeNote: viralCandidates.judgeNote,
+      })
+      .from(viralCandidates)
+      .where(
+        and(eq(viralCandidates.userId, userId), eq(viralCandidates.status, "new"))
+      );
+
+    // Mesmas exigências das lanes: juiz não pode ter reprovado (M-181), o
+    // tweet-reel precisa de vídeo baixável e o tweet-print de frase pronta.
+    const vivos = rows.filter((r) => !r.judgeNote);
+    return {
+      comVideo: vivos.filter((r) => !!r.videoUrl).length,
+      xTextComFrase: vivos.filter(
+        (r) => r.sourcePlatform === "x-text" && !!r.suggestedPhrase
+      ).length,
+    };
+  } catch (err) {
+    console.warn(
+      `[radar-autopilot] M-192: falha ao ler suprimento — assumindo disponível (${err instanceof Error ? err.message : "erro"})`
+    );
+    return { comVideo: 1, xTextComFrase: 1 };
   }
 }
