@@ -160,12 +160,31 @@ export function radarSourcePriority(sourcePlatform: string): number {
  *   X (fxtwitter): views variam muito; 1k–500k é razoável pro nicho
  *   manual: curadoria humana → usa os pisos do reddit (sem melhor referência)
  */
+// M-195 — ESCALAS DAS FONTES ABERTAS. A diretiva do M-194 é explícita:
+// "ao adicionar fonte nova, calibrar piso/teto dela por env ANTES de ligar —
+// sem escala o score dela fica incomparável". Sem estas linhas as três fontes
+// novas cairiam no fallback (100/2000) e um post do Mastodon com 300 favoritos
+// empataria com um vídeo do YouTube de 1M de views.
+//
+// Os números abaixo são ESTIMATIVA DE ORDEM DE GRANDEZA, não medição — as
+// fontes ainda não rodaram uma vez. A régua usada: o TETO é "excepcional para
+// aquela rede" e o PISO é "abaixo disso é ruído". Bluesky é uma rede menor que
+// o X (um post forte de tech fica na casa dos milhares, não das centenas de
+// milhares); o Mastodon é menor ainda e mais técnico (dezenas a centenas);
+// o Hacker News raramente passa de ~1000 pontos mesmo no topo da home.
+// RECALIBRAR com dado real depois da primeira semana — a telemetria do M-192
+// mostra qual fonte está vencendo os slots.
 const ENGAGEMENT_FLOOR: Record<string, number> = {
   reddit: 100,
   youtube: 50_000,
   x: 1_000,
   "x-text": 1_000,
   manual: 100,
+  bluesky: 50,
+  "bluesky-text": 50,
+  mastodon: 20,
+  "mastodon-text": 20,
+  hn: 50,
 };
 const ENGAGEMENT_CEILING: Record<string, number> = {
   reddit: 2_000,
@@ -173,6 +192,11 @@ const ENGAGEMENT_CEILING: Record<string, number> = {
   x: 500_000,
   "x-text": 500_000,
   manual: 2_000,
+  bluesky: 5_000,
+  "bluesky-text": 5_000,
+  mastodon: 1_000,
+  "mastodon-text": 1_000,
+  hn: 1_000,
 };
 const FALLBACK_FLOOR = 100;
 const FALLBACK_CEILING = 2_000;

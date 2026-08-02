@@ -41,6 +41,12 @@ import {
   fetchXWatchlistCandidates,
   DEFAULT_X_WATCHLIST,
 } from "../src/intelligence/x-watchlist.js";
+// M-195 — FONTES ABERTAS: descobrem por TEMA, não por lista de contas. Existem
+// porque a watchlist acima é uma lista fixa escrita à mão, e o mandato do
+// fundador (02/08) é buscar "pela relevancia do conteúdo, independente da fonte".
+import { fetchBskyDiscoveryCandidates } from "../src/intelligence/bluesky-discovery.js";
+import { fetchMastodonTrendCandidates } from "../src/intelligence/mastodon-discovery.js";
+import { fetchHnAlgoliaCandidates } from "../src/intelligence/hn-algolia-discovery.js";
 import { envFlag } from "../src/config/env.js";
 // M-182b — a pauta de comentários não tem cron próprio (teto de 10 schedules
 // do plano); é disparada no fim deste run. Ver o comentário no passo 6.
@@ -122,15 +128,53 @@ export const discoverViralClipsTask = schedules.task({
         )
       : [];
 
+    // ── M-195 — FONTES ABERTAS: descoberta por RELEVÂNCIA, não por lista ──
+    //
+    // Mandato do fundador (02/08/2026): "não quero que tenha fontes fixas,
+    // quero que sempre busque pela relevancia do conteúdo (...) independente
+    // da fonte". A watchlist do X é uma lista de 14 contas escrita à mão em
+    // julho — ela existe porque o X não tem busca gratuita (a API encerrou o
+    // tier free em fev/2026 e o proxy só resolve por handle), não porque seja
+    // a melhor fonte. Estas três buscam por TEMA:
+    //   • Bluesky — única além do YouTube que entrega VÍDEO nativo (= reel);
+    //   • Mastodon — trends públicos, com vídeo; audiência menor e técnica;
+    //   • Hacker News (Algolia) — busca por tema; SEM vídeo, vira card/texto.
+    // Cada uma tem kill-switch próprio e falha isolada: fonte que cai vira log
+    // e a varredura segue com as outras (padrão do x-watchlist).
+    const bluesky = envFlag("BLUESKY_DISCOVERY_ENABLED", true)
+      ? await fetchBskyDiscoveryCandidates()
+      : [];
+    const mastodon = envFlag("MASTODON_DISCOVERY_ENABLED", true)
+      ? await fetchMastodonTrendCandidates({})
+      : [];
+    const hn = envFlag("HN_DISCOVERY_ENABLED", true)
+      ? await fetchHnAlgoliaCandidates()
+      : [];
+
     // M-168 — a watchlist entra ANTES do YouTube na concatenação de propósito:
     // o teto MAX_NEW_PER_RUN corta o fim da lista, e a fonte com maior
     // fidelidade ao fluxo manual comprovado (posts do X, dados do M-167)
     // nunca deve ser a sacrificada num dia de YouTube farto.
-    const found: RadarCandidate[] = [...reddit, ...xWatchlist, ...youtube];
+    //
+    // M-195 — as fontes novas entram DEPOIS das antigas nesta lista, mas isso
+    // NÃO é hierarquia de qualidade: desde o M-194 quem escolhe o vencedor é o
+    // score de relevância (engajamento normalizado × frescor), e a ordem aqui
+    // só decide quem é cortado pelo teto de inserções por run.
+    const found: RadarCandidate[] = [
+      ...reddit,
+      ...xWatchlist,
+      ...youtube,
+      ...bluesky,
+      ...mastodon,
+      ...hn,
+    ];
     logger.info("discover-viral-clips: fontes coletadas", {
       redditFound: reddit.length,
       youtubeFound: youtube.length,
       xWatchlistFound: xWatchlist.length,
+      blueskyFound: bluesky.length,
+      mastodonFound: mastodon.length,
+      hnFound: hn.length,
     });
 
     // ── 2. DEDUP por source_url (contra os já existentes deste usuário) ──

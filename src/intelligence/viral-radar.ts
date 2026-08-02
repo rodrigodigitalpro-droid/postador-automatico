@@ -164,9 +164,12 @@ export function rotationWindowIndex(now: Date = new Date()): number {
 /** Um candidato descoberto — espelha o subconjunto do contrato viral_candidates
  * que o fetcher preenche. userId/status/discoveredAt são carimbados no cron.
  * M-168 — 'x'/'x-text' entram pela watchlist do X (mesmos valores do fluxo
- * manual M-123/M-151, então o resto do pipeline já sabe montar). */
+ * manual M-123/M-151, então o resto do pipeline já sabe montar).
+ * M-195 — 'bluesky'/'bluesky-text' entram pela descoberta do Bluesky
+ * (bluesky-discovery.ts): 'bluesky' = post com vídeo nativo (reel),
+ * 'bluesky-text' = post de texto/imagem (card). */
 export interface RadarCandidate {
-  sourcePlatform: "reddit" | "youtube" | "x" | "x-text";
+  sourcePlatform: "reddit" | "youtube" | "x" | "x-text" | "bluesky" | "bluesky-text" | "mastodon" | "mastodon-text";
   sourceUrl: string;
   videoUrl: string | null;
   audioUrl: string | null;
