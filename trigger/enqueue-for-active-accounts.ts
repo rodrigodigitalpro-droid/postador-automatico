@@ -4,7 +4,7 @@ import { and, eq, gte, ne, desc, inArray, isNotNull } from "drizzle-orm";
 import { db } from "../src/db/client.js";
 import { publications, socialAccounts, subscriptions } from "../src/db/schema.js";
 import { hasActiveAccess } from "../src/billing/access.js";
-import { envFlag } from "../src/config/env.js";
+import { envFlag, envInt } from "../src/config/env.js";
 import { allowedFormatsForPlan } from "../src/billing/plan-formats.js";
 import { ClientConfigSchema } from "../src/schemas/client-config.js";
 import { accountToClientConfig } from "../src/orchestration/account-to-config.js";
@@ -216,7 +216,7 @@ export const enqueueForActiveAccountsTask = schedules.task({
           logger.info("enqueue-for-active-accounts: pulada (sem plano ativo)", {
             socialAccountId: account.id,
           });
-          // M-188 — telemetria: conta pulada por ausência de plano ativo.
+          // M-192 — telemetria: conta pulada por ausência de plano ativo.
           void recordEnqueueRun({
             socialAccountId: account.id,
             userId: account.userId,
@@ -232,7 +232,7 @@ export const enqueueForActiveAccountsTask = schedules.task({
           logger.info("enqueue-for-active-accounts: fora dos dias da agenda", {
             socialAccountId: account.id,
           });
-          // M-188 — telemetria: conta pulada por não ser dia de publicação.
+          // M-192 — telemetria: conta pulada por não ser dia de publicação.
           void recordEnqueueRun({
             socialAccountId: account.id,
             userId: account.userId,
@@ -250,7 +250,7 @@ export const enqueueForActiveAccountsTask = schedules.task({
             socialAccountId: account.id,
             reason: skipReason,
           });
-          // M-188 — telemetria: conta pulada por erro de configuração (ClientConfig).
+          // M-192 — telemetria: conta pulada por erro de configuração (ClientConfig).
           void recordEnqueueRun({
             socialAccountId: account.id,
             userId: account.userId,
@@ -271,7 +271,7 @@ export const enqueueForActiveAccountsTask = schedules.task({
               error: parsed.error.message,
             }
           );
-          // M-188 — telemetria: conta pulada por schema inválido.
+          // M-192 — telemetria: conta pulada por schema inválido.
           void recordEnqueueRun({
             socialAccountId: account.id,
             userId: account.userId,
@@ -378,7 +378,7 @@ export const enqueueForActiveAccountsTask = schedules.task({
               motivo: noTimesReason,
             }
           );
-          // M-188 — telemetria: conta pulada por ausência de horários de publicação.
+          // M-192 — telemetria: conta pulada por ausência de horários de publicação.
           void recordEnqueueRun({
             socialAccountId: account.id,
             userId: account.userId,
@@ -417,13 +417,30 @@ export const enqueueForActiveAccountsTask = schedules.task({
           // falha na consulta nunca derruba o planejamento do dia
         }
 
-        // M-119c (review) — TETO de 1 reel do radar POR CONTA POR DIA: com
-        // postsPerDay alto, dois slots de reel no mesmo dia consumiriam dois
-        // candidatos — em modo auto, dois clipes de TERCEIROS publicados sem
-        // revisão no mesmo dia. Conteúdo de terceiro é tempero, não prato.
-        let radarUsedThisAccount = false;
+        // M-119c (review) impôs TETO de 1 reel do radar por conta por dia, com
+        // este motivo: "em modo auto, dois clipes de TERCEIROS publicados sem
+        // revisão no mesmo dia. Conteúdo de terceiro é tempero, não prato."
+        //
+        // M-193 — A PREMISSA MUDOU e o teto virou o gargalo. Desde o M-187 o
+        // motor NÃO produz mais nada do zero (carrossel e imagem gerados foram
+        // desligados por darem 0-3 curtidas): hoje 100% do conteúdo publicado é
+        // de terceiro com crédito. Terceiro deixou de ser tempero — virou o
+        // prato. Manter teto 1 significava, na prática, teto de 1 POST por dia,
+        // e foi o que deixou 9 candidatos com vídeo parados (um deles com
+        // 1.500.784 de engajamento) enquanto o dia saía com dois carrosséis.
+        //
+        // Novo teto: RADAR_MAX_REELS_PER_RUN (default 3 = postsPerDay típico).
+        // O que protege a qualidade agora NÃO é o teto, e sim o juiz do radar
+        // (M-159, reprova grava judgeNote e sai da lane automática) e a trava
+        // anti-repetição de assunto (M-185).
+        const RADAR_MAX_REELS = Math.max(
+          1,
+          envInt("RADAR_MAX_REELS_PER_RUN", 3)
+        );
+        let radarReelsUsed = 0;
+        let radarPrintsUsed = 0;
 
-        // M-188 — acumula o detalhe de cada slot para gravar no banco ao final
+        // M-192 — acumula o detalhe de cada slot para gravar no banco ao final
         // da conta. A gravação (recordEnqueueRun) é best-effort: não pode
         // interromper o enqueue mesmo se o banco estiver indisponível.
         const slotRecords: SlotRecord[] = [];
@@ -434,6 +451,14 @@ export const enqueueForActiveAccountsTask = schedules.task({
         // travam candidato nenhum (conservador: melhor repetir raramente que
         // ficar sem conteúdo). Log [radar] M-185: prefixo auditável.
         let radarRecentCaptions: string[] = [];
+        // M-193 — ASSUNTOS JÁ SERVIDOS NESTE RUN. A trava do M-185 compara o
+        // candidato com posts JÁ NO BANCO — e um reel disparado há 2 segundos
+        // ainda não está lá. Com o teto de reels subindo de 1 pra 3, dois
+        // candidatos sobre o mesmo assunto passariam no mesmo dia, contra o
+        // mandato do fundador ("sem repetir nenhuma notícia"). Este acumulador
+        // fecha a janela: cada lane empurra o título do que serviu, e os slots
+        // seguintes comparam contra ele também.
+        const assuntosDesteRun: string[] = [];
         if (envFlag("RADAR_AUTOPILOT", true) && account.radarAutopilotEnabled !== false) {
           try {
             radarRecentCaptions = await loadRecentCaptionsForAccount(account.id);
@@ -463,7 +488,7 @@ export const enqueueForActiveAccountsTask = schedules.task({
                 scheduledFor: scheduledFor.toISOString(),
               }
             );
-            // M-188 — slot já ocupado: registra sem formato sorteado (o sorteio
+            // M-192 — slot já ocupado: registra sem formato sorteado (o sorteio
             // ainda não aconteceu neste ponto do fluxo).
             slotRecords.push({
               scheduledFor,
@@ -473,16 +498,42 @@ export const enqueueForActiveAccountsTask = schedules.task({
             continue;
           }
 
-          // M-69 — decide o formato deste post (rodízio que garante reels) e
-          // avança o histórico local pra o próximo horário do dia se alternar.
+          // ── M-193 — O MATERIAL ESCOLHE O FORMATO, NÃO O CONTRÁRIO ──────────
+          //
+          // Mandato do fundador (02/08/2026): "ele deveria postar as notícias
+          // mais quentes por engajamento e priorizar a produção de vídeos".
+          //
+          // Caso real que motivou: naquela manhã o motor criou DOIS carrosséis
+          // enquanto 9 candidatos com vídeo esperavam na fila — entre eles um
+          // @GoogleDeepMind de 1.500.784 de engajamento sobre ROBÔ (o tema que
+          // mais rende na conta). O rodízio carimbava "carrossel" no slot ANTES
+          // de olhar o que havia disponível, e o vídeo nem era considerado.
+          //
+          // A ordem agora é: olha o material → escolhe o formato. O rodízio vira
+          // DESEMPATE pra quando não há material do radar, não mais o dono da
+          // decisão. Kill-switch: MATERIAL_FIRST=off volta ao rodízio puro.
           let forceFormat: string | undefined;
-          if (FORMAT_ROTATION_ON) {
-            // M-109 — o rodízio respeita a escada do plano (allowedFormats).
-            // M-192 — passa producibleFormats como effectiveAllowed: o rodízio
-            // só sorteia formatos com lane funcional (já filtrado por conta,
-            // não relê process.env aqui). allowedFormats fica como referência
-            // do plano (sem este parâmetro, pickNextFormat chamaria
-            // producibleFromAllowed internamente — idêntico, mas com log já feito).
+          const materialFirst = envFlag("MATERIAL_FIRST", true);
+          const querVideo =
+            materialFirst &&
+            radarSupply.comVideo > radarReelsUsed &&
+            radarReelsUsed < RADAR_MAX_REELS &&
+            allowedFormats.includes("reel");
+          const querPrint =
+            materialFirst &&
+            !querVideo &&
+            radarSupply.xTextComFrase > radarPrintsUsed &&
+            allowedFormats.includes("image");
+
+          if (querVideo) {
+            forceFormat = "video";
+            rotationHistory.push("reel");
+          } else if (querPrint) {
+            forceFormat = "image";
+            rotationHistory.push("image");
+          } else if (FORMAT_ROTATION_ON) {
+            // Sem material do radar: cai no rodízio (M-69), restrito aos
+            // formatos produzíveis (M-192) e à escada do plano (M-109).
             forceFormat = pickNextFormat(rotationHistory, allowedFormats, producibleFormats);
             rotationHistory.push(forceFormat === "video" ? "reel" : forceFormat);
           }
@@ -498,7 +549,7 @@ export const enqueueForActiveAccountsTask = schedules.task({
           // um reel pro rodízio. Curadoria manual em /radar segue existindo.
           if (
             forceFormat === "video" &&
-            !radarUsedThisAccount &&
+            radarReelsUsed < RADAR_MAX_REELS &&
             envFlag("RADAR_AUTOPILOT", true) &&
             account.radarAutopilotEnabled !== false
           ) {
@@ -507,12 +558,15 @@ export const enqueueForActiveAccountsTask = schedules.task({
               socialAccountId: account.id,
               autoPublishMode: account.autoPublishMode,
               scheduledFor,
-              recentCaptions: radarRecentCaptions,
+              recentCaptions: [...radarRecentCaptions, ...assuntosDesteRun],
+              registraAssunto: (t) => {
+                if (t) assuntosDesteRun.push(t);
+              },
             });
             if (usedRadar) {
-              radarUsedThisAccount = true;
+              radarReelsUsed++;
               enqueued++;
-              // M-188 — slot servido pelo radar de reel (tweet-reel M-119c).
+              // M-192 — slot servido pelo radar de reel (tweet-reel M-119c).
               slotRecords.push({
                 scheduledFor,
                 formatPicked: forceFormat,
@@ -537,11 +591,15 @@ export const enqueueForActiveAccountsTask = schedules.task({
               socialAccountId: account.id,
               autoPublishMode: account.autoPublishMode,
               scheduledFor,
-              recentCaptions: radarRecentCaptions,
+              recentCaptions: [...radarRecentCaptions, ...assuntosDesteRun],
+              registraAssunto: (t) => {
+                if (t) assuntosDesteRun.push(t);
+              },
             });
             if (usedPrint) {
+              radarPrintsUsed++;
               enqueued++;
-              // M-188 — slot servido pelo radar de imagem (tweet-print M-167).
+              // M-192 — slot servido pelo radar de imagem (tweet-print M-167).
               slotRecords.push({
                 scheduledFor,
                 formatPicked: forceFormat,
@@ -572,11 +630,14 @@ export const enqueueForActiveAccountsTask = schedules.task({
               socialAccountId: account.id,
               autoPublishMode: account.autoPublishMode,
               scheduledFor,
-              recentCaptions: radarRecentCaptions,
+              recentCaptions: [...radarRecentCaptions, ...assuntosDesteRun],
+              registraAssunto: (t) => {
+                if (t) assuntosDesteRun.push(t);
+              },
             });
             if (usedCarousel) {
               enqueued++;
-              // M-188 — slot servido pelo radar de carrossel (M-179).
+              // M-192 — slot servido pelo radar de carrossel (M-179).
               slotRecords.push({
                 scheduledFor,
                 formatPicked: forceFormat,
@@ -600,7 +661,7 @@ export const enqueueForActiveAccountsTask = schedules.task({
             { concurrencyKey: parsed.data.clientId }
           );
           enqueued++;
-          // M-188 — slot DISPARADO para geração normal (enqueue-content).
+          // M-192 — slot DISPARADO para geração normal (enqueue-content).
           // LIMITAÇÃO CONHECIDA: enqueueContentTask.trigger() é fire-and-forget
           // — o enqueue não aguarda o resultado. Se o M-187 devolver 'none'
           // dentro da task (sem material real), a telemetria registra
@@ -623,7 +684,7 @@ export const enqueueForActiveAccountsTask = schedules.task({
           });
         }
 
-        // M-188 — telemetria: grava o run completo da conta ao sair do loop de
+        // M-192 — telemetria: grava o run completo da conta ao sair do loop de
         // slots. best-effort: recordEnqueueRun NUNCA lança (internamente captura
         // todas as exceções e loga como warn). O `void` descarta a Promise —
         // o cron não precisa aguardar a gravação para avançar para a próxima conta.
@@ -638,7 +699,7 @@ export const enqueueForActiveAccountsTask = schedules.task({
           socialAccountId: account.id,
           error: error instanceof Error ? error.message : String(error),
         });
-        // M-188 — telemetria: grava o run como falha catastrófica (erro não
+        // M-192 — telemetria: grava o run como falha catastrófica (erro não
         // antecipado no processamento da conta — raro, mas auditável).
         void recordEnqueueRun({
           socialAccountId: account.id,
@@ -678,6 +739,9 @@ async function tryRadarPrintSlot(input: {
   autoPublishMode: string | null;
   scheduledFor: Date;
   recentCaptions: readonly string[];
+  /** M-193 — a lane registra aqui o assunto servido, pra o próximo slot do
+   *  MESMO run não escolher candidato sobre a mesma notícia. */
+  registraAssunto?: (titulo: string) => void;
 }): Promise<boolean> {
   try {
     const candidate = await fetchAutoRadarPrintCandidate(input.userId, input.recentCaptions);
@@ -740,6 +804,7 @@ async function tryRadarPrintSlot(input: {
         requestedStatus,
       }
     );
+    input.registraAssunto?.(candidate.title ?? "");
     return true;
   } catch (err) {
     logger.warn("radar-print: falha inesperada — geração normal de imagem", {
@@ -775,6 +840,9 @@ async function tryRadarCarouselSlot(input: {
   autoPublishMode: string | null;
   scheduledFor: Date;
   recentCaptions: readonly string[];
+  /** M-193 — a lane registra aqui o assunto servido, pra o próximo slot do
+   *  MESMO run não escolher candidato sobre a mesma notícia. */
+  registraAssunto?: (titulo: string) => void;
 }): Promise<boolean> {
   try {
     const candidate = await fetchAutoRadarCarouselCandidate(input.userId, input.recentCaptions);
@@ -836,6 +904,7 @@ async function tryRadarCarouselSlot(input: {
         requestedStatus,
       }
     );
+    input.registraAssunto?.(candidate.title ?? "");
     return true;
   } catch (err) {
     logger.warn(
@@ -868,6 +937,9 @@ async function tryRadarAutopilotSlot(input: {
   autoPublishMode: string | null;
   scheduledFor: Date;
   recentCaptions: readonly string[];
+  /** M-193 — a lane registra aqui o assunto servido, pra o próximo slot do
+   *  MESMO run não escolher candidato sobre a mesma notícia. */
+  registraAssunto?: (titulo: string) => void;
 }): Promise<boolean> {
   try {
     const candidate = await fetchAutoRadarCandidate(input.userId, input.recentCaptions);
@@ -946,6 +1018,7 @@ async function tryRadarAutopilotSlot(input: {
         scheduledFor: input.scheduledFor.toISOString(),
       }
     );
+    input.registraAssunto?.(candidate.title ?? "");
     return true;
   } catch (err) {
     // Falha inesperada (query do radar etc.) → fallback, nunca derruba a conta.
