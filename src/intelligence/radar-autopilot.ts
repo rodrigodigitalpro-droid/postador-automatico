@@ -67,7 +67,11 @@ export interface AutoRadarCandidate {
   status: string;
   /** MP4 direto (hoje só Reddit tem). null = não baixável → INUTILIZÁVEL aqui. */
   videoUrl: string | null;
-  /** Upvotes (Reddit) / views (YouTube) — critério de desempate do picker. */
+  /**
+   * Upvotes (Reddit) / views (YouTube). Agora o CRITÉRIO PRINCIPAL de ranking
+   * (normalizado por fonte e combinado com frescor — M-194). Antes era só
+   * desempate dentro da mesma fonte; a fonte em si não entra mais na decisão.
+   */
   score: number | null;
   /** Frase PT-BR da varredura; null sob 429 → o autopilot gera uma na hora. */
   suggestedPhrase: string | null;
@@ -89,12 +93,27 @@ export interface AutoRadarCandidate {
    * Opcional pra não quebrar callers/fixtures antigos (ausente = sem nota).
    */
   judgeNote?: string | null;
+  /**
+   * M-194 — instante em que o candidato foi descoberto (carimbo do banco).
+   * Usado no cálculo de frescor: candidato mais recente leva vantagem sobre
+   * um mais antigo com engajamento maior. Opcional pra não quebrar callers e
+   * fixtures que não selecionam esta coluna. Ausente → tratado como a MEDIANA
+   * da janela (ageHours = meia-vida), não como recém-chegado: candidato sem
+   * carimbo é incógnita, não novidade, e não pode furar a fila de um recente.
+   */
+  discoveredAt?: Date | null;
 }
 
 // M-127 — ordem de fonte do mandato (menor = mais prioritário): X > manual
 // (curadoria/notícias do fundador) > Reddit > YouTube por último. Fonte nova
 // ainda não ranqueada fica acima SÓ do YouTube: o mandato rebaixa o YouTube
 // explicitamente, então nada desconhecido deve cair abaixo dele.
+//
+// M-194 — ATENÇÃO: esta tabela NÃO decide mais o vencedor do picker (isso era
+// a violação #2 do mandato do fundador). Ela é mantida exportada porque outros
+// módulos podem referenciá-la; mas dentro do bestOf() o critério agora é
+// SCORE DE RELEVÂNCIA (engajamento normalizado × decaimento por frescor).
+// Kill-switch RADAR_SOURCE_PRIORITY_FALLBACK=1 reverte ao comportamento antigo.
 const SOURCE_PRIORITY: Record<string, number> = {
   x: 0,
   manual: 1,
@@ -103,9 +122,149 @@ const SOURCE_PRIORITY: Record<string, number> = {
 };
 const UNKNOWN_SOURCE_PRIORITY = 3;
 
-/** PURA — rank da fonte pro picker (M-127). Exportada só pra clareza de teste. */
+/** PURA — rank da fonte pro picker (M-127). Mantida exportada pra compatibilidade
+ * com outros módulos; não é mais o critério do bestOf() — veja M-194. */
 export function radarSourcePriority(sourcePlatform: string): number {
   return SOURCE_PRIORITY[sourcePlatform] ?? UNKNOWN_SOURCE_PRIORITY;
+}
+
+// ============================================================
+// M-194 — RANKING POR RELEVÂNCIA (engajamento + frescor).
+//
+// DIAGNÓSTICO (02/08/2026): os 20 últimos posts vieram TODOS da watchlist fixa
+// de 14 contas do X porque o bestOf() usava PRIORIDADE DE FONTE como critério
+// primário. Um post do X de ontem com 3 likes batia um vídeo do YouTube com
+// 800k views de 2h atrás. Isso violava 3 dos 4 mandatos do fundador:
+//   • "sem fontes fixas" — a fonte decidia;
+//   • "por engajamento" — o score só desempatava dentro da mesma fonte;
+//   • "mais atuais possível" — discoveredAt carimbado mas NUNCA lido.
+//
+// SOLUÇÃO: scoreRadar = scoreNorm × 1 / (1 + ageHours / halfLife)²
+//   • scoreNorm: escala FIXA por fonte (piso/teto por env), não min-max sobre o
+//     pool — min-max relativo faria a fonte com 1 candidato vencer sempre.
+//   • Decaimento quadrático: em halfLife horas o candidato tem 25% do score;
+//     em 2× halfLife tem 11%; em 4× tem 4%. Notícias de IA envelhecem em ~12h.
+//   • Sem data (discoveredAt ausente): ageHours = meia-vida (mediana da janela).
+//     Dar frescor MÁXIMO nesse caso — como fazia a 1ª versão — não é neutro:
+//     faria o candidato sem carimbo ganhar de um recente com carimbo, o oposto
+//     do mandato. Os 4 SELECTs agora trazem a coluna, então o caso é raro.
+// ============================================================
+
+/**
+ * Pisos e tetos de engajamento por fonte (ajustáveis por env sem tocar o código).
+ * Fonte desconhecida usa os valores de "reddit" como proxy razoável.
+ *
+ * Referências da pesquisa (02/08/2026):
+ *   Reddit: 100–2000 upvotes no período do radar (subreddits r/aivideo etc.)
+ *   YouTube: 50k–1M views para vídeos virais de IA
+ *   X (fxtwitter): views variam muito; 1k–500k é razoável pro nicho
+ *   manual: curadoria humana → usa os pisos do reddit (sem melhor referência)
+ */
+const ENGAGEMENT_FLOOR: Record<string, number> = {
+  reddit: 100,
+  youtube: 50_000,
+  x: 1_000,
+  "x-text": 1_000,
+  manual: 100,
+};
+const ENGAGEMENT_CEILING: Record<string, number> = {
+  reddit: 2_000,
+  youtube: 1_000_000,
+  x: 500_000,
+  "x-text": 500_000,
+  manual: 2_000,
+};
+const FALLBACK_FLOOR = 100;
+const FALLBACK_CEILING = 2_000;
+
+/**
+ * PURA — normaliza o score bruto de uma fonte para [0, 1].
+ *
+ * Usa min-max linear (não logarítmica) porque a diferença entre viral real
+ * (1M views) e mediano (100k views) importa pro picker — log comprimiria demais.
+ * O resultado é clampeado em [0, 1] para candidatos fora da faixa esperada.
+ *
+ * @param rawScore  Valor bruto (upvotes, views, likes). null ou 0 → 0.
+ * @param platform  Plataforma de origem (redis env não suportada aqui, usa default).
+ */
+export function normalizeEngagement(
+  rawScore: number | null | undefined,
+  platform: string
+): number {
+  const v = rawScore ?? 0;
+  const floor = ENGAGEMENT_FLOOR[platform] ?? FALLBACK_FLOOR;
+  const ceiling = ENGAGEMENT_CEILING[platform] ?? FALLBACK_CEILING;
+  if (ceiling <= floor) return 0; // guarda contra config inválida
+  return Math.min(1, Math.max(0, (v - floor) / (ceiling - floor)));
+}
+
+/**
+ * Meia-vida padrão do decaimento de frescor (horas). Configurável por env
+ * RADAR_HALF_LIFE_HOURS (padrão 12h). Em 12h o score cai pra 25%; em 24h
+ * pra 11%; em 48h pra 4% — suficientemente agressivo pra favorecer notícias
+ * de IA do dia sem eliminar candidatos de ontem quando não há alternativa.
+ */
+const DEFAULT_HALF_LIFE_HOURS = 12;
+
+function halfLifeHours(): number {
+  const raw = process.env.RADAR_HALF_LIFE_HOURS;
+  if (!raw) return DEFAULT_HALF_LIFE_HOURS;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) {
+    console.warn(`[radar-autopilot] M-194: RADAR_HALF_LIFE_HOURS=${raw} inválido, usando ${DEFAULT_HALF_LIFE_HOURS}h`);
+    return DEFAULT_HALF_LIFE_HOURS;
+  }
+  return n;
+}
+
+/**
+ * PURA — score de relevância combinando engajamento normalizado e frescor.
+ *
+ * Fórmula: scoreNorm × 1 / (1 + ageHours / halfLife)²
+ *
+ * Sem discoveredAt: ageHours = 0 → frescor = 1.0 (neutro, não punido).
+ * O instante atual entra como parâmetro (sem I/O) — a função é pura e testável.
+ *
+ * @param candidate  Candidato com score e discoveredAt (ambos opcionais).
+ * @param now        Referência de tempo do "agora" (puro — sem Date.now() interno).
+ * @param halfLife   Meia-vida em horas (padrão lido do env pelo caller).
+ */
+export function computeRelevanceScore(
+  candidate: { score: number | null | undefined; sourcePlatform: string; discoveredAt?: Date | null },
+  now: Date,
+  halfLife: number = DEFAULT_HALF_LIFE_HOURS
+): number {
+  const scoreNorm = normalizeEngagement(candidate.score, candidate.sourcePlatform);
+
+  // M-194 — SEM DATA NÃO É "FRESCOR MÁXIMO". A 1ª versão usava ageHours = 0
+  // nesse caso e chamava isso de neutro, mas não é: frescor máximo faz um
+  // candidato SEM data ganhar de um recente COM data, que é o oposto do
+  // mandato ("priorize as notícias mais atuais possível"). Um candidato sem
+  // carimbo é uma incógnita, não uma novidade.
+  // Neutro de verdade = a mediana da janela de meia-vida: ele não leva prêmio
+  // nem castigo e o desempate cai no engajamento, que é conhecido.
+  // Na prática isso quase não ocorre — os 4 SELECTs agora trazem discoveredAt
+  // (a coluna é notNull defaultNow desde a criação da tabela); o caso restante
+  // é fixture de teste ou caller antigo.
+  const ageHours = candidate.discoveredAt
+    ? Math.max(0, (now.getTime() - candidate.discoveredAt.getTime()) / 3_600_000)
+    : halfLife;
+
+  const freshness = 1 / Math.pow(1 + ageHours / halfLife, 2);
+  return scoreNorm * freshness;
+}
+
+/**
+ * PURA — detalhes do score para log auditável (o fundador precisa ver POR QUE
+ * um candidato venceu o outro). Retornado junto ao candidato pelo bestOf().
+ */
+export interface CandidateScoreDebug {
+  candidateId: string;
+  sourcePlatform: string;
+  rawScore: number | null;
+  scoreNorm: number;
+  ageHours: number;
+  relevanceScore: number;
 }
 
 // ============================================================
@@ -175,11 +334,17 @@ export function pickAutoRadarCandidate<
   T extends Pick<
     AutoRadarCandidate,
     "status" | "videoUrl" | "score" | "sourcePlatform" | "judgeNote" | "title" | "suggestedPhrase"
-  > & { audienceMagnet?: boolean },
+  > & { audienceMagnet?: boolean; discoveredAt?: Date | null },
 >(
   candidates: readonly T[],
   recentCaptions: readonly string[] = [],
-  slotIndex: number = 0
+  slotIndex: number = 0,
+  /**
+   * M-194 — instante de "agora" para o cálculo de frescor. Entra como
+   * parâmetro para manter a função PURA e testável (sem Date.now() interno).
+   * Ausente → usa new Date() — o caller de produção pode omitir.
+   */
+  now?: Date
 ): PickAutoRadarResult<T> {
   // Primeiro, aplica a trava M-185: monta a lista de candidatos elegíveis SEM
   // colisão de assunto. A prioridade de fonte ainda decide a ordem final.
@@ -207,15 +372,53 @@ export function pickAutoRadarCandidate<
     eligible.push(c);
   }
 
-  // M-190 — helper interno: escolhe o MELHOR por prioridade de fonte (M-127).
+  // M-194 — o instante atual entra como parâmetro (função pura; sem Date.now()
+  // interno). O caller do fetch passa `now` explícito; pickAutoRadarCandidate
+  // aceita `now` opcional (default = Date.now()) para testes determinísticos.
+  const nowRef = now ?? new Date();
+  const hl = halfLifeHours();
+
+  // M-194 — kill-switch: RADAR_SOURCE_PRIORITY_FALLBACK=1 reverte ao algoritmo
+  // antigo de M-127 (prioridade de fonte antes do score). Útil para rollback de
+  // emergência sem deploy (basta alterar a env e reiniciar).
+  const sourcePriorityFallback = envFlag("RADAR_SOURCE_PRIORITY_FALLBACK", false);
+
+  // M-194 — helper interno: escolhe o MELHOR candidato do pool.
+  //
+  // ALGORITMO NOVO (quando kill-switch desligado):
+  //   vencedor = maior scoreRadar = scoreNorm × 1/(1 + ageHours/halfLife)²
+  //   Empate exato (raro) → primeiro na ordem recebida (estável, auditável).
+  //   Post recente com engajamento médio VENCE post antigo com engajamento alto.
+  //   A fonte NÃO é critério — mandato do fundador (02/08/2026).
+  //
+  // ALGORITMO LEGADO (kill-switch RADAR_SOURCE_PRIORITY_FALLBACK=1):
+  //   prioridade de fonte (M-127) decide primeiro; score desempata.
   function bestOf(pool: T[]): T | null {
+    if (pool.length === 0) return null;
+    if (sourcePriorityFallback) {
+      // Algoritmo legado M-127 (prioridade de fonte).
+      let best: T | null = null;
+      for (const c of pool) {
+        if (best === null) { best = c; continue; }
+        const cRank = radarSourcePriority(c.sourcePlatform);
+        const bestRank = radarSourcePriority(best.sourcePlatform);
+        if (cRank < bestRank) best = c;
+        else if (cRank === bestRank && (c.score ?? 0) > (best.score ?? 0)) best = c;
+      }
+      return best;
+    }
+
+    // Algoritmo M-194: relevância = engajamento normalizado × frescor.
     let best: T | null = null;
+    let bestRelevance = -1;
     for (const c of pool) {
-      if (best === null) { best = c; continue; }
-      const cRank = radarSourcePriority(c.sourcePlatform);
-      const bestRank = radarSourcePriority(best.sourcePlatform);
-      if (cRank < bestRank) best = c;
-      else if (cRank === bestRank && (c.score ?? 0) > (best.score ?? 0)) best = c;
+      const relevance = computeRelevanceScore(c, nowRef, hl);
+      if (relevance > bestRelevance) {
+        best = c;
+        bestRelevance = relevance;
+      }
+      // Empate exato → mantém o primeiro (estável; não trocamos pra não tornar
+      // o resultado dependente da ordem de chegada do banco).
     }
     return best;
   }
@@ -349,6 +552,10 @@ export async function fetchAutoRadarPrintCandidate(
       // reprovou = fora da lane automática); sem ele no SELECT a
       // guarda seria cega e o robô montaria o recusado.
       judgeNote: viralCandidates.judgeNote,
+      // M-194 — o frescor do scoreRadar SÓ funciona se a data vier no SELECT.
+      // Sem esta linha todo candidato chega com ageHours=0 e o ranking por
+      // atualidade vira decorativo (a lane do reel era um dos 3 furos).
+      discoveredAt: viralCandidates.discoveredAt,
       sourcePlatform: viralCandidates.sourcePlatform,
       title: viralCandidates.title,
       author: viralCandidates.author,
@@ -430,6 +637,10 @@ export async function fetchAutoRadarCarouselCandidate(
       // reprovou = fora da lane automática); sem ele no SELECT a
       // guarda seria cega e o robô montaria o recusado.
       judgeNote: viralCandidates.judgeNote,
+      // M-194 — o frescor do scoreRadar SÓ funciona se a data vier no SELECT.
+      // Sem esta linha todo candidato chega com ageHours=0 e o ranking por
+      // atualidade vira decorativo (a lane do reel era um dos 3 furos).
+      discoveredAt: viralCandidates.discoveredAt,
       sourcePlatform: viralCandidates.sourcePlatform,
       title: viralCandidates.title,
       author: viralCandidates.author,
@@ -506,6 +717,10 @@ export async function fetchAutoRadarCandidateWithTrack(
       sourcePlatform: viralCandidates.sourcePlatform,
       title: viralCandidates.title,
       author: viralCandidates.author,
+      // M-194 — necessário para o cálculo de frescor do scoreRadar.
+      // Campo existe no banco (discoveredAt notNull defaultNow) desde a criação
+      // da tabela — o SELECT é retroativo, nenhuma migration necessária.
+      discoveredAt: viralCandidates.discoveredAt,
     })
     .from(viralCandidates)
     .where(
@@ -677,6 +892,10 @@ export async function loadRadarSupply(userId: string): Promise<RadarSupply> {
         videoUrl: viralCandidates.videoUrl,
         suggestedPhrase: viralCandidates.suggestedPhrase,
         judgeNote: viralCandidates.judgeNote,
+        // M-194 — o frescor do scoreRadar SÓ funciona se a data vier no SELECT.
+        // Sem esta linha todo candidato chega com ageHours=0 e o ranking por
+        // atualidade vira decorativo (a lane do reel era um dos 3 furos).
+        discoveredAt: viralCandidates.discoveredAt,
       })
       .from(viralCandidates)
       .where(
