@@ -61,6 +61,13 @@ export interface PublishablePublication {
   mediaUrls: string | null;
   /** W-41 — capa/thumbnail do reel (cover_url do REELS). Opcional/nullable. */
   coverUrl?: string | null;
+  /**
+   * M-199 — duração do vídeo em segundos, quando conhecida. Usada só pelo
+   * Story (teto de 60s da Meta). Ausente = publica e deixa a API decidir:
+   * não existe coluna pra isso hoje e criar uma custaria migration para um
+   * caso que quase não ocorre (os reels medidos ficam entre 32s e 55s).
+   */
+  durationSeconds?: number | null;
 }
 
 /**

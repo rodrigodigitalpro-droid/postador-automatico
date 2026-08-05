@@ -27,6 +27,7 @@ import {
   rankAutoRadarCarouselCandidates,
   normalizeEngagement,
   computeRelevanceScore,
+  isDownloadableSource,
 } from "../radar-autopilot.js";
 
 /** Candidato mínimo pro picker (shape usado pelo fetch do autopilot). */
@@ -781,5 +782,53 @@ describe("M-197 — trava de identidade no picker", () => {
     expect(
       pickAutoRadarCandidate([duplicado, alternativa], [], 0, NOW, [jaUsado]).candidate?.id
     ).toBe("alt");
+  });
+});
+
+// ============================================================
+// M-198 — MATERIAL BAIXÁVEL vs MATERIAL JÁ BAIXADO.
+//
+// O picker exigia `videoUrl` preenchido, mas o assemble baixa do YouTube na
+// hora. Custo medido em 05/08: 7 candidatos parados (86k-836k views) e 13 já
+// expirados sem uso. Os 3 do YouTube que viraram post em 23/07 passaram pelo
+// caminho MANUAL — o automático nunca usou nenhum.
+// ============================================================
+describe("M-198 — YouTube entra na lane automática (o assemble baixa)", () => {
+  it("isDownloadableSource: YouTube sem videoUrl é material VÁLIDO", () => {
+    expect(isDownloadableSource({ videoUrl: null, sourcePlatform: "youtube" })).toBe(true);
+    expect(isDownloadableSource({ videoUrl: "https://v.redd.it/a.mp4", sourcePlatform: "reddit" })).toBe(true);
+  });
+
+  it("isDownloadableSource: fonte sem URL e sem download continua INVÁLIDA", () => {
+    // x-text não tem vídeo nenhum — vira tweet-print, não reel.
+    expect(isDownloadableSource({ videoUrl: null, sourcePlatform: "x-text" })).toBe(false);
+    expect(isDownloadableSource({ videoUrl: null, sourcePlatform: "x" })).toBe(false);
+    expect(isDownloadableSource({ videoUrl: null, sourcePlatform: undefined })).toBe(false);
+  });
+
+  it("PEGA O CASO REAL: candidato do YouTube sem videoUrl é ESCOLHIDO", () => {
+    // Dados do candidato 92e6cfdc, parado no banco com 836.673 views.
+    const yt = cand({
+      id: "yt-preso", videoUrl: null, sourcePlatform: "youtube",
+      title: "Ramayan x Varanasi War | Telugu Trailer", score: 836673, discoveredAt: NOW,
+    });
+    expect(pickAutoRadarCandidate([yt], [], 0, NOW).candidate?.id).toBe("yt-preso");
+  });
+
+  it("REGRESSÃO: X sem vídeo continua fora da lane de reel", () => {
+    // A trava original existia por um motivo — não é para cair junto.
+    const xSemVideo = cand({ id: "x-sem", videoUrl: null, sourcePlatform: "x", discoveredAt: NOW });
+    expect(pickAutoRadarCandidate([xSemVideo], [], 0, NOW).candidate).toBeNull();
+  });
+
+  it("YouTube de score alto vence X de score baixo (ranking continua valendo)", () => {
+    const yt = cand({
+      id: "yt", videoUrl: null, sourcePlatform: "youtube", score: 836673, discoveredAt: NOW,
+    });
+    const x = cand({
+      id: "x", videoUrl: "https://video.twimg.com/a.mp4", sourcePlatform: "x",
+      score: 500, discoveredAt: NOW,
+    });
+    expect(pickAutoRadarCandidate([x, yt], [], 0, NOW).candidate?.id).toBe("yt");
   });
 });

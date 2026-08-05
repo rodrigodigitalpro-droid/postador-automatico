@@ -14,6 +14,12 @@ export const SUPPORTED_PLATFORMS = [
   // nada chegando na Página. A rede publica DIRETO na Página via Graph API,
   // derivando o Page token do MESMO token da conta IG (sem OAuth separado).
   "facebook",
+  // M-199 — STORY do Instagram. É uma REDE separada de propósito, não uma flag
+  // do post: a tabela publication_targets tem índice único (publicationId,
+  // platform), então feed e story precisam de chaves distintas pra coexistirem
+  // na mesma publicação — e assim cada um falha, retenta e reporta sozinho.
+  // Usa a MESMA conta e o MESMO token do Instagram (padrão do M-175).
+  "instagram_story",
   "threads",
   "youtube",
   "tiktok",
@@ -26,6 +32,7 @@ export type Platform = (typeof SUPPORTED_PLATFORMS)[number];
 export const PLATFORM_LABEL: Record<Platform, string> = {
   instagram: "Instagram",
   facebook: "Facebook (Página)",
+  instagram_story: "Instagram (Story)",
   threads: "Threads",
   youtube: "YouTube Shorts",
   tiktok: "TikTok",
@@ -49,6 +56,9 @@ export const PLATFORM_AUTOMATION: Record<
   // M-175 — deriva da conexão do Instagram (mesmo token Meta); exige o escopo
   // pages_manage_posts no OAuth (reconexão do IG pra tokens antigos).
   facebook: "ready",
+  // M-199 — deriva da conexão do Instagram: mesmo endpoint, mesmo escopo
+  // (instagram_content_publish). Nada novo a conectar.
+  instagram_story: "ready",
   threads: "ready",
   youtube: "ready",
   tiktok: "credential",
@@ -62,6 +72,11 @@ const PLATFORM_FORMATS: Record<Platform, ReadonlySet<string>> = {
   // M-175 — Página do Facebook: foto, multi-foto (attached_media) e Reel de
   // Página (video_reels; >90s cai pro post de vídeo comum — fallback do client).
   facebook: new Set(["image", "carousel", "reel"]),
+  // M-199 — Story só de VÍDEO. Imagem e carrossel ficam de fora por decisão
+  // editorial, não por limite da API: o Story existe aqui pra dar alcance ao
+  // reel que já está no feed, e postar a capa de um carrossel como Story seria
+  // material genérico — exatamente o que o M-187 proibiu.
+  instagram_story: new Set(["reel"]),
   // Threads: TEXTO PURO, imagem, vídeo OU carrossel NATIVO (2–20 imagens, padrão
   // container→publish da Meta — ver ThreadsApiClient.publishCarousel). A legenda
   // segue o teto de 500 chars da rede. "text" = post nativo só-Threads (frase de

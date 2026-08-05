@@ -126,6 +126,35 @@ const SOURCE_PRIORITY: Record<string, number> = {
 };
 const UNKNOWN_SOURCE_PRIORITY = 3;
 
+/**
+ * M-198 — Fontes cujo vídeo o motor consegue OBTER, mesmo sem `videoUrl`
+ * gravado no candidato.
+ *
+ * O YouTube entra aqui porque o `assemble-tweet-reel` baixa o clipe na hora
+ * (yt-dlp + PO token, infra do M-152d). A descoberta do YouTube usa a API
+ * oficial, que não devolve URL de mídia — então o candidato nasce com
+ * `video_url` NULL e sempre nasceu; o campo nunca foi sinal de "tem vídeo",
+ * só de "a fonte me deu a URL de graça".
+ */
+const DOWNLOADABLE_SOURCES = new Set(["youtube"]);
+
+/**
+ * PURA — o candidato tem material de vídeo utilizável para um reel?
+ *
+ * FONTE ÚNICA da regra: o picker (quem escolhe) e o `loadRadarSupply` (quem
+ * conta se há material para o rodízio sortear reel) PRECISAM responder isto
+ * igual. Foi a lição do M-192: lá o filtro de produzibilidade e a contagem de
+ * suprimento divergiram, e o resultado foi um filtro que não filtrava nada.
+ * Duas cópias da mesma pergunta divergem no primeiro ajuste.
+ */
+export function isDownloadableSource(c: {
+  videoUrl?: string | null;
+  sourcePlatform?: string;
+}): boolean {
+  if (c.videoUrl) return true;
+  return DOWNLOADABLE_SOURCES.has(c.sourcePlatform ?? "");
+}
+
 /** PURA — rank da fonte pro picker (M-127). Mantida exportada pra compatibilidade
  * com outros módulos; não é mais o critério do bestOf() — veja M-194. */
 export function radarSourcePriority(sourcePlatform: string): number {
@@ -386,7 +415,21 @@ export function pickAutoRadarCandidate<
   const eligible: T[] = [];
   for (const c of candidates ?? []) {
     if (c.status !== "new") continue;
-    if (!c.videoUrl) continue;
+    // M-198 — MATERIAL BAIXÁVEL, não "material já baixado".
+    //
+    // O picker exigia `videoUrl` preenchido, mas o assemble-tweet-reel BAIXA o
+    // vídeo do YouTube na hora (linhas 245 e 335: aceita candidato sem
+    // videoUrl quando sourcePlatform === 'youtube'). O montador sabia fazer e
+    // o picker nunca deixava chegar lá.
+    //
+    // CUSTO MEDIDO (05/08): 7 candidatos do YouTube parados com 86k-836k views
+    // — Bruce Lee, Ghost Rider, Ramayan, "Elon Musk então vs agora" — e outros
+    // 13 já tinham expirado sem uso, com fail_reason literal "expirado". São
+    // exatamente os temas de MASSA que a descoberta fria do Shorts/TikTok exige
+    // (o Short de futebol fez 6.674 views contra 0-1 dos técnicos de IA).
+    // O download funciona: 3 candidatos do YouTube já viraram post em 23/07,
+    // sem falha — mas pelo caminho MANUAL, porque o automático os barrava aqui.
+    if (!isDownloadableSource(c)) continue;
     // M-181 — juiz reprovou (judgeNote gravada) → fora da lane AUTOMÁTICA.
     if (c.judgeNote) continue;
     // M-197 — IDENTIDADE EXATA: mesmo vídeo ou mesmo post citado que algo já
@@ -1003,7 +1046,11 @@ export async function loadRadarSupply(userId: string): Promise<RadarSupply> {
     // tweet-reel precisa de vídeo baixável e o tweet-print de frase pronta.
     const vivos = rows.filter((r) => !r.judgeNote);
     return {
-      comVideo: vivos.filter((r) => !!r.videoUrl).length,
+      // M-198 — MESMA régua do picker (isDownloadableSource). Antes esta
+      // contagem exigia videoUrl preenchido enquanto o assemble sabia baixar
+      // do YouTube: o rodízio via "sem material" e nem sorteava reel, com 7
+      // candidatos bons parados no banco.
+      comVideo: vivos.filter((r) => isDownloadableSource(r)).length,
       xTextComFrase: vivos.filter(
         (r) => r.sourcePlatform === "x-text" && !!r.suggestedPhrase
       ).length,

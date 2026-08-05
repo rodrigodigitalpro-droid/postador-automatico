@@ -44,6 +44,15 @@ export interface ConnectedAccount {
  * Erro de plataforma indisponível — NÃO é bug nem falha transitória; o
  * chamador grava como failureReason do alvo sem derrubar as outras redes.
  */
+/**
+ * M-199 — teto de duração do Story de vídeo na Graph API (segundos).
+ *
+ * O reel vai até 300s (limite do Threads, M-164); o Story para em 60. Quando a
+ * duração do post é desconhecida (não há coluna pra ela hoje), publicamos e
+ * deixamos a Meta decidir — o alvo falha isolado, sem tocar no feed.
+ */
+export const STORY_MAX_SECONDS = 60;
+
 export class PlatformUnavailableError extends Error {}
 
 /** Faz o parse do JSON `mediaUrls` da publicação → lista de URLs (ou null). */
@@ -99,6 +108,35 @@ export async function publishToPlatform(
         account.accessToken
       );
       return publishApprovedPublication(pub, client);
+    }
+
+    case "instagram_story": {
+      // M-199 — STORY do mesmo reel que foi pro feed. A `account` recebida é a
+      // CONTA DO INSTAGRAM (mesmo token; o caller resolve igual ao facebook).
+      //
+      // Sai do MESMO arquivo já no R2 — sem render novo, sem compute a mais.
+      // Usa a variante COM trilha (mediaUrl): Story é território de IG, não do
+      // YouTube, então a política de áudio do M-140 não se aplica aqui.
+      if (!pub.mediaUrl) {
+        throw new PlatformUnavailableError(
+          "Story exige vídeo — publicação sem media_url"
+        );
+      }
+      // Teto de 60s da Meta pro Story (o reel vai a 300s no Threads). Acima
+      // disso a API recusa o container: barramos ANTES de gastar a chamada, e
+      // o alvo falha com motivo legível em vez de erro cru da Meta. O feed
+      // NÃO é afetado — Story é alvo próprio e falha isolado (M-176).
+      const dur = pub.durationSeconds ?? null;
+      if (dur !== null && dur > STORY_MAX_SECONDS) {
+        throw new PlatformUnavailableError(
+          `reel de ${Math.round(dur)}s passa do teto de ${STORY_MAX_SECONDS}s do Story — o post seguiu no feed, só o Story foi pulado`
+        );
+      }
+      const igStory = new MetaApiClient(
+        account.platformAccountId,
+        account.accessToken
+      );
+      return igStory.publishStory(pub.mediaUrl);
     }
 
     case "facebook": {

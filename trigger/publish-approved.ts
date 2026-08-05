@@ -515,9 +515,14 @@ export const publishApprovedTask = schedules.task({
           // M-175 — 'facebook' usa a CONTA DO INSTAGRAM do post (mesmo User
           // token Meta; o multi-publisher deriva o Page token da Página
           // vinculada). Não existe linha 'facebook' em social_accounts.
+          // M-199 — 'instagram_story' idem: mesma conta, mesmo token, mesmo
+          // escopo do feed. É rede separada só para ter alvo próprio na
+          // publication_targets (índice único publicationId+platform).
           const [account] = zernioAccountId
             ? [undefined]
-            : platform === "instagram" || platform === "facebook"
+            : platform === "instagram" ||
+                platform === "facebook" ||
+                platform === "instagram_story"
               ? await db
                   .select()
                   .from(socialAccounts)

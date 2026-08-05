@@ -116,6 +116,56 @@ export class MetaApiClient {
     return this.publishContainerWhenReady(containerId);
   }
 
+  /**
+   * M-199 — Publica STORY (vídeo) no Instagram.
+   *
+   * Mesmo endpoint, mesmo token e mesmo escopo (`instagram_content_publish`)
+   * do reel: muda só `media_type=STORIES`. A Graph API v22 aceita o mesmo
+   * `video_url` — por isso o Story sai do MESMO arquivo já no R2, sem render
+   * novo, sem custo de compute a mais.
+   *
+   * DIFERENÇAS que o chamador precisa respeitar:
+   *   • Story NÃO tem legenda. A API ignora `caption` aqui — mandar seria
+   *     ruído. O texto do post vive no feed; o Story é o empurrão de alcance.
+   *   • Teto de 60s (contra os 300s do reel do Threads). Acima disso a Meta
+   *     recusa o container, então o chamador filtra ANTES de gastar a chamada.
+   *   • Expira em 24h. Não há o que limpar do nosso lado.
+   *
+   * O poll de status e o `publishContainerWhenReady` são os mesmos do reel —
+   * inclusive a paciência do M-171 pro "media not ready" (9007).
+   */
+  async publishStory(videoUrl: string): Promise<string> {
+    const containerId = await this.createMediaContainer({
+      media_type: "STORIES",
+      video_url: videoUrl,
+    });
+
+    await retry.onThrow(
+      async ({ attempt }) => {
+        const status = await this.checkContainerStatus(containerId);
+        if (isFatalContainerStatus(status)) {
+          throw new AbortTaskRunError(
+            `Container de Story ${containerId} falhou com status: ${status}`
+          );
+        }
+        if (status !== "FINISHED") {
+          throw new Error(
+            `Container de Story ${containerId} ainda processando: ${status} (tentativa ${attempt})`
+          );
+        }
+      },
+      {
+        maxAttempts: 10,
+        minTimeoutInMs: 30000,
+        maxTimeoutInMs: 60000,
+        factor: 1,
+        randomize: false,
+      }
+    );
+
+    return this.publishContainerWhenReady(containerId);
+  }
+
   // --- Métodos privados ---
 
   /**
