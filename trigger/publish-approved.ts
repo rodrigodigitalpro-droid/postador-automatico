@@ -1,6 +1,6 @@
 // trigger/publish-approved.ts
 import { schedules, logger } from "@trigger.dev/sdk";
-import { and, eq, or, isNull, lte, inArray } from "drizzle-orm";
+import { and, eq, ne, or, isNull, lte, gte, inArray } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { db } from "../src/db/client.js";
 import {
@@ -48,6 +48,10 @@ import {
 } from "../src/orchestration/refresh-token-core.js";
 import { detectCtaViolationsInText } from "../src/generation/quality-gate.js";
 import { stripSystemAppends } from "../src/publish/strip-system-appends.js";
+import {
+  evaluateDuplicateBlock,
+  DUPLICATE_WINDOW_DAYS,
+} from "../src/publish/duplicate-guard.js";
 
 const BATCH_LIMIT = 20;
 
@@ -346,6 +350,55 @@ export const publishApprovedTask = schedules.task({
             "publish-approved: BLOQUEADO por CTA desonesta ANTES de publicar (backstop M-73)",
             { publicationId: pub.id, violations: ctaViolations }
           );
+          continue;
+        }
+
+        // ── M-197 — TRAVA UNIVERSAL ANTI-DUPLICATA (backstop final) ────────
+        // Ordem do fundador (04/08): "impeça publicações duplicadas seja por
+        // qualquer motivo que for". As travas do radar (M-185/M-193) agem na
+        // ORIGEM e comparam o título da FONTE — cegas quando dois autores
+        // comentam a MESMA notícia com textos diferentes (caso Qwen 3.8-Max,
+        // publicado 2x em 04/08). Aqui a comparação é da LEGENDA FINAL, o
+        // único artefato que existe em TODOS os caminhos: radar, geração
+        // normal, post manual do painel e qualquer rota futura.
+        //
+        // Consulta feita DENTRO do loop de propósito: o post anterior do mesmo
+        // lote já virou 'published' quando chegamos aqui, então dois
+        // duplicados reservados juntos são pegos — que é exatamente o caso do
+        // incidente (os dois nasceram do mesmo run do enqueue).
+        const recentesDaConta = await db
+          .select({ id: publications.id, caption: publications.caption })
+          .from(publications)
+          .where(
+            and(
+              eq(publications.socialAccountId, pub.socialAccountId),
+              ne(publications.id, pub.id),
+              inArray(publications.status, ["published", "publishing"]),
+              gte(
+                publications.createdAt,
+                new Date(now.getTime() - DUPLICATE_WINDOW_DAYS * 86_400_000)
+              )
+            )
+          );
+        // A DECISÃO mora no duplicate-guard (pura, testada); aqui só o I/O.
+        // 'failed' e não 'pending': em 'pending' o dono reaprovaria e cairia
+        // na mesma trava, um laço sem saída. Como 'failed' com motivo
+        // acionável ele exclui ou edita a legenda — e editar já muda os
+        // termos, então a correção destrava sozinha. Mesma escolha do
+        // backstop de CTA logo acima.
+        const bloqueio = evaluateDuplicateBlock(pub, recentesDaConta);
+        if (bloqueio) {
+          await db
+            .update(publications)
+            .set(bloqueio.update)
+            .where(eq(publications.id, pub.id));
+          failed++;
+          logger.error("publish-approved: BLOQUEADO por duplicata (M-197)", {
+            publicationId: pub.id,
+            duplicateOfId: bloqueio.verdict.duplicateOfId,
+            score: Number(bloqueio.verdict.score.toFixed(3)),
+            shared: bloqueio.verdict.shared,
+          });
           continue;
         }
 

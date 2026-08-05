@@ -1,0 +1,364 @@
+// src/publish/duplicate-guard.ts
+//
+// M-197 — TRAVA UNIVERSAL ANTI-PUBLICAÇÃO DUPLICADA.
+//
+// CASO REAL (04/08/2026, ordem do fundador: "crie um mecanismo que impeça
+// publicações duplicadas seja por qualquer motivo que for"): o motor publicou
+// a MESMA notícia duas vezes no mesmo dia — 18:03 e 21:12.
+//
+//   Post A (@IterIntellectus): piada curta — "anthropic: oh, you wonder if
+//     mitochondria are the powerhouse of the cell? we just flagged you as a
+//     potential bioterrorist..."
+//   Post B (@kimmonismus): ensaio geopolítico — "Crazy: In Alibaba's
+//     announcement video for Qwen 3.8, the company mocks the US..."
+//
+// Eram dois quote-tweets do MESMO anúncio, carregando o MESMO vídeo. As duas
+// legendas em português falavam de Qwen 3.8-Max, Alibaba, China e chips.
+//
+// POR QUE AS 3 TRAVAS EXISTENTES DEIXARAM PASSAR (medido, não suposto):
+//   1. UNIQUE (userId, sourceUrl) no banco — URLs dos dois tweets são
+//      diferentes. Dedup de repost, não de "mesma notícia".
+//   2. detectTopicOverlap (M-185) — compara o TÍTULO DA FONTE em inglês. Uma
+//      piada sobre mitocôndria e um ensaio sobre embargo de chips não têm
+//      tokens em comum: Jaccard ≈ 0. A duplicata só é visível na LEGENDA
+//      GERADA em português, que nenhuma trava olha.
+//   3. assuntosDesteRun (M-193) — mesma comparação, mesmo cego.
+//
+// O QUE ESTAVA NO BANCO E NINGUÉM CONSULTAVA: os dois candidatos tinham
+// `video_url` BYTE A BYTE IDÊNTICO
+// (video.twimg.com/amplify_video/2084093069323104256/...) e a mesma linha
+// "[post citado] Meet Qwen3.8-Max...". Chave exata, custo zero, ali o tempo
+// todo — só faltava alguém perguntar.
+//
+// ESTRATÉGIA EM DUAS CAMADAS (defesa em profundidade; "por qualquer motivo"
+// pede rede final, mas bloquear cedo economiza o compute do Trigger, que é
+// $5/mês e depois PARA):
+//
+//   CAMADA 1 — IDENTIDADE EXATA, no picker do radar, ANTES de produzir.
+//     Mesmo vídeo ou mesmo post citado = mesma notícia. Sem heurística, sem
+//     limiar, sem falso positivo possível.
+//
+//   CAMADA 2 — SEMELHANÇA DA LEGENDA FINAL, no publish, ANTES de ir ao ar.
+//     Rede final que independe de origem: pega post manual, caminho novo,
+//     fonte sem vídeo, e qualquer rota futura. É aqui que o pedido "por
+//     qualquer motivo que for" é cumprido literalmente.
+//
+// TUDO DETERMINÍSTICO — zero chamada de IA (doutrina M-185: decisão de fila
+// não gasta dinheiro).
+import { extractStrongTokens } from "../intelligence/topic-overlap.js";
+
+/** Janela de proteção da camada 2 (dias). Alinhada ao M-185. */
+export const DUPLICATE_WINDOW_DAYS = 5;
+
+/**
+ * Limiar de sobreposição entre LEGENDAS FINAIS para considerar duplicata.
+ *
+ * CALIBRADO COM MEDIÇÃO, não com estimativa. A primeira versão deste arquivo
+ * chutou 0.45 sobre Jaccard e o teste com os dados reais reprovou: a duplicata
+ * do Qwen dava 0.1875 — abaixo do próprio limiar que eu tinha inventado.
+ *
+ * Números medidos (legendas reais de produção, ver o teste):
+ *
+ *                                    Jaccard   sobreposição
+ *   duplicata real (Qwen A × B)       0.1875      0.4091
+ *   pior par legítimo do mesmo nicho  0.0625      0.1000
+ *
+ * Jaccard divide pela UNIÃO, então pune textos de tamanhos diferentes — e as
+ * duas legendas tinham 22 e 31 tokens fortes. A pergunta certa aqui não é
+ * "que fração do vocabulário total é comum?", e sim "o núcleo temático de uma
+ * está contido na outra?". Isso é o coeficiente de sobreposição
+ * (Szymkiewicz–Simpson): |A ∩ B| / min(|A|, |B|).
+ *
+ * 0.30 fica com folga dos dois lados: 36% abaixo da duplicata real e 3x acima
+ * do pior par legítimo.
+ */
+export const CAPTION_DUPLICATE_THRESHOLD = 0.3;
+
+/**
+ * Mínimo de tokens fortes para a sobreposição significar algo.
+ *
+ * O coeficiente de sobreposição tem um ponto cego oposto ao do Jaccard: com
+ * textos curtíssimos ele satura em 1.0 (3 tokens, todos presentes no outro =
+ * "idêntico"). Abaixo deste piso o guard não opina.
+ */
+export const MIN_TOKENS_FOR_OVERLAP = 6;
+
+/**
+ * Mínimo de tokens EM COMUM (contagem absoluta) para acusar duplicata.
+ *
+ * A segunda condição, e a que de fato separa. Medido nos dados reais:
+ *
+ *   duplicata real (Qwen A × B)   9 tokens comuns   china qwen 8-max
+ *                                                   proteinas chips nivel max…
+ *   pior falso positivo           2 tokens comuns   "video", "acha"
+ *   demais falsos                 1 token comum     "grok" / "prepare-se"
+ *
+ * A proporção sozinha não bastava: o pior falso dava 0.250 contra 0.375 da
+ * duplicata — 0.05 de folga de cada lado do limiar, apertado demais para
+ * confiar. Isso acontece porque legenda curta tem `min()` pequeno, então dois
+ * tokens genéricos já produzem proporção alta. A contagem absoluta não sofre
+ * disso: 9 contra 2 é 4,5x de separação.
+ *
+ * Exigir AS DUAS condições cobre os dois modos de erro — proporção alta com
+ * pouca substância, e muita substância comum diluída num texto longo.
+ *
+ * Observação honesta: 2 dos 9 tokens da duplicata ("acha", "dessa") vêm da CTA
+ * boilerplate "O que você acha dessa...", não do assunto. Mesmo descontando,
+ * sobram 7 tokens de conteúdo real contra 2 do pior falso.
+ */
+export const MIN_SHARED_TOKENS = 4;
+
+// ────────────────────────────────────────────────────────────────────────
+// CAMADA 1 — chaves de identidade EXATA
+// ────────────────────────────────────────────────────────────────────────
+
+/**
+ * Normaliza a URL do vídeo para servir de chave. PURA.
+ *
+ * A query string do twimg carrega `?tag=29`, que varia entre respostas da API
+ * para o MESMO arquivo — compará-la crua produziria falso negativo. O caminho
+ * já contém o id do tweet de origem e o nome do arquivo, que identificam o
+ * clipe de forma única.
+ *
+ * Devolve null para entrada vazia/inválida: sem chave é melhor que chave
+ * errada (uma chave "" casaria com todo candidato sem vídeo).
+ */
+export function normalizeMediaKey(
+  videoUrl: string | null | undefined
+): string | null {
+  const raw = (videoUrl ?? "").trim();
+  if (!raw) return null;
+  try {
+    const u = new URL(raw);
+    return `${u.host}${u.pathname}`.toLowerCase();
+  } catch {
+    // Não é URL absoluta — usa o texto cru sem query string.
+    const semQuery = raw.split("?")[0].trim().toLowerCase();
+    return semQuery.length > 0 ? semQuery : null;
+  }
+}
+
+/** Marcador que o x-watchlist usa ao concatenar o post citado no título. */
+const QUOTE_MARKER = "[post citado]";
+
+/**
+ * Extrai o texto do post CITADO de dentro do título do candidato. PURA.
+ *
+ * O `src/intelligence/x-watchlist.ts` monta o título como
+ * `${texto}\n\n[post citado] ${textoCitado}` — o quote existe, mas só como
+ * string concatenada. Dois autores comentando o MESMO anúncio produzem textos
+ * externos completamente diferentes e um trecho citado IDÊNTICO. É esse
+ * trecho que identifica a notícia.
+ *
+ * Devolve null quando não há citação.
+ */
+export function extractQuotedPost(
+  title: string | null | undefined
+): string | null {
+  const raw = (title ?? "").trim();
+  if (!raw) return null;
+  const i = raw.indexOf(QUOTE_MARKER);
+  if (i === -1) return null;
+  const quoted = raw.slice(i + QUOTE_MARKER.length).trim();
+  // Citação curta demais não identifica nada (e casaria por acidente).
+  return quoted.length >= 12 ? quoted.toLowerCase() : null;
+}
+
+/** Shape mínimo do candidato para a checagem de identidade. */
+export interface CandidateIdentity {
+  videoUrl?: string | null;
+  title?: string | null;
+  sourceUrl?: string | null;
+}
+
+/**
+ * Chaves de identidade EXATA de um candidato. PURA.
+ *
+ * Duas notícias que compartilhem QUALQUER uma destas chaves são o mesmo
+ * material. Não são heurísticas: são igualdade de string sobre um id que a
+ * própria plataforma de origem atribuiu.
+ */
+export function candidateIdentityKeys(c: CandidateIdentity): string[] {
+  const keys: string[] = [];
+  const media = normalizeMediaKey(c.videoUrl);
+  if (media) keys.push(`media:${media}`);
+  const quote = extractQuotedPost(c.title);
+  if (quote) keys.push(`quote:${quote}`);
+  const src = (c.sourceUrl ?? "").trim().toLowerCase();
+  if (src) keys.push(`src:${src}`);
+  return keys;
+}
+
+/**
+ * O candidato compartilha identidade com algum já usado? PURA.
+ *
+ * Devolve a chave que colidiu (para log legível) ou null.
+ */
+export function findIdentityCollision(
+  candidate: CandidateIdentity,
+  jaUsados: CandidateIdentity[]
+): { key: string; against: CandidateIdentity } | null {
+  const keys = new Set(candidateIdentityKeys(candidate));
+  if (keys.size === 0) return null;
+  for (const usado of jaUsados) {
+    for (const k of candidateIdentityKeys(usado)) {
+      if (keys.has(k)) return { key: k, against: usado };
+    }
+  }
+  return null;
+}
+
+// ────────────────────────────────────────────────────────────────────────
+// CAMADA 2 — semelhança da legenda final
+// ────────────────────────────────────────────────────────────────────────
+
+/**
+ * Expande tokens para casar VARIAÇÕES DE GRAFIA DE UM MESMO PRODUTO. PURA.
+ *
+ * O caso que motivou: "Qwen3.8-Max", "Qwen 3.8", "#qwen3.8max" e "#qwen38max"
+ * são a mesma coisa escrita de quatro jeitos. A tokenização do M-185 os quebra
+ * em conjuntos disjuntos:
+ *   "Qwen3.8-Max" → ["qwen3", "8-max"]
+ *   "Qwen 3.8"    → ["qwen"]          (o "3" e o "8" caem por serem curtos)
+ * Nenhum token em comum, embora seja o mesmo modelo.
+ *
+ * A expansão emite, ao lado do token original, cada sequência ALFABÉTICA de
+ * 3+ letras contida nele. Assim "qwen3" e "qwen38max" passam a compartilhar
+ * "qwen", e "8-max" contribui "max".
+ *
+ * Só ADICIONA tokens — nunca remove — então nada que já casava deixa de casar.
+ */
+export function expandEntityTokens(tokens: string[]): string[] {
+  const out = new Set<string>(tokens);
+  for (const tok of tokens) {
+    // Só mexe em token que MISTURA letra e dígito (nome de modelo/versão).
+    // "anthropic" puro não gera nada novo; "qwen3" gera "qwen".
+    if (!/[a-z]/.test(tok) || !/[0-9]/.test(tok)) continue;
+    for (const parte of tok.split(/[^a-z]+/)) {
+      if (parte.length >= 3) out.add(parte);
+    }
+  }
+  return [...out];
+}
+
+/**
+ * Sobreposição entre duas LEGENDAS FINAIS. PURA.
+ *
+ * Coeficiente de Szymkiewicz–Simpson: |A ∩ B| / min(|A|, |B|). Ver a nota do
+ * CAPTION_DUPLICATE_THRESHOLD para o porquê de não ser Jaccard aqui.
+ *
+ * Reusa a tokenização do M-185 (stopwords PT-BR/EN já calibradas) e aplica a
+ * expansão de entidade em cima. Não duplica a lista de stopwords: uma segunda
+ * cópia divergiria da primeira no próximo ajuste.
+ *
+ * Devolve 0 quando qualquer um dos lados fica abaixo de MIN_TOKENS_FOR_OVERLAP
+ * — texto curto satura a métrica e produziria bloqueio por acidente.
+ */
+export function captionSimilarity(a: string, b: string): number {
+  return compareCaptions(a, b).score;
+}
+
+/**
+ * Comparação completa entre duas legendas: a proporção E o tamanho da
+ * interseção. PURA.
+ *
+ * Exposta separada de `captionSimilarity` porque o veredito precisa das duas
+ * medidas — e porque ver os tokens compartilhados é o que torna um bloqueio
+ * auditável em vez de um número mágico no log.
+ */
+export function compareCaptions(
+  a: string,
+  b: string
+): { score: number; shared: string[] } {
+  const ta = expandEntityTokens(extractStrongTokens(a));
+  const tb = expandEntityTokens(extractStrongTokens(b));
+  if (ta.length < MIN_TOKENS_FOR_OVERLAP || tb.length < MIN_TOKENS_FOR_OVERLAP) {
+    return { score: 0, shared: [] };
+  }
+  const setA = new Set(ta);
+  const setB = new Set(tb);
+  const shared = [...setA].filter((t) => setB.has(t));
+  const menor = Math.min(setA.size, setB.size);
+  return { score: menor === 0 ? 0 : shared.length / menor, shared };
+}
+
+/** Post já existente contra o qual comparamos. */
+export interface ExistingPost {
+  id: string;
+  caption: string | null;
+}
+
+export interface DuplicateVerdict {
+  /** Post recente que a nova publicação estaria repetindo. */
+  duplicateOfId: string;
+  score: number;
+  /** Tokens compartilhados — é o que torna o bloqueio auditável. */
+  shared: string[];
+  /** Frase pronta para o log e para o aviso no card. */
+  reason: string;
+}
+
+/**
+ * A publicação prestes a ir ao ar repete alguma das recentes? PURA.
+ *
+ * Compara a legenda FINAL — o único artefato que existe em todos os caminhos
+ * (radar, geração normal, post manual do painel, o que vier depois). É o que
+ * torna esta camada uma rede de verdade e não mais um filtro de origem.
+ *
+ * Conservador por construção: legenda vazia ou sem tokens fortes NÃO bloqueia.
+ * Preso entre publicar repetido e segurar um post legítimo, a escolha é do
+ * humano — o publish marca para revisão em vez de descartar.
+ */
+/**
+ * Decisão de bloqueio no publish, com o EFEITO pronto para o banco. PURA.
+ *
+ * Existe separada de `findCaptionDuplicate` para que a task do Trigger fique
+ * só com I/O — query dos recentes, aplicar o update — e toda a decisão viva
+ * num lugar testável. O `null` significa "pode publicar".
+ *
+ * Devolve exatamente o objeto do `.set()` do update para que o teste trave o
+ * efeito REAL (status + motivo que o dono lê no card), não uma aproximação.
+ */
+export function evaluateDuplicateBlock(
+  pub: { id: string; caption: string | null },
+  recentes: ExistingPost[]
+): { update: { status: "failed"; failureReason: string }; verdict: DuplicateVerdict } | null {
+  const dup = findCaptionDuplicate(pub.caption, recentes);
+  if (!dup) return null;
+  return {
+    update: { status: "failed", failureReason: dup.reason },
+    verdict: dup,
+  };
+}
+
+export function findCaptionDuplicate(
+  caption: string | null | undefined,
+  recentes: ExistingPost[],
+  threshold: number = CAPTION_DUPLICATE_THRESHOLD
+): DuplicateVerdict | null {
+  const texto = (caption ?? "").trim();
+  if (!texto) return null;
+  if (extractStrongTokens(texto).length === 0) return null;
+
+  let pior: DuplicateVerdict | null = null;
+  for (const post of recentes) {
+    const outra = (post.caption ?? "").trim();
+    if (!outra) continue;
+    const { score, shared } = compareCaptions(texto, outra);
+    // AS DUAS condições: proporção alta E substância comum suficiente.
+    if (score < threshold || shared.length < MIN_SHARED_TOKENS) continue;
+    if (!pior || score > pior.score) {
+      pior = {
+        duplicateOfId: post.id,
+        score,
+        shared,
+        reason:
+          `[Trava anti-duplicata] Esta publicação repete o assunto de um post ` +
+          `recente (${shared.length} termos em comum: ${shared.slice(0, 6).join(", ")}` +
+          `${shared.length > 6 ? "…" : ""}). Revise antes de aprovar: publicar ` +
+          `a mesma notícia duas vezes queima a fila e cansa quem segue.`,
+      };
+    }
+  }
+  return pior;
+}

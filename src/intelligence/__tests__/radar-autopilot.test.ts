@@ -696,3 +696,90 @@ describe("resolveRadarPhrase", () => {
     expect(setSpy).toHaveBeenCalledWith({ judgeNote: "fora do nicho" });
   });
 });
+
+// ============================================================
+// M-197 — INTEGRAÇÃO da trava de identidade NO PICKER.
+//
+// O módulo duplicate-guard tem seus próprios testes de unidade. Estes aqui
+// existem porque unidade verde não prova FIAÇÃO: no M-192 o filtro de
+// produzibilidade passou nos testes e não filtrava nada em produção. Estes
+// testes exercitam pickAutoRadarCandidate de ponta a ponta com o parâmetro
+// novo, que é o que de fato roda.
+//
+// Dados do incidente real (04/08/2026): os dois candidatos tinham o MESMO
+// video_url (byte a byte) e o mesmo "[post citado]".
+// ============================================================
+const VIDEO_QWEN =
+  "https://video.twimg.com/amplify_video/2084093069323104256/vid/avc1/3840x2160/jsdhQtMnfSCXKDzY.mp4?tag=29";
+const QUOTE_QWEN = "[post citado] Meet Qwen3.8-Max: A New Bar for Coding and Cowork.";
+
+describe("M-197 — trava de identidade no picker", () => {
+  it("PEGA O CASO REAL: candidato com o MESMO vídeo de um já usado é pulado", () => {
+    const novo = cand({
+      id: "kimmonismus",
+      videoUrl: VIDEO_QWEN,
+      title: `Crazy: In Alibaba's announcement video...\n\n${QUOTE_QWEN}`,
+      score: 161849,
+      discoveredAt: NOW,
+    });
+    const jaUsado = {
+      videoUrl: VIDEO_QWEN,
+      title: `anthropic: oh, you wonder if mitochondria...\n\n${QUOTE_QWEN}`,
+      sourceUrl: "https://x.com/IterIntellectus/status/2084174588586414247",
+    };
+    expect(
+      pickAutoRadarCandidate([novo], [], 0, NOW, [jaUsado]).candidate,
+      "o segundo quote-tweet do mesmo anúncio não pode virar post"
+    ).toBeNull();
+  });
+
+  it("colide pelo POST CITADO mesmo quando o vídeo difere", () => {
+    // Dois autores citam o mesmo anúncio; um anexou o vídeo, o outro não.
+    const novo = cand({
+      id: "outro-autor",
+      videoUrl: "https://v.redd.it/outro/DASH_720.mp4",
+      title: `comentário totalmente diferente aqui\n\n${QUOTE_QWEN}`,
+      discoveredAt: NOW,
+    });
+    const jaUsado = {
+      videoUrl: VIDEO_QWEN,
+      title: `piada sobre mitocôndria\n\n${QUOTE_QWEN}`,
+      sourceUrl: "https://x.com/a/status/1",
+    };
+    expect(pickAutoRadarCandidate([novo], [], 0, NOW, [jaUsado]).candidate).toBeNull();
+  });
+
+  it("candidato de assunto DIFERENTE continua passando (não seca a fila)", () => {
+    const novo = cand({
+      id: "legitimo",
+      videoUrl: "https://v.redd.it/legitimo/DASH_720.mp4",
+      title: "Grok just turned your phone into an app builder.",
+      discoveredAt: NOW,
+    });
+    const jaUsado = { videoUrl: VIDEO_QWEN, title: QUOTE_QWEN, sourceUrl: "https://x.com/a/status/1" };
+    expect(pickAutoRadarCandidate([novo], [], 0, NOW, [jaUsado]).candidate?.id).toBe("legitimo");
+  });
+
+  it("sem lista de usados o comportamento é o de antes (retrocompatível)", () => {
+    // Garante que os ~40 testes acima, que chamam sem o 5º argumento, seguem
+    // valendo — e que o default [] não bloqueia nada.
+    const c = cand({ id: "solto", videoUrl: VIDEO_QWEN, title: QUOTE_QWEN, discoveredAt: NOW });
+    expect(pickAutoRadarCandidate([c], [], 0, NOW).candidate?.id).toBe("solto");
+    expect(pickAutoRadarCandidate([c], [], 0, NOW, []).candidate?.id).toBe("solto");
+  });
+
+  it("escolhe o PRÓXIMO candidato bom quando o melhor é duplicata", () => {
+    // O slot não pode morrer só porque o campeão era repetido.
+    const duplicado = cand({
+      id: "dup", videoUrl: VIDEO_QWEN, title: QUOTE_QWEN, score: 999999, discoveredAt: NOW,
+    });
+    const alternativa = cand({
+      id: "alt", videoUrl: "https://v.redd.it/alt/DASH_720.mp4",
+      title: "Outro assunto completamente diferente", score: 100, discoveredAt: NOW,
+    });
+    const jaUsado = { videoUrl: VIDEO_QWEN, title: QUOTE_QWEN, sourceUrl: "https://x.com/a/1" };
+    expect(
+      pickAutoRadarCandidate([duplicado, alternativa], [], 0, NOW, [jaUsado]).candidate?.id
+    ).toBe("alt");
+  });
+});

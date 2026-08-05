@@ -51,6 +51,10 @@ import { fetchXPostForPrint } from "../media/x-post-print.js";
 // proteção (5 dias). Caso motivador: Jensen Huang / IA aberta publicado em
 // 25/07 e quase idêntico aprovado em 26/07.
 import { detectTopicOverlap, TOPIC_OVERLAP_WINDOW_DAYS } from "./topic-overlap.js";
+import {
+  findIdentityCollision,
+  type CandidateIdentity,
+} from "../publish/duplicate-guard.js";
 // M-190 — classificador determinístico de "ímã de audiência" (tema de massa).
 // O feed de Shorts é descoberta FRIA: 1 em 3 slots é reservado pra candidatos
 // de massa (esporte, música, cinema...). Caso motivador: @SakerSport / futebol
@@ -368,7 +372,14 @@ export function pickAutoRadarCandidate<
    * parâmetro para manter a função PURA e testável (sem Date.now() interno).
    * Ausente → usa new Date() — o caller de produção pode omitir.
    */
-  now?: Date
+  now?: Date,
+  /**
+   * M-197 — candidatos que JÁ viraram post (ou estão virando). Um candidato
+   * que compartilhe vídeo ou post citado com qualquer um deles é a MESMA
+   * notícia com outro comentarista na frente. Default [] mantém os callers
+   * antigos e os testes existentes intactos.
+   */
+  usadosRecentes: readonly CandidateIdentity[] = []
 ): PickAutoRadarResult<T> {
   // Primeiro, aplica a trava M-185: monta a lista de candidatos elegíveis SEM
   // colisão de assunto. A prioridade de fonte ainda decide a ordem final.
@@ -378,6 +389,15 @@ export function pickAutoRadarCandidate<
     if (!c.videoUrl) continue;
     // M-181 — juiz reprovou (judgeNote gravada) → fora da lane AUTOMÁTICA.
     if (c.judgeNote) continue;
+    // M-197 — IDENTIDADE EXATA: mesmo vídeo ou mesmo post citado que algo já
+    // usado = mesma notícia, por mais diferente que o texto do autor seja.
+    // Sem limiar e sem heurística — é igualdade de um id que a plataforma de
+    // origem atribuiu, então não existe falso positivo aqui.
+    if (usadosRecentes.length > 0) {
+      if (findIdentityCollision(c, usadosRecentes as CandidateIdentity[])) {
+        continue;
+      }
+    }
     // M-185 — trava anti-repetição de assunto: candidato sobre evento já
     // coberto nos últimos TOPIC_OVERLAP_WINDOW_DAYS dias é pulado.
     if (recentCaptions.length > 0) {
@@ -504,7 +524,17 @@ export function pickAutoRadarPrintCandidate<
     AutoRadarCandidate,
     "status" | "score" | "sourcePlatform" | "judgeNote" | "title"
   >,
->(candidates: readonly T[], recentCaptions: readonly string[] = []): T | null {
+>(
+  candidates: readonly T[],
+  recentCaptions: readonly string[] = [],
+  /**
+   * M-197 — mesma trava de identidade da lane de reel. Aqui a chave que pega é
+   * o "[post citado]": o print nasce de post de TEXTO (x-text, sem vídeo), e
+   * dois autores comentando o mesmo anúncio produzem exatamente o caso do
+   * incidente com outra roupa.
+   */
+  usadosRecentes: readonly CandidateIdentity[] = []
+): T | null {
   let best: T | null = null;
   for (const c of candidates ?? []) {
     if (c.status !== "new") continue;
@@ -512,6 +542,13 @@ export function pickAutoRadarPrintCandidate<
     // M-181 — trava anti auto-publicação (idêntica às lanes de reel/carrossel):
     // reprovado pelo juiz só sai por clique do dono, nunca pelo cron.
     if (c.judgeNote) continue;
+    // M-197 — identidade exata contra o que já virou post.
+    if (
+      usadosRecentes.length > 0 &&
+      findIdentityCollision(c, usadosRecentes as CandidateIdentity[])
+    ) {
+      continue;
+    }
     // M-185 — trava anti-repetição de assunto (mesma régua das outras lanes).
     if (recentCaptions.length > 0 && c.title) {
       const overlap = detectTopicOverlap(c.title, recentCaptions as string[]);
@@ -520,6 +557,39 @@ export function pickAutoRadarPrintCandidate<
     if (best === null || (c.score ?? 0) > (best.score ?? 0)) best = c;
   }
   return best;
+}
+
+/**
+ * M-197 — IDENTIDADE DO QUE JÁ VIROU POST (ou está virando).
+ *
+ * No caso Qwen (04/08) os dois candidatos tinham `video_url` byte a byte
+ * IDÊNTICO e o mesmo "[post citado]" — os dois campos já estavam no banco e
+ * ninguém os consultava, porque a dedup só olhava `sourceUrl`. Barrar aqui,
+ * ANTES de montar, evita gastar o compute do Trigger (que é $5/mês e depois
+ * para) produzindo um reel que a trava do publish rejeitaria no fim.
+ *
+ * Inclui 'building' de propósito: candidato que ESTÁ virando post agora ainda
+ * não é 'used', e sem ele dois slots do mesmo run escapariam — que é
+ * exatamente como o incidente nasceu.
+ */
+async function loadUsedIdentities(userId: string): Promise<CandidateIdentity[]> {
+  return db
+    .select({
+      videoUrl: viralCandidates.videoUrl,
+      title: viralCandidates.title,
+      sourceUrl: viralCandidates.sourceUrl,
+    })
+    .from(viralCandidates)
+    .where(
+      and(
+        eq(viralCandidates.userId, userId),
+        inArray(viralCandidates.status, ["used", "building"]),
+        gte(
+          viralCandidates.discoveredAt,
+          new Date(Date.now() - TOPIC_OVERLAP_WINDOW_DAYS * 86_400_000)
+        )
+      )
+    );
 }
 
 /**
@@ -591,7 +661,8 @@ export async function fetchAutoRadarPrintCandidate(
     .where(
       and(eq(viralCandidates.userId, userId), eq(viralCandidates.status, "new"))
     );
-  return pickAutoRadarPrintCandidate(rows, recentCaptions);
+  const usados = await loadUsedIdentities(userId);
+  return pickAutoRadarPrintCandidate(rows, recentCaptions, usados);
 }
 
 /**
@@ -753,7 +824,9 @@ export async function fetchAutoRadarCandidateWithTrack(
         eq(viralCandidates.status, "new")
       )
     );
-  return pickAutoRadarCandidate(rows, recentCaptions, slotIndex);
+
+  const usados = await loadUsedIdentities(userId);
+  return pickAutoRadarCandidate(rows, recentCaptions, slotIndex, undefined, usados);
 }
 
 /**

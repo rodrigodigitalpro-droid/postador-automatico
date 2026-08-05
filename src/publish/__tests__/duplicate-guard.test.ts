@@ -1,0 +1,311 @@
+// src/publish/__tests__/duplicate-guard.test.ts
+//
+// M-197 — trava universal anti-duplicata.
+//
+// As legendas e URLs abaixo são os DADOS REAIS do incidente de 04/08/2026,
+// copiados do banco de produção. O limiar do guard foi calibrado contra estes
+// números medidos, não contra estimativa — o teste "margem" imprime a
+// distância entre a duplicata real e os posts legítimos do mesmo nicho.
+import { describe, it, expect } from "vitest";
+import {
+  normalizeMediaKey,
+  extractQuotedPost,
+  candidateIdentityKeys,
+  findIdentityCollision,
+  expandEntityTokens,
+  captionSimilarity,
+  compareCaptions,
+  findCaptionDuplicate,
+  CAPTION_DUPLICATE_THRESHOLD,
+  MIN_SHARED_TOKENS,
+  evaluateDuplicateBlock,
+  type ExistingPost as ExistingPostShape,
+} from "../duplicate-guard.js";
+import { extractStrongTokens } from "../../intelligence/topic-overlap.js";
+
+// ── dados reais do incidente ───────────────────────────────────────────────
+const VIDEO_A =
+  "https://video.twimg.com/amplify_video/2084093069323104256/vid/avc1/3840x2160/jsdhQtMnfSCXKDzY.mp4?tag=29";
+const VIDEO_B = VIDEO_A; // byte a byte idêntico no banco — é o mesmo clipe
+
+const TITULO_A = `anthropic: "oh, you wonder if mitochondria are the powerhouse of the cell? we just flagged you as a potential bioterrorist and banned your account"
+
+quern: "yes! also, here's automated protein research while we design a new chip for you! have fun 🥰"
+
+[post citado] Meet Qwen3.8-Max: A New Bar for Coding and Cowork.`;
+
+const TITULO_B = `Crazy: In Alibaba's announcement video for Qwen 3.8, the company mocks the US and openly challenges it.
+
+The video shows Qwen 3.8 working on new chips for twelve hours. Why chips? As is well known, this remains China's biggest bottleneck.
+
+[post citado] Meet Qwen3.8-Max: A New Bar for Coding and Cowork.`;
+
+const LEGENDA_A = `Enquanto a Anthropic bane usuários, a China surpreende com sua IA.
+O Qwen 3.8-Max oferece pesquisa de proteínas automatizada e design autônomo de chips, elevando o nível para codificação e colaboração.
+O que você acha dessa diferença de abordagem?`;
+
+const LEGENDA_B = `Alibaba choca ao debochar e desafiar os EUA em vídeo do Qwen3.8-Max! A empresa mostra a IA trabalhando em chips por doze horas, uma clara declaração de batalha sobre o domínio da IA. O vídeo ainda alude ao trabalho do Google com proteínas, indicando que a China está no mesmo nível.
+O que você acha dessa rivalidade na IA?`;
+
+// Posts legítimos e DISTINTOS, também reais (mesma conta, mesmo nicho, dias
+// vizinhos). São o controle: se o guard bloquear qualquer um destes contra os
+// outros, ele é agressivo demais e vai esvaziar a fila.
+const LEGITIMOS = [
+  {
+    id: "517fcee4",
+    caption:
+      "Grok virou um construtor de apps no seu telefone! Com o novo Build Mode, você descreve um site, ele constrói e publica na hora.",
+  },
+  {
+    id: "11dbb596",
+    caption:
+      "Acha que vídeo de IA não pode ser engraçado? Então prepare-se para este viral que está provando o contrário.",
+  },
+  {
+    id: "4fa53ff5",
+    caption:
+      "Prepare-se: a nova atualização do Grok Imagine 1.5 é 'wild'! O update da ferramenta está realmente impressionando.",
+  },
+  {
+    id: "9374bab5",
+    caption:
+      "O próximo modelo da OpenAI já está quebrando recordes em matemática e ciência da computação! Um resultado interno mostrou 10 novos avanços.",
+  },
+];
+
+describe("M-197 camada 1 — identidade exata", () => {
+  it("o mesmo vídeo é reconhecido apesar da query string variável", () => {
+    // ?tag=29 varia entre respostas da API para o MESMO arquivo.
+    expect(normalizeMediaKey(VIDEO_A)).toBe(normalizeMediaKey(VIDEO_B + "&x=1"));
+    expect(normalizeMediaKey(VIDEO_A)).toContain("2084093069323104256");
+  });
+
+  it("vídeo ausente não vira chave (senão todo candidato sem vídeo colidiria)", () => {
+    expect(normalizeMediaKey(null)).toBeNull();
+    expect(normalizeMediaKey("")).toBeNull();
+    expect(normalizeMediaKey("   ")).toBeNull();
+  });
+
+  it("extrai o post citado — idêntico nos dois, embora os textos externos não sejam", () => {
+    const qa = extractQuotedPost(TITULO_A);
+    const qb = extractQuotedPost(TITULO_B);
+    expect(qa).toBeTruthy();
+    expect(qa).toBe(qb);
+    expect(qa).toContain("qwen3.8-max");
+  });
+
+  it("título sem citação não produz chave de quote", () => {
+    expect(extractQuotedPost("post normal sem citação nenhuma")).toBeNull();
+    expect(extractQuotedPost(null)).toBeNull();
+    // Citação curta demais identificaria qualquer coisa por acidente.
+    expect(extractQuotedPost("texto\n\n[post citado] ok")).toBeNull();
+  });
+
+  it("PEGA O CASO REAL: os dois candidatos do Qwen colidem", () => {
+    const a = { videoUrl: VIDEO_A, title: TITULO_A, sourceUrl: "https://x.com/IterIntellectus/status/2084174588586414247" };
+    const b = { videoUrl: VIDEO_B, title: TITULO_B, sourceUrl: "https://x.com/kimmonismus/status/2084191401965666669" };
+    const col = findIdentityCollision(b, [a]);
+    expect(col, "os dois quote-tweets do mesmo anúncio deveriam colidir").not.toBeNull();
+    // Colide pelo vídeo, que é o sinal mais forte.
+    expect(col!.key.startsWith("media:")).toBe(true);
+  });
+
+  it("candidatos genuinamente diferentes NÃO colidem", () => {
+    const a = { videoUrl: VIDEO_A, title: TITULO_A, sourceUrl: "https://x.com/a/status/1" };
+    const outro = {
+      videoUrl: "https://video.twimg.com/amplify_video/9999999999/vid/avc1/720x1280/ZZZ.mp4?tag=29",
+      title: "Grok just turned your phone into an app builder.",
+      sourceUrl: "https://x.com/minchoi/status/2083706485956071451",
+    };
+    expect(findIdentityCollision(outro, [a])).toBeNull();
+  });
+
+  it("candidato sem vídeo e sem citação não colide com ninguém (não inventa chave)", () => {
+    const vazio = { videoUrl: null, title: "texto solto", sourceUrl: "" };
+    expect(findIdentityCollision(vazio, [{ videoUrl: VIDEO_A, title: TITULO_A }])).toBeNull();
+  });
+});
+
+describe("M-197 camada 2 — semelhança da legenda final", () => {
+  it("a tokenização do M-185 sozinha NÃO liga as grafias do modelo", () => {
+    // Este é o defeito que a expansão conserta — documentado como teste pra
+    // ninguém "simplificar" a expansão achando que era redundante.
+    const t1 = extractStrongTokens("Qwen3.8-Max");
+    const t2 = extractStrongTokens("Qwen 3.8");
+    expect(t1.some((t) => t2.includes(t))).toBe(false);
+  });
+
+  it("a expansão de entidade liga qwen3.8-max ↔ qwen 3.8 ↔ qwen38max", () => {
+    const e1 = expandEntityTokens(extractStrongTokens("Qwen3.8-Max"));
+    const e2 = expandEntityTokens(extractStrongTokens("#qwen38max"));
+    expect(e1).toContain("qwen");
+    expect(e2).toContain("qwen");
+  });
+
+  it("a expansão só ADICIONA (nada que casava deixa de casar)", () => {
+    const base = extractStrongTokens("Alibaba desafia os EUA com chips");
+    const exp = expandEntityTokens(base);
+    for (const t of base) expect(exp).toContain(t);
+  });
+
+  it("PEGA O CASO REAL: as duas legendas do Qwen passam das DUAS condições", () => {
+    const { score, shared } = compareCaptions(LEGENDA_A, LEGENDA_B);
+    expect(score, `proporção medida: ${score.toFixed(3)}`).toBeGreaterThanOrEqual(
+      CAPTION_DUPLICATE_THRESHOLD
+    );
+    expect(
+      shared.length,
+      `tokens comuns medidos (${shared.length}): ${shared.join(" ")}`
+    ).toBeGreaterThanOrEqual(MIN_SHARED_TOKENS);
+    // Os termos que denunciam a duplicata precisam ser de CONTEÚDO, não só
+    // boilerplate de CTA — senão o guard estaria acertando por acidente.
+    expect(shared).toEqual(expect.arrayContaining(["qwen", "chips", "china"]));
+  });
+
+  it("MARGEM: a separação está na CONTAGEM, não na proporção", () => {
+    // Documenta o número que decidiu o design. A proporção sozinha dava 0.375
+    // (duplicata) contra 0.250 (pior falso) — 0.05 de folga, apertado demais.
+    // A contagem dá 9 contra 2.
+    const dup = compareCaptions(LEGENDA_A, LEGENDA_B);
+
+    let piorFalso = 0;
+    let onde = "";
+    const todos: Array<[string, string, string]> = [
+      ...LEGITIMOS.map((p): [string, string, string] => [`A×${p.id}`, LEGENDA_A, p.caption]),
+      ...LEGITIMOS.map((p): [string, string, string] => [`B×${p.id}`, LEGENDA_B, p.caption]),
+    ];
+    for (let i = 0; i < LEGITIMOS.length; i++) {
+      for (let j = i + 1; j < LEGITIMOS.length; j++) {
+        todos.push([
+          `${LEGITIMOS[i].id}×${LEGITIMOS[j].id}`,
+          LEGITIMOS[i].caption,
+          LEGITIMOS[j].caption,
+        ]);
+      }
+    }
+    for (const [nome, x, y] of todos) {
+      const n = compareCaptions(x, y).shared.length;
+      if (n > piorFalso) {
+        piorFalso = n;
+        onde = nome;
+      }
+    }
+
+    expect(
+      dup.shared.length,
+      `duplicata ${dup.shared.length} tokens vs pior falso ${piorFalso} (${onde})`
+    ).toBeGreaterThan(piorFalso * 2);
+    // E o pior falso precisa ficar abaixo do corte, com folga.
+    expect(piorFalso).toBeLessThan(MIN_SHARED_TOKENS);
+  });
+
+  it("nenhum post legítimo é bloqueado contra os outros", () => {
+    for (const alvo of LEGITIMOS) {
+      const outros = LEGITIMOS.filter((p) => p.id !== alvo.id);
+      expect(
+        findCaptionDuplicate(alvo.caption, outros),
+        `${alvo.id} foi bloqueado indevidamente`
+      ).toBeNull();
+    }
+  });
+
+  it("bloqueia a legenda B quando a A já está publicada", () => {
+    const v = findCaptionDuplicate(LEGENDA_B, [
+      { id: "ee92b8f5", caption: LEGENDA_A },
+      ...LEGITIMOS,
+    ]);
+    expect(v).not.toBeNull();
+    expect(v!.duplicateOfId).toBe("ee92b8f5");
+    expect(v!.reason).toContain("[Trava anti-duplicata]");
+  });
+
+  it("escolhe o MAIS parecido quando há vários acima do limiar", () => {
+    const quaseIgual = LEGENDA_A.replace("Anthropic", "Anthropic AI");
+    const v = findCaptionDuplicate(LEGENDA_A, [
+      { id: "parecido", caption: LEGENDA_B },
+      { id: "quase-identico", caption: quaseIgual },
+    ]);
+    expect(v!.duplicateOfId).toBe("quase-identico");
+  });
+
+  it("legenda vazia ou sem tokens fortes NÃO bloqueia (conservador)", () => {
+    expect(findCaptionDuplicate("", LEGITIMOS)).toBeNull();
+    expect(findCaptionDuplicate(null, LEGITIMOS)).toBeNull();
+    expect(findCaptionDuplicate("a e o de da", LEGITIMOS)).toBeNull();
+  });
+
+  it("lista de recentes vazia nunca bloqueia", () => {
+    expect(findCaptionDuplicate(LEGENDA_A, [])).toBeNull();
+  });
+});
+
+// ============================================================
+// M-197 — CAMADA 2 no publish: a DECISÃO e o EFEITO.
+//
+// Estes testes cobrem a lacuna que o módulo puro sozinho deixava: não bastava
+// saber que `findCaptionDuplicate` acha a duplicata — o que vai ao banco é o
+// objeto do `.set()`, e é ele que o dono lê no card como motivo da falha.
+// `evaluateDuplicateBlock` devolve exatamente esse objeto, então o teste trava
+// o efeito real e não uma aproximação.
+// ============================================================
+describe("M-197 camada 2 — decisão de bloqueio no publish", () => {
+  it("libera quando não há duplicata (null = pode publicar)", () => {
+    expect(
+      evaluateDuplicateBlock({ id: "novo", caption: LEGITIMOS[0].caption }, LEGITIMOS.slice(1))
+    ).toBeNull();
+  });
+
+  it("bloqueia com status 'failed' e motivo legível pro dono", () => {
+    const r = evaluateDuplicateBlock({ id: "b", caption: LEGENDA_B }, [
+      { id: "a", caption: LEGENDA_A },
+    ]);
+    expect(r).not.toBeNull();
+    // O EFEITO exato que vai pro .set() do update.
+    expect(r!.update.status).toBe("failed");
+    expect(r!.update.failureReason).toContain("[Trava anti-duplicata]");
+    // O motivo precisa dizer O QUE fazer, senão o card vira beco sem saída.
+    expect(r!.update.failureReason).toContain("Revise antes de aprovar");
+    // E precisa mostrar os termos, pra decisão auditável.
+    expect(r!.update.failureReason).toMatch(/qwen|chips|china/);
+  });
+
+  it("REPRODUZ O INCIDENTE: dois posts do mesmo lote, o segundo é barrado", () => {
+    // Foi assim que aconteceu — os dois nasceram do MESMO run do enqueue e
+    // foram reservados juntos pelo publish. O loop processa em sequência e o
+    // primeiro já está 'published' quando o segundo é avaliado, que é o motivo
+    // de a consulta dos recentes viver DENTRO do loop.
+    const lote = [
+      { id: "a29c6e34", caption: LEGENDA_B }, // publicado 18:03
+      { id: "ee92b8f5", caption: LEGENDA_A }, // publicado 21:12
+    ];
+    const jaPublicados: ExistingPostShape[] = [...LEGITIMOS];
+    const resultados: string[] = [];
+
+    for (const pub of lote) {
+      const bloqueio = evaluateDuplicateBlock(pub, jaPublicados);
+      if (bloqueio) {
+        resultados.push(`${pub.id}:BLOQUEADO`);
+        continue;
+      }
+      resultados.push(`${pub.id}:publicado`);
+      jaPublicados.push({ id: pub.id, caption: pub.caption });
+    }
+
+    expect(resultados).toEqual(["a29c6e34:publicado", "ee92b8f5:BLOQUEADO"]);
+  });
+
+  it("o primeiro do lote NUNCA é bloqueado (não some com os dois)", () => {
+    // Regressão importante: uma trava que barra os dois é pior que o bug —
+    // some com a notícia inteira em vez de publicá-la uma vez.
+    const primeiro = evaluateDuplicateBlock({ id: "a", caption: LEGENDA_A }, []);
+    expect(primeiro).toBeNull();
+  });
+
+  it("post legítimo passa mesmo com vários publicados na janela", () => {
+    const r = evaluateDuplicateBlock(
+      { id: "novo", caption: "Grok virou um construtor de apps no seu telefone! Com o novo Build Mode, você descreve um site." },
+      [{ id: "a", caption: LEGENDA_A }, { id: "b", caption: LEGENDA_B }, ...LEGITIMOS.slice(1)]
+    );
+    expect(r).toBeNull();
+  });
+});
