@@ -661,12 +661,50 @@ export function hashtagCount(text: string): number {
   return ((text || "").match(/#/g) ?? []).length;
 }
 
+/**
+ * M-200 — MARCADORES DE MERCADO ESTRANGEIRO no título.
+ *
+ * CASO REAL (05/08/2026): o candidato de MAIOR score da fila (836.673 views)
+ * era "Ramayan x Varanasi War | Telugu Trailer | Mahesh B" — um trailer
+ * fan-made indiano. As 836k views são da Índia; o público desta conta é
+ * brasileiro e não conhece Ramayan nem fala télugo. Como o ranking do M-194 é
+ * por score, ele seria o PRIMEIRO escolhido.
+ *
+ * POR QUE AS DEFESAS EXISTENTES NÃO PEGARAM:
+ *   • `relevanceLanguage=en&regionCode=US` na busca (M-111b, nasceu da queixa
+ *     "shorts em urdu/indonésio") são DICAS de relevância, não filtros duros —
+ *     o YouTube ainda devolve conteúdo de outros mercados quando é popular.
+ *   • `nonLatinRatio` só pega alfabeto não-latino, e este título está todo em
+ *     caracteres latinos: o idioma está NOMEADO, não escrito.
+ *
+ * A lista é de NOMES DE IDIOMA/INDÚSTRIA em alfabeto latino. Não bane o país
+ * nem o assunto: um vídeo de IA feito na Índia com título em inglês continua
+ * passando — o que sai é o que se anuncia como conteúdo PARA outro mercado.
+ */
+const FOREIGN_MARKET_MARKERS = [
+  "telugu", "hindi", "tamil", "kannada", "malayalam", "marathi",
+  "punjabi", "bhojpuri", "bangla", "bengali", "urdu", "pashto",
+  "sinhala", "nepali", "gujarati", "odia", "assamese",
+  "tollywood", "kollywood", "mollywood", "bollywood",
+];
+
+/** PURA — o título se anuncia como conteúdo de outro mercado linguístico? */
+export function hasForeignMarketMarker(title: string): boolean {
+  const t = (title || "").toLowerCase();
+  // Fronteira de palavra: "hindi" não pode casar dentro de outra palavra.
+  return FOREIGN_MARKET_MARKERS.some((m) =>
+    new RegExp(`\\b${m}\\b`, "i").test(t)
+  );
+}
+
 /** Filtro heurístico barato PRÉ-juiz: derruba o spam óbvio sem gastar IA. PURA. */
 export function passesHeuristicQuality(c: RadarCandidate): boolean {
   const title = c.title ?? "";
   if (!title.trim()) return false;
   if (nonLatinRatio(title) > 0.2) return false; // ilegível pro público
   if (hashtagCount(title) > 4) return false; // spam-farm de hashtag
+  // M-200 — audiência de outro mercado: views altas que não convertem aqui.
+  if (hasForeignMarketMarker(title)) return false;
   return true;
 }
 

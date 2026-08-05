@@ -14,6 +14,7 @@ import {
   nonLatinRatio,
   hashtagCount,
   passesHeuristicQuality,
+  hasForeignMarketMarker,
   youtubeIdFromUrl,
   classifyAudienceMagnet,
 } from "../viral-radar.js";
@@ -522,5 +523,64 @@ describe("classifyAudienceMagnet (M-190 — classificador determinístico)", () 
     expect(
       classifyAudienceMagnet("Novo modelo bate f1 score de 0.98 em benchmark médico", null)
     ).toBe(false);
+  });
+});
+
+// ============================================================
+// M-200 — MARCADOR DE MERCADO ESTRANGEIRO no título.
+//
+// Caso real (05/08): o candidato de MAIOR score da fila (836.673 views) era
+// "Ramayan x Varanasi War | Telugu Trailer" — trailer fan-made indiano. As
+// views são da Índia; o público desta conta é brasileiro. Como o ranking do
+// M-194 é por score, ele seria o PRIMEIRO escolhido.
+//
+// As defesas existentes não pegaram: relevanceLanguage/regionCode são DICAS,
+// e o nonLatinRatio só vê alfabeto — aqui o idioma está NOMEADO, em latim.
+// ============================================================
+describe("M-200 — audiência de outro mercado", () => {
+  it("PEGA O CASO REAL: o Ramayan em télugo é barrado", () => {
+    expect(
+      hasForeignMarketMarker("Ramayan x Varanasi War | Telugu Trailer | Mahesh B")
+    ).toBe(true);
+    expect(
+      passesHeuristicQuality({
+        sourcePlatform: "youtube" as const,
+        sourceUrl: "https://www.youtube.com/watch?v=abc12345",
+        videoUrl: null, audioUrl: null, author: null, score: 836673, thumbnailUrl: null,
+        title: "Ramayan x Varanasi War | Telugu Trailer | Mahesh B",
+      })
+    ).toBe(false);
+  });
+
+  it("os outros 6 candidatos reais da mesma fila CONTINUAM passando", () => {
+    // Se a trava derrubasse estes junto, ela estaria cobrando caro demais.
+    const reais = [
+      "😱 Giant Man Picks Up a Real Car! 🚗 | Cinematic AI",
+      "Bruce Lee Dodges Bolo Yeung's Deadly Sword Attack",
+      "GHOST RIDER (2028) – Teaser Trailer | Ryan Gosling",
+      "Kids Now Vs Me Back Then: The Next iPhone????",
+      "Elon musk then vs now (1994-2026) journey",
+      "This AI Turned Baki Into a Real Movie",
+    ];
+    for (const title of reais) {
+      expect(hasForeignMarketMarker(title), `barrou indevidamente: ${title}`).toBe(false);
+    }
+  });
+
+  it("não bane o PAÍS nem o assunto — só o mercado linguístico anunciado", () => {
+    // Vídeo de IA feito na Índia, título em inglês: passa.
+    expect(hasForeignMarketMarker("Indian startup builds AI robot in Bangalore")).toBe(false);
+    expect(hasForeignMarketMarker("AI trained on 1M images from India")).toBe(false);
+  });
+
+  it("exige fronteira de palavra (não casa dentro de outra)", () => {
+    // "hindi" dentro de "behindings" seria falso positivo grosseiro.
+    expect(hasForeignMarketMarker("Whatever is behind this AI model")).toBe(false);
+    expect(hasForeignMarketMarker("The tamilarasan effect on models")).toBe(false);
+  });
+
+  it("pega as indústrias regionais também", () => {
+    expect(hasForeignMarketMarker("Bollywood actor recreated with AI")).toBe(true);
+    expect(hasForeignMarketMarker("Tollywood VFX breakdown")).toBe(true);
   });
 });
