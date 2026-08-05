@@ -42,6 +42,7 @@ import {
 import { buildTweetReel } from "../src/media/tweet-reel-builder.js";
 import { uploadToR2 } from "../src/r2-client.js";
 import { makeR2Key } from "../src/media/r2-keys.js";
+import { extractCoverFromVideo } from "../src/media/video-cover.js";
 import { formatHashtags } from "../src/orchestration/publication-row.js";
 import { composeTweetReelCaption } from "../src/media/tweet-reel-caption.js";
 import { generateTweetReelCopy } from "../src/generation/tweet-reel-copy.js";
@@ -397,11 +398,51 @@ export const assembleTweetReel = task({
             reelResult.maxSeconds / 60
           )}min (limite das redes). Assista à prévia antes de aprovar — se o corte quebrar a história, descarte.`
         : null;
+      // M-196 — o outro lado da régua: reel curto demais pra faixa que performa.
+      // Não bloqueia (o piso duro do builder já barrou o inútil); informa.
+      const shortNote = reelResult.short
+        ? `[Editor de montagem] O reel tem ~${Math.round(
+            reelResult.sourceSeconds ?? 0
+          )}s — abaixo da faixa de 35-55s que a pesquisa de outliers mostrou performar. Publique só se o clipe se sustentar sozinho.`
+        : null;
+      const qualityNote = [trimNote, shortNote].filter(Boolean).join("\n\n") || null;
 
       // ── Upload R2 ─────────────────────────────────────────────────────────
       const clientId = userId.replace(/[^a-zA-Z0-9_-]/g, "-");
       const key = makeR2Key(clientId, "mp4");
       const mediaUrl = await uploadToR2(key, mp4, "video/mp4");
+
+      // M-196 — CAPA A PARTIR DO PRÓPRIO VÍDEO. Caso real (03/08): 3 reels
+      // agendados, nenhum abria na prévia do painel — o `cover_url` era NULL e
+      // o player não tinha poster pra mostrar. O fundador não conseguia revisar
+      // o que ia publicar ("não sei se são bons vídeos"). Um frame do próprio
+      // material é grátis (ffmpeg local) e honesto — diferente da capa gerada
+      // com Gemini image do talking-head, que custa por imagem e mostraria algo
+      // que não está no vídeo. NUNCA lança: sem capa o reel sai igual.
+      // A duração do REEL não é a do fonte: quando o clipe excede o teto, o
+      // arquivo final tem `maxSeconds` — pegar a capa a 15% de um fonte de
+      // 40min cairia fora do vídeo montado e o ffmpeg devolveria nada.
+      const reelSeconds = reelResult.trimmed
+        ? reelResult.maxSeconds
+        : reelResult.sourceSeconds;
+      let coverUrl: string | null = null;
+      try {
+        const coverPng = await extractCoverFromVideo(mp4, reelSeconds);
+        if (coverPng) {
+          coverUrl = await uploadToR2(
+            makeR2Key(`${clientId}-cover`, "png"),
+            coverPng,
+            "image/png"
+          );
+          console.log(`[assemble-tweet-reel] M-196: capa extraída do vídeo → ${coverUrl}`);
+        }
+      } catch (err) {
+        console.warn(
+          `[assemble-tweet-reel] M-196: capa indisponível (segue sem) — ${
+            err instanceof Error ? err.message : String(err)
+          }`
+        );
+      }
 
       // ── Publicação na fila (default 'pending' — revisão humana) ───────────
       // M-129 — LEGENDA ESPECÍFICA DA NOTÍCIA: o texto do tweet (candidate.title)
@@ -509,6 +550,9 @@ export const assembleTweetReel = task({
         caption,
         hashtags,
         mediaUrl,
+        // M-196 — poster da prévia (null quando o ffmpeg falhou; o painel já
+        // trata cover_url ausente, só fica sem miniatura como era antes).
+        coverUrl,
         // SEGURANÇA EDITORIAL: default 'pending' (aprovação humana). 'approved'
         // só chega via radar-autopilot com a conta em modo 'auto' (M-119c).
         status: payload.requestedStatus ?? "pending",
@@ -518,9 +562,9 @@ export const assembleTweetReel = task({
         // M-128 — redes-padrão da conta (mesmo contrato do post diário; o
         // publish faz o fan-out por rede e pula incompatíveis com aviso).
         targetPlatforms: JSON.stringify(targetPlatforms),
-        // M-164 — aviso de corte visível no card pendente (prefixo "[Editor"
-        // é o que o painel M-161 já exibe).
-        qualityNotes: trimNote,
+        // M-164/M-196 — avisos de duração visíveis no card pendente (prefixo
+        // "[Editor" é o que o painel M-161 já exibe).
+        qualityNotes: qualityNote,
         createdAt: now,
         updatedAt: now,
       });

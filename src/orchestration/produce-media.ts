@@ -151,6 +151,8 @@ export interface ProduceMediaTasks {
       url: string;
       /** M-140 — variante SEM trilha (YouTube). Ausente = uma variante só. */
       urlNoMusic?: string;
+      /** M-196 — poster do reel (frame do próprio vídeo). Ausente = sem capa. */
+      coverUrl?: string;
       durationMs: number;
       /** M-127 — veredito do editor-chefe visual do REEL (null/ausente = juiz indisponível). */
       visualQa?: VisualQaVerdict | null;
@@ -178,6 +180,8 @@ export type ProducedMedia =
       mediaUrl: string;
       /** M-140 — variante SEM trilha de biblioteca (o YouTube recebe esta). */
       mediaUrlNoMusic?: string;
+      /** M-196 — poster do reel; sem ele a prévia do painel abre vazia. */
+      coverUrl?: string;
       durationMs: number;
       visualQa?: VisualQaVerdict | null;
     }
@@ -503,6 +507,8 @@ export async function produceMedia(
         format: "reel",
         mediaUrl: videoResult.output.url,
         mediaUrlNoMusic: videoResult.output.urlNoMusic,
+        // M-196: a capa viaja junto até o enqueue gravar em cover_url.
+        coverUrl: videoResult.output.coverUrl,
         durationMs: videoResult.output.durationMs,
         visualQa: videoResult.output.visualQa,
       };

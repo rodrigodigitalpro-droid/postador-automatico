@@ -43,6 +43,46 @@ function maxSeconds(): number {
   return Number.isFinite(raw) && raw >= 15 ? Math.floor(raw) : 300;
 }
 
+/**
+ * M-196 — PISO de duração. Havia teto (M-164) e nenhum piso: um clipe de 4s
+ * virava "reel" com o card de tweet ocupando metade da tela e quase nenhum
+ * conteúdo — queimava slot da agenda e compute do Trigger (recurso escasso)
+ * por um post que ninguém assiste. Abaixo do piso a montagem é RECUSADA:
+ * "sem material real, não publica" — slot vazio é melhor que post vazio.
+ * Piso deliberadamente BAIXO (10s): mata só o inequivocamente inútil, sem
+ * secar a fila. A zona cinza (piso → faixa alvo) vira AVISO, não recusa.
+ */
+export function minSeconds(): number {
+  const raw = Number(process.env.TWEET_REEL_MIN_SECONDS);
+  return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 10;
+}
+
+/**
+ * Piso da faixa que a pesquisa do M-141 (outliers de 1M+) mostrou performar:
+ * 35-55s. Entre o piso duro e este valor o reel sai, mas o card avisa.
+ */
+const TARGET_MIN_SECONDS = 35;
+
+/**
+ * PURA — o veredito de duração, separado do ffmpeg pra ser testável.
+ *
+ * `tooShort` RECUSA a montagem; `short` só gera aviso no card. Probe que
+ * falhou (null) não produz nenhum dos dois: sem medida não se descarta nem se
+ * acusa material que pode estar bom — quem decide é o humano na prévia.
+ */
+export function judgeDuration(sourceSeconds: number | null): {
+  tooShort: boolean;
+  short: boolean;
+} {
+  if (sourceSeconds === null || !Number.isFinite(sourceSeconds)) {
+    return { tooShort: false, short: false };
+  }
+  return {
+    tooShort: sourceSeconds < minSeconds(),
+    short: sourceSeconds < TARGET_MIN_SECONDS,
+  };
+}
+
 /** Duração (s) do clipe via ffprobe; null se não sondável (nunca lança). */
 async function probeDurationSeconds(videoPath: string): Promise<number | null> {
   try {
@@ -71,6 +111,11 @@ export interface TweetReelResult {
   trimmed: boolean;
   /** O teto aplicado (segundos). */
   maxSeconds: number;
+  /**
+   * M-196 — true = o reel saiu abaixo da faixa de 35-55s do M-141. Não impede
+   * a publicação (só o piso duro impede); vira aviso no card pendente.
+   */
+  short: boolean;
 }
 
 function ffmpegBin(): string {
@@ -131,10 +176,21 @@ export async function buildTweetReel(
 ): Promise<TweetReelResult> {
   const { videoPath, audioPath, overlayPng, jobId } = params;
   const MAX_SECONDS = maxSeconds();
+  const MIN_SECONDS = minSeconds();
   const sourceSeconds = await probeDurationSeconds(videoPath);
 
   if (!overlayPng || overlayPng.length === 0) {
     throw new Error("tweet-reel: overlay PNG vazio");
+  }
+
+  // M-196 — recusa ANTES do ffmpeg de montagem (o passo caro).
+  const duration = judgeDuration(sourceSeconds);
+  if (duration.tooShort) {
+    throw new Error(
+      `tweet-reel: clipe curto demais (${(sourceSeconds ?? 0).toFixed(
+        1
+      )}s < piso de ${MIN_SECONDS}s) — não vira reel`
+    );
   }
 
   const dir = path.join(os.tmpdir(), `tweetreel-${jobId}`);
@@ -240,6 +296,16 @@ export async function buildTweetReel(
       "yuv420p",
       "-r",
       "30",
+      // M-196 — CAUSA RAIZ do "nenhum dos vídeos abre na prévia" (03/08/2026).
+      // Sem faststart o `moov` atom (índice do MP4) fica no FIM do arquivo: o
+      // ffprobe local lê tudo e não reclama — foi por isso que o arquivo
+      // pareceu íntegro — mas o <video> do navegador, que faz streaming
+      // progressivo por HTTP, precisa do moov ANTES dos frames pra começar a
+      // tocar. Este era o ÚNICO builder do projeto sem a flag (video-builder e
+      // music-mixer já a tinham). Custo: reescrita do índice no fim do encode,
+      // milissegundos.
+      "-movflags",
+      "+faststart",
       // corte LIMPO no teto de duração (protege o maxDuration da task)
       "-t",
       String(MAX_SECONDS),
@@ -262,6 +328,8 @@ export async function buildTweetReel(
       // Margem de 1s: variação de probe/keyframe não vira falso aviso.
       trimmed: sourceSeconds !== null && sourceSeconds > MAX_SECONDS + 1,
       maxSeconds: MAX_SECONDS,
+      // Só é "curto" com medida real — probe null não gera aviso especulativo.
+      short: duration.short,
     };
   } finally {
     await fs.rm(dir, { recursive: true, force: true }).catch(() => {});

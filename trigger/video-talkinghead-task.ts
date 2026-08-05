@@ -23,6 +23,7 @@ import { fetchBackgroundMusic } from "../src/media/music-fetcher.js";
 import { getCachedMusicTrend } from "../src/intelligence/market-intel.js";
 import { uploadToR2 } from "../src/r2-client.js";
 import { makeR2Key } from "../src/media/r2-keys.js";
+import { extractCoverFromVideo } from "../src/media/video-cover.js";
 
 /**
  * video-talkinghead-task (W-41) — REEL a partir de um VÍDEO DO ROSTO enviado
@@ -247,6 +248,35 @@ export const videoTalkingHeadTask = task({
     // === Step 6: upload + atualizar a publication (mantém 'pending') ===
     const key = makeR2Key(clientId.replace(/[^a-zA-Z0-9_-]/g, "-"), "mp4");
     const url = await uploadToR2(key, videoBuffer, "video/mp4");
+
+    // M-196 — REDE DE SEGURANÇA DA CAPA. O buildReelCover acima gera imagem
+    // com Gemini (custo por imagem) e está DESLIGADO desde o M-187 — ou seja,
+    // na prática o reel vinha saindo sem poster e não abria na prévia do
+    // painel. Um frame do próprio vídeo é grátis e mostra o que de fato está
+    // no arquivo. Só entra quando não há capa: não substitui a dramática
+    // quando ela existe.
+    if (!coverUrl) {
+      try {
+        // Duração aproximada pelo fim da última palavra (mesma conta do
+        // durationMs do retorno) — serve só pra escolher o instante do frame.
+        const lastWord = transcription.words[transcription.words.length - 1];
+        const frame = await extractCoverFromVideo(videoBuffer, lastWord?.end ?? null);
+        if (frame) {
+          coverUrl = await uploadToR2(
+            makeR2Key(`${clientId.replace(/[^a-zA-Z0-9_-]/g, "-")}-cover`, "png"),
+            frame,
+            "image/png"
+          );
+          logger.info("video-talkinghead: M-196 capa extraída do próprio vídeo", {
+            coverUrl,
+          });
+        }
+      } catch (err) {
+        logger.warn("video-talkinghead: M-196 capa indisponível (segue sem)", {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
 
     await db
       .update(publications)

@@ -44,3 +44,7 @@ referencias/internas/*.png
 
 # Provas visuais locais (renders offline recriáveis via run_proofs.py de cada lote)
 _proofs_*/
+
+# Renders/downloads de inspeção de um lote específico (tmp-m179, tmp-check...).
+# Mesma natureza do _proofs_: recriáveis e sem valor fora da sessão que os gerou.
+tmp-*/

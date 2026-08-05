@@ -38,6 +38,7 @@ import { tryGeminiImage, buildScenePrompt } from "../src/media/image-generator.j
 import { iconForText } from "../src/media/reel-icons.js";
 import { uploadToR2 } from "../src/r2-client.js";
 import { makeR2Key } from "../src/media/r2-keys.js";
+import { extractCoverFromVideo } from "../src/media/video-cover.js";
 import { mixMusicIntoVideo } from "../src/media/music-mixer.js";
 import { anyTargetWantsMusic } from "../src/publish/audio-policy.js";
 import { extractReelFrames } from "../src/media/reel-frames.js";
@@ -776,11 +777,34 @@ export const videoTask = task({
       `[video-task] upload completo: ${url}${urlNoMusic ? ` (+ variante sem trilha: ${urlNoMusic})` : ""}`
     );
 
+    // M-196 — CAPA do auto-reel: sem poster o card do painel não abre a prévia
+    // e o dono aprova no escuro. Frame do MASTER (o com música é o mesmo vídeo,
+    // só muda o áudio). Custo zero — ffmpeg local, nada de imagem gerada.
+    let coverUrl: string | undefined;
+    try {
+      const frame = await extractCoverFromVideo(videoBuffer, totalMs / 1000);
+      if (frame) {
+        coverUrl = await uploadToR2(
+          makeR2Key(`${config.clientId}-cover`, "png"),
+          frame,
+          "image/png"
+        );
+        console.log(`[video-task] M-196: capa extraída do vídeo → ${coverUrl}`);
+      }
+    } catch (err) {
+      console.warn(
+        `[video-task] M-196: capa indisponível (segue sem) — ${
+          err instanceof Error ? err.message : String(err)
+        }`
+      );
+    }
+
     // M-127 — o veredito viaja no retorno: produce-media anexa ao ProducedMedia
     // do reel e o enqueue-content (Step 3.7) decide status/notas da publication.
     return {
       url,
       urlNoMusic,
+      coverUrl,
       durationMs: totalMs,
       visualQa: visualQa ?? undefined,
     };

@@ -109,6 +109,9 @@ export function buildPublicationRow(
     // in-place (W-36) faz spread do row sobre a linha antiga — sem a chave
     // aqui, um regen reel→image deixaria a variante ANTIGA órfã na coluna.
     mediaUrlNoMusic: null,
+    // M-196 — mesma doutrina do M-140: null no row BASE. Na regeneração
+    // in-place (W-36) um regen reel→image deixaria a capa ANTIGA órfã.
+    coverUrl: null,
     mediaUrls: null,
     slides: null,
     status,
@@ -145,6 +148,9 @@ export function buildPublicationRow(
       // M-140 — variante SEM trilha de biblioteca (o YouTube recebe esta;
       // resolvePublishMediaUrl decide por rede). null = uma variante só.
       row.mediaUrlNoMusic = produced.mediaUrlNoMusic ?? null;
+      // M-196 — poster do reel (frame do próprio vídeo). Sem ele o card do
+      // painel abre a prévia vazia e o dono aprova sem ver o que vai ao ar.
+      row.coverUrl = produced.coverUrl ?? null;
       break;
     case "carousel":
       row.mediaUrls = JSON.stringify(produced.mediaUrls);
