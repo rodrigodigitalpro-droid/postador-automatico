@@ -41,6 +41,12 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { withModelFallback } from "./gemini-client.js";
 import { detectHardSlopInText, sanitizeHashtags } from "./anti-slop-guard.js";
+// M-201 — anti-fórmula: o post não pode ser previsível na ESTRUTURA (mesma
+// abertura, mesma pergunta final, mesmas muletas de gerador).
+import {
+  buildFormulaPromptBlock,
+  detectFormulaRepetition,
+} from "./formula-guard.js";
 import { stripMarkdown } from "../orchestration/publication-row.js";
 import {
   detectSourceList,
@@ -59,6 +65,12 @@ export interface TweetReelCopyInput {
   niche?: string | null;
   /** Idioma da legenda. Default: português do Brasil. */
   language?: string;
+  /**
+   * M-201 — legendas dos posts recentes da conta. Alimentam o bloco
+   * <anti_formula> (aberturas/CTAs já usadas) e a cota de posts sem pergunta
+   * final. Ausente/vazio = comportamento anterior, byte a byte.
+   */
+  recentCaptions?: readonly string[];
 }
 
 // M-188 — limite de caracteres do Instagram (2200). A legenda do tweet-reel
@@ -353,9 +365,19 @@ export async function generateTweetReelCopy(
 
   // M-188 — quando é lista, o system instruction recebe o addon de MODO LISTA
   // (instrução para entregar todos os itens, nunca só "destaques").
-  const systemInstruction = sourceList
+  const baseSystem = sourceList
     ? TWEET_REEL_COPY_SYSTEM + TWEET_REEL_LIST_SYSTEM_ADDON
     : TWEET_REEL_COPY_SYSTEM;
+  // M-201 — o bloco <anti_formula> entra no SYSTEM (não no user prompt): é
+  // regra de estilo permanente, não dado do post. Vazio quando não há
+  // histórico, então o prompt fica idêntico ao de antes.
+  const recentes = input.recentCaptions ?? [];
+  const formulaBlock = buildFormulaPromptBlock(recentes);
+  const systemInstruction = formulaBlock
+    ? `${baseSystem}
+
+${formulaBlock}`
+    : baseSystem;
 
   try {
     const genAI = new GoogleGenerativeAI(apiKey);
@@ -377,6 +399,21 @@ export async function generateTweetReelCopy(
     if (!copy) {
       console.warn(
         "[tweet-reel-copy] resposta fora do contrato/slop — fallback pra legenda determinística"
+      );
+      return null;
+    }
+
+    // M-201 — a instrução PEDE, a trava CONFERE. Prompt sozinho é sugestão: o
+    // modelo obedece na maioria das vezes e reincide justamente quando o
+    // assunto puxa a fórmula. Aqui a violação NÃO derruba a copy (a legenda
+    // pode estar boa e o slot não pode furar por questão de estilo) — vira
+    // log, que é o que permite medir se a régua está pegando.
+    const violacoes = detectFormulaRepetition(copy.caption, recentes);
+    if (violacoes.length > 0) {
+      console.warn(
+        `[tweet-reel-copy] M-201 fórmula repetida: ${violacoes
+          .map((v) => v.detalhe)
+          .join("; ")}`
       );
     }
     return copy;

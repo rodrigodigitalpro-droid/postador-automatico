@@ -37,7 +37,7 @@
 // publicados/agendados dos últimos 5 dias) e usam detectTopicOverlap pra
 // pular candidatos cujo assunto já foi coberto. Caso Jensen Huang / IA aberta
 // (25/07 publicado, 26/07 quase igual aprovado) não se repete.
-import { and, eq, gte, inArray } from "drizzle-orm";
+import { and, desc, eq, gte, inArray } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { viralCandidates, publications } from "../db/schema.js";
 import { judgeAndPhraseBatch } from "./radar-phrase.js";
@@ -659,7 +659,14 @@ export async function loadRecentCaptionsForAccount(
           inArray(publications.status, ["published", "approved", "pending"]),
           gte(publications.createdAt, since)
         )
-      );
+      )
+      // M-201 — ORDEM IMPORTA aqui. Para o M-185 (colisão de assunto) a lista
+      // era percorrida inteira e a ordem era indiferente; o anti-fórmula, ao
+      // contrário, corta em FORMULA_WINDOW e calcula a cota de CTA sobre esse
+      // recorte. Sem ORDER BY o Postgres devolve na ordem que quiser, e o
+      // recorte viraria uma amostra arbitrária dos últimos 5 dias — a cota
+      // ficaria certa no papel e errada no ar.
+      .orderBy(desc(publications.createdAt));
     return rows
       .map((r) => r.caption)
       .filter((c): c is string => typeof c === "string" && c.length > 0);

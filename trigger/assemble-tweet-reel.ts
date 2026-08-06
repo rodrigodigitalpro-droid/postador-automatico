@@ -46,6 +46,9 @@ import { extractCoverFromVideo } from "../src/media/video-cover.js";
 import { formatHashtags } from "../src/orchestration/publication-row.js";
 import { composeTweetReelCaption } from "../src/media/tweet-reel-caption.js";
 import { generateTweetReelCopy } from "../src/generation/tweet-reel-copy.js";
+// M-201 — mesmo loader que as lanes do radar já usam para o anti-repetição de
+// assunto (M-185). Aqui as legendas servem ao anti-repetição de FORMA.
+import { loadRecentCaptionsForAccount } from "../src/intelligence/radar-autopilot.js";
 import { parseDefaultPlatforms } from "../src/scheduling/schedule-plan.js";
 // M-174 — janelas adaptativas por conta no slot do radar.
 import { loadLearnedWindows } from "../src/scheduling/adaptive-windows.js";
@@ -452,11 +455,29 @@ export const assembleTweetReel = task({
       // legenda determinística de hoje (a montagem jamais trava pela copy). O
       // CRÉDITO da fonte NUNCA vem da IA — o composeTweetReelCaption appenda o
       // bloco determinístico (buildSourceCreditBlock) nos DOIS caminhos.
+      // M-201 — legendas recentes da conta alimentam o anti-fórmula: o bloco
+      // <anti_formula> lista as aberturas e as perguntas finais já usadas, e a
+      // cota de 1-em-3 sem CTA (medida nos 42 posts manuais do dono, M-186) é
+      // decidida a partir delas. Falha graciosa: erro no loader → [] → a copy
+      // sai exatamente como saía antes.
+      let recentCaptions: string[] = [];
+      try {
+        recentCaptions = [
+          ...(await loadRecentCaptionsForAccount(socialAccountId)),
+        ];
+      } catch (err) {
+        console.warn(
+          `[assemble-tweet-reel] M-201: legendas recentes indisponíveis (segue sem anti-fórmula): ${
+            err instanceof Error ? err.message : String(err)
+          }`
+        );
+      }
       const generatedCopy = await generateTweetReelCopy({
         tweetText: candidate.title ?? "",
         phrase,
         author: candidate.author,
         niche,
+        recentCaptions,
       });
       const caption = composeTweetReelCaption(generatedCopy, {
         phrase,
