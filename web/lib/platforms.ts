@@ -7,6 +7,10 @@ export const SUPPORTED_PLATFORMS = [
   // M-175 — Página do Facebook vinculada ao IG (a Meta não cruza posts de
   // API; o motor publica direto na Página com o MESMO token do Instagram).
   'facebook',
+  // M-199 — STORY do Instagram. Rede SEPARADA de propósito: publication_targets
+  // tem índice único (publicationId, platform), então feed e story só coexistem
+  // na mesma publicação com chaves distintas. Usa a MESMA conexão do Instagram.
+  'instagram_story',
   'threads',
   'youtube',
   'tiktok',
@@ -19,6 +23,7 @@ export type Platform = (typeof SUPPORTED_PLATFORMS)[number];
 export const PLATFORM_LABEL: Record<Platform, string> = {
   instagram: 'Instagram',
   facebook: 'Facebook (Página)',
+  instagram_story: 'Instagram (Story)',
   threads: 'Threads',
   youtube: 'YouTube Shorts',
   tiktok: 'TikTok',
@@ -38,6 +43,8 @@ export const PLATFORM_AUTOMATION: Record<
   instagram: 'ready',
   // M-175 — deriva da conexão do Instagram (mesmo token Meta).
   facebook: 'ready',
+  // M-199 — deriva da conexão do Instagram (mesmo endpoint e escopo).
+  instagram_story: 'ready',
   threads: 'ready',
   youtube: 'ready',
   tiktok: 'credential',
@@ -55,6 +62,9 @@ const PLATFORM_FORMATS: Record<Platform, ReadonlySet<string>> = {
   instagram: new Set(['image', 'carousel', 'reel']),
   // M-175 — Página do FB: foto, multi-foto e reel (>90s vira vídeo comum).
   facebook: new Set(['image', 'carousel', 'reel']),
+  // M-199 — Story só de VÍDEO (decisão editorial: capa de carrossel como Story
+  // seria material genérico, o que o M-187 proibiu).
+  instagram_story: new Set(['reel']),
   // 'text' = post de texto puro nativo do Threads (sem mídia). Só o Threads aceita.
   threads: new Set(['image', 'carousel', 'reel', 'text']),
   youtube: new Set(['reel']),

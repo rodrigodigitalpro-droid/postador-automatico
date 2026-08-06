@@ -13,6 +13,7 @@ import {
   isPlatform,
   PLATFORM_LABEL,
   PLATFORM_AUTOMATION,
+  SUPPORTED_PLATFORMS,
   zernioPlatformsForUser,
 } from '@/lib/platforms';
 import { isKnownNiche } from '@/lib/niche-windows';
@@ -259,7 +260,13 @@ const scheduleSchema = z.object({
     }),
   /** Posts por dia no modo 'peak' (picos automáticos do nicho). */
   postsPerDay: z.coerce.number().int().min(1).max(3),
-  defaultPlatforms: z.array(z.string()).min(1).max(6),
+  // M-199 — o teto acompanha SUPPORTED_PLATFORMS (era 6, fixo, e a entrada do
+  // Story levaria o total a 8). Número mágico defasado aqui vira erro de
+  // validação silencioso pro dono, que marca a rede e o salvamento recusa.
+  defaultPlatforms: z
+    .array(z.string())
+    .min(1)
+    .max(SUPPORTED_PLATFORMS.length),
   /**
    * M-60 — cadência do texto puro do Threads, em horas.
    * F2 (M-108) — sentinela: -1 = DESLIGADO explícito (o motor não cai no env);
