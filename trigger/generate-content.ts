@@ -21,6 +21,9 @@ import {
   loadRecentContent,
   summarizeRecentContentForPrompt,
 } from "../src/generation/recent-content.js";
+// M-201 — anti-repetição de FORMA. O loader é o mesmo das lanes do radar; as
+// legendas COMPLETAS alimentam o bloco <anti_formula> e a cota de posts sem CTA.
+import { loadRecentCaptionsForAccount } from "../src/intelligence/radar-autopilot.js";
 // M-169 — a denylist de tema genérico (M-167) age AQUI, dentro do gerador:
 // o descarte do enqueue (M-93) pula manual/regeneração por design, então sem
 // esta checagem o "gerar agora" entregava o tema banido (caso real 21/07).
@@ -236,6 +239,31 @@ export const generateContentTask = task({
       }
     }
 
+    // ── M-201 — anti-repetição de FORMA (diferente do bloco acima, que é de
+    // TÓPICO). Aqui vão as legendas COMPLETAS: delas saem as aberturas e as
+    // perguntas finais já usadas, e a cota de 1-em-3 posts sem CTA medida nos
+    // 42 posts manuais do dono (M-186). Falha graciosa → [] → prompt idêntico
+    // ao de antes. ──
+    let recentCaptions: string[] = [];
+    if (client.socialAccountId) {
+      try {
+        recentCaptions = [
+          ...(await loadRecentCaptionsForAccount(client.socialAccountId)),
+        ];
+        if (recentCaptions.length > 0) {
+          console.log(
+            `[generate-content] M-201 anti_formula=on (${recentCaptions.length} legendas)`
+          );
+        }
+      } catch (err) {
+        console.warn(
+          `[generate-content] M-201: legendas recentes indisponíveis (segue sem anti-fórmula): ${
+            err instanceof Error ? err.message : String(err)
+          }`
+        );
+      }
+    }
+
     if (payload.forceFormat) {
       console.log(`[generate-content] force_format=${payload.forceFormat} (rodízio M-69)`);
     }
@@ -249,7 +277,8 @@ export const generateContentTask = task({
       performancePulse,
       recentContent,
       payload.forceFormat,
-      newsMode
+      newsMode,
+      recentCaptions
     );
 
     // ── M-169: TEMA GENÉRICO BATIDO → 1 REGENERAÇÃO DIRIGIDA ──

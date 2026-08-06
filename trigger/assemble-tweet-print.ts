@@ -39,6 +39,8 @@ import { makeR2Key } from "../src/media/r2-keys.js";
 import { formatHashtags } from "../src/orchestration/publication-row.js";
 import { composeTweetReelCaption } from "../src/media/tweet-reel-caption.js";
 import { generateTweetReelCopy } from "../src/generation/tweet-reel-copy.js";
+// M-201 — mesmo loader das lanes do radar; aqui alimenta o anti-fórmula.
+import { loadRecentCaptionsForAccount } from "../src/intelligence/radar-autopilot.js";
 // M-172b — follow-card no fim do carrossel de print (identidade DA CONTA,
 // mesmo slide de conversão do carrossel gerado — M-107 #1).
 import { decryptToken } from "../src/crypto/token-crypto.js";
@@ -216,11 +218,30 @@ export const assembleTweetPrint = task({
       // notícia; o phrase é o ângulo). Falha/quota → fallback determinístico
       // exato (frase ou texto + crédito). O crédito NUNCA vem da IA. ─────────
       const phrase = (payload.phrase ?? "").trim();
+      // M-201 — a lane de PRINT usa o MESMO gerador de copy do reel, então
+      // precisa das mesmas legendas recentes: sem elas o `recentCaptions ?? []`
+      // lá dentro zera o anti-fórmula e esta lane publicaria com a mesma
+      // abertura e a mesma pergunta final para sempre. É exatamente o bug do
+      // M-192 — módulo ligado, recebendo entrada vazia, verde nos testes e
+      // inerte em produção. A revisão adversarial pegou; eu não.
+      let recentCaptions: string[] = [];
+      try {
+        recentCaptions = [
+          ...(await loadRecentCaptionsForAccount(socialAccountId)),
+        ];
+      } catch (err) {
+        console.warn(
+          `[assemble-tweet-print] M-201: legendas recentes indisponíveis (segue sem anti-fórmula): ${
+            err instanceof Error ? err.message : String(err)
+          }`
+        );
+      }
       const generatedCopy = await generateTweetReelCopy({
         tweetText,
         phrase: phrase || tweetText.slice(0, 200),
         author: candidate.author,
         niche,
+        recentCaptions,
       });
 
       // M-154 — MANCHETE PT-BR no topo da imagem (feedback do fundador: o

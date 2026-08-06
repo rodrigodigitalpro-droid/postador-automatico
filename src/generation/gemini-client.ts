@@ -14,6 +14,10 @@ import {
   buildRefineUserPrompt,
 } from "./build-prompt.js";
 import { scoreContentQuality } from "./quality-gate.js";
+// M-201 — bloco <anti_formula>: aberturas/CTAs já usadas + cota de posts sem
+// pergunta final. A lane diária é a que mais produz legenda, então ficar de
+// fora dela tornaria a régua quase decorativa.
+import { buildFormulaPromptBlock } from "./formula-guard.js";
 import {
   optimizeContent,
   DEFAULT_OPTIMIZE_CONFIG,
@@ -461,13 +465,20 @@ export async function generateContent(
   recentContent?: string,
   forceFormat?: string,
   /** M-77 — notícia do dia é o TEMA do post (não tempero). Ver buildSystemPrompt. */
-  newsMode?: boolean
+  newsMode?: boolean,
+  /**
+   * M-201 — legendas COMPLETAS dos posts recentes (diferente de
+   * `recentContent`, que é o resumo de TÓPICOS do M-185). Daqui sai o bloco
+   * <anti_formula>: aberturas e perguntas finais já usadas + a cota de posts
+   * sem CTA. Ausente = prompt idêntico ao de antes.
+   */
+  recentCaptions?: readonly string[]
 ): Promise<{
   content: GeneratedContent;
   quality: { score: number; notes: string } | null;
 }> {
   const genAI = getGeminiClient();
-  const systemPrompt = buildSystemPrompt(
+  const baseSystemPrompt = buildSystemPrompt(
     clientConfig,
     strategyContext?.strategy,
     strategyContext?.pick,
@@ -476,6 +487,14 @@ export async function generateContent(
     recentContent,
     newsMode
   );
+  // M-201 — a lane DIÁRIA (imagem, carrossel, reel b-roll) é a que mais gera
+  // legenda; deixá-la de fora tornaria o anti-fórmula quase decorativo.
+  const formulaBlock = buildFormulaPromptBlock(recentCaptions ?? []);
+  const systemPrompt = formulaBlock
+    ? `${baseSystemPrompt}
+
+${formulaBlock}`
+    : baseSystemPrompt;
   const userPrompt = buildUserPrompt(recentFormats, forceFormat);
 
   // Free tier resiliente: sob 429 persistente no flash, cai para o flash-lite

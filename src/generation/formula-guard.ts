@@ -209,15 +209,31 @@ export function buildFormulaPromptBlock(
 
   const linhas = [
     "<anti_formula>",
-    "Estes são os SEUS últimos posts. NÃO repita a forma deles — nem a abertura, nem a pergunta final.",
+    "Estes são os SEUS últimos posts. NÃO repita a forma deles.",
   ];
+  // ATENÇÃO — listar SÓ proibições ancora o modelo justamente no que deve
+  // evitar ("não pense num elefante"): com temperatura 0.7 ele produz a
+  // variação mais próxima do exemplo ("o que você acha?" → "o que você pensa
+  // sobre isso?"). Por isso cada proibição vem acompanhada do REPERTÓRIO que
+  // se espera no lugar — é a alternativa que dá ao modelo onde ancorar.
   if (aberturas.length > 0) {
-    linhas.push("ABERTURAS JÁ USADAS (proibido começar parecido):");
-    for (const a of aberturas.slice(0, 8)) linhas.push(`  - "${a.slice(0, 60)}"`);
+    linhas.push("ABERTURAS JÁ USADAS (não comece parecido):");
+    for (const a of aberturas.slice(0, 6)) linhas.push(`  - "${a.slice(0, 60)}"`);
+    linhas.push(
+      "  → COMECE DE OUTRO JEITO: pelo fato cru e específico; pelo número que " +
+        "surpreende; por uma cena concreta; por uma objeção ('parece bobagem, mas…'); " +
+        "pelo detalhe que ninguém notou."
+    );
   }
   if (ctas.length > 0) {
-    linhas.push("PERGUNTAS FINAIS JÁ USADAS (proibido repetir a fórmula):");
-    for (const c of ctas.slice(0, 8)) linhas.push(`  - "${c.slice(0, 60)}"`);
+    linhas.push("PERGUNTAS FINAIS JÁ USADAS (não repita a fórmula):");
+    for (const c of ctas.slice(0, 6)) linhas.push(`  - "${c.slice(0, 60)}"`);
+    linhas.push(
+      "  → VARIE O TIPO DE FECHO, não só as palavras: pergunta de EXPERIÊNCIA " +
+        "('você usaria isso no seu trabalho?'), convite a MARCAR alguém, " +
+        "pergunta de PREVISÃO ('quanto tempo até virar padrão?'), take " +
+        "provocativo sem pergunta, ou simplesmente o fato final sem convite."
+    );
   }
   linhas.push(
     "MULETAS PROIBIDAS: " +
@@ -230,6 +246,16 @@ export function buildFormulaPromptBlock(
         "uma constatação, um remate seco. 1 em cada 3 posts do dono termina " +
         "assim, sem convidar a comentar; é isso que faz o perfil soar gente e " +
         "não robô de engajamento."
+    );
+    // EXCEÇÃO DE CONTEÚDO: a cota é histórica e não sabe do que o post fala.
+    // Numa notícia que mexe com o leitor (mudança de regra, banimento,
+    // substituição de trabalho), calar a pergunta joga fora comentário que
+    // viria sozinho. A régua aqui é variedade de FORMA, não mudez.
+    linhas.push(
+      "EXCEÇÃO: se a notícia for CONTROVERSA ou mexer diretamente com a vida " +
+        "de quem lê (mudança de regra, banimento, preço, trabalho ameaçado), " +
+        "você PODE fechar com pergunta mesmo neste post — desde que seja de um " +
+        "TIPO diferente dos listados acima."
     );
   }
   linhas.push("</anti_formula>");
