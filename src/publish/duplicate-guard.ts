@@ -46,6 +46,10 @@
 // TUDO DETERMINÍSTICO — zero chamada de IA (doutrina M-185: decisão de fila
 // não gasta dinheiro).
 import { extractStrongTokens } from "../intelligence/topic-overlap.js";
+// M-160 — os appends determinísticos do motor (crédito da fonte, link, funil
+// de DM) são boilerplate idêntico em todo post e NUNCA devem entrar numa
+// comparação de conteúdo. Fonte única: a mesma função que a trava de CTA usa.
+import { stripSystemAppends } from "./strip-system-appends.js";
 
 /** Janela de proteção da camada 2 (dias). Alinhada ao M-185. */
 export const DUPLICATE_WINDOW_DAYS = 5;
@@ -270,8 +274,20 @@ export function compareCaptions(
   a: string,
   b: string
 ): { score: number; shared: string[] } {
-  const ta = expandEntityTokens(extractStrongTokens(a));
-  const tb = expandEntityTokens(extractStrongTokens(b));
+  // M-197b — TIRA OS APPENDS DO MOTOR ANTES DE COMPARAR.
+  //
+  // BUG REAL EM PRODUÇÃO (07/08): o post do MiniMax-H3 foi bloqueado como
+  // duplicata de um sobre "Kids Now Vs Me Back Then" — assuntos sem nenhuma
+  // relação. Os 6 "termos em comum" eram `video, via, fonte, original, https,
+  // status`: TODOS do bloco de crédito que o motor anexa em todo post do
+  // radar ("🎥 via @autor — X" + "Fonte original: https://x.com/…/status/…").
+  //
+  // Boilerplate idêntico em 100% dos posts é o pior insumo possível para uma
+  // métrica de semelhança — ele fabrica interseção onde não há assunto comum.
+  // O M-160 já tinha aprendido isso na trava de CTA e criou o
+  // `stripSystemAppends` exatamente para esse fim; eu não o usei aqui.
+  const ta = expandEntityTokens(extractStrongTokens(stripSystemAppends(a)));
+  const tb = expandEntityTokens(extractStrongTokens(stripSystemAppends(b)));
   if (ta.length < MIN_TOKENS_FOR_OVERLAP || tb.length < MIN_TOKENS_FOR_OVERLAP) {
     return { score: 0, shared: [] };
   }

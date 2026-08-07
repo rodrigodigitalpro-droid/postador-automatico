@@ -309,3 +309,69 @@ describe("M-197 camada 2 — decisão de bloqueio no publish", () => {
     expect(r).toBeNull();
   });
 });
+
+// ============================================================
+// M-197b — FALSO POSITIVO EM PRODUÇÃO: o crédito da fonte fabricava a
+// interseção.
+//
+// CASO REAL (07/08/2026): o post do MiniMax-H3 foi BLOQUEADO como duplicata de
+// um sobre "Kids Now Vs Me Back Then" — assuntos sem nenhuma relação. Os 6
+// "termos em comum" registrados no failure_reason eram:
+//   video, via, fonte, original, https, status
+// TODOS do bloco que o motor anexa em todo post do radar. Boilerplate presente
+// em 100% das legendas é o pior insumo possível numa métrica de semelhança:
+// fabrica interseção onde não existe assunto comum.
+//
+// O M-160 já tinha aprendido isso na trava de CTA (o crédito com URL real
+// disparava "url-inventada") e criou o stripSystemAppends. Eu não o usei aqui.
+//
+// As legendas abaixo são as EXATAS do banco, com os appends.
+// ============================================================
+const MINIMAX_REAL = `O MiniMax-H3 chegou: um modelo de vídeo de 33B com áudio estéreo sincronizado, rodando em uma única RTX 5090.
+Ele combina texto, imagem, vídeo e áudio para criar e editar clipes de até 15 segundos.
+Porém, apesar de ser chamado de "open source", partes cruciais são server-side e seu uso é proibido legalmente na UE, EUA e outros.
+Isso muda sua visão sobre o que é de fato "aberto" no universo da IA?
+
+🎥 via @kimmonismus — X
+
+Fonte original: https://x.com/kimmonismus/status/2084229681012711598`;
+
+const KIDS_REAL = `Uma nova comparação "Kids Now Vs Me Back Then" surge.
+Ela questiona o que será o próximo iPhone.
+É um olhar sobre as expectativas de cada geração.
+
+🎥 via Ramo Akh — YouTube
+
+Fonte original: https://www.youtube.com/watch?v=3q49joWbIco`;
+
+describe("M-197b — appends do motor não contam como assunto", () => {
+  it("REGRESSÃO: MiniMax-H3 × Kids Now NÃO é duplicata", () => {
+    // Foi este bloqueio que custou um post de verdade em 07/08.
+    const v = findCaptionDuplicate(MINIMAX_REAL, [
+      { id: "525af58c", caption: KIDS_REAL },
+    ]);
+    expect(
+      v,
+      `bloqueado indevidamente: ${v?.shared.join(", ") ?? ""}`
+    ).toBeNull();
+  });
+
+  it("os termos do crédito somem da comparação", () => {
+    const { shared } = compareCaptions(MINIMAX_REAL, KIDS_REAL);
+    for (const lixo of ["via", "fonte", "original", "https", "status"]) {
+      expect(shared, `"${lixo}" veio do append, não do assunto`).not.toContain(lixo);
+    }
+  });
+
+  it("a duplicata VERDADEIRA continua sendo pega (não afrouxei a trava)", () => {
+    // O caso Qwen tinha os mesmos appends e ainda assim é duplicata real —
+    // o que a une é o assunto, não o boilerplate.
+    const comAppend = (c: string, autor: string) =>
+      `${c}\n\n🎥 via @${autor} — X\n\nFonte original: https://x.com/${autor}/status/123`;
+    const v = findCaptionDuplicate(comAppend(LEGENDA_B, "kimmonismus"), [
+      { id: "ee92b8f5", caption: comAppend(LEGENDA_A, "IterIntellectus") },
+    ]);
+    expect(v, "a duplicata real do Qwen deixou de ser detectada").not.toBeNull();
+    expect(v!.shared).toEqual(expect.arrayContaining(["qwen"]));
+  });
+});
