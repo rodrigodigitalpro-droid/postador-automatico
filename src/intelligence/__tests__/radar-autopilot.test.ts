@@ -29,6 +29,8 @@ import {
   computeRelevanceScore,
   isDownloadableSource,
 } from "../radar-autopilot.js";
+// M-203 — a afinidade com o nicho entrou como terceiro fator do ranking.
+import { AFFINITY_UNKNOWN } from "../viral-radar.js";
 
 /** Candidato mínimo pro picker (shape usado pelo fetch do autopilot). */
 function cand(
@@ -452,7 +454,13 @@ describe("computeRelevanceScore (M-194)", () => {
     // scoreRadar = 0.5 × 0.25 = 0.125
     const c = { score: 1050, sourcePlatform: "reddit", discoveredAt: hoursAgo(12) };
     const s = computeRelevanceScore(c, NOW, 12);
-    expect(s).toBeCloseTo(0.125, 3);
+    // M-203 — entrou um TERCEIRO fator: afinidade com o nicho. Este fixture
+    // não tem título, então cai em AFFINITY_UNKNOWN (0.45) pela mesma lógica
+    // que o teste abaixo aplica à data ausente: incógnita não é prêmio.
+    expect(s).toBeCloseTo(0.125 * AFFINITY_UNKNOWN, 3);
+    // A parte do M-194 que este teste existe para proteger — engajamento ×
+    // decaimento quadrático — segue intacta quando a afinidade é dividida fora.
+    expect(s / AFFINITY_UNKNOWN).toBeCloseTo(0.125, 3);
   });
 
   // M-194 (2ª volta) — ESTES TESTES TRAVAVAM UM COMPORTAMENTO ERRADO. A 1ª
@@ -465,7 +473,10 @@ describe("computeRelevanceScore (M-194)", () => {
   it("sem discoveredAt → tratado como mediana da janela, NÃO como recém-chegado", () => {
     const c = { score: 1050, sourcePlatform: "reddit", discoveredAt: undefined };
     const s = computeRelevanceScore(c, NOW, 12);
-    const semData = normalizeEngagement(1050, "reddit") * (1 / Math.pow(2, 2));
+    // M-203 — fixture sem título entra com AFFINITY_UNKNOWN, mesma doutrina
+    // do parágrafo acima aplicada ao nicho em vez da data.
+    const semData =
+      normalizeEngagement(1050, "reddit") * (1 / Math.pow(2, 2)) * AFFINITY_UNKNOWN;
     expect(s).toBeCloseTo(semData, 6);
     // e o ponto que importa: NÃO vale o mesmo que um recém-chegado de verdade
     const agora = { score: 1050, sourcePlatform: "reddit", discoveredAt: NOW };

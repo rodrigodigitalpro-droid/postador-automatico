@@ -60,7 +60,7 @@ import {
 // O feed de Shorts é descoberta FRIA: 1 em 3 slots é reservado pra candidatos
 // de massa (esporte, música, cinema...). Caso motivador: @SakerSport / futebol
 // → 6.674 views vs. média 0-1 dos técnicos de IA.
-import { classifyAudienceMagnet } from "./viral-radar.js";
+import { classifyAudienceMagnet, nicheAffinity } from "./viral-radar.js";
 import { envFlag } from "../config/env.js";
 // M-192 — o filtro de produzibilidade do rodízio precisa saber se há MATERIAL,
 // não só se a lane existe. Ver loadRadarSupply no fim deste módulo.
@@ -288,7 +288,15 @@ function halfLifeHours(): number {
  * @param halfLife   Meia-vida em horas (padrão lido do env pelo caller).
  */
 export function computeRelevanceScore(
-  candidate: { score: number | null | undefined; sourcePlatform: string; discoveredAt?: Date | null },
+  candidate: {
+    score: number | null | undefined;
+    sourcePlatform: string;
+    discoveredAt?: Date | null;
+    // M-203 — título e autor entram no ranking. Opcionais: caller antigo
+    // (ou fixture) sem eles cai em AFFINITY_UNKNOWN, que é neutro.
+    title?: string | null;
+    author?: string | null;
+  },
   now: Date,
   halfLife: number = DEFAULT_HALF_LIFE_HOURS
 ): number {
@@ -309,7 +317,13 @@ export function computeRelevanceScore(
     : halfLife;
 
   const freshness = 1 / Math.pow(1 + ageHours / halfLife, 2);
-  return scoreNorm * freshness;
+
+  // M-203 — TERCEIRO FATOR: para quem esse conteúdo serve. Sem ele o ranking
+  // premiava views de qualquer assunto e a conta crescia com seguidor que não
+  // interage com IA. Ver o bloco de doutrina em viral-radar.ts::nicheAffinity.
+  const afinidade = nicheAffinity(candidate.title, candidate.author);
+
+  return scoreNorm * freshness * afinidade;
 }
 
 /**
@@ -392,7 +406,14 @@ export function pickAutoRadarCandidate<
   T extends Pick<
     AutoRadarCandidate,
     "status" | "videoUrl" | "score" | "sourcePlatform" | "judgeNote" | "title" | "suggestedPhrase"
-  > & { audienceMagnet?: boolean; discoveredAt?: Date | null },
+  > & {
+    audienceMagnet?: boolean;
+    discoveredAt?: Date | null;
+    // M-203 — o autor entra no ranking junto com o título (um handle como
+    // "@SakerSport" classifica esporte sozinho). Opcional e não obrigatório
+    // no Pick de propósito: fixture antiga sem autor continua compilando.
+    author?: string | null;
+  },
 >(
   candidates: readonly T[],
   recentCaptions: readonly string[] = [],
@@ -586,7 +607,7 @@ export function pickAutoRadarPrintCandidate<
   T extends Pick<
     AutoRadarCandidate,
     "status" | "score" | "sourcePlatform" | "judgeNote" | "title"
-  >,
+  > & { author?: string | null; discoveredAt?: Date | null },
 >(
   candidates: readonly T[],
   recentCaptions: readonly string[] = [],
@@ -596,8 +617,14 @@ export function pickAutoRadarPrintCandidate<
    * dois autores comentando o mesmo anúncio produzem exatamente o caso do
    * incidente com outra roupa.
    */
-  usadosRecentes: readonly CandidateIdentity[] = []
+  usadosRecentes: readonly CandidateIdentity[] = [],
+  /**
+   * M-203 — instante de "agora" para frescor e afinidade. Parâmetro (e não
+   * `new Date()` interno) para a função continuar PURA, igual à lane de reel.
+   */
+  now?: Date
 ): T | null {
+  const agora = now ?? new Date();
   let best: T | null = null;
   for (const c of candidates ?? []) {
     if (c.status !== "new") continue;
@@ -617,9 +644,57 @@ export function pickAutoRadarPrintCandidate<
       const overlap = detectTopicOverlap(c.title, recentCaptions as string[]);
       if (overlap.collides) continue;
     }
-    if (best === null || (c.score ?? 0) > (best.score ?? 0)) best = c;
+    // M-203 — MESMA RÉGUA DAS TRÊS LANES. Esta linha era `(c.score ?? 0) >
+    // (best.score ?? 0)`: score CRU, sem frescor (buraco do M-194) e sem
+    // afinidade. A revisão adversarial pegou; a atenuante oferecida foi
+    // "esta lane é x-text, já pré-filtrada pelo nicho" — e é verdade que o
+    // risco é menor, mas essa é exatamente a conversa que precedeu o M-201
+    // (mudança certa aplicada em 1 lane de 3) e as cinco voltas do M-199.
+    // Uma régua só, nas três lanes.
+    if (best === null || compararCandidatos(c, best, agora) < 0) best = c;
   }
   return best;
+}
+
+/**
+ * M-203 — atalho interno: score de relevância com a meia-vida do env.
+ * Existe para as três lanes chamarem a MESMA função sem cada uma repetir a
+ * leitura do env — se alguém trocar a fórmula, troca num lugar só.
+ */
+function relevanciaDe(
+  c: {
+    score: number | null | undefined;
+    sourcePlatform: string;
+    discoveredAt?: Date | null;
+    title?: string | null;
+    author?: string | null;
+  },
+  agora: Date
+): number {
+  return computeRelevanceScore(c, agora, halfLifeHours());
+}
+
+/**
+ * M-203 — comparador das lanes: relevância primeiro, SCORE CRU no empate.
+ *
+ * O desempate não é decoração. `normalizeEngagement` clampa em 0 tudo que
+ * está abaixo do piso da fonte (x-text: 1.000). Quando o lote inteiro é
+ * fraco — que é exatamente quando a escolha importa, porque só sobrou ele —
+ * todos zeram, a relevância empata e a ordem viraria a de chegada do SELECT.
+ * A lane de carrossel ordenava por score cru antes do M-203 e o M-179 depende
+ * dessa ordem ("testa candidatos EM ORDEM até um passar no gate de 2+ fotos");
+ * trocar por relevância pura teria PIORADO essa lane em silêncio.
+ *
+ * Descoberto porque os fixtures do M-179 usam score 50/300/900 — todos sob o
+ * piso — e o teste virou vermelho. Sem esses fixtures o buraco passaria.
+ */
+function compararCandidatos(
+  a: { score: number | null | undefined; sourcePlatform: string; discoveredAt?: Date | null; title?: string | null; author?: string | null },
+  b: typeof a,
+  agora: Date
+): number {
+  const d = relevanciaDe(b, agora) - relevanciaDe(a, agora);
+  return d !== 0 ? d : (b.score ?? 0) - (a.score ?? 0);
 }
 
 /**
@@ -749,8 +824,14 @@ export function rankAutoRadarCarouselCandidates<
   T extends Pick<
     AutoRadarCandidate,
     "status" | "score" | "sourcePlatform" | "judgeNote" | "title"
-  >,
->(candidates: readonly T[], recentCaptions: readonly string[] = []): T[] {
+  > & { author?: string | null; discoveredAt?: Date | null },
+>(
+  candidates: readonly T[],
+  recentCaptions: readonly string[] = [],
+  /** M-203 — instante de "agora" (frescor + afinidade). Mantém a função pura. */
+  now?: Date
+): T[] {
+  const agora = now ?? new Date();
   return (candidates ?? [])
     // M-181 — mesma trava do picker de reel: reprovado pelo juiz nunca entra
     // na lane automática do carrossel (radar-first M-179), só pelo clique.
@@ -766,7 +847,9 @@ export function rankAutoRadarCarouselCandidates<
       }
       return true;
     })
-    .sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+    // M-203 — mesma régua das outras duas lanes (era score cru: sem frescor
+    // do M-194, sem afinidade). Ver o comentário em pickAutoRadarPrintCandidate.
+    .sort((a, b) => compararCandidatos(a, b, agora));
 }
 
 /**

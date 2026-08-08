@@ -280,11 +280,101 @@ export const TECHNICAL_DOMAIN_TERMS = [
   "weight", "fine-tun", "rlhf", "rag", "vector", "embedding",
   "token", "inference", "latency", "throughput", "api", "sdk",
   "robotics", "drone tech", "computer vision", "diffusion model",
+  // ── M-203 — o vocabulário acima reconhecia "token" e "repo" mas NÃO
+  // reconhecia os nomes próprios que dominam o nicho hoje. Medido em
+  // 08/08/2026 sobre a fila real: "Qwen3.8-Max", "DeepSeek V4-Flash" e
+  // "GPT-Live" pontuavam 1, 1 e ZERO — ou seja, o motor não identificava
+  // o próprio nicho quando o candidato dizia o nome dele.
+  "chatgpt", "deepseek", "qwen", "grok", "copilot", "perplexity",
+  "stable diffusion", "comfyui", "hunyuan", "nano banana", "ollama",
+  "nvidia", "replit", "agentic", "chatbot", "deepfake", "multimodal",
+  "artificial intelligence", "inteligencia artificial",
+  "machine learning", "aprendizado de maquina",
+  "text-to-video", "image-to-video", "text-to-image",
+  // ── NÃO ADICIONE AQUI sem testar a substring contra palavra comum. ──
+  // Esta lista casa por SUBSTRING. A revisão adversarial do M-203 pegou
+  // QUATRO termos que eu tinha posto aqui sem pensar nisso:
+  //   "lovable"  → "this lovable dog went viral"      (removido de vez)
+  //   "cursor"   → "move the cursor to the corner"    (removido de vez)
+  //   "generativ"→ "degenerative brain disease"       (foi p/ palavra inteira)
+  //   "windsurf" → "best windsurfing spots"           (foi p/ palavra inteira)
+  //   "transformer" → o filme "Transformers"          (foi p/ palavra inteira)
+  // Os dois primeiros são palavra comum e nem palavra inteira salva:
+  // "lovable" e "cursor" são exatamente a palavra do outro sentido.
+] as const;
+
+/**
+ * M-203 — Termos que identificam IA de forma inequívoca mas são CURTOS demais
+ * para busca por SUBSTRING: "ai" bate em "said", "rain", "email", "chain",
+ * "again"; "ia" bate em "social", "media", "especial". Estes são casados por
+ * PALAVRA INTEIRA (\b), o que resolve o problema sem inflar falsos positivos.
+ *
+ * É o mesmo cuidado que levou a lista de massa a omitir "car" (bate em
+ * "carbon") e "cat" (bate em "category") — só que ali a saída foi descartar
+ * o termo, e aqui não dá: "AI" é o nome do nicho.
+ */
+export const AI_CORE_WORD_TERMS = [
+  "ai", "a.i", "ia", "agi", "gpt", "llm", "llms", "ml", "prompt", "prompts",
+  // Estes NÃO são curtos — estão aqui porque a busca por substring os fazia
+  // bater em palavra de outro domínio. Como palavra inteira ficam corretos:
+  //   "generative" ≠ "degenerative" (doença)
+  //   "transformer" ≠ "transformers" (o filme)
+  //   "windsurf"   ≠ "windsurfing"   (o esporte)
+  //   "neural"     ≠ "neuralgia"     (o sintoma)
+  "generative", "generativa", "generativo",
+  "transformer", "windsurf", "neural",
 ] as const;
 
 /** Pontuação mínima de termos técnicos pra um candidato ser classificado
  * como "técnico" (quando não há sinal de massa). */
 const TECHNICAL_SCORE_THRESHOLD = 2;
+
+/**
+ * M-203 — PURA. Conta os sinais de domínio de um texto. É a FONTE ÚNICA
+ * de contagem: `classifyAudienceMagnet` (classificação binária de massa) e
+ * `nicheAffinity` (fator de ranking) consomem daqui, então as duas nunca
+ * divergem sobre o que é técnico. Antes do M-203 a contagem vivia inline
+ * dentro do classify — quem escrevesse uma segunda leitura do vocabulário
+ * a copiaria e as duas envelheceriam separado.
+ */
+export function domainSignals(
+  text: string | null | undefined,
+  author: string | null | undefined = null
+): { massScore: number; techScore: number } {
+  // Normaliza em NFD e remove diacríticos pra "música" bater em "musica".
+  const haystack = `${text ?? ""} ${author ?? ""}`
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "");
+  if (!haystack.trim()) return { massScore: 0, techScore: 0 };
+
+  let massScore = 0;
+  for (const term of MASS_DOMAIN_TERMS) {
+    if (haystack.includes(term)) massScore++;
+  }
+
+  let techScore = 0;
+  for (const term of TECHNICAL_DOMAIN_TERMS) {
+    if (haystack.includes(term)) techScore++;
+  }
+  // Termos curtos: palavra inteira. Fronteira montada à mão em vez de \b
+  // porque \b não fecha depois de "." em "a.i" e o termo sairia sem match.
+  // O ponto conta como caractere de palavra (para "a.i" sobreviver ao split),
+  // então pontuação de fim de frase gruda no token: "the a.i. revolution"
+  // produzia "a.i." e o Set procurava "a.i" — nunca casava. Tirar os pontos
+  // das PONTAS resolve sem desmontar "a.i" no miolo.
+  const palavras = new Set(
+    haystack
+      .split(/[^a-z0-9.]+/)
+      .map((p) => p.replace(/^\.+|\.+$/g, ""))
+      .filter(Boolean)
+  );
+  for (const term of AI_CORE_WORD_TERMS) {
+    if (palavras.has(term)) techScore++;
+  }
+
+  return { massScore, techScore };
+}
 
 /**
  * M-190 — Classifica se um candidato é "ímã de audiência" (tema de massa)
@@ -298,24 +388,22 @@ const TECHNICAL_SCORE_THRESHOLD = 2;
  * PURA: sem I/O, sem IA. Testável.
  *
  * @param text - Título do candidato (ou qualquer texto de contexto).
- * @param author - Handle/nome do autor (ex.: "@SakerSport" classifica esporte).
+ * @param author - Handle/nome do autor; entra no mesmo saco de busca do texto.
+ *
+ * ⚠️ ACHADO M-203 (08/08/2026): este parágrafo dizia que "@SakerSport"
+ * classificava esporte. NÃO classifica, e nunca classificou — "sport" e
+ * "esporte" não estão em MASS_DOMAIN_TERMS (só "futebol", "soccer", "nba"...).
+ * O handle só é útil quando contém um termo que está na lista de fato.
+ * Corrigir a lista é mudança de escopo próprio (mexe na classificação de
+ * massa de todo o radar) — registrado em docs/MELHORIAS.md, não remendado
+ * de carona aqui.
  */
 export function classifyAudienceMagnet(
   text: string | null | undefined,
   author: string | null | undefined = null
 ): boolean {
-  // Normaliza em NFD e remove diacríticos pra "música" bater em "musica",
-  // "futebol" bater em "futebol", etc. — títulos chegam em PT-BR com acentos.
-  const haystack = `${text ?? ""} ${author ?? ""}`
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "");
-  if (!haystack.trim()) return false;
-
-  let massScore = 0;
-  for (const term of MASS_DOMAIN_TERMS) {
-    if (haystack.includes(term)) massScore++;
-  }
+  // M-203 — contagem delegada a domainSignals (fonte única).
+  const { massScore, techScore } = domainSignals(text, author);
 
   // Sem nenhum sinal de massa → técnico por padrão.
   if (massScore === 0) return false;
@@ -323,13 +411,63 @@ export function classifyAudienceMagnet(
   // Com sinal de massa: só é técnico SE a pontuação técnica for alta o
   // suficiente para SUPERAR o sinal de massa. Na prática, um título como
   // "Flux 3 recriou a Copa do Mundo" tem 1 técnico + 1 massa → massa vence.
-  let techScore = 0;
-  for (const term of TECHNICAL_DOMAIN_TERMS) {
-    if (haystack.includes(term)) techScore++;
-  }
-
   // Massa vence a menos que o sinal técnico seja muito mais forte.
   return techScore < TECHNICAL_SCORE_THRESHOLD || massScore >= techScore;
+}
+
+// ============================================================
+// M-203 — AFINIDADE COM O NICHO COMO FATOR DE RANKING.
+//
+// MANDATO (08/08/2026): "olhar as postagens por engajamento sem levar em
+// consideração o público, o nicho, o tom de comunicação é um erro (...) o
+// postador foi criado não só pra postar aleatoriamente mas postar o que
+// funciona e gerar engajamento e seguidores REAIS construindo autoridade
+// sólida no nicho proposto, pensando em futuras parcerias, publicidade e
+// vendas".
+//
+// O QUE ESTAVA ERRADO: o M-194 acertou ao matar a prioridade por fonte, mas
+// deixou o ranking com dois fatores só — engajamento e frescor. Nenhum deles
+// pergunta PARA QUEM o conteúdo serve. O resultado apareceu na fila real de
+// 08/08: 8 dos 20 candidatos mais bem colocados não tinham sinal nenhum de
+// IA ("Elon Musk then vs now", "Dark Fantasy Queen Awakens"). Views altas,
+// público errado, autoridade zero — seguidor que vem por isso não compra,
+// não fecha parceria e ainda envenena o alcance dos posts seguintes, porque
+// a rede passa a entregar para quem não interage com o nicho.
+//
+// A ESCALA, e por que a PONTE vale mais que o nicho puro: o M-97 já mandava
+// "carona em assunto em alta COM ponte pro nicho", e a descoberta fria
+// exige tema de massa (futebol fez 6.674 views no Shorts; jargão de IA fez
+// 0). Massa e nicho não são opostos — a combinação é o alvo. O que precisa
+// morrer é a massa PELADA, sem ponte, que traz o seguidor errado.
+// ============================================================
+
+/** Tema de massa COM ponte pro nicho — alcance e autoridade juntos (M-97). */
+export const AFFINITY_BRIDGE = 1.0;
+/** Nicho puro: constrói autoridade, alcance menor na descoberta fria. */
+export const AFFINITY_NICHE = 0.85;
+/** Sem sinal de nenhum lado — incógnita, não punida nem premiada. */
+export const AFFINITY_UNKNOWN = 0.45;
+/** Massa PELADA: alcance que não constrói nada. Rebaixado, não banido —
+ * ainda vence um candidato de nicho com engajamento irrisório. */
+export const AFFINITY_MASS_ONLY = 0.25;
+
+/**
+ * M-203 — PURA. Fator em [0,1] que mede quanto o candidato serve ao público
+ * do nicho. Multiplica o score de relevância no radar-autopilot.
+ *
+ * Rebaixa, nunca bane: um candidato de massa com engajamento excepcional
+ * ainda pode vencer um de nicho fraco — o que não pode é vencer SÓ por ter
+ * mais views, que era o comportamento até aqui.
+ */
+export function nicheAffinity(
+  text: string | null | undefined,
+  author: string | null | undefined = null
+): number {
+  const { massScore, techScore } = domainSignals(text, author);
+  if (techScore > 0 && massScore > 0) return AFFINITY_BRIDGE;
+  if (techScore > 0) return AFFINITY_NICHE;
+  if (massScore > 0) return AFFINITY_MASS_ONLY;
+  return AFFINITY_UNKNOWN;
 }
 
 /**
