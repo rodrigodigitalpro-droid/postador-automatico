@@ -121,3 +121,31 @@ export function zernioPlatformsForUser(
   if (!owner || !userId || userId !== owner) return [];
   return zernioPlatformsFromEnv(rawPlatforms);
 }
+
+/**
+ * M-199c — PARA ONDE O BOTÃO "Conectar" LEVA, por rede.
+ *
+ * Vive aqui (e não dentro do componente) porque é METADADO de plataforma, e
+ * porque assim dá pra TESTAR que nenhuma rede 'ready' ficou sem destino —
+ * rede sem entrada aqui caía num href '#', botão que não faz nada.
+ *
+ * Já aconteceu duas vezes: com a Página do Facebook (M-175b, queixa do
+ * fundador) e com o Story (M-199c, mesma queixa). Ambas derivam da conexão do
+ * Instagram: mesmo token, mesmo OAuth, nenhum fluxo próprio.
+ */
+export const CONNECT_URL: Partial<Record<Platform, string>> = {
+  instagram: '/api/auth/instagram/start',
+  facebook: '/api/auth/instagram/start',
+  instagram_story: '/api/auth/instagram/start',
+  threads: '/api/auth/threads/start',
+  youtube: '/api/auth/youtube/start',
+};
+
+/**
+ * Redes que NÃO têm conexão própria: derivam do Instagram (mesmo token Meta).
+ * Não têm linha em social_accounts e não podem ser desconectadas isoladamente.
+ */
+export const DERIVED_FROM_INSTAGRAM: readonly Platform[] = [
+  'facebook',
+  'instagram_story',
+];

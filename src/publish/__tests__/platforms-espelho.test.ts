@@ -27,6 +27,8 @@ import {
   PLATFORM_LABEL as PAINEL_LABEL,
   PLATFORM_AUTOMATION as PAINEL_AUTO,
   platformSupportsFormat as painelSupports,
+  CONNECT_URL,
+  DERIVED_FROM_INSTAGRAM,
 } from "../../../web/lib/platforms.js";
 
 /** Todos os formatos que o pipeline produz. */
@@ -74,5 +76,51 @@ describe("M-199b — motor e painel listam as MESMAS redes", () => {
         ).toBe(motorSupports(p as never, f));
       }
     }
+  });
+});
+
+// ============================================================
+// M-199c — NENHUMA REDE 'ready' PODE TER BOTÃO MORTO.
+//
+// CASO REAL (08/08): o fundador clicou em "conectar" no Story e nada
+// acontecia. O CONNECT_URL não tinha entrada pra `instagram_story`, então o
+// href caía em '#'. É a MESMA queixa que o M-175b já tinha resolvido pra
+// Página do Facebook — e a mesma causa: rede nova entrando na lista sem
+// entrada no mapa de conexão.
+//
+// Duas vezes o mesmo bug significa que o mapa precisa de teste, não de
+// atenção.
+// ============================================================
+describe("M-199c — toda rede publicável tem para onde o botão levar", () => {
+  it("nenhuma rede 'ready' fica sem CONNECT_URL (href '#' = botão morto)", () => {
+    for (const p of PAINEL_PLATFORMS) {
+      if ((PAINEL_AUTO as Record<string, string>)[p] !== "ready") continue;
+      expect(
+        (CONNECT_URL as Record<string, string | undefined>)[p],
+        `"${p}" é publicável mas o botão Conectar não leva a lugar nenhum`
+      ).toBeTruthy();
+    }
+  });
+
+  it("as redes derivadas apontam para o OAuth do Instagram", () => {
+    // Facebook e Story não têm fluxo próprio: mesmo token, mesmo consentimento.
+    for (const p of DERIVED_FROM_INSTAGRAM) {
+      expect(
+        (CONNECT_URL as Record<string, string | undefined>)[p],
+        `"${p}" deriva do IG e deve mandar pro OAuth dele`
+      ).toBe("/api/auth/instagram/start");
+    }
+  });
+
+  it("instagram_story é derivada (não tem conexão própria)", () => {
+    expect(DERIVED_FROM_INSTAGRAM).toContain("instagram_story");
+  });
+
+  it("rede 'credential'/'unavailable' não precisa de URL (não é botão)", () => {
+    // Elas mostram cadeado + motivo, não link — o teste acima não deve exigir.
+    const naoReady = PAINEL_PLATFORMS.filter(
+      (p) => (PAINEL_AUTO as Record<string, string>)[p] !== "ready"
+    );
+    expect(naoReady.length, "esperava ao menos uma rede não-ready").toBeGreaterThan(0);
   });
 });

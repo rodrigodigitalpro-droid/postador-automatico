@@ -11,6 +11,7 @@ import { Badge } from '@/components/ui/badge';
 import { DisconnectButton } from '@/components/disconnect-button';
 import {
   SUPPORTED_PLATFORMS,
+  CONNECT_URL,
   PLATFORM_LABEL,
   PLATFORM_AUTOMATION,
   PLATFORM_UNAVAILABLE_REASON,
@@ -24,16 +25,6 @@ import {
 // Server component (recebe as conexões já carregadas pela página).
 // ============================================================
 
-const CONNECT_URL: Partial<Record<Platform, string>> = {
-  instagram: '/api/auth/instagram/start',
-  // M-175b — a Página do Facebook NÃO tem OAuth próprio: ela deriva da
-  // conexão do Instagram (mesmo token Meta). "Conectar/Ativar" leva pro
-  // OAuth do IG — a reautorização carrega o escopo pages_manage_posts.
-  // (Antes o botão caía no '#' — link morto; queixa real do fundador.)
-  facebook: '/api/auth/instagram/start',
-  threads: '/api/auth/threads/start',
-  youtube: '/api/auth/youtube/start',
-};
 
 interface ConnectionsCardProps {
   /** plataforma → username conectado (apenas conexões ATIVAS). */
@@ -67,10 +58,21 @@ export function ConnectionsCard({
           {SUPPORTED_PLATFORMS.map((p) => {
             // M-175c — a Página do FB é "conectada" quando a Graph confirmou
             // a Página vinculada COM permissão de post (facebookPageName).
+            // M-199c — o Story é a MESMA conta do Instagram: se o IG está
+            // conectado, o Story está. Não existe (nem deve existir) linha
+            // própria em social_accounts pra ele.
             const connected =
-              p === 'facebook' ? facebookPageName !== null : p in connections;
+              p === 'facebook'
+                ? facebookPageName !== null
+                : p === 'instagram_story'
+                  ? 'instagram' in connections
+                  : p in connections;
             const username =
-              p === 'facebook' ? facebookPageName : connections[p];
+              p === 'facebook'
+                ? facebookPageName
+                : p === 'instagram_story'
+                  ? connections['instagram']
+                  : connections[p];
             const automation = PLATFORM_AUTOMATION[p];
             // M-143 — rede via Zernio: conectada de verdade (publica), mas a
             // conta vive no Zernio — sem OAuth nosso e sem desconectar aqui.
@@ -107,7 +109,9 @@ export function ConnectionsCard({
                       ? 'instagram' in connections
                         ? 'Ativar — reconectar o Instagram (dá a permissão da Página)'
                         : 'Conecte o Instagram (a Página vem junto)'
-                      : 'Conectar'}
+                      : p === 'instagram_story'
+                        ? 'Conecte o Instagram (o Story vem junto)'
+                        : 'Conectar'}
                   </Link>
                 ) : (
                   <span className="inline-flex items-center gap-1.5 text-muted-foreground">
@@ -123,7 +127,11 @@ export function ConnectionsCard({
                     </Badge>
                     {/* M-175c — a Página deriva do IG: não há linha própria
                         pra desconectar (desconectar o IG desativa junto). */}
-                    {p !== 'facebook' && <DisconnectButton platform={p} />}
+                    {/* M-199c — o Story usa a conexão do IG: desconectar o
+                        Instagram já o desativa junto. */}
+                    {p !== 'facebook' && p !== 'instagram_story' && (
+                      <DisconnectButton platform={p} />
+                    )}
                   </span>
                 )}
                 {viaZernio && (

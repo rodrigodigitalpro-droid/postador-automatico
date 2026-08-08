@@ -48,3 +48,9 @@ _proofs_*/
 # Renders/downloads de inspeção de um lote específico (tmp-m179, tmp-check...).
 # Mesma natureza do _proofs_: recriáveis e sem valor fora da sessão que os gerou.
 tmp-*/
+
+# Scripts de diagnóstico descartáveis (prefixo _). Nascem numa investigação e
+# morrem com ela. O que vira ferramenta permanente perde o prefixo e ganha um
+# cabeçalho dizendo quando usar — ex.: web/scripts/checa-faststart.mjs.
+web/scripts/_*.mjs
+scripts/_*.mjs
