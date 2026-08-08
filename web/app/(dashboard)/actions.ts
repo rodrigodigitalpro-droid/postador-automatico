@@ -20,6 +20,7 @@ import {
 import {
   isPlatform,
   platformSupportsFormat,
+  withDerivedPlatforms,
   zernioPlatformsForUser,
   PLATFORM_LABEL,
   type Platform,
@@ -316,7 +317,8 @@ export async function approvePublication(
         );
       const connectedSet = new Set(connected.map((c) => c.platform));
       // M-175 — a Página do Facebook deriva da conexão do Instagram.
-      if (connectedSet.has('instagram')) connectedSet.add('facebook');
+      // M-199e — todas as derivadas do IG, não só a Página do Facebook.
+      for (const d of withDerivedPlatforms([...connectedSet])) connectedSet.add(d);
       const zernioSet = new Set(zernioPlatformsForUser(userId));
       const missing = extras.filter(
         (p) => !connectedSet.has(p) && !zernioSet.has(p),

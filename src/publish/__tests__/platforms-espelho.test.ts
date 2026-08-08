@@ -29,6 +29,7 @@ import {
   platformSupportsFormat as painelSupports,
   CONNECT_URL,
   DERIVED_FROM_INSTAGRAM,
+  withDerivedPlatforms,
 } from "../../../web/lib/platforms.js";
 
 /** Todos os formatos que o pipeline produz. */
@@ -169,5 +170,51 @@ describe("M-199d — derivadas do Instagram", () => {
 
   it("a lista não está vazia (guarda contra apagar sem querer)", () => {
     expect(DERIVED_FROM_INSTAGRAM.length).toBeGreaterThanOrEqual(2);
+  });
+});
+
+// ============================================================
+// M-199e — withDerivedPlatforms: UMA resposta para "esta rede conta como
+// conectada?".
+//
+// A mesma pergunta foi respondida à mão em CINCO lugares nesta semana, sempre
+// com um `if` literal citando só o Facebook — escrito quando ele era a única
+// derivada. Cada lugar esquecido virou um bug distinto pro dono:
+//   M-199c  botão "conectar" morto
+//   M-199d  salvamento das redes-padrão recusado inteiro
+//   M-199e  checkbox do Story travado (aparecia e não deixava marcar)
+// ============================================================
+describe("M-199e — withDerivedPlatforms", () => {
+  it("IG conectado traz junto Página do FB e Story", () => {
+    const r = withDerivedPlatforms(["instagram"]);
+    expect(r).toContain("instagram");
+    expect(r).toContain("facebook");
+    expect(r).toContain("instagram_story");
+  });
+
+  it("sem Instagram, nada é derivado", () => {
+    const r = withDerivedPlatforms(["threads", "youtube"]);
+    expect(r).not.toContain("facebook");
+    expect(r).not.toContain("instagram_story");
+    expect(r.sort()).toEqual(["threads", "youtube"]);
+  });
+
+  it("preserva as redes que já estavam e não duplica", () => {
+    const r = withDerivedPlatforms(["instagram", "facebook", "tiktok"]);
+    expect(r.filter((x) => x === "facebook")).toHaveLength(1);
+    expect(r).toContain("tiktok");
+  });
+
+  it("lista vazia continua vazia", () => {
+    expect(withDerivedPlatforms([])).toEqual([]);
+  });
+
+  it("cobre TODA derivada — não só as duas de hoje", () => {
+    // Se alguém adicionar uma terceira derivada, ela vem junto sem precisar
+    // editar nenhum dos cinco call sites.
+    const r = withDerivedPlatforms(["instagram"]);
+    for (const d of DERIVED_FROM_INSTAGRAM) {
+      expect(r, `"${d}" é derivada mas não veio`).toContain(d);
+    }
   });
 });

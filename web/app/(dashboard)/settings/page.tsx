@@ -11,7 +11,10 @@ import { AutopilotModeCard } from '@/components/autopilot-mode-card';
 import { AutopilotScheduleCard } from '@/components/autopilot-schedule-card';
 import { PageHeader } from '@/components/page-header';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { zernioPlatformsForUser } from '@/lib/platforms';
+import {
+  withDerivedPlatforms,
+  zernioPlatformsForUser,
+} from '@/lib/platforms';
 import { resolveLinkedFacebookPageName } from '@/lib/facebook-page-status';
 
 /** Parse seguro de coluna JSON-array (string[]/number[]) com fallback. */
@@ -111,12 +114,11 @@ export default async function SettingsPage() {
           }}
           connectedPlatforms={[
             ...new Set([
-              ...Object.keys(connections),
-              // M-175 — a Página do Facebook deriva da conexão do Instagram
-              // (mesmo token Meta): IG conectado → facebook selecionável.
-              ...(Object.keys(connections).includes('instagram')
-                ? ['facebook']
-                : []),
+              // M-199e — withDerivedPlatforms cobre TODAS as redes que
+              // derivam do Instagram (Página do FB e Story). Antes era um
+              // `? ['facebook'] : []` literal e o Story ficava com o checkbox
+              // DESABILITADO: aparecia na lista e não deixava marcar.
+              ...withDerivedPlatforms(Object.keys(connections)),
               // M-143 — redes via Zernio (TikTok/LinkedIn) contam como
               // conectadas no seletor de redes-padrão, só pro dono do Zernio.
               ...zernioPlatformsForUser(session.user.id),

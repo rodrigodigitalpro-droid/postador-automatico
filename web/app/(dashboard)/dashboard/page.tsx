@@ -1,3 +1,4 @@
+import { withDerivedPlatforms } from '@/lib/platforms';
 import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { auth } from '@/lib/auth';
@@ -173,7 +174,8 @@ export default async function DashboardPage({
       ...activePlatforms,
       // M-175 — a Página do Facebook deriva da conexão do INSTAGRAM (mesmo
       // token Meta): IG conectado → facebook disponível no seletor.
-      ...(activePlatforms.includes('instagram') ? ['facebook'] : []),
+      // M-199e — todas as derivadas do IG (Página do FB e Story), não só o FB.
+      ...withDerivedPlatforms(activePlatforms).filter((p) => !activePlatforms.includes(p)),
       // Escopado ao dono do Zernio (review — cross-tenant).
       ...zernioPlatformsForUser(userId),
     ]),

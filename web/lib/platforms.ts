@@ -149,3 +149,25 @@ export const DERIVED_FROM_INSTAGRAM: readonly Platform[] = [
   'facebook',
   'instagram_story',
 ];
+
+/**
+ * M-199e — expande uma lista de redes CONECTADAS com as que DERIVAM delas.
+ *
+ * Existe porque a mesma pergunta — "esta rede conta como conectada?" — foi
+ * respondida à mão em CINCO lugares diferentes nesta semana, sempre com um
+ * `if` literal citando só o Facebook, escrito quando ele era a única rede
+ * derivada. Cada lugar novo que esquecia o Story virava um bug distinto para
+ * o dono: botão morto, salvamento recusado, checkbox travado.
+ *
+ * Chame isto em vez de escrever o nome da rede à mão. O teste
+ * platforms-espelho garante que a lista de derivadas não fica defasada.
+ */
+export function withDerivedPlatforms(
+  connected: readonly string[]
+): string[] {
+  const set = new Set(connected);
+  if (set.has('instagram')) {
+    for (const d of DERIVED_FROM_INSTAGRAM) set.add(d);
+  }
+  return [...set];
+}
