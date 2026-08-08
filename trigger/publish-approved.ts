@@ -380,26 +380,43 @@ export const publishApprovedTask = schedules.task({
               )
             )
           );
-        // A DECISÃO mora no duplicate-guard (pura, testada); aqui só o I/O.
-        // 'failed' e não 'pending': em 'pending' o dono reaprovaria e cairia
-        // na mesma trava, um laço sem saída. Como 'failed' com motivo
-        // acionável ele exclui ou edita a legenda — e editar já muda os
-        // termos, então a correção destrava sozinha. Mesma escolha do
-        // backstop de CTA logo acima.
-        const bloqueio = evaluateDuplicateBlock(pub, recentesDaConta);
-        if (bloqueio) {
+        // ── M-202 — AQUI A DUPLICATA NÃO BARRA MAIS. AVISA. ────────────────
+        //
+        // MANDATO DO FUNDADOR (08/08, verbatim): "o juiz deveria verificar
+        // ANTES de puxar o conteúdo pro postador, com isso ia garantir a
+        // eficácia de qualidade e evitar ser barrado por qualquer motivo que
+        // seja, e também não deixaria as redes sem postagens".
+        //
+        // Ele está certo, e o erro de design era meu. Barrar AQUI é o pior
+        // dos dois mundos: o slot já foi reservado, a mídia já foi renderizada
+        // (compute gasto) e não existe mais candidato alternativo — o post
+        // morre e NADA entra no lugar. Medido: 06/08 e 08/08 fecharam com ZERO
+        // publicações, e um dos barramentos ("criar, segundos, audio,
+        // sincronizado") era vocabulário genérico de vídeo com IA, nem
+        // duplicata era.
+        //
+        // Rede social vazia machuca mais que post parecido: o alcance cai e
+        // não volta. É a doutrina do M-137 ("agenda nunca fura") que eu
+        // atropelei ao transformar uma régua de qualidade em bloqueio terminal.
+        //
+        // A PREVENÇÃO REAL mudou de lugar: agora acontece na ESCOLHA do
+        // candidato (M-202 no radar-autopilot), onde ainda há alternativa — se
+        // um candidato repete assunto, o picker pega o próximo em vez de
+        // deixar o slot morrer. Aqui fica só o registro, para o dono ver o
+        // padrão no card e no log.
+        const suspeita = evaluateDuplicateBlock(pub, recentesDaConta);
+        if (suspeita) {
           await db
             .update(publications)
-            .set(bloqueio.update)
+            .set({ qualityNotes: suspeita.verdict.reason })
             .where(eq(publications.id, pub.id));
-          failed++;
-          logger.error("publish-approved: BLOQUEADO por duplicata (M-197)", {
+          logger.warn("publish-approved: M-202 semelhança com post recente (PUBLICA mesmo assim)", {
             publicationId: pub.id,
-            duplicateOfId: bloqueio.verdict.duplicateOfId,
-            score: Number(bloqueio.verdict.score.toFixed(3)),
-            shared: bloqueio.verdict.shared,
+            duplicateOfId: suspeita.verdict.duplicateOfId,
+            score: Number(suspeita.verdict.score.toFixed(3)),
+            shared: suspeita.verdict.shared,
           });
-          continue;
+          // SEM `continue` — de propósito. O post segue para a publicação.
         }
 
         // ── v4.2 MULTIPLATAFORMA: fan-out pelos alvos escolhidos na

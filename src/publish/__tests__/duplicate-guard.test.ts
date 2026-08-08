@@ -216,7 +216,8 @@ describe("M-197 camada 2 — semelhança da legenda final", () => {
     ]);
     expect(v).not.toBeNull();
     expect(v!.duplicateOfId).toBe("ee92b8f5");
-    expect(v!.reason).toContain("[Trava anti-duplicata]");
+    // M-202 — a mensagem mudou: não barra mais, avisa.
+    expect(v!.reason).toContain("[Semelhança]");
   });
 
   it("escolhe o MAIS parecido quando há vários acima do limiar", () => {
@@ -262,9 +263,10 @@ describe("M-197 camada 2 — decisão de bloqueio no publish", () => {
     expect(r).not.toBeNull();
     // O EFEITO exato que vai pro .set() do update.
     expect(r!.update.status).toBe("failed");
-    expect(r!.update.failureReason).toContain("[Trava anti-duplicata]");
-    // O motivo precisa dizer O QUE fazer, senão o card vira beco sem saída.
-    expect(r!.update.failureReason).toContain("Revise antes de aprovar");
+    // M-202 — o publish não usa mais este `update` para barrar (a duplicata
+    // virou aviso), mas a função segue devolvendo o efeito para quem quiser
+    // uma política mais dura. O texto acompanha a mudança.
+    expect(r!.update.failureReason).toContain("[Semelhança]");
     // E precisa mostrar os termos, pra decisão auditável.
     expect(r!.update.failureReason).toMatch(/qwen|chips|china/);
   });
@@ -373,5 +375,70 @@ describe("M-197b — appends do motor não contam como assunto", () => {
     ]);
     expect(v, "a duplicata real do Qwen deixou de ser detectada").not.toBeNull();
     expect(v!.shared).toEqual(expect.arrayContaining(["qwen"]));
+  });
+});
+
+// ============================================================
+// M-202 — VOCABULÁRIO DO NICHO NÃO É ASSUNTO.
+//
+// CASO REAL (08/08): o post do Seedance 2.5 no CapCut foi BARRADO como
+// duplicata por "4 termos em comum: criar, segundos, audio, sincronizado".
+// Nenhum é assunto — é o vocabulário que toda legenda sobre vídeo com IA usa.
+//
+// Duas coisas mudaram por causa disso:
+//   1. esses termos saem da comparação (DOMAIN_STOPWORDS);
+//   2. a duplicata deixou de BARRAR no publish e passou a ser evitada na
+//      escolha do candidato, onde ainda existe alternativa. 06/08 e 08/08
+//      fecharam com ZERO publicações porque o post morria no fim da esteira
+//      e nada entrava no lugar.
+// ============================================================
+const SEEDANCE_CAPCUT = `O Seedance 2.5 no CapCut está insano. Agora ele permite criar vídeos de até 15 segundos com áudio sincronizado direto no editor.`;
+const ANIMACAO_IA = `Uma das animações de IA mais legais já vistas foi criada com um fluxo de trabalho aberto, gerando cenas de 10 segundos com áudio sincronizado.`;
+
+describe("M-202 — vocabulário do domínio não conta como assunto", () => {
+  it("REGRESSÃO: Seedance/CapCut × animação de IA NÃO é duplicata", () => {
+    // Foi este barramento que deixou o slot das 14:54 vazio em 08/08.
+    const v = findCaptionDuplicate(SEEDANCE_CAPCUT, [
+      { id: "outro", caption: ANIMACAO_IA },
+    ]);
+    expect(
+      v,
+      `barrado indevidamente por: ${v?.shared.join(", ") ?? ""}`
+    ).toBeNull();
+  });
+
+  it("os termos genéricos do nicho somem da comparação", () => {
+    const { shared } = compareCaptions(SEEDANCE_CAPCUT, ANIMACAO_IA);
+    for (const generico of ["criar", "segundos", "audio", "sincronizado", "video"]) {
+      expect(shared, `"${generico}" é vocabulário do nicho, não assunto`).not.toContain(
+        generico
+      );
+    }
+  });
+
+  it("mas a duplicata REAL do Qwen continua sendo detectada", () => {
+    // A régua ficou mais exigente, não cega: nomes próprios seguem contando.
+    const v = findCaptionDuplicate(LEGENDA_B, [{ id: "a", caption: LEGENDA_A }]);
+    expect(v, "afrouxei demais — a duplicata real escapou").not.toBeNull();
+    expect(v!.shared).toEqual(expect.arrayContaining(["qwen"]));
+  });
+
+  it("nome próprio atravessa idioma (título EN × legenda PT)", () => {
+    // É isto que permite verificar na ENTRADA: o candidato tem título em
+    // inglês e o post recente tem legenda em português. O que casa são as
+    // entidades — e é o que o M-185 sozinho não conseguia enxergar.
+    const tituloEN = `Alibaba's Qwen 3.8 mocks the US in announcement video about chips`;
+    const legendaPT = `Alibaba choca ao debochar dos EUA em vídeo do Qwen3.8-Max sobre chips e proteínas na China`;
+    const { shared } = compareCaptions(tituloEN, legendaPT);
+    expect(shared, `comuns: ${shared.join(", ")}`).toEqual(
+      expect.arrayContaining(["alibaba", "qwen"])
+    );
+  });
+
+  it("o aviso não fala mais em bloquear (o post SAI)", () => {
+    const v = findCaptionDuplicate(LEGENDA_B, [{ id: "a", caption: LEGENDA_A }]);
+    expect(v!.reason).toContain("[Semelhança]");
+    expect(v!.reason).toContain("FOI publicado");
+    expect(v!.reason).not.toContain("Revise antes de aprovar");
   });
 });

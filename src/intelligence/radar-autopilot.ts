@@ -53,6 +53,7 @@ import { fetchXPostForPrint } from "../media/x-post-print.js";
 import { detectTopicOverlap, TOPIC_OVERLAP_WINDOW_DAYS } from "./topic-overlap.js";
 import {
   findIdentityCollision,
+  findCaptionDuplicate,
   type CandidateIdentity,
 } from "../publish/duplicate-guard.js";
 // M-190 — classificador determinístico de "ímã de audiência" (tema de massa).
@@ -454,6 +455,25 @@ export function pickAutoRadarCandidate<
           // pra não acoplar este módulo puro ao logger da infra.
           continue;
         }
+        // ── M-202 — A VERIFICAÇÃO DE DUPLICATA VIVE AQUI, NÃO NO PUBLISH ──
+        //
+        // Mandato do fundador (08/08): "o juiz deveria verificar ANTES de
+        // puxar o conteúdo pro postador... não deixaria as redes sem
+        // postagens". Aqui é o ponto certo: se este candidato repete assunto,
+        // o `continue` faz o picker seguir para o PRÓXIMO — o slot é
+        // preenchido por outro material, em vez de morrer no fim da esteira.
+        //
+        // Régua mais forte que a do M-185: `compareCaptions` tira os appends
+        // do motor (M-197b) e o vocabulário genérico do nicho (M-202), então
+        // o que resta são ENTIDADES — e nome próprio atravessa idioma, o que
+        // faz o título em inglês do candidato casar com a legenda em
+        // português do post recente. Era esse cruzamento EN×PT que fazia o
+        // M-185 sozinho ser cego.
+        const dup = findCaptionDuplicate(
+          candText,
+          recentCaptions.map((cap, i) => ({ id: String(i), caption: cap }))
+        );
+        if (dup) continue;
       }
     }
     eligible.push(c);

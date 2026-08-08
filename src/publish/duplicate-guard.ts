@@ -168,6 +168,40 @@ export function extractQuotedPost(
   return quoted.length >= 12 ? quoted.toLowerCase() : null;
 }
 
+/**
+ * M-202 — VOCABULÁRIO DO DOMÍNIO que NÃO identifica assunto.
+ *
+ * CASO REAL (08/08): o post do Seedance 2.5 no CapCut foi barrado como
+ * duplicata por "4 termos em comum: criar, segundos, audio, sincronizado".
+ * Nenhum é assunto — é o vocabulário que TODO post sobre vídeo gerado por IA
+ * usa. Numa conta de nicho, essas palavras aparecem em quase toda legenda e
+ * viram interseção de graça, exatamente como o crédito da fonte fazia antes
+ * do M-197b.
+ *
+ * A régua correta pergunta "as mesmas ENTIDADES aparecem nos dois?" — nomes
+ * de produto, empresa, pessoa. "Qwen", "Alibaba", "Seedance" identificam uma
+ * notícia; "criar" e "segundos" não identificam nada.
+ *
+ * Lista deliberadamente restrita ao vocabulário genérico do NICHO (vídeo/IA):
+ * palavra fora dele continua contando, para não cegar a trava.
+ */
+const DOMAIN_STOPWORDS = new Set([
+  // produção de vídeo/áudio
+  "video", "videos", "audio", "som", "clipe", "clipes", "cena", "cenas",
+  "imagem", "imagens", "foto", "fotos", "frame", "frames", "render",
+  "sincronizado", "sincronizada", "qualidade", "resolucao", "duracao",
+  "segundo", "segundos", "minuto", "minutos", "hora", "horas",
+  // verbos de ação genéricos do nicho
+  "criar", "criacao", "gerar", "geracao", "editar", "edicao", "produzir",
+  "usar", "fazer", "permite", "permitem", "consegue", "conseguem",
+  // adjetivos de hype (não distinguem notícia)
+  "novo", "nova", "novos", "novas", "melhor", "melhores", "incrivel",
+  "insano", "insana", "impressionante", "gratuito", "gratuita", "gratis",
+  // termos guarda-chuva do nicho
+  "ferramenta", "ferramentas", "plataforma", "recurso", "recursos",
+  "modelo", "modelos", "versao", "update", "atualizacao", "lancamento",
+]);
+
 /** Shape mínimo do candidato para a checagem de identidade. */
 export interface CandidateIdentity {
   videoUrl?: string | null;
@@ -286,11 +320,24 @@ export function compareCaptions(
   // métrica de semelhança — ele fabrica interseção onde não há assunto comum.
   // O M-160 já tinha aprendido isso na trava de CTA e criou o
   // `stripSystemAppends` exatamente para esse fim; eu não o usei aqui.
-  const ta = expandEntityTokens(extractStrongTokens(stripSystemAppends(a)));
-  const tb = expandEntityTokens(extractStrongTokens(stripSystemAppends(b)));
-  if (ta.length < MIN_TOKENS_FOR_OVERLAP || tb.length < MIN_TOKENS_FOR_OVERLAP) {
+  // ORDEM IMPORTA: o piso mede se o texto tem SUBSTÂNCIA (é uma legenda de
+  // verdade, não um fragmento), então é aferido sobre os tokens completos.
+  // A COMPARAÇÃO usa só o que identifica assunto — sem o vocabulário do
+  // nicho. Medir o piso depois do filtro zerava textos legítimos: o título
+  // "Alibaba's Qwen 3.8 mocks the US in announcement video" sobra com 5
+  // tokens específicos e caía fora por 1.
+  const brutoA = expandEntityTokens(extractStrongTokens(stripSystemAppends(a)));
+  const brutoB = expandEntityTokens(extractStrongTokens(stripSystemAppends(b)));
+  if (
+    brutoA.length < MIN_TOKENS_FOR_OVERLAP ||
+    brutoB.length < MIN_TOKENS_FOR_OVERLAP
+  ) {
     return { score: 0, shared: [] };
   }
+  const semDominio = (t: string[]) => t.filter((x) => !DOMAIN_STOPWORDS.has(x));
+  const ta = semDominio(brutoA);
+  const tb = semDominio(brutoB);
+  if (ta.length === 0 || tb.length === 0) return { score: 0, shared: [] };
   const setA = new Set(ta);
   const setB = new Set(tb);
   const shared = [...setA].filter((t) => setB.has(t));
@@ -369,10 +416,11 @@ export function findCaptionDuplicate(
         score,
         shared,
         reason:
-          `[Trava anti-duplicata] Esta publicação repete o assunto de um post ` +
-          `recente (${shared.length} termos em comum: ${shared.slice(0, 6).join(", ")}` +
-          `${shared.length > 6 ? "…" : ""}). Revise antes de aprovar: publicar ` +
-          `a mesma notícia duas vezes queima a fila e cansa quem segue.`,
+          `[Semelhança] Este post parece falar do mesmo assunto de um recente ` +
+          `(${shared.length} termos em comum: ${shared.slice(0, 6).join(", ")}` +
+          `${shared.length > 6 ? "…" : ""}). Ele FOI publicado — a partir do ` +
+          `M-202 a duplicata é evitada na ESCOLHA do candidato, não barrada no ` +
+          `fim, porque rede vazia custa mais que post parecido.`,
       };
     }
   }
