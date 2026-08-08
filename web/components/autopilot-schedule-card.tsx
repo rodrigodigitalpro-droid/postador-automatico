@@ -402,7 +402,21 @@ export function AutopilotScheduleCard({
           </div>
         )}
 
-        <Button onClick={handleSave} disabled={isPending}>
+        {/* M-199f — o botão salva TUDO deste card (dias, horários, redes e a
+            cadência do Threads), mas vinha colado no bloco do Threads e
+            parecia pertencer só a ele. Queixa real do fundador: marcou o
+            Story, clicou aqui e ficou sem saber se tinha salvado a rede.
+            Agora tem borda de separação e o texto diz o que está sendo
+            gravado. */}
+        <div className="flex flex-col gap-2 border-t pt-5">
+          <p className="text-xs text-muted-foreground">
+            Salva tudo desta seção: dias, horários, redes-padrão
+            {connectedPlatforms.includes('threads')
+              ? ' e a cadência do Threads'
+              : ''}
+            .
+          </p>
+          <Button onClick={handleSave} disabled={isPending} className="w-fit">
           {isPending ? (
             <>
               <Loader2 className="mr-2 size-4 animate-spin" />
@@ -411,10 +425,11 @@ export function AutopilotScheduleCard({
           ) : (
             <>
               <Save className="mr-2 size-4" />
-              Salvar agenda
+              Salvar agenda e redes
             </>
           )}
-        </Button>
+          </Button>
+        </div>
       </CardContent>
     </Card>
   );
