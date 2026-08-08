@@ -14,6 +14,7 @@ import {
   PLATFORM_LABEL,
   PLATFORM_AUTOMATION,
   SUPPORTED_PLATFORMS,
+  DERIVED_FROM_INSTAGRAM,
   zernioPlatformsForUser,
 } from '@/lib/platforms';
 import { isKnownNiche } from '@/lib/niche-windows';
@@ -325,8 +326,18 @@ export async function updateAutopilotSchedule(
     .from(socialAccounts)
     .where(and(eq(socialAccounts.userId, userId), eq(socialAccounts.isActive, true)));
   const connectedSet = new Set(connected.map((c) => c.platform));
-  // M-175 — a Página do Facebook deriva da conexão do Instagram.
-  if (connectedSet.has('instagram')) connectedSet.add('facebook');
+  // M-199d — TODA rede derivada do Instagram conta como conectada quando o IG
+  // está. Antes esta linha citava só 'facebook' e o Story caía no `missing`
+  // abaixo: o dono marcava a rede, o salvamento era RECUSADO inteiro com
+  // "Conecte primeiro: Instagram (Story)" e nada era gravado — sintoma real
+  // em 08/08 (redes-padrão continuaram as de 27/07).
+  //
+  // A lista vive em web/lib/platforms.ts e é a MESMA que o card de conexões
+  // usa. Quarto lugar nesta semana onde "rede derivada" precisou ser ensinada
+  // de novo; agora é uma constante, não um if literal em cada arquivo.
+  if (connectedSet.has('instagram')) {
+    for (const d of DERIVED_FROM_INSTAGRAM) connectedSet.add(d);
+  }
   // Rede via Zernio conta como "conectada" (a conta vive no Zernio).
   const missing = platforms.filter(
     (p) => !connectedSet.has(p) && !zernioSet.has(p),

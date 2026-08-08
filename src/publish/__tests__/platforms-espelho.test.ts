@@ -124,3 +124,50 @@ describe("M-199c — toda rede publicável tem para onde o botão levar", () => 
     expect(naoReady.length, "esperava ao menos uma rede não-ready").toBeGreaterThan(0);
   });
 });
+
+// ============================================================
+// M-199d — REDE DERIVADA CONTA COMO CONECTADA (a quarta vez).
+//
+// CASO REAL (08/08): o fundador conectou o Story e marcou nas redes-padrão.
+// Nada foi salvo. A action de /settings validava as redes contra as contas
+// conectadas e tinha um `if (connectedSet.has('instagram'))
+// connectedSet.add('facebook')` — só o Facebook. O Story caía no `missing`, a
+// action devolvia "Conecte primeiro: Instagram (Story)" e RECUSAVA o
+// salvamento inteiro; as redes-padrão continuaram as de 27/07.
+//
+// Foi o QUARTO lugar nesta semana onde "rede derivada do Instagram" precisou
+// ser ensinada de novo (M-197b, M-199b, M-199c e agora). O padrão do erro é
+// sempre o mesmo: um `if` literal com o nome de UMA rede, escrito quando só
+// existia uma. Por isso a resposta não é mais um if — é a constante
+// DERIVED_FROM_INSTAGRAM, e este teste, que falha se ela esvaziar ou se
+// alguém adicionar rede derivada sem incluí-la.
+// ============================================================
+describe("M-199d — derivadas do Instagram", () => {
+  it("Facebook e Story são derivados (não têm conexão própria)", () => {
+    expect(DERIVED_FROM_INSTAGRAM).toContain("facebook");
+    expect(DERIVED_FROM_INSTAGRAM).toContain("instagram_story");
+  });
+
+  it("toda derivada existe na lista de redes suportadas", () => {
+    for (const d of DERIVED_FROM_INSTAGRAM) {
+      expect(PAINEL_PLATFORMS, `"${d}" é derivada mas não é rede`).toContain(d);
+    }
+  });
+
+  it("o próprio Instagram NÃO é derivado de si mesmo", () => {
+    expect(DERIVED_FROM_INSTAGRAM).not.toContain("instagram");
+  });
+
+  it("toda derivada é 'ready' — se não publica, não deveria ser derivada", () => {
+    for (const d of DERIVED_FROM_INSTAGRAM) {
+      expect(
+        (PAINEL_AUTO as Record<string, string>)[d],
+        `"${d}" é derivada mas não está pronta pra publicar`
+      ).toBe("ready");
+    }
+  });
+
+  it("a lista não está vazia (guarda contra apagar sem querer)", () => {
+    expect(DERIVED_FROM_INSTAGRAM.length).toBeGreaterThanOrEqual(2);
+  });
+});
