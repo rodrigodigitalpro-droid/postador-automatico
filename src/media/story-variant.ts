@@ -69,57 +69,111 @@ import { STORY_MAX_SECONDS as TETO } from "../publish/multi-publisher.js";
  */
 export const STORY_TRIM_SECONDS = 59;
 
-/** Texto da chamada queimada no rodapé. Aprovado pelo fundador em 09/08. */
-export const STORY_CTA_TEXT = "ASSISTA AO REEL COMPLETO NO FEED";
+/**
+ * Texto da chamada queimada no rodapé.
+ *
+ * M-204b — MUDOU DE "ASSISTA AO REEL COMPLETO NO FEED" PARA ESTE, e a razão
+ * é a régua nova: a CTA agora sai em TODO Story, não só nos cortados.
+ * "Completo" só era verdade quando o Story mostrava um pedaço; num Story que
+ * leva o vídeo inteiro a frase mentia. "POST COMPLETO NO FEED" aponta para o
+ * post — que tem legenda, comentários e permanência — e é verdade nos dois
+ * casos. Escolhido pelo fundador em 10/08.
+ */
+export const STORY_CTA_LINES = ["POST COMPLETO", "NO FEED"] as const;
 
-/** Geometria do quadro do Story (a mesma do reel). */
+/** O mesmo texto em uma linha — usado em log, doutrina e teste. */
+export const STORY_CTA_TEXT = STORY_CTA_LINES.join(" ");
+
+/**
+ * ── M-204c — A SOBREPOSIÇÃO É A ESTRATÉGIA, NÃO UM DEFEITO ────────────────
+ *
+ * A 1ª versão ENCOLHIA o vídeo (810x1440 com moldura) para a CTA não cobrir
+ * nada. O fundador olhou e inverteu o objetivo: "o texto que vai no story
+ * pode ficar em cima do vídeo atrapalhando a visualização do vídeo mas com o
+ * texto intacto pra gerar curiosidade e levar a pessoa pro feed, é uma
+ * estratégia".
+ *
+ * Ele está certo e o meu instinto estava errado. Um Story que mostra tudo
+ * confortavelmente não dá motivo nenhum para o espectador sair dele. Cobrir
+ * parte do conteúdo é o que cria a lacuna que o feed preenche. O que NÃO pode
+ * é o texto sair ilegível — daí a faixa quase opaca por trás dele.
+ *
+ * O vídeo agora vai em TELA CHEIA (1080x1920, sem pad, sem encolher) e a
+ * faixa entra por cima, no terço central-inferior: cobre o começo do conteúdo
+ * visual, que é onde a curiosidade mora, e fica longe da UI do Instagram.
+ */
+/** Geometria do quadro do Story (a mesma do reel — nada é redimensionado). */
 const W = 1080;
 const H = 1920;
 /**
- * Área que a UI do Instagram cobre em cima e embaixo. Nada legível pode
- * cair aqui — foi o erro da 2ª tentativa.
+ * Área que a UI do Instagram cobre em cima e embaixo. O TEXTO não pode cair
+ * aqui (ficaria ilegível sob os controles) — foi o erro da 2ª tentativa.
  */
-const SAFE_MARGIN = 250;
-/** Vídeo encolhido para abrir a faixa da CTA sem sobrepor nada. */
-const VIDEO_W = 810;
-const VIDEO_H = 1440;
-const VIDEO_TOP = 100;
-/** Fundo da moldura — mesmo tom do tema Nebula do painel. */
+const SAFE_TOP = 250;
+const SAFE_BOTTOM = H - 250;
+/** Faixa da CTA: onde começa e quanto ocupa. */
+const CTA_BOX_Y = 1020;
+const CTA_BOX_H = 210;
+/** Linha 1 (branca) e linha 2 (destaque roxo do tema). */
+const CTA_L1_Y = 1062;
+const CTA_L2_Y = 1148;
+const CTA_SIZE = 76;
+/**
+ * Fundo da faixa — tom Nebula do painel, a 92%. Quase sólido DE PROPÓSITO:
+ * o vídeo pode ser tapado, o texto não pode competir com o que passa atrás.
+ */
 const BG = "0x0B0B14";
+const CTA_BOX_ALPHA = 0.92;
+/** Cor de destaque da 2ª linha (violeta do tema). */
+const CTA_ACCENT = "0x8B5CF6";
 
 /**
- * PURA — este vídeo precisa de variante de Story?
+ * PURA — este vídeo precisa ser CORTADO para caber no Story?
  *
- * `null`/indefinido devolve false DE PROPÓSITO: sem duração conhecida não dá
- * para afirmar que estoura, e gerar variante à toa gastaria compute e storage.
- * O guard do publish continua sendo a rede de segurança para esse caso.
+ * ⚠️ M-204b — ESTA FUNÇÃO MUDOU DE PAPEL. Na 1ª versão ela decidia se a
+ * variante era gerada, e a CTA só existia no vídeo cortado. O fundador viu o
+ * primeiro Story sair sem chamada nenhuma e apontou o que eu não tinha
+ * pensado: se o objetivo é levar gente do Story para o feed, a chamada tem de
+ * estar em TODO Story — o corte é acidente do vídeo longo, não a razão da
+ * CTA. Agora a variante é SEMPRE gerada (é ela que carrega a CTA) e esta
+ * função só responde se, além da CTA, também é preciso cortar.
+ *
+ * `null`/indefinido devolve false: sem duração conhecida não dá para afirmar
+ * que estoura, e cortar por precaução mutilaria um vídeo que talvez coubesse.
+ * O guard do publish é a rede de segurança para esse caso.
  */
-export function needsStoryVariant(durationSeconds: number | null | undefined): boolean {
+export function needsTrim(durationSeconds: number | null | undefined): boolean {
   const d = Number(durationSeconds);
   if (!Number.isFinite(d) || d <= 0) return false;
   return d > TETO;
 }
 
-/** PURA — o filtro de vídeo do ffmpeg. Exportada porque o layout É a regra. */
+/**
+ * PURA — o filtro de vídeo do ffmpeg. Exportada porque o layout É a regra de
+ * negócio aqui: a posição da faixa decide se a estratégia funciona.
+ *
+ * Sem fonte devolve string vazia: a variante existe PARA carregar a CTA, e
+ * sem texto ela seria uma cópia recodificada do reel — desperdício de compute
+ * pelo mesmo resultado. O chamador trata isso devolvendo null.
+ */
 export function buildStoryFilter(fontPath: string | null, handle?: string | null): string {
+  if (!fontPath) return "";
+  const f = ffEscape(fontPath);
   const partes = [
-    `scale=${VIDEO_W}:${VIDEO_H}`,
-    `pad=${W}:${H}:${(W - VIDEO_W) / 2}:${VIDEO_TOP}:${BG}`,
+    // Faixa quase opaca POR CIMA do vídeo em tela cheia. Ela tapa o começo do
+    // conteúdo visual de propósito — é a lacuna que leva ao feed.
+    `drawbox=x=0:y=${CTA_BOX_Y}:w=${W}:h=${CTA_BOX_H}:color=${BG}@${CTA_BOX_ALPHA}:t=fill`,
+    `drawtext=fontfile='${f}':text='${ffEscape(STORY_CTA_LINES[0])}':` +
+      `fontcolor=white:fontsize=${CTA_SIZE}:x=(w-text_w)/2:y=${CTA_L1_Y}`,
+    `drawtext=fontfile='${f}':text='${ffEscape(STORY_CTA_LINES[1])}':` +
+      `fontcolor=${CTA_ACCENT}:fontsize=${CTA_SIZE}:x=(w-text_w)/2:y=${CTA_L2_Y}`,
   ];
-  // Sem fonte não dá para escrever: melhor um Story cortado SEM CTA do que
-  // nenhum Story. O texto é o acréscimo; o corte é o que salva a publicação.
-  if (fontPath) {
-    const f = ffEscape(fontPath);
+  if (handle) {
+    // Assinatura discreta logo abaixo da faixa, ainda na área segura.
     partes.push(
-      `drawtext=fontfile='${f}':text='${ffEscape(STORY_CTA_TEXT)}':` +
-        `fontcolor=white:fontsize=38:x=(w-text_w)/2:y=1600`
+      `drawtext=fontfile='${f}':text='${ffEscape(handle)}':` +
+        `fontcolor=0x7A7A8C:fontsize=32:x=(w-text_w)/2:y=${CTA_BOX_Y + CTA_BOX_H + 24}`
     );
-    if (handle) {
-      partes.push(
-        `drawtext=fontfile='${f}':text='${ffEscape(handle)}':` +
-          `fontcolor=0x7A7A8C:fontsize=30:x=(w-text_w)/2:y=1655`
-      );
-    }
   }
   return partes.join(",");
 }
@@ -153,19 +207,26 @@ function resolveFontPath(): string | null {
 }
 
 /**
- * Corta o reel em {@link STORY_TRIM_SECONDS} e queima a CTA no rodapé.
+ * Monta a versão do reel que vai para o Story: CTA queimada no rodapé, e
+ * corte em {@link STORY_TRIM_SECONDS} quando o vídeo passa do teto de 60s.
+ *
+ * A CTA sai SEMPRE (M-204b). O corte, só quando `durationSeconds` diz que
+ * precisa — vídeo que cabe vai inteiro, com a chamada por baixo.
  *
  * NUNCA lança — mesma doutrina do M-196 (`extractCoverFromVideo`): falha
- * devolve null, o chamador segue, e o guard de 60s do publish impede que o
- * vídeo longo vá para a Meta assim mesmo. Story é acréscimo; não pode
+ * devolve null e o chamador segue. Para vídeo curto isso só custa a CTA (o
+ * publish usa o reel original); para vídeo longo o guard de 60s do publish
+ * impede que ele vá para a Meta assim mesmo. Story é acréscimo: não pode
  * derrubar um reel pronto que já vai para cinco redes.
  *
- * @param videoBuffer  o MP4 do reel montado
- * @param handle       @ da conta, escrito abaixo da CTA (opcional)
+ * @param videoBuffer     o MP4 do reel montado
+ * @param handle          @ da conta, escrito abaixo da CTA (opcional)
+ * @param durationSeconds duração medida; decide se corta
  */
 export async function buildStoryVariant(
   videoBuffer: Buffer,
-  handle?: string | null
+  handle?: string | null,
+  durationSeconds?: number | null
 ): Promise<Buffer | null> {
   const id = randomUUID();
   const inPath = join(tmpdir(), `story-in-${id}.mp4`);
@@ -174,18 +235,26 @@ export async function buildStoryVariant(
     await writeFile(inPath, videoBuffer);
     const fonte = resolveFontPath();
     if (!fonte) {
+      // Sem fonte a variante não tem propósito: ela existe PARA carregar a
+      // CTA. Devolver null faz o publish usar o reel original, que é o mesmo
+      // resultado sem gastar um render inteiro à toa.
       console.warn(
-        "[story-variant] M-204: Inter-Bold.ttf não encontrada — Story sai cortado, sem CTA"
+        "[story-variant] M-204b: Inter-Bold.ttf não encontrada — sem CTA, o Story usa o reel original"
       );
+      return null;
     }
+    const cortar = needsTrim(durationSeconds);
 
     await new Promise<void>((resolve, reject) => {
-      ffmpegLib(inPath)
-        .duration(STORY_TRIM_SECONDS)
+      const cmd = ffmpegLib(inPath);
+      if (cortar) cmd.duration(STORY_TRIM_SECONDS);
+      cmd
         .videoFilters(buildStoryFilter(fonte, handle))
         // A CTA obriga a recodificar o vídeo (drawtext não sobrevive a
         // -c copy). O áudio é copiado — não há motivo para recodificar.
-        // Medido em 09/08: ~32s para um reel de 67s. Roda em ~1 post de 4.
+        // Medido em 09/08: ~32s para um reel de 67s. Desde o M-204b roda em
+        // TODO post (3/dia), não em 1 de 4 — ~2min/dia de compute, que segue
+        // irrelevante frente ao teto de $5/mês do Trigger free.
         .videoCodec("libx264")
         .outputOptions(["-preset", "veryfast", "-crf", "23", "-movflags", "+faststart"])
         .audioCodec("copy")
@@ -199,9 +268,10 @@ export async function buildStoryVariant(
     return mp4.length > 0 ? mp4 : null;
   } catch (err) {
     console.warn(
-      `[story-variant] M-204: variante de Story não gerada (o Story será pulado) — ${
-        err instanceof Error ? err.message : String(err)
-      }`
+      `[story-variant] M-204: variante de Story não gerada (vídeo curto → Story usa o reel original; ` +
+        `vídeo acima de 60s → Story pulado pelo guard) — ${
+          err instanceof Error ? err.message : String(err)
+        }`
     );
     return null;
   } finally {

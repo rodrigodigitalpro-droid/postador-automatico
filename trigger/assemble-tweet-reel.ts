@@ -46,7 +46,7 @@ import { extractCoverFromVideo } from "../src/media/video-cover.js";
 // M-204 — o Story recusa vídeo acima de 60s; o reel vai a 15min. Quando o
 // reel passa do teto, geramos aqui uma variante cortada com a CTA queimada.
 import {
-  needsStoryVariant,
+  needsTrim,
   buildStoryVariant,
   STORY_TRIM_SECONDS,
 } from "../src/media/story-variant.js";
@@ -454,22 +454,28 @@ export const assembleTweetReel = task({
         );
       }
 
-      // ── M-204 — VARIANTE DE STORY QUANDO O REEL PASSA DE 60s ──────────────
-      // O Story da Meta recusa vídeo acima de 60s; o Reel aceita 15min. O
-      // mesmo arquivo passa no feed e falha no Story, e foi assim que a
-      // publicação de 09/08 saiu em 5 redes e sem Story.
+      // ── M-204/M-204b — VERSÃO DO REEL PARA O STORY ────────────────────────
+      // O Story recusa vídeo acima de 60s (o Reel aceita 15min): o mesmo
+      // arquivo passa no feed e falha no Story, e foi assim que a publicação
+      // de 09/08 saiu em 5 redes e sem Story.
       //
-      // Gerado AQUI, na montagem, e não na publicação: o MP4 já está local
+      // M-204b — A VARIANTE É GERADA SEMPRE, não só quando o reel é longo.
+      // Na 1ª versão a CTA só existia no vídeo cortado; o fundador viu o
+      // primeiro Story sair sem chamada nenhuma e apontou o óbvio que me
+      // escapou: se ela serve para levar gente do Story ao feed, tem de estar
+      // em todo Story. O corte é acidente do vídeo longo, não a razão da CTA.
+      //
+      // Gerada AQUI, na montagem, e não na publicação: o MP4 já está local
       // (sem baixar de novo do R2), o ffmpeg já é usado nesta task, e uma
-      // falha aqui aparece cedo — não no minuto em que o post tem de sair.
-      // Nunca lança: sem variante, o guard de 60s do publish pula o Story e
-      // o resto da publicação segue intacto.
+      // falha aparece cedo — não no minuto em que o post tem de sair.
+      // Nunca lança: sem variante, vídeo curto cai no reel original (só perde
+      // a CTA) e vídeo longo é pulado pelo guard de 60s do publish.
       let storyMediaUrl: string | null = null;
-      if (needsStoryVariant(reelSeconds)) {
+      {
         // O handle assina a faixa da CTA. Ausente (perfil não resolvido) →
         // a CTA sai sozinha; nunca inventamos um @.
         const assinatura = instagramHandle ? `@${instagramHandle.replace(/^@/, "")}` : null;
-        const storyMp4 = await buildStoryVariant(mp4, assinatura);
+        const storyMp4 = await buildStoryVariant(mp4, assinatura, reelSeconds);
         if (storyMp4) {
           try {
             storyMediaUrl = await uploadToR2(
@@ -477,13 +483,15 @@ export const assembleTweetReel = task({
               storyMp4,
               "video/mp4"
             );
+            const cortado = needsTrim(reelSeconds)
+              ? `cortado em ${STORY_TRIM_SECONDS}s (reel tem ${Math.round(reelSeconds ?? 0)}s)`
+              : "inteiro";
             console.log(
-              `[assemble-tweet-reel] M-204: reel de ${Math.round(reelSeconds ?? 0)}s ` +
-                `passa do teto do Story — variante de ${STORY_TRIM_SECONDS}s com CTA → ${storyMediaUrl}`
+              `[assemble-tweet-reel] M-204b: Story com CTA, ${cortado} → ${storyMediaUrl}`
             );
           } catch (err) {
             console.warn(
-              `[assemble-tweet-reel] M-204: upload da variante de Story falhou (Story será pulado) — ${
+              `[assemble-tweet-reel] M-204: upload da variante de Story falhou — ${
                 err instanceof Error ? err.message : String(err)
               }`
             );

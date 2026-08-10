@@ -15,71 +15,108 @@
 // incluindo o que quebrou: duração ausente.
 import { describe, it, expect } from "vitest";
 import {
-  needsStoryVariant,
+  needsTrim,
   buildStoryFilter,
   STORY_TRIM_SECONDS,
   STORY_CTA_TEXT,
+  STORY_CTA_LINES,
 } from "../../media/story-variant.js";
 import { STORY_MAX_SECONDS } from "../multi-publisher.js";
 
-describe("M-204 — quem precisa de variante de Story", () => {
-  it("o reel de 66,97s que falhou hoje precisa", () => {
-    expect(needsStoryVariant(66.967)).toBe(true);
+describe("M-204 — quem precisa ser CORTADO para caber no Story", () => {
+  // ⚠️ M-204b — esta função MUDOU DE PAPEL. Antes decidia se a variante era
+  // gerada (e a CTA só existia no vídeo cortado). O fundador viu o primeiro
+  // Story sair sem chamada e apontou que ela tem de estar em TODO Story: o
+  // corte é acidente do vídeo longo, não a razão da CTA. Agora a variante é
+  // sempre gerada e isto responde só se, além da CTA, precisa cortar.
+  it("o reel de 66,97s que falhou em 09/08 precisa de corte", () => {
+    expect(needsTrim(66.967)).toBe(true);
   });
 
-  it("os dois que publicaram hoje NÃO precisam", () => {
-    expect(needsStoryVariant(28.886)).toBe(false);
-    expect(needsStoryVariant(15.851)).toBe(false);
+  it("o de 135,95s de 10/08 precisa — o dobro do teto, não é caso de borda", () => {
+    expect(needsTrim(135.95)).toBe(true);
   });
 
-  it("exatamente no teto não precisa; um décimo acima precisa", () => {
-    expect(needsStoryVariant(STORY_MAX_SECONDS)).toBe(false);
-    expect(needsStoryVariant(STORY_MAX_SECONDS + 0.1)).toBe(true);
+  it("os que couberam NÃO são cortados (mas ganham CTA do mesmo jeito)", () => {
+    for (const d of [28.886, 15.851, 49.43, 57.89]) {
+      expect(needsTrim(d)).toBe(false);
+    }
   });
 
-  it("duração AUSENTE não gera variante — é o caso que quebrou o M-199", () => {
-    // Sem duração não dá para afirmar que estoura. Gerar variante à toa
-    // gastaria compute e storage; o guard do publish é a rede de segurança.
+  it("exatamente no teto não corta; um décimo acima corta", () => {
+    expect(needsTrim(STORY_MAX_SECONDS)).toBe(false);
+    expect(needsTrim(STORY_MAX_SECONDS + 0.1)).toBe(true);
+  });
+
+  it("duração AUSENTE não corta — cortar por precaução mutilaria vídeo bom", () => {
     // O M-199 tratou "ausente" como "pode publicar" e o vídeo longo passou.
+    // O oposto (cortar quando não sabe) seria igualmente errado: perderia
+    // conteúdo de um vídeo que talvez coubesse. O guard do publish resolve.
     for (const v of [null, undefined, 0, -1, NaN, Infinity]) {
-      expect(needsStoryVariant(v as number | null | undefined)).toBe(false);
+      expect(needsTrim(v as number | null | undefined)).toBe(false);
     }
   });
 
   it("string numérica vinda do banco não quebra a decisão", () => {
     // `real` do Postgres pode chegar como string dependendo do driver.
-    expect(needsStoryVariant("66.967" as unknown as number)).toBe(true);
-    expect(needsStoryVariant("28.886" as unknown as number)).toBe(false);
+    expect(needsTrim("66.967" as unknown as number)).toBe(true);
+    expect(needsTrim("28.886" as unknown as number)).toBe(false);
   });
 
   it("o corte fica ABAIXO do teto, com folga — não exatamente nele", () => {
     // 59 e não 60: a duração que o ffmpeg entrega tem fração de frame e
     // cortar rente ao teto deixa o container na mão do arredondamento.
     expect(STORY_TRIM_SECONDS).toBeLessThan(STORY_MAX_SECONDS);
-    expect(needsStoryVariant(STORY_TRIM_SECONDS)).toBe(false);
+    expect(needsTrim(STORY_TRIM_SECONDS)).toBe(false);
   });
 });
 
 describe("M-204 — o filtro de vídeo (o layout É a regra)", () => {
   const FONTE = "/app/src/python/fonts/Inter-Bold.ttf";
 
-  it("escreve a CTA aprovada pelo fundador", () => {
+  it("escreve a CTA escolhida pelo fundador, em duas linhas", () => {
     const f = buildStoryFilter(FONTE, "@inteligenciafelix");
-    expect(f).toContain(STORY_CTA_TEXT);
-    expect(STORY_CTA_TEXT).toBe("ASSISTA AO REEL COMPLETO NO FEED");
+    // Duas linhas: a 2ª ganha a cor de destaque, então o texto não aparece
+    // concatenado no filtro — conferimos linha a linha.
+    for (const linha of STORY_CTA_LINES) expect(f).toContain(`text='${linha}'`);
+    expect(STORY_CTA_TEXT).toBe("POST COMPLETO NO FEED");
   });
 
-  it("encolhe o vídeo e o emoldura — a CTA NÃO fica por cima dele", () => {
-    // Foi o erro da 1ª tentativa: a CTA sobreposta caiu em cima da legenda
-    // queimada do reel. Só apareceu ao olhar o frame; o comando ffmpeg
-    // "parecia certo". O vídeo tem de terminar ANTES da faixa.
+  it("a CTA não promete nada que a plataforma não entrega", () => {
+    // Doutrina de CTA honesta (M-71/M-160): nunca "link na bio", nunca
+    // entrega por DM. E "REEL COMPLETO" foi trocado por "POST COMPLETO" no
+    // M-204b justamente porque, com a CTA em todo Story, "completo" mentia
+    // no Story que já levava o vídeo inteiro.
+    const proibido = [/link na bio/i, /no link/i, /chama no direct/i, /mando por dm/i];
+    for (const re of proibido) expect(STORY_CTA_TEXT).not.toMatch(re);
+    expect(STORY_CTA_TEXT).not.toMatch(/reel completo/i);
+  });
+
+  it("o vídeo vai em TELA CHEIA — nada de encolher para caber a CTA", () => {
+    // ⚠️ M-204c — A 1ª versão encolhia o vídeo (scale=810:1440 + pad) para a
+    // CTA não cobrir nada. O fundador inverteu: "o texto pode ficar em cima
+    // do vídeo atrapalhando a visualização mas com o texto intacto pra gerar
+    // curiosidade e levar a pessoa pro feed, é uma estratégia". Story que
+    // mostra tudo confortavelmente não dá motivo para o espectador sair dele.
     const f = buildStoryFilter(FONTE, null);
-    expect(f).toContain("scale=810:1440");
-    expect(f).toContain("pad=1080:1920");
-    const topo = 100;
-    const fimDoVideo = topo + 1440;
-    const yDaCta = 1600;
-    expect(yDaCta).toBeGreaterThan(fimDoVideo);
+    expect(f).not.toContain("scale=");
+    expect(f).not.toContain("pad=");
+  });
+
+  it("a faixa SOBREPÕE o vídeo — a cobertura é o objetivo", () => {
+    const f = buildStoryFilter(FONTE, null);
+    expect(f).toContain("drawbox=");
+    // Cobre uma faixa real do quadro, não um fiapo decorativo.
+    expect(f).toContain("w=1080:h=210");
+  });
+
+  it("o TEXTO fica intacto: fundo quase opaco por trás dele", () => {
+    // O vídeo pode ser tapado; o texto não pode competir com o que passa
+    // atrás. Alpha baixo devolveria texto ilegível sobre imagem em movimento.
+    const f = buildStoryFilter(FONTE, null);
+    const m = f.match(/color=0x0B0B14@([\d.]+)/);
+    expect(m).not.toBeNull();
+    expect(Number(m![1])).toBeGreaterThanOrEqual(0.85);
   });
 
   it("a CTA fica dentro da área que a UI do Instagram NÃO cobre", () => {
@@ -87,25 +124,27 @@ describe("M-204 — o filtro de vídeo (o layout É a regra)", () => {
     // mensagem". O Instagram reserva ~250px em cima e embaixo de 1920.
     const SAFE_TOP = 250;
     const SAFE_BOTTOM = 1920 - 250;
-    for (const y of [1600, 1655]) {
+    const f = buildStoryFilter(FONTE, "@x");
+    const ys = [...f.matchAll(/:y=(\d+)/g)].map((m) => Number(m[1]));
+    expect(ys.length).toBeGreaterThan(0);
+    for (const y of ys) {
       expect(y).toBeGreaterThan(SAFE_TOP);
       expect(y).toBeLessThan(SAFE_BOTTOM);
     }
-    const f = buildStoryFilter(FONTE, "@x");
-    expect(f).toContain("y=1600");
-    expect(f).toContain("y=1655");
   });
 
-  it("sem fonte, corta assim mesmo e sai sem CTA — Story cortado > Story nenhum", () => {
-    const f = buildStoryFilter(null, "@inteligenciafelix");
-    expect(f).not.toContain("drawtext");
-    expect(f).toContain("scale=810:1440");
+  it("sem fonte não gera filtro — variante sem CTA é compute desperdiçado", () => {
+    // A variante existe PARA carregar a CTA. Sem texto ela é uma cópia
+    // recodificada do reel: mesmo resultado, custo à toa. O chamador
+    // devolve null e o publish usa o reel original.
+    expect(buildStoryFilter(null, "@inteligenciafelix")).toBe("");
   });
 
   it("sem handle, a CTA sai sozinha — nunca inventamos um @", () => {
     const f = buildStoryFilter(FONTE, null);
-    expect(f).toContain(STORY_CTA_TEXT);
-    expect(f).not.toContain("@");
+    for (const linha of STORY_CTA_LINES) expect(f).toContain(`text='${linha}'`);
+    // Nenhum drawtext de assinatura. (o '@' do alpha da drawbox não conta)
+    expect(f).not.toMatch(/text='@/);
   });
 
   it("escapa ':' do caminho e do handle — senão o filtro inteiro quebra", () => {
