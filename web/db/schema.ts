@@ -207,6 +207,15 @@ export const publications = pgTable(
     // M-140 — variante do reel SEM trilha de biblioteca (YouTube recebe esta;
     // o motor resolve por rede via resolvePublishMediaUrl). null = uma variante.
     mediaUrlNoMusic: text('media_url_no_music'),
+    // M-204 — variante do reel CORTADA em 59s com a CTA "assista ao reel
+    // completo no feed" queimada, para o Story (teto de 60s da Meta; o Reel
+    // vai a 15min). null = o reel já cabe no Story e a mediaUrl serve.
+    storyMediaUrl: text('story_media_url'),
+    // M-204 — duração do reel em segundos (ffprobe na montagem). É o dado que
+    // faltava para o guard de 60s do Story funcionar: o M-199 o declarou na
+    // interface do publish mas nunca criou a coluna, então o guard nunca
+    // disparou e um reel de 67s foi recusado pela Meta em 09/08.
+    durationSeconds: real('duration_seconds'),
     // URLs das mídias produzidas, serializadas como JSON array de strings.
     // Nullable: só populado quando format === 'carousel' (precisamos das URLs
     // de cada imagem do carrossel para publicar). image/reel usam mediaUrl (single).

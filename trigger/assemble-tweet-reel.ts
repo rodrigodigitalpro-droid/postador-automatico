@@ -43,6 +43,13 @@ import { buildTweetReel } from "../src/media/tweet-reel-builder.js";
 import { uploadToR2 } from "../src/r2-client.js";
 import { makeR2Key } from "../src/media/r2-keys.js";
 import { extractCoverFromVideo } from "../src/media/video-cover.js";
+// M-204 — o Story recusa vídeo acima de 60s; o reel vai a 15min. Quando o
+// reel passa do teto, geramos aqui uma variante cortada com a CTA queimada.
+import {
+  needsStoryVariant,
+  buildStoryVariant,
+  STORY_TRIM_SECONDS,
+} from "../src/media/story-variant.js";
 import { formatHashtags } from "../src/orchestration/publication-row.js";
 import { composeTweetReelCaption } from "../src/media/tweet-reel-caption.js";
 import { generateTweetReelCopy } from "../src/generation/tweet-reel-copy.js";
@@ -447,6 +454,43 @@ export const assembleTweetReel = task({
         );
       }
 
+      // ── M-204 — VARIANTE DE STORY QUANDO O REEL PASSA DE 60s ──────────────
+      // O Story da Meta recusa vídeo acima de 60s; o Reel aceita 15min. O
+      // mesmo arquivo passa no feed e falha no Story, e foi assim que a
+      // publicação de 09/08 saiu em 5 redes e sem Story.
+      //
+      // Gerado AQUI, na montagem, e não na publicação: o MP4 já está local
+      // (sem baixar de novo do R2), o ffmpeg já é usado nesta task, e uma
+      // falha aqui aparece cedo — não no minuto em que o post tem de sair.
+      // Nunca lança: sem variante, o guard de 60s do publish pula o Story e
+      // o resto da publicação segue intacto.
+      let storyMediaUrl: string | null = null;
+      if (needsStoryVariant(reelSeconds)) {
+        // O handle assina a faixa da CTA. Ausente (perfil não resolvido) →
+        // a CTA sai sozinha; nunca inventamos um @.
+        const assinatura = instagramHandle ? `@${instagramHandle.replace(/^@/, "")}` : null;
+        const storyMp4 = await buildStoryVariant(mp4, assinatura);
+        if (storyMp4) {
+          try {
+            storyMediaUrl = await uploadToR2(
+              makeR2Key(`${clientId}-story`, "mp4"),
+              storyMp4,
+              "video/mp4"
+            );
+            console.log(
+              `[assemble-tweet-reel] M-204: reel de ${Math.round(reelSeconds ?? 0)}s ` +
+                `passa do teto do Story — variante de ${STORY_TRIM_SECONDS}s com CTA → ${storyMediaUrl}`
+            );
+          } catch (err) {
+            console.warn(
+              `[assemble-tweet-reel] M-204: upload da variante de Story falhou (Story será pulado) — ${
+                err instanceof Error ? err.message : String(err)
+              }`
+            );
+          }
+        }
+      }
+
       // ── Publicação na fila (default 'pending' — revisão humana) ───────────
       // M-129 — LEGENDA ESPECÍFICA DA NOTÍCIA: o texto do tweet (candidate.title)
       // É a notícia — 1 chamada Gemini gera copy própria (gancho + o que
@@ -574,6 +618,11 @@ export const assembleTweetReel = task({
         // M-196 — poster da prévia (null quando o ffmpeg falhou; o painel já
         // trata cover_url ausente, só fica sem miniatura como era antes).
         coverUrl,
+        // M-204 — variante cortada do Story (null = o reel cabe nos 60s e a
+        // própria mediaUrl serve) e a duração medida, que é o dado que faltava
+        // para o guard de 60s do publish deixar de ser decoração.
+        storyMediaUrl,
+        durationSeconds: reelSeconds,
         // SEGURANÇA EDITORIAL: default 'pending' (aprovação humana). 'approved'
         // só chega via radar-autopilot com a conta em modo 'auto' (M-119c).
         status: payload.requestedStatus ?? "pending",

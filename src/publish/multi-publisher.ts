@@ -122,21 +122,37 @@ export async function publishToPlatform(
           "Story exige vídeo — publicação sem media_url"
         );
       }
+      // ── M-204 — A VARIANTE CORTADA TEM PRECEDÊNCIA ────────────────────
+      // Reel acima de 60s ganha na montagem uma variante de 59s com a CTA
+      // "assista ao reel completo no feed" queimada no rodapé. Quando ela
+      // existe, é ELA que vai pro Story — o feed segue com o reel inteiro.
+      const storyUrl = pub.storyMediaUrl ?? pub.mediaUrl;
+
       // Teto de 60s da Meta pro Story (o reel vai a 300s no Threads). Acima
       // disso a API recusa o container: barramos ANTES de gastar a chamada, e
       // o alvo falha com motivo legível em vez de erro cru da Meta. O feed
       // NÃO é afetado — Story é alvo próprio e falha isolado (M-176).
+      //
+      // M-204 — ESTE GUARD FICOU INERTE DO M-199 ATÉ 09/08/2026. Ele depende
+      // de `durationSeconds`, que era declarado na interface mas NÃO existia
+      // como coluna — o M-199 registrou por escrito a decisão de não criá-la
+      // ("um caso que quase não ocorre; os reels medidos ficam entre 32s e
+      // 55s"). O campo chegava sempre undefined, o `if` nunca foi verdadeiro,
+      // e um reel de 66,97s foi parar na Meta, que recusou o container. A
+      // medição do histórico desmentiu a premissa: ~1 em 4 reels passa de 60s.
+      // Agora a coluna existe e este guard é a rede de segurança para quando
+      // a variante NÃO pôde ser gerada (ffmpeg ou upload falharam).
       const dur = pub.durationSeconds ?? null;
-      if (dur !== null && dur > STORY_MAX_SECONDS) {
+      if (!pub.storyMediaUrl && dur !== null && dur > STORY_MAX_SECONDS) {
         throw new PlatformUnavailableError(
-          `reel de ${Math.round(dur)}s passa do teto de ${STORY_MAX_SECONDS}s do Story — o post seguiu no feed, só o Story foi pulado`
+          `reel de ${Math.round(dur)}s passa do teto de ${STORY_MAX_SECONDS}s do Story e a variante cortada não foi gerada — o post seguiu no feed, só o Story foi pulado`
         );
       }
       const igStory = new MetaApiClient(
         account.platformAccountId,
         account.accessToken
       );
-      return igStory.publishStory(pub.mediaUrl);
+      return igStory.publishStory(storyUrl);
     }
 
     case "facebook": {

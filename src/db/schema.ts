@@ -162,6 +162,16 @@ export const publications = pgTable(
     // M-140 — variante do reel SEM trilha de biblioteca (YouTube recebe esta;
     // resolvePublishMediaUrl decide por rede). null = uma variante só.
     mediaUrlNoMusic: text("media_url_no_music"),
+    // M-204 — variante do reel CORTADA em 59s com a CTA queimada, para o
+    // Story (teto de 60s da Meta; o Reel vai a 15min). null = o reel já cabe
+    // no Story e a própria mediaUrl serve. Mesmo padrão do mediaUrlNoMusic.
+    storyMediaUrl: text("story_media_url"),
+    // M-204 — duração do reel em segundos, medida por ffprobe na montagem.
+    // O M-199 declarou `durationSeconds` na interface do publish e decidiu NÃO
+    // criar a coluna ("um caso que quase não ocorre"); o guard de 60s ficou
+    // inerte por depender de um campo que nunca chegava e o Story de 09/08
+    // falhou. Medindo o histórico: ~1 em 4 reels passa do teto.
+    durationSeconds: real("duration_seconds"),
     // URLs das mídias produzidas (JSON array de strings). Carousel usa esta
     // coluna para guardar as URLs de cada imagem. image/reel usam mediaUrl.
     mediaUrls: text("media_urls"),

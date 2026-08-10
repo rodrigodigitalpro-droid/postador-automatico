@@ -62,12 +62,29 @@ export interface PublishablePublication {
   /** W-41 — capa/thumbnail do reel (cover_url do REELS). Opcional/nullable. */
   coverUrl?: string | null;
   /**
-   * M-199 — duração do vídeo em segundos, quando conhecida. Usada só pelo
-   * Story (teto de 60s da Meta). Ausente = publica e deixa a API decidir:
-   * não existe coluna pra isso hoje e criar uma custaria migration para um
-   * caso que quase não ocorre (os reels medidos ficam entre 32s e 55s).
+   * M-199/M-204 — duração do vídeo em segundos. Usada pelo Story (teto de 60s
+   * da Meta).
+   *
+   * ⚠️ HISTÓRICO QUE VALE MANTER AQUI: até o M-204 este campo era declarado
+   * e NÃO existia como coluna. O comentário original justificava a ausência —
+   * "criar uma custaria migration para um caso que quase não ocorre (os reels
+   * medidos ficam entre 32s e 55s)". Consequência: o campo chegava sempre
+   * `undefined`, o guard de 60s de multi-publisher.ts NUNCA disparou uma vez,
+   * e em 09/08/2026 um reel de 66,97s foi mandado à Meta, que recusou o
+   * container. A premissa também estava errada — medindo o histórico, os
+   * reels vão de 10s a 93s e ~1 em 4 passa do teto. A coluna existe desde a
+   * migration 0020; declarar campo sem coluna é fabricar guard que não guarda.
+   *
+   * Segue opcional só para não quebrar fixtures antigas; em produção vem
+   * preenchido pela montagem (ffprobe).
    */
   durationSeconds?: number | null;
+  /**
+   * M-204 — variante do reel cortada em 59s com a CTA queimada, gerada na
+   * montagem quando o reel passa dos 60s. Presente = é ELA que vai pro Story;
+   * o feed continua recebendo o reel inteiro via mediaUrl.
+   */
+  storyMediaUrl?: string | null;
 }
 
 /**

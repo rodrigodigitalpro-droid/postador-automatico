@@ -48,10 +48,17 @@ describe("M-199 — registro da rede instagram_story", () => {
 
   it("o teto do Story é 60s — menor que o do reel (300s do Threads)", () => {
     expect(STORY_MAX_SECONDS).toBe(60);
-    // Os reels reais medidos ficam entre 32s e 55s: cabem com folga.
-    for (const dur of [32.0, 43.7, 55.3]) {
-      expect(dur).toBeLessThanOrEqual(STORY_MAX_SECONDS);
-    }
+    // ⚠️ M-204 — AQUI HAVIA UM TESTE QUE NÃO TESTAVA NADA:
+    //     for (const dur of [32.0, 43.7, 55.3])
+    //       expect(dur).toBeLessThanOrEqual(STORY_MAX_SECONDS);
+    // Isso afirma que 32 ≤ 60. É aritmética: não chama uma linha do sistema,
+    // não pode falhar por bug, e continuaria verde com o guard inteiro
+    // deletado. Enquanto ele "protegia" o teto, o guard real NUNCA disparou
+    // em produção (dependia de uma coluna que não existia) e um reel de
+    // 66,97s foi recusado pela Meta em 09/08/2026. O comentário ainda
+    // afirmava "os reels reais medidos ficam entre 32s e 55s" — medindo o
+    // histórico de verdade, vão de 10s a 93s e ~1 em 4 passa do teto.
+    // O comportamento real está em story-variant-m204.test.ts.
   });
 });
 
