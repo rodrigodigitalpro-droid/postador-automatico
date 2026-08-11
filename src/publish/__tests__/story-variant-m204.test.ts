@@ -103,11 +103,37 @@ describe("M-204 — o filtro de vídeo (o layout É a regra)", () => {
     expect(f).not.toContain("pad=");
   });
 
-  it("a faixa SOBREPÕE o vídeo — a cobertura é o objetivo", () => {
+  it("a faixa SOBREPÕE o vídeo, cobre bastante e fica CENTRADA", () => {
+    // M-204d — o fundador viu o Story publicado e pediu "maior e bem no
+    // centro pra tampar mais o vídeo e dar mais curiosidade". Testamos a
+    // REGRA (cobertura substancial + centro do quadro), não os pixels — a
+    // versão anterior fixava `h=210` e virava número mágico: quebrava a cada
+    // ajuste fino sem proteger nada do que importa.
     const f = buildStoryFilter(FONTE, null);
-    expect(f).toContain("drawbox=");
-    // Cobre uma faixa real do quadro, não um fiapo decorativo.
-    expect(f).toContain("w=1080:h=210");
+    const box = f.match(/drawbox=x=0:y=(\d+):w=(\d+):h=(\d+)/);
+    expect(box).not.toBeNull();
+    const [y, w, h] = box!.slice(1).map(Number);
+
+    expect(w).toBe(1080); // faixa de ponta a ponta
+    // Cobre pelo menos 15% da altura — abaixo disso vira tarja decorativa e
+    // não tapa nada, que era o problema que a estratégia veio resolver.
+    expect(h / 1920).toBeGreaterThanOrEqual(0.15);
+    // Centrada: o meio da faixa fica a menos de 5% do meio do quadro.
+    const centroFaixa = y + h / 2;
+    expect(Math.abs(centroFaixa - 1920 / 2) / 1920).toBeLessThan(0.05);
+  });
+
+  it("a assinatura fica DENTRO da faixa, não solta sobre o vídeo", () => {
+    // No 1º Story publicado o @ caiu logo abaixo da faixa, cinza sobre
+    // imagem em movimento, e ficou quase ilegível. O fundo que protege a
+    // CTA tem de proteger o @ também.
+    const f = buildStoryFilter(FONTE, "@inteligenciafelix");
+    const box = f.match(/drawbox=x=0:y=(\d+):w=\d+:h=(\d+)/)!;
+    const topo = Number(box[1]);
+    const base = topo + Number(box[2]);
+    const yHandle = Number(f.match(/text='@inteligenciafelix'[^,]*:y=(\d+)/)![1]);
+    expect(yHandle).toBeGreaterThan(topo);
+    expect(yHandle).toBeLessThan(base);
   });
 
   it("o TEXTO fica intacto: fundo quase opaco por trás dele", () => {

@@ -111,13 +111,22 @@ const H = 1920;
  */
 const SAFE_TOP = 250;
 const SAFE_BOTTOM = H - 250;
-/** Faixa da CTA: onde começa e quanto ocupa. */
-const CTA_BOX_Y = 1020;
-const CTA_BOX_H = 210;
+/**
+ * Faixa da CTA — CENTRADA no eixo do quadro e grande.
+ *
+ * M-204d — a 1ª sobreposição ficou em y=1020 com 210px de altura e fonte 76.
+ * O fundador viu o Story publicado e pediu mais: "o texto pode ser maior e
+ * bem no centro pra tampar mais o vídeo e dar mais curiosidade". Faz sentido
+ * com a estratégia dele: quanto mais o miolo do vídeo some, maior a lacuna
+ * que empurra para o feed. Agora a faixa cobre 400px centrados em H/2 e a
+ * fonte é 104.
+ */
+const CTA_BOX_H = 400;
+const CTA_BOX_Y = H / 2 - CTA_BOX_H / 2; // 760 — centro exato do quadro
 /** Linha 1 (branca) e linha 2 (destaque roxo do tema). */
-const CTA_L1_Y = 1062;
-const CTA_L2_Y = 1148;
-const CTA_SIZE = 76;
+const CTA_SIZE = 104;
+const CTA_L1_Y = CTA_BOX_Y + 52;
+const CTA_L2_Y = CTA_L1_Y + 120;
 /**
  * Fundo da faixa — tom Nebula do painel, a 92%. Quase sólido DE PROPÓSITO:
  * o vídeo pode ser tapado, o texto não pode competir com o que passa atrás.
@@ -169,10 +178,13 @@ export function buildStoryFilter(fontPath: string | null, handle?: string | null
       `fontcolor=${CTA_ACCENT}:fontsize=${CTA_SIZE}:x=(w-text_w)/2:y=${CTA_L2_Y}`,
   ];
   if (handle) {
-    // Assinatura discreta logo abaixo da faixa, ainda na área segura.
+    // M-204d — a assinatura vai DENTRO da faixa. Na 1ª versão ela caía logo
+    // abaixo, cinza sobre o vídeo em movimento, e no Story publicado ficou
+    // quase ilegível (visível no print que o fundador mandou). O fundo opaco
+    // que protege a CTA tem de proteger o @ também.
     partes.push(
       `drawtext=fontfile='${f}':text='${ffEscape(handle)}':` +
-        `fontcolor=0x7A7A8C:fontsize=32:x=(w-text_w)/2:y=${CTA_BOX_Y + CTA_BOX_H + 24}`
+        `fontcolor=0x9CA3AF:fontsize=38:x=(w-text_w)/2:y=${CTA_BOX_Y + CTA_BOX_H - 84}`
     );
   }
   return partes.join(",");
