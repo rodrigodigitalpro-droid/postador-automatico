@@ -35,7 +35,6 @@ export const DEFAULT_SUBREDDITS = [
 // onde vivem as showcases cinematográficas do nicho.
 export const DEFAULT_YT_QUERIES = [
   "Higgsfield AI showcase",
-  "Sora 2 cinematic",
   "Kling AI cinematic",
   "Veo 3 showcase",
   "AI generated short film",
@@ -48,7 +47,6 @@ export const DEFAULT_YT_QUERIES = [
  * curta pesca junto morre nas camadas seguintes (heurísticas de idioma/
  * hashtag, piso de 10k views em 48h e juiz Gemini fail-closed). */
 export const DEFAULT_YT_QUERIES_SURGING = [
-  "Sora 2",
   "Kling AI",
   "Veo 3",
   "Higgsfield",
@@ -66,7 +64,6 @@ export const DEFAULT_YT_QUERIES_SURGING = [
 /** Pool PROVEN (campeões da semana, queries ancoradas em ferramenta). */
 export const QUERY_POOL_PROVEN = [
   "Higgsfield AI showcase",
-  "Sora 2 cinematic",
   "Kling AI cinematic",
   "Veo 3 showcase",
   "AI generated short film",
@@ -94,11 +91,54 @@ export const QUERY_POOL_PROVEN = [
   // documentário) — não recolocar termo daquela família sem sondar de novo.
   "then vs now AI",
   "AI then and now celebrities",
+  // ── M-206 — POOL AMPLIADO: 22 → 48 queries. ─────────────────────────
+  // O tamanho do pool É a régua de quanto tempo o radar leva para repetir
+  // busca. Com 22 queries e 8 por varredura, o ciclo fechava em 3 DIAS: no
+  // 4º dia as mesmas queries voltavam, o topo do YouTube é estável nessa
+  // janela, e o dedup (que compara contra TODO o histórico, qualquer
+  // status) matava 100% do achado. Medido em produção 06→12/08/2026:
+  // varreduras acharam 24 a 54 candidatos e inseriram ZERO em 06, 07, 10 e
+  // 11/08 — foi isso que deixou 11/08 sem reel, sem Story e publicando
+  // material de 50h. Com 48 queries o ciclo passa a ~6 dias, tempo em que
+  // o topo do YouTube já girou.
+  //
+  // VERSÕES ATUALIZADAS (pesquisa de 12/08/2026): o pool citava "Sora 2",
+  // e a OpenAI anunciou a descontinuação do Sora (web/app já, API ainda em
+  // 2026) — query condenada a render cada vez menos. As ferramentas de
+  // ponta hoje são Veo 3.1, Kling 3.0, Runway Gen-4, Hailuo MiniMax,
+  // Seedance 2.0 e PixVerse.
+  "Veo 3.1 cinematic",
+  "Kling 3.0 video",
+  "Runway Gen-4 Turbo",
+  "Seedance 2.0",
+  "PixVerse AI video",
+  "MiniMax Hailuo video",
+  "Wan 2 AI video",
+  "Hunyuan video AI",
+  "Nano Banana edit",
+  "Qwen AI video",
+  // Tipos de CONTEÚDO (não ferramenta): variam o resultado mesmo quando as
+  // queries de ferramenta já esgotaram o topo.
+  "AI product commercial",
+  "AI cinematic b-roll",
+  "AI character consistency",
+  "AI lip sync video",
+  "AI storyboard to video",
+  "image to video AI",
+  "AI motion capture",
+  "AI 3D animation short",
+  "AI documentary style",
+  "AI music video generated",
+  "AI anime short",
+  "AI fashion film",
+  "AI food commercial",
+  "AI car commercial",
+  "AI real estate video",
+  "AI sports highlight",
 ];
 
 /** Pool SURGING (nomes crus — janela de 48h só responde a query curta). */
 export const QUERY_POOL_SURGING = [
-  "Sora 2",
   "Kling AI",
   "Veo 3",
   "Higgsfield",
@@ -123,26 +163,92 @@ export const QUERY_POOL_SURGING = [
   "AI time travel",
   "historical events AI",
   "AI reimagined",
+  // ── M-206 — POOL AMPLIADO: 19 → 44 queries. ─────────────────────────
+  // Mesma razão do PROVEN: com 19 queries e 8 por varredura o ciclo fechava
+  // em 3 dias e o dedup zerava o achado no 4º. Aqui os nomes são CURTOS de
+  // propósito (M-119b): a janela de 48h com order=date só responde a 1-3
+  // palavras — query longa devolve zero. Não alongar os termos abaixo.
+  "Veo 3.1",
+  "Kling 3.0",
+  "Seedance 2",
+  "PixVerse",
+  "MiniMax video",
+  "Wan 2.2",
+  "Hunyuan video",
+  "Nano Banana",
+  "Qwen video",
+  "Gen-4 Turbo",
+  "AI commercial",
+  "AI b-roll",
+  "AI anime",
+  "AI lip sync",
+  "AI 3D short",
+  "image to video",
+  "AI music clip",
+  "AI VFX",
+  "AI character",
+  "AI cinematic",
+  "AI product video",
+  "AI motion",
+  "AI documentary",
+  "AI fashion",
+  "AI car ad",
 ];
 
 /**
- * Janela DESLIZANTE do pool: pega `count` queries começando em
- * (dayIndex*count) % len, com wrap-around — cada dia cobre um trecho
- * diferente e o ciclo percorre o pool inteiro. PURA (testável).
+ * M-206 — AMOSTRAGEM DETERMINÍSTICA (era janela deslizante).
+ *
+ * ⚠️ A JANELA SÓ FUNCIONAVA POR ACIDENTE, e parou de funcionar ao ampliar o
+ * pool. O comentário antigo prometia "o ciclo percorre o pool inteiro"; o que
+ * mandava de verdade era a aritmética modular. A semente é a janela de 6h
+ * (M-156b) e sobe 4 por dia, então o passo diário era `4 × count = 32` — e
+ * `start = (seed × count) % len` percorre só `len / gcd(32, len)` posições:
+ *
+ *   pool 22 (antes) → gcd(32,22)=2  → 11 posições → cobria tudo, por sorte
+ *   pool 48 (M-206) → gcd(32,48)=16 →  3 posições → 50% do pool inalcançável
+ *
+ * Ou seja: ampliar o pool sem trocar isto teria PIORADO a variedade, que é
+ * exatamente o que o M-206 veio consertar. Eu cheguei a reverter esta função
+ * ao medir que ela não ajudava com pool 22 — e o teste de cobertura reprovou
+ * assim que o pool cresceu. As duas mudanças só valem juntas.
+ *
+ * A correção não depende de aritmética frágil: embaralha os índices com um
+ * PRNG semeado (Fisher-Yates) e corta os `count` primeiros. Mesma semente →
+ * mesma lista (segue PURA e testável), mas a amostra vem do pool INTEIRO
+ * qualquer que seja o tamanho dele.
  */
 export function rotateQueries(
   pool: readonly string[],
   count: number,
-  dayIndex: number
+  seed: number
 ): string[] {
   if (pool.length === 0 || count <= 0) return [];
   const n = Math.min(count, pool.length);
-  const start = (((dayIndex * n) % pool.length) + pool.length) % pool.length;
-  const out: string[] = [];
-  for (let i = 0; i < n; i++) {
-    out.push(pool[(start + i) % pool.length]);
+  const idx = pool.map((_, i) => i);
+  // AVALANCHE NA SEMENTE ANTES DE USAR (splitmix32). Sem isto, sementes
+  // VIZINHAS geram embaralhamentos quase idênticos — o LCG puro tem
+  // correlação forte nos primeiros valores, e o teste do M-146 ("dias
+  // consecutivos cobrem janelas diferentes") pegou exatamente isso: as
+  // sementes 1 e 2 devolviam a MESMA lista. Como a semente aqui é a janela
+  // de 6h (números consecutivos por construção), esse era o caso comum, não
+  // o raro.
+  // ATENÇÃO ao `|| 1`: a 1ª versão fazia `(seed >>> 0) || 1` ANTES da mistura,
+  // e isso colapsava a semente 0 em 1 — as duas devolviam a MESMA lista. O
+  // teste do M-146 pegou. A soma da constante já garante estado não-nulo sem
+  // perder a distinção entre sementes.
+  let s = (Math.abs(Math.trunc(seed)) >>> 0) + 0x9e3779b9;
+  s = Math.imul(s ^ (s >>> 16), 0x21f0aaad) >>> 0;
+  s = Math.imul(s ^ (s >>> 15), 0x735a2d97) >>> 0;
+  s = ((s ^ (s >>> 15)) >>> 0) || 0x6d2b79f5;
+  const rnd = () => {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    return s / 4_294_967_296;
+  };
+  for (let i = idx.length - 1; i > 0; i--) {
+    const j = Math.floor(rnd() * (i + 1));
+    [idx[i], idx[j]] = [idx[j], idx[i]];
   }
-  return out;
+  return idx.slice(0, n).map((i) => pool[i]);
 }
 
 /** Índice do dia (dias desde a época, UTC) — semente da rotação diária. */

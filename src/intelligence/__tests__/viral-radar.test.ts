@@ -345,22 +345,38 @@ describe("rotateQueries (M-146)", () => {
     expect(d1).not.toEqual(d2);
   });
 
-  it("o ciclo percorre o pool inteiro (nenhuma query órfã)", () => {
+  // ⚠️ M-206 — OS TRÊS TESTES ABAIXO FORAM REESCRITOS, e vale saber por quê.
+  // Eles travavam a semântica de JANELA DESLIZANTE (bloco contíguo com
+  // wrap-around). Essa semântica saiu: ao ampliar o pool de 22 para 48
+  // queries, o passo modular da janela (gcd(32,48)=16) passou a alcançar só
+  // 3 posições — metade do pool virava inatingível, o oposto do que a
+  // ampliação buscava. A rotação virou amostragem determinística.
+  // O CONTRATO REAL não mudou: cobrir o pool inteiro e não repetir dentro da
+  // varredura. Só deixou de se expressar em índices contíguos.
+  it("em ciclos suficientes, alcança o pool inteiro (nenhuma query órfã)", () => {
     const seen = new Set<string>();
-    for (let day = 0; day < QUERY_POOL_PROVEN.length; day++) {
+    // Amostragem tem cauda: 3× o tamanho do pool dá folga sem virar teste
+    // frouxo. O que importa é que NENHUMA query seja inatingível.
+    for (let day = 0; day < QUERY_POOL_PROVEN.length * 3; day++) {
       for (const q of rotateQueries(QUERY_POOL_PROVEN, 5, day)) seen.add(q);
     }
     expect(seen.size).toBe(QUERY_POOL_PROVEN.length);
   });
 
-  it("wrap-around: janela que passa do fim volta pro início", () => {
-    const pool = ["a", "b", "c"];
-    expect(rotateQueries(pool, 2, 1)).toEqual(["c", "a"]);
+  it("a amostra não repete query dentro da mesma varredura", () => {
+    const pool = ["a", "b", "c", "d", "e"];
+    for (const seed of [0, 1, 7, 999]) {
+      const out = rotateQueries(pool, 3, seed);
+      expect(out).toHaveLength(3);
+      expect(new Set(out).size).toBe(3); // sem duplicata
+      for (const q of out) expect(pool).toContain(q); // e nada inventado
+    }
   });
 
   it("count maior que o pool devolve o pool inteiro (sem repetir)", () => {
     const pool = ["a", "b"];
-    expect(rotateQueries(pool, 5, 0)).toEqual(["a", "b"]);
+    // A ORDEM agora depende do sorteio — o contrato é o CONJUNTO.
+    expect([...rotateQueries(pool, 5, 0)].sort()).toEqual(["a", "b"]);
   });
 
   it("pool vazio / count 0 → []", () => {
