@@ -361,7 +361,7 @@ export async function approvePublication(
     // 10min). BEST-EFFORT: se o disparo falhar, o cron pega em ≤10min de
     // qualquer jeito — a aprovação nunca falha por causa disso.
     if (publishNow) {
-      const fired = await triggerTask('publish-approved', {});
+      const fired = await triggerTask('publish-approved-run', {});
       if (!fired.ok) {
         console.warn(
           `[approve] publicar-agora: disparo do ciclo falhou (o cron pega em até 10min): ${fired.error}`,

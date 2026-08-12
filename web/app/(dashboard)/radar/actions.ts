@@ -355,7 +355,15 @@ export async function scanRadarNow(): Promise<ScanRadarNowResult> {
     // o dedup por source_url torna varreduras repetidas inofensivas. O custo
     // real é quota da API do YouTube (~1.6k units/varredura de 10k/dia) — o
     // próprio limite diário segura abuso.
-    const trigger = await triggerTask('discover-viral-clips', {});
+    //
+    // ⚠️ M-205 — O ALVO MUDOU, E O ANTIGO NUNCA FUNCIONOU. Este botão chamava
+    // 'discover-viral-clips', que é um `schedules.task`: a API do Trigger
+    // ACEITA o disparo, devolve ok, e o run entra QUEUED — onde fica até
+    // expirar em 10min sem nunca executar. O botão dizia "varredura
+    // disparada" desde o M-155 e não varria nada. Só apareceu quando o radar
+    // passou 61h sem trazer material (09→11/08) e não havia como forçar.
+    // 'discover-viral-clips-run' é a task NORMAL que faz o trabalho.
+    const trigger = await triggerTask('discover-viral-clips-run', {});
     if (!trigger.ok) {
       return {
         success: false,

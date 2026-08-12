@@ -1,5 +1,7 @@
 // trigger/publish-approved.ts
-import { schedules, logger } from "@trigger.dev/sdk";
+// M-205 — `task` alem de `schedules`: o ciclo virou task NORMAL (disparavel
+// pelo "Publicar agora") e o cron ficou como casca que a invoca.
+import { schedules, task, logger } from "@trigger.dev/sdk";
 import { and, eq, ne, or, isNull, lte, gte, inArray } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { db } from "../src/db/client.js";
@@ -157,9 +159,23 @@ async function revertProcessingTargets(publicationId: string): Promise<void> {
  *
  * Returns: { published, failed, deferred, recovered }
  */
-export const publishApprovedTask = schedules.task({
-  id: "publish-approved",
-  cron: "*/10 * * * *",
+// ============================================================
+// M-205 — CICLO DE PUBLICAÇÃO COMO TASK NORMAL; O CRON VIRA A CASCA.
+//
+// Mesma correção do radar, e achada pelo MESMO teste (trigger-alvos-m205):
+// o "Publicar agora" (M-157) em web/app/(dashboard)/actions.ts chamava
+// triggerTask('publish-approved') — `schedules.task`, que a API aceita, põe
+// em QUEUED e deixa expirar. O botão NUNCA adiantou nada: o post só saía
+// quando o cron de 10min passava por cima.
+//
+// Passou despercebido porque o comentário do M-157 já assumia best-effort
+// ("se o disparo falhar, o cron pega em ≤10min") — então um disparo inócuo
+// parecia o caso raro previsto, e não o que era: 100% das vezes.
+//
+// Com o trabalho aqui, numa task normal, "Publicar agora" publica agora.
+// ============================================================
+export const publishApprovedRunTask = task({
+  id: "publish-approved-run",
   // M-68 #4 — sobe o teto de 300s (global) para 480s: um reel lento (poll do
   // container na Meta pode levar ~270s) não estoura mais o run e vira "failed"
   // falso. 480 < 600s (intervalo do cron */10), preservando a invariante do
@@ -1175,5 +1191,22 @@ export const publishApprovedTask = schedules.task({
       recovered: stale.length,
       pausedNoPlan,
     };
+  },
+});
+
+/**
+ * M-205 — O CRON de 10min. Casca fina: só invoca a task de trabalho.
+ *
+ * `triggerAndWait` para o run do cron espelhar o resultado real — se o ciclo
+ * falhar, o cron falha junto e aparece no painel, em vez de marcar sucesso
+ * sobre um trabalho que não aconteceu.
+ */
+export const publishApprovedTask = schedules.task({
+  id: "publish-approved",
+  cron: "*/10 * * * *",
+  run: async () => {
+    const r = await publishApprovedRunTask.triggerAndWait();
+    if (!r.ok) throw new Error(`ciclo de publicação falhou: ${JSON.stringify(r.error)}`);
+    return r.output;
   },
 });

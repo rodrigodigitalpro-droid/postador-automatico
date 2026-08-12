@@ -1,5 +1,7 @@
 // trigger/discover-viral-clips.ts
-import { schedules, logger } from "@trigger.dev/sdk";
+// M-205 — `task` além de `schedules`: o trabalho da varredura virou task
+// NORMAL (disparável por API/painel) e o cron ficou como casca que a invoca.
+import { schedules, task, logger } from "@trigger.dev/sdk";
 import { and, eq, desc } from "drizzle-orm";
 import { db } from "../src/db/client.js";
 import { socialAccounts, viralCandidates } from "../src/db/schema.js";
@@ -87,11 +89,38 @@ const MAX_NEW_PER_RUN = 20;
  * Returns: { enabled, redditFound, youtubeFound, xWatchlistFound, deduped,
  *            inserted, phrasesGenerated, expired }
  */
-export const discoverViralClipsTask = schedules.task({
-  id: "discover-viral-clips",
-  // 1x/dia às 07:00 UTC (antes do pico de geração das 09:00 — dá tempo do humano
-  // triar candidatos antes de montar reels no dia).
-  cron: "0 7 * * *",
+// ============================================================
+// M-205 — A VARREDURA VIROU TASK NORMAL; O CRON É SÓ UM GATILHO.
+//
+// CASO REAL (11/08/2026): o fundador reclamou que o dia saiu sem reel e sem
+// Story. Medindo: NENHUM candidato descoberto desde 09/08 10:01 — 61h de
+// silêncio — e ZERO candidatos de vídeo na fila (os 13 do YouTube todos
+// 'used'). Sem material de vídeo o rodízio nem tenta o slot de reel, e sem
+// reel não existe Story. O conteúdo publicado veio de um estoque de ~50h, o
+// que também explica o "não vi nada de interessante".
+//
+// AS FONTES ESTAVAM SAUDÁVEIS. Testei uma a uma: o refresh token do Google
+// troca (HTTP 200), a YouTube Data API responde, o Gemini do juiz responde.
+// Reproduzi a varredura desta janela: 80 vídeos achados, 79 seriam NOVOS.
+// Ou seja — a varredura não estava rodando, ponto.
+//
+// E O ÚNICO JEITO DE FORÇAR TAMBÉM ESTAVA QUEBRADO: o botão "Vasculhar
+// agora" (M-155) chama triggerTask('discover-viral-clips'), mas
+// `schedules.task` NÃO É disparável pela API — o run entra QUEUED e expira
+// em 10min. O botão devolvia "sucesso" e não fazia nada. É a MESMA armadilha
+// que me pegou em 08/08 tentando disparar o publish pela API.
+//
+// FIX ESTRUTURAL: o trabalho todo virou `discoverViralClipsRunTask` (task
+// NORMAL, disparável por API e por outra task) e o `schedules.task` ficou
+// como casca de 3 linhas que só a invoca. Assim o cron continua igual, o
+// botão do painel passa a funcionar de fato, e dá para forçar uma varredura
+// quando o estoque secar — sem depender de esperar as 4 da manhã.
+// ============================================================
+export const discoverViralClipsRunTask = task({
+  id: "discover-viral-clips-run",
+  // A varredura bate em 4-6 fontes externas + juiz; o teto generoso evita
+  // que uma fonte lenta mate a varredura inteira.
+  maxDuration: 900,
   run: async () => {
     const userId = process.env.VIRAL_RADAR_USER_ID?.trim();
     if (!userId) {
@@ -372,6 +401,36 @@ export const discoverViralClipsTask = schedules.task({
     };
     logger.info("discover-viral-clips: concluído", result);
     return result;
+  },
+});
+
+/**
+ * M-205 — O CRON. Casca fina: só invoca a task de trabalho e espera.
+ *
+ * `schedules.task` existe para uma coisa só — ser acordada pelo relógio do
+ * Trigger. Ela NÃO é disparável pela API (o run fica QUEUED e expira), então
+ * pôr o trabalho aqui dentro tornava a varredura impossível de forçar: se um
+ * dia ela deixasse de rodar, o único caminho era esperar o dia seguinte. Foi
+ * exatamente o que aconteceu entre 09 e 11/08 — 61h sem material, dois dias
+ * de conteúdo velho, e nenhuma alavanca para reagir.
+ *
+ * `triggerAndWait` para o run do cron refletir o resultado real da varredura:
+ * se a task de trabalho falhar, o cron falha junto e aparece no painel em vez
+ * de sumir em silêncio.
+ */
+export const discoverViralClipsTask = schedules.task({
+  id: "discover-viral-clips",
+  // 1x/dia às 07:00 UTC (antes do pico de geração das 09:00 — dá tempo do
+  // humano triar candidatos antes de montar reels no dia).
+  cron: "0 7 * * *",
+  run: async () => {
+    const r = await discoverViralClipsRunTask.triggerAndWait();
+    logger.info("discover-viral-clips: varredura disparada pelo cron", {
+      ok: r.ok,
+      runId: r.id,
+    });
+    if (!r.ok) throw new Error(`varredura falhou: ${JSON.stringify(r.error)}`);
+    return r.output;
   },
 });
 
