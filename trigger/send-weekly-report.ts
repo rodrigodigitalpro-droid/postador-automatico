@@ -1,5 +1,5 @@
 // trigger/send-weekly-report.ts
-import { schedules, logger } from "@trigger.dev/sdk";
+import { task, logger } from "@trigger.dev/sdk";
 import { and, eq, gte, count, desc, asc } from "drizzle-orm";
 import { db } from "../src/db/client.js";
 import {
@@ -31,9 +31,22 @@ const WINDOW_DAYS = 7;
  *
  * Returns: { sent, skipped, failed }
  */
-export const sendWeeklyReportTask = schedules.task({
+// ============================================================
+// M-207b — DEIXOU DE TER CRON PRÓPRIO. O plano free do Trigger permite 10
+// schedules e o projeto ocupava os 10; a guarda diária seria a 11ª e o
+// deploy foi RECUSADO ("You have created 10/10 schedules").
+//
+// A consolidação é natural, não gambiarra: este relatório rodava
+// `0 11 * * 1` e a guarda roda `0 11 * * *` — MESMO horário, e a guarda é
+// superconjunto (todo dia inclui segunda). Agora ela o invoca às segundas.
+//
+// Vantagem lateral: virando task NORMAL, o relatório passa a ser disparável
+// sob demanda (API/painel), o que antes era impossível — `schedules.task`
+// aceita o disparo e nunca executa (a armadilha do M-205).
+// ============================================================
+export const sendWeeklyReportTask = task({
   id: "send-weekly-report",
-  cron: "0 11 * * 1",
+  maxDuration: 600,
   run: async () => {
     const apiKey = process.env.RESEND_API_KEY;
     if (!apiKey) {

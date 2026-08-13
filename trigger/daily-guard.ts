@@ -46,6 +46,9 @@ import { enqueueForActiveAccountsRunTask } from "./enqueue-for-active-accounts.j
 import { discoverViralClipsRunTask } from "./discover-viral-clips.js";
 // M-207 — MESMO destinatário do watchdog (env ALERT_EMAIL ou o dono no banco).
 import { resolveAlertEmail } from "./watchdog.js";
+// M-207b — o relatório semanal perdeu o cron próprio (teto de 10 schedules do
+// plano free) e é invocado daqui às segundas. Mesmo horário que ele já tinha.
+import { sendWeeklyReportTask } from "./send-weekly-report.js";
 
 export const dailyGuardRunTask = task({
   id: "daily-guard-run",
@@ -53,6 +56,22 @@ export const dailyGuardRunTask = task({
   run: async () => {
     const agora = new Date();
     const { de, ate } = janelaDoDiaBrt(agora);
+
+    // ── M-207b — SEGUNDA-FEIRA: dispara o relatório semanal ──────────────
+    // Ele rodava `0 11 * * 1` e esta guarda roda `0 11 * * *`; o teto de 10
+    // schedules do plano free obrigou a consolidar. Best-effort: falha aqui
+    // NUNCA impede a guarda de fazer o trabalho dela, que é o que segura a
+    // publicação do dia.
+    if (agora.getUTCDay() === 1) {
+      try {
+        await sendWeeklyReportTask.trigger();
+        logger.info("daily-guard: relatório semanal disparado (segunda-feira)");
+      } catch (err) {
+        logger.error("daily-guard: falha ao disparar o relatório semanal", {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
 
     const contarPostsDoDia = async () => {
       const r = await db
