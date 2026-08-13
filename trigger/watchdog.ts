@@ -210,8 +210,16 @@ export const watchdogTask = schedules.task({
   },
 });
 
-/** ALERT_EMAIL (env) ou o e-mail do usuário mais antigo (fundador). */
-async function resolveAlertEmail(): Promise<string | null> {
+/**
+ * ALERT_EMAIL (env) ou o e-mail do usuário mais antigo (fundador).
+ *
+ * EXPORTADA desde o M-207: a guarda diária precisa do MESMO destinatário, e
+ * duplicar a regra criaria duas verdades — a segunda inevitavelmente lendo
+ * um env diferente e ficando muda. (Foi o que quase aconteceu: a 1ª versão
+ * do daily-guard lia WATCHDOG_ALERT_EMAIL, que não existe no .env, e teria
+ * nascido sem conseguir avisar ninguém.)
+ */
+export async function resolveAlertEmail(): Promise<string | null> {
   const fromEnv = process.env.ALERT_EMAIL;
   if (fromEnv && fromEnv.includes("@")) return fromEnv;
   try {

@@ -45,6 +45,16 @@ vi.mock("@trigger.dev/sdk", () => ({
   schedules: {
     task: vi.fn((config) => ({ ...config, id: config.id })),
   },
+  // M-207 — o planejamento do dia virou task NORMAL e o cron ficou como casca
+  // que a invoca. Motivo: `schedules.task` NÃO é disparável por API nem por
+  // outra task, então sem isso a guarda diária não conseguiria reexecutar o
+  // planejamento para preencher um dia incompleto. O mock precisa expor
+  // `task` também — senão o módulo nem carrega.
+  task: vi.fn((config) => ({
+    ...config,
+    id: config.id,
+    triggerAndWait: vi.fn(async () => ({ unwrap: () => ({}) })),
+  })),
   logger: mockLogger,
 }));
 
@@ -112,13 +122,16 @@ vi.mock("../../intelligence/radar-autopilot.js", async (importOriginal) => {
 });
 
 // Importar a task DEPOIS dos mocks.
-import { enqueueForActiveAccountsTask } from "../../../trigger/enqueue-for-active-accounts.js";
+// M-207 — o teste exercita a task que FAZ o trabalho, não a casca de cron.
+// Antes eram o mesmo objeto; agora o cron só invoca a task normal (para que a
+// guarda diária consiga reexecutar o planejamento).
+import { enqueueForActiveAccountsRunTask } from "../../../trigger/enqueue-for-active-accounts.js";
 // AUD-F1 — factory compartilhada (fixtures.ts): a cópia local divergia do
 // schema a cada coluna nova e quebrava o typecheck nos dois testes.
 import { makeAccount } from "./fixtures.js";
 
 // schedules.task retorna o config; chamamos run() diretamente.
-const run = (enqueueForActiveAccountsTask as unknown as {
+const run = (enqueueForActiveAccountsRunTask as unknown as {
   run: () => Promise<{
     accountsProcessed: number;
     enqueued: number;

@@ -1,5 +1,5 @@
 // trigger/enqueue-for-active-accounts.ts
-import { schedules, logger } from "@trigger.dev/sdk";
+import { schedules, task, logger } from "@trigger.dev/sdk";
 import { and, eq, gte, ne, desc, inArray, isNotNull } from "drizzle-orm";
 import { db } from "../src/db/client.js";
 import { publications, socialAccounts, subscriptions } from "../src/db/schema.js";
@@ -105,9 +105,31 @@ const FORMAT_ROTATION_ON = !["off", "0", "false"].includes(
  *
  * Returns: { accountsProcessed, enqueued, skipped }
  */
-export const enqueueForActiveAccountsTask = schedules.task({
-  id: "enqueue-for-active-accounts",
-  cron: "0 9 * * *",
+// ============================================================
+// M-207 — O PLANEJAMENTO DO DIA VIROU TASK CHAMÁVEL.
+//
+// MANDATO DO FUNDADOR (13/08/2026): "o postador tá deixando a desejar, não
+// postou nada, era pra ser automático e eu não precisar ficar em cima o tempo
+// todo pra funcionar" — e em seguida a pergunta que define o conserto: "por
+// que essas falhas consecutivas? não tem como evitar essas falhas?".
+//
+// O DIAGNÓSTICO HONESTO: o enqueue rodava UMA VEZ, às 06:00 BRT. Se qualquer
+// coisa falhasse ali — radar seco, montagem que não fecha, fonte fora do ar —
+// o dia terminava com buraco e NADA tentava de novo. A única recuperação era
+// o dono perceber e vir pedir. Foi assim em 11/08 (2 de 3, nenhum reel) e em
+// 12/08 (1 de 3).
+//
+// Como `schedules.task` NÃO é disparável por API nem por outra task (a mesma
+// armadilha que matou o botão "Vasculhar agora" e o "Publicar agora"), o
+// trabalho vira task NORMAL e o cron fica como casca. Assim a guarda diária
+// (daily-guard) consegue reexecutar o planejamento e preencher o que faltou.
+//
+// SEGURO POR CONSTRUÇÃO: o enqueue já pula slot ocupado (M-138, `slotTaken`),
+// então rodar de novo no mesmo dia preenche só os buracos — não duplica.
+// ============================================================
+export const enqueueForActiveAccountsRunTask = task({
+  id: "enqueue-for-active-accounts-run",
+  maxDuration: 900,
   run: async () => {
     // v4.2: só contas INSTAGRAM geram conteúdo (a publicação multiplataforma
     // acontece no fan-out do publish-approved; conexões threads/youtube são
@@ -1029,3 +1051,17 @@ async function tryRadarAutopilotSlot(input: {
     return false;
   }
 }
+
+// ============================================================
+// M-207 — CASCA DE CRON. O trabalho vive na task NORMAL acima; isto aqui só
+// a invoca no horário. Ver o bloco do M-207 na definição da task para o
+// porquê da separação (schedules.task não é disparável por API/task, e sem
+// isso a guarda diária não conseguiria reexecutar o planejamento).
+// ============================================================
+export const enqueueForActiveAccountsTask = schedules.task({
+  id: "enqueue-for-active-accounts",
+  cron: "0 9 * * *", // 06:00 BRT
+  run: async () => {
+    return await enqueueForActiveAccountsRunTask.triggerAndWait().unwrap();
+  },
+});
