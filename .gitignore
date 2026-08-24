@@ -54,3 +54,9 @@ tmp-*/
 # cabeçalho dizendo quando usar — ex.: web/scripts/checa-faststart.mjs.
 web/scripts/_*.mjs
 scripts/_*.mjs
+
+# Scripts de verificação pontual criados por agentes durante análise
+# (M-208): nasceram de investigação, não são parte do produto.
+web/verify_*.mjs
+web/query_db.mjs
+web/scripts/reel-qa.mjs

@@ -580,6 +580,8 @@ export const enqueueForActiveAccountsRunTask = task({
               socialAccountId: account.id,
               autoPublishMode: account.autoPublishMode,
               scheduledFor,
+              // M-208 — índice REAL do slot de reel neste run (0 = exploração).
+              slotIndex: radarReelsUsed,
               recentCaptions: [...radarRecentCaptions, ...assuntosDesteRun],
               registraAssunto: (t) => {
                 if (t) assuntosDesteRun.push(t);
@@ -959,12 +961,23 @@ async function tryRadarAutopilotSlot(input: {
   autoPublishMode: string | null;
   scheduledFor: Date;
   recentCaptions: readonly string[];
+  /**
+   * M-208 — quantos slots de reel do radar já foram servidos NESTE run.
+   * Vira o índice do slot: o primeiro (0) é o de EXPLORAÇÃO e ignora o sinal
+   * de desempenho, para o motor não congelar no que já deu certo.
+   */
+  slotIndex: number;
   /** M-193 — a lane registra aqui o assunto servido, pra o próximo slot do
    *  MESMO run não escolher candidato sobre a mesma notícia. */
   registraAssunto?: (titulo: string) => void;
 }): Promise<boolean> {
   try {
-    const candidate = await fetchAutoRadarCandidate(input.userId, input.recentCaptions);
+    const candidate = await fetchAutoRadarCandidate(
+      input.userId,
+      input.recentCaptions,
+      input.slotIndex,
+      input.socialAccountId
+    );
     if (!candidate) {
       logger.info("radar-autopilot: sem candidato utilizável — reel animado", {
         socialAccountId: input.socialAccountId,

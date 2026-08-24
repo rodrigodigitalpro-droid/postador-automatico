@@ -61,6 +61,13 @@ import {
 // de massa (esporte, música, cinema...). Caso motivador: @SakerSport / futebol
 // → 6.674 views vs. média 0-1 dos técnicos de IA.
 import { classifyAudienceMagnet, nicheAffinity } from "./viral-radar.js";
+// M-208 — o ranking passa a olhar o desempenho REAL dos posts da conta.
+import {
+  performanceBoost,
+  buildPerformanceSignal,
+  isSlotDeExploracao,
+  type PerformanceSignal,
+} from "./performance-signal.js";
 import { envFlag } from "../config/env.js";
 // M-192 — o filtro de produzibilidade do rodízio precisa saber se há MATERIAL,
 // não só se a lane existe. Ver loadRadarSupply no fim deste módulo.
@@ -296,6 +303,8 @@ export function computeRelevanceScore(
     // (ou fixture) sem eles cai em AFFINITY_UNKNOWN, que é neutro.
     title?: string | null;
     author?: string | null;
+    /** M-208 — vocabulário dos posts que furaram o teto de alcance. */
+    performanceSignal?: PerformanceSignal | null;
   },
   now: Date,
   halfLife: number = DEFAULT_HALF_LIFE_HOURS
@@ -323,7 +332,21 @@ export function computeRelevanceScore(
   // interage com IA. Ver o bloco de doutrina em viral-radar.ts::nicheAffinity.
   const afinidade = nicheAffinity(candidate.title, candidate.author);
 
-  return scoreNorm * freshness * afinidade;
+  // ── M-208 — QUARTO FATOR: o que JÁ funcionou nesta conta. ─────────────
+  // Até aqui o ranking era cego ao próprio resultado: o motor usava o mesmo
+  // critério tivesse o post anterior feito 4 ou 1.865 de alcance. O sinal
+  // é BÔNUS (1.0 a 1.3), nunca penalidade — quem não casa fica em 1.0 e
+  // continua competindo pelos três fatores de sempre. O teto baixo é contra
+  // câmara de eco: se perseguir demais o que deu certo, o motor para de
+  // explorar e o repertório congela.
+  //
+  // Ausente (sinal vazio ou slot de exploração) → 1, e o ranking é
+  // exatamente o do M-203.
+  const desempenho = candidate.performanceSignal
+    ? performanceBoost(candidate.title, candidate.performanceSignal)
+    : 1;
+
+  return scoreNorm * freshness * afinidade * desempenho;
 }
 
 /**
@@ -430,8 +453,20 @@ export function pickAutoRadarCandidate<
    * notícia com outro comentarista na frente. Default [] mantém os callers
    * antigos e os testes existentes intactos.
    */
-  usadosRecentes: readonly CandidateIdentity[] = []
+  usadosRecentes: readonly CandidateIdentity[] = [],
+  /**
+   * M-208 — vocabulário dos posts que furaram o teto de alcance nesta conta.
+   * Ausente → o ranking é exatamente o do M-203 (nada muda).
+   *
+   * A COTA DE EXPLORAÇÃO vive aqui: `isSlotDeExploracao(slotIndex)` zera o
+   * sinal no primeiro slot do dia. Sem isso o motor perseguiria só o que já
+   * deu certo e o repertório congelaria — foi o risco que a revisão
+   * adversarial levantou, e é real: o vocabulário se forma de ~27 posts.
+   */
+  performanceSignal?: PerformanceSignal | null
 ): PickAutoRadarResult<T> {
+  // Slot de exploração ignora o desempenho passado de propósito.
+  const sinal = isSlotDeExploracao(slotIndex) ? null : performanceSignal ?? null;
   // Primeiro, aplica a trava M-185: monta a lista de candidatos elegíveis SEM
   // colisão de assunto. A prioridade de fonte ainda decide a ordem final.
   const eligible: T[] = [];
@@ -540,7 +575,7 @@ export function pickAutoRadarCandidate<
     let best: T | null = null;
     let bestRelevance = -1;
     for (const c of pool) {
-      const relevance = computeRelevanceScore(c, nowRef, hl);
+      const relevance = computeRelevanceScore({ ...c, performanceSignal: sinal }, nowRef, hl);
       if (relevance > bestRelevance) {
         best = c;
         bestRelevance = relevance;
@@ -668,6 +703,7 @@ function relevanciaDe(
     discoveredAt?: Date | null;
     title?: string | null;
     author?: string | null;
+    performanceSignal?: PerformanceSignal | null;
   },
   agora: Date
 ): number {
@@ -689,7 +725,7 @@ function relevanciaDe(
  * piso — e o teste virou vermelho. Sem esses fixtures o buraco passaria.
  */
 function compararCandidatos(
-  a: { score: number | null | undefined; sourcePlatform: string; discoveredAt?: Date | null; title?: string | null; author?: string | null },
+  a: { score: number | null | undefined; sourcePlatform: string; discoveredAt?: Date | null; title?: string | null; author?: string | null; performanceSignal?: PerformanceSignal | null },
   b: typeof a,
   agora: Date
 ): number {
@@ -949,7 +985,13 @@ export function radarStatusForMode(
 export async function fetchAutoRadarCandidateWithTrack(
   userId: string,
   recentCaptions: readonly string[] = [],
-  slotIndex: number = 0
+  slotIndex: number = 0,
+  /**
+   * M-208 — conta cujo DESEMPENHO alimenta o quarto fator do ranking.
+   * Opcional para não quebrar callers/fixtures: ausente → sinal nulo e o
+   * ranking é exatamente o do M-203.
+   */
+  socialAccountId?: string
 ): Promise<PickAutoRadarResult<AutoRadarCandidate>> {
   const rows = await db
     .select({
@@ -979,7 +1021,22 @@ export async function fetchAutoRadarCandidateWithTrack(
     );
 
   const usados = await loadUsedIdentities(userId);
-  return pickAutoRadarCandidate(rows, recentCaptions, slotIndex, undefined, usados);
+  // M-208 — carrega o vocabulário dos posts que furaram o teto de alcance
+  // NESTA conta e passa ao picker. Sem esta linha o quarto fator do ranking
+  // existiria no código e nunca chegaria — o defeito exato do M-199 (guard
+  // declarado sem o dado que o alimenta). O picker zera o sinal no slot de
+  // exploração, então a cota continua valendo.
+  const perfSignal = socialAccountId
+    ? await loadPerformanceSignal(socialAccountId)
+    : null;
+  return pickAutoRadarCandidate(
+    rows,
+    recentCaptions,
+    slotIndex,
+    undefined,
+    usados,
+    perfSignal
+  );
 }
 
 /**
@@ -991,9 +1048,28 @@ export async function fetchAutoRadarCandidateWithTrack(
  */
 export async function fetchAutoRadarCandidate(
   userId: string,
-  recentCaptions: readonly string[] = []
+  recentCaptions: readonly string[] = [],
+  /**
+   * ⚠️ M-208 — ÍNDICE REAL DO SLOT, e isto tem história. Esta função fixava
+   * `slotIndex = 0` internamente. Como 0 é o slot de EXPLORAÇÃO da cota do
+   * M-208 (e o primeiro slot da cota de massa do M-190), o sinal de
+   * desempenho seria ignorado SEMPRE — o quarto fator existiria no código e
+   * nunca agiria.
+   *
+   * É literalmente o bug que o M-190 já documentou: "o `slotIndex % 3`
+   * chegava sempre 0 e a cota nunca acontecia". O chamador agora passa
+   * `radarReelsUsed`, o contador de slots de reel já servidos no run — que é
+   * um número que EXISTE, em vez de um índice que ninguém propaga.
+   */
+  slotIndex: number = 0,
+  socialAccountId?: string
 ): Promise<AutoRadarCandidate | null> {
-  const result = await fetchAutoRadarCandidateWithTrack(userId, recentCaptions, 0);
+  const result = await fetchAutoRadarCandidateWithTrack(
+    userId,
+    recentCaptions,
+    slotIndex,
+    socialAccountId
+  );
   return result.candidate;
 }
 
@@ -1170,5 +1246,45 @@ export async function loadRadarSupply(userId: string): Promise<RadarSupply> {
       `[radar-autopilot] M-192: falha ao ler suprimento — assumindo disponível (${err instanceof Error ? err.message : "erro"})`
     );
     return { comVideo: 1, xTextComFrase: 1 };
+  }
+}
+
+/**
+ * M-208 — carrega o sinal de desempenho da conta (posts que furaram o teto).
+ *
+ * Lê as legendas dos posts PUBLICADOS com alcance acima do piso e destila o
+ * vocabulário recorrente. Só 'published' de propósito: `approved`/`pending`
+ * ainda não têm métrica, e incluí-los envenenaria a amostra com posts que
+ * ninguém viu.
+ *
+ * NUNCA lança — falha devolve sinal vazio e o ranking volta a ser exatamente
+ * o do M-203. O bônus é acréscimo; não pode derrubar a escolha do slot.
+ */
+export async function loadPerformanceSignal(
+  socialAccountId: string
+): Promise<PerformanceSignal> {
+  try {
+    const rows = await db
+      .select({ caption: publications.caption, reach: publications.reach })
+      .from(publications)
+      .where(
+        and(
+          eq(publications.socialAccountId, socialAccountId),
+          eq(publications.status, "published")
+        )
+      );
+    const sinal = buildPerformanceSignal(rows);
+    console.log(
+      `[radar-autopilot] M-208: sinal de desempenho — ${sinal.amostra} posts acima do piso, ` +
+        `${sinal.termos.size} termos recorrentes`
+    );
+    return sinal;
+  } catch (err) {
+    console.warn(
+      `[radar-autopilot] M-208: sinal de desempenho indisponível (ranking segue sem ele) — ${
+        err instanceof Error ? err.message : String(err)
+      }`
+    );
+    return { termos: new Set(), amostra: 0 };
   }
 }
