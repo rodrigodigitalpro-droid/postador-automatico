@@ -23,6 +23,33 @@ export function verifyZernioSignature(
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
+/**
+ * M-212 — MESMO critério do motor (src/publish/zernio-client.ts
+ * isZernioCapacityError): a rede recusou por CAPACIDADE do provedor.
+ * Caso real: TikTok "direct posting is at capacity" — 32/32 alvos, 11 dias.
+ * PURA.
+ */
+export function isZernioCapacityError(msg: string | null | undefined): boolean {
+  if (!msg) return false;
+  return /at capacity/i.test(msg) || /try again in a few hours/i.test(msg);
+}
+
+/**
+ * M-212 — failure_reason do alvo a partir do evento post.platform.failed.
+ * Capacidade leva o prefixo [capacidade] (o motor grava o mesmo no caminho
+ * síncrono) — a guarda diária e o painel reconhecem a causa sem parsear a
+ * frase do provedor. PURA.
+ */
+export function formatPlatformFailure(
+  platformName: string,
+  platformError: string | null,
+): string {
+  const base = platformError ?? 'falha permanente na rede';
+  return isZernioCapacityError(platformError)
+    ? `Zernio/${platformName}: [capacidade] ${base} — retentar hoje é inútil (dedup de conteúdo 24h); ZERNIO_TIKTOK_DRAFT_FALLBACK=on entrega via Creator Inbox.`
+    : `Zernio/${platformName}: ${base}`;
+}
+
 /** Subconjunto do payload que a rota usa (WebhookPayloadPost/PostPlatform). */
 export interface ZernioWebhookEvent {
   id: string;

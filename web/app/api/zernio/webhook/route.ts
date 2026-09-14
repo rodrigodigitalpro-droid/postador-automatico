@@ -17,6 +17,7 @@ import { and, eq, isNull, or, lt, sql } from 'drizzle-orm';
 import {
   verifyZernioSignature,
   parseZernioWebhook,
+  formatPlatformFailure,
 } from '@/lib/zernio-webhook';
 
 /** M-142 — só redes publicadas via Zernio (allowlist estrutural). */
@@ -119,7 +120,8 @@ export async function POST(req: Request) {
         .update(publicationTargets)
         .set({
           status: 'failed',
-          failureReason: `Zernio/${event.platformName}: ${event.platformError ?? 'falha permanente na rede'}`,
+          // M-212 — capacidade do provedor ganha o prefixo [capacidade].
+          failureReason: formatPlatformFailure(event.platformName, event.platformError),
           publishedAt: eventTs,
         })
         .where(

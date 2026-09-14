@@ -76,6 +76,55 @@ const LINKEDIN_CAPTION_MAX = 2900;
  */
 export class ZernioTransientError extends Error {}
 
+/**
+ * M-212 — falha de CAPACIDADE do provedor na rede. Caso real: TikTok "direct
+ * posting is at capacity right now. Use tiktokSettings.draft: true to deliver
+ * via Creator Inbox, or try again in a few hours" — 32/32 alvos de 03 a
+ * 13/09/2026, 11 dias, gravados como falha muda.
+ *
+ * NÃO é transitória para fins de retry: o Zernio deduplica por CONTEÚDO em
+ * 24h (409 → resolveExistingPost → "post idêntico FALHOU"), então retentar o
+ * MESMO post hoje é inútil por construção — o plano original previa retry
+ * com request-id por tentativa e caiu na leitura deste client. O que
+ * funciona: (a) o fallback de RASCUNHO (ZERNIO_TIKTOK_DRAFT_FALLBACK=on —
+ * entrega via Creator Inbox; o dono publica à mão no app, ou seja, NÃO é
+ * automático, por isso é opt-in) e (b) a auto-pausa da guarda (M-211), que
+ * para de acumular falha muda depois de 3 dias. O erro leva o prefixo
+ * [capacidade] para o aviso da guarda dizer a causa sem adivinhar.
+ */
+export class ZernioCapacityError extends Error {}
+
+/** M-212 — env do fallback de rascunho do TikTok (on|1|true). Default: off. */
+export const ZERNIO_TIKTOK_DRAFT_ENV = "ZERNIO_TIKTOK_DRAFT_FALLBACK";
+
+/** M-212 — PURA: a mensagem da rede é o caso "sem capacidade / tente em algumas horas"? */
+export function isZernioCapacityError(msg: string | null | undefined): boolean {
+  if (!msg) return false;
+  return /at capacity/i.test(msg) || /try again in a few hours/i.test(msg);
+}
+
+/** M-212 — PURA: ZERNIO_TIKTOK_DRAFT_FALLBACK ligado? */
+export function tiktokDraftFallbackEnabled(
+  env: Record<string, string | undefined> = process.env
+): boolean {
+  return /^(on|1|true)$/i.test((env[ZERNIO_TIKTOK_DRAFT_ENV] ?? "").trim());
+}
+
+/**
+ * M-212 — PURA: failure_reason de uma falha de capacidade. O MESMO prefixo
+ * é usado pelo webhook (web/lib/zernio-webhook.ts) — quem lê o alvo (guarda,
+ * painel) reconhece a causa sem parsear a frase do provedor.
+ */
+export function capacityFailureReason(
+  platform: string,
+  error: string | null | undefined
+): string {
+  return (
+    `Zernio/${platform}: [capacidade] ${error ?? "provedor sem capacidade na rede"}` +
+    ` — retentar hoje é inútil (dedup de conteúdo 24h); ${ZERNIO_TIKTOK_DRAFT_ENV}=on entrega via Creator Inbox.`
+  );
+}
+
 /** Corte defensivo por palavra + limpeza de surrogate órfão. PURA. */
 export function clampZernioCaption(caption: string, max: number): string {
   if (caption.length <= max) return caption;
@@ -126,6 +175,8 @@ export function buildZernioPostPayload(input: {
   media: ZernioMediaItem[];
   publicationId: string;
   tiktokPrivacy?: string;
+  /** M-212 — rascunho (Creator Inbox) em vez de publicação direta. Só TikTok. */
+  tiktokDraft?: boolean;
 }): Record<string, unknown> {
   const caption = clampZernioCaption(
     input.caption,
@@ -157,6 +208,8 @@ export function buildZernioPostPayload(input: {
       // Exigência legal do TikTok via API de terceiro (contrato do Zernio).
       content_preview_confirmed: true,
       express_consent_given: true,
+      // M-212 — opt-in: o post cai na Creator Inbox e o dono publica no app.
+      ...(input.tiktokDraft ? { draft: true } : {}),
       ...(isTikTokPhoto
         ? {
             media_type: "photo",
@@ -270,7 +323,13 @@ export async function publishViaZernio(input: {
         "Content-Type": "application/json",
         "x-request-id": zernioRequestId(input.publicationId, input.platform),
       },
-      body: JSON.stringify(buildZernioPostPayload(input)),
+      body: JSON.stringify(
+        buildZernioPostPayload({
+          ...input,
+          // M-212 — fallback de rascunho é decisão do dono (env), não do código.
+          tiktokDraft: input.platform === "tiktok" && tiktokDraftFallbackEnabled(),
+        })
+      ),
       // publishNow espera a publicação terminar (síncrono) — folga generosa.
       signal: AbortSignal.timeout(180_000),
     });
@@ -318,6 +377,14 @@ export async function publishViaZernio(input: {
     );
   }
   if (outcome.platformStatus === "failed") {
+    // M-212 — capacidade do provedor: erro NOMEADO (não transitório: retry
+    // hoje cai no dedup de 24h). A guarda (M-211) lê o prefixo e pausa a rede
+    // após 3 dias; o dono decide o fallback de rascunho.
+    if (isZernioCapacityError(outcome.platformError)) {
+      throw new ZernioCapacityError(
+        capacityFailureReason(input.platform, outcome.platformError)
+      );
+    }
     throw new Error(
       `Zernio/${input.platform}: publicação falhou — ${outcome.platformError ?? "sem detalhe da rede"}`
     );
@@ -360,6 +427,12 @@ async function resolveExistingPost(
     platform
   );
   if (outcome?.platformStatus === "failed") {
+    // M-212 — o post idêntico falhou por CAPACIDADE: mesmo erro nomeado.
+    if (isZernioCapacityError(outcome.platformError)) {
+      throw new ZernioCapacityError(
+        capacityFailureReason(platform, outcome.platformError)
+      );
+    }
     throw new Error(
       `Zernio/${platform}: post idêntico das últimas 24h FALHOU na rede — ${outcome.platformError ?? "sem detalhe"} (mude a legenda pra republicar)`
     );
