@@ -597,6 +597,8 @@ export const publishApprovedRunTask = task({
             continue;
           }
 
+          // M-216 — o id da rede sai do try; o UPDATE de sucesso roda FORA dele.
+          let mediaId: string | null = null;
           try {
             // AUD-F2 — marca o alvo 'processing' ANTES de bater na rede (guard:
             // só de 'pending'). Se o run morrer no meio da chamada, o target fica
@@ -618,7 +620,7 @@ export const publishApprovedRunTask = task({
             // M-142 — via Zernio: a "conta" é o id no Zernio (a auth real é a
             // ZERNIO_API_KEY, lida dentro do client); tokens vazios de
             // propósito (nunca passam por decrypt).
-            const mediaId = await publishToPlatform(
+            mediaId = await publishToPlatform(
               platform,
               pub,
               zernioAccountId
@@ -636,29 +638,6 @@ export const publishApprovedRunTask = task({
                   }
             );
 
-            await db
-              .update(publicationTargets)
-              .set({
-                status: "published",
-                platformMediaId: mediaId,
-                failureReason: null,
-                publishedAt: new Date(),
-              })
-              .where(
-                and(
-                  eq(publicationTargets.publicationId, pub.id),
-                  eq(publicationTargets.platform, platform)
-                )
-              );
-
-            anyPublished = true;
-            publishedPlatformList.push(platform); // M-143 — e-mail honesto
-            if (platform === "instagram") igMediaId = mediaId;
-            logger.info("publish-approved: publicado no alvo", {
-              publicationId: pub.id,
-              platform,
-              format: pub.format,
-            });
           } catch (targetErr) {
             const reason =
               targetErr instanceof Error
@@ -802,7 +781,53 @@ export const publishApprovedRunTask = task({
                 });
               }
             }
+            continue;
           }
+
+          // M-216 — UPDATE de sucesso FORA do try da rede. A rede JÁ publicou;
+          // se o banco falhar aqui, o estado correto é "publicado, id por
+          // gravar" — nunca 'failed'. Caso real (15/08/2026): Story publicado
+          // gravado como falha porque o UPDATE ("Failed query: update
+          // publication_targets…") caiu no catch da rede.
+          if (mediaId === null) continue; // impossível (o catch dá continue), defensivo
+          try {
+            await db
+              .update(publicationTargets)
+              .set({
+                status: "published",
+                platformMediaId: mediaId,
+                failureReason: null,
+                publishedAt: new Date(),
+              })
+              .where(
+                and(
+                  eq(publicationTargets.publicationId, pub.id),
+                  eq(publicationTargets.platform, platform)
+                )
+              );
+          } catch (dbErr) {
+            const msg = dbErr instanceof Error ? dbErr.message : String(dbErr);
+            logger.error(
+              "publish-approved: M-216 — a rede PUBLICOU mas o banco falhou ao gravar o alvo (NÃO marcado como failed)",
+              { publicationId: pub.id, platform, mediaId, error: msg }
+            );
+            await registraAlerta({
+              source: "publish-approved",
+              severity: "error",
+              userId: pub.userId,
+              subject: `Post publicado no ${platform} mas não registrado`,
+              html: `<p>A rede <b>${platform}</b> publicou (id <code>${mediaId}</code>) mas o banco falhou ao gravar o alvo: <i>${msg.slice(0, 200)}</i>. O alvo NÃO foi marcado como falha; confira o post na rede.</p>`,
+            });
+          }
+
+          anyPublished = true;
+          publishedPlatformList.push(platform); // M-143 — e-mail honesto
+          if (platform === "instagram") igMediaId = mediaId;
+          logger.info("publish-approved: publicado no alvo", {
+            publicationId: pub.id,
+            platform,
+            format: pub.format,
+          });
         }
 
         // ── Status final da PUBLICAÇÃO ──
