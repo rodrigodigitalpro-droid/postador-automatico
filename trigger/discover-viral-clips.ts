@@ -4,7 +4,7 @@
 import { schedules, task, logger } from "@trigger.dev/sdk";
 import { and, eq, desc } from "drizzle-orm";
 import { db } from "../src/db/client.js";
-import { socialAccounts, viralCandidates } from "../src/db/schema.js";
+import { socialAccounts, viralCandidates, radarRuns } from "../src/db/schema.js";
 import { decryptToken } from "../src/crypto/token-crypto.js";
 import { envInt } from "../src/config/env.js";
 // M-119c — o juiz+fraseador virou módulo compartilhado (src/intelligence/
@@ -116,12 +116,27 @@ const MAX_NEW_PER_RUN = 20;
 // botão do painel passa a funcionar de fato, e dá para forçar uma varredura
 // quando o estoque secar — sem depender de esperar as 4 da manhã.
 // ============================================================
+/** M-213 — payload opcional da varredura (todos os chamadores podem passar {}). */
+export interface DiscoverViralClipsPayload {
+  /**
+   * Deslocamento da semente de rotação. A guarda passa 1: cron (07:00 UTC) e
+   * guarda (11:00 UTC) caem na MESMA janela de 6h → mesma semente → as 16
+   * queries que o dedup acabou de esgotar. Deslocar varre outro trecho.
+   */
+  seedOffset?: number;
+  /** Quem disparou — vai para radar_runs. Ausente = 'manual' (painel). */
+  trigger?: "cron" | "guard" | "manual";
+}
+
 export const discoverViralClipsRunTask = task({
   id: "discover-viral-clips-run",
   // A varredura bate em 4-6 fontes externas + juiz; o teto generoso evita
   // que uma fonte lenta mate a varredura inteira.
   maxDuration: 900,
-  run: async () => {
+  run: async (payload: DiscoverViralClipsPayload) => {
+    const inicio = Date.now();
+    const seedOffset = payload?.seedOffset ?? 0;
+    const gatilho = payload?.trigger ?? "manual";
     const userId = process.env.VIRAL_RADAR_USER_ID?.trim();
     if (!userId) {
       // v1 sem env = radar desligado. No-op explícito (não é falha).
@@ -147,7 +162,7 @@ export const discoverViralClipsRunTask = task({
     );
     const reddit = await fetchRedditViralVideos(subreddits, REDDIT_MIN_SCORE);
 
-    const youtube = await fetchYouTubeFromDono(userId);
+    const youtube = await fetchYouTubeFromDono(userId, seedOffset);
 
     // M-168 — watchlist do X (default LIGADA; VIRAL_X_WATCHLIST_ENABLED=0
     // desliga, VIRAL_X_WATCHLIST sobrepõe as contas via CSV).
@@ -251,6 +266,8 @@ export const discoverViralClipsRunTask = task({
     }
 
     let fresh = dedupeCandidates(heuristicGrouped, knownUrls);
+    // M-213 — quantos caíram no dedup por URL (telemetria radar_runs).
+    const dedupedByUrl = heuristicGrouped.length - fresh.length;
     // Teto de custo: no máximo N novos por run (o Gemini gera as frases em lote).
     if (fresh.length > MAX_NEW_PER_RUN) {
       fresh = fresh.slice(0, MAX_NEW_PER_RUN);
@@ -399,6 +416,30 @@ export const discoverViralClipsRunTask = task({
       expired,
       commentAgendaRunId,
     };
+    // M-213 — TELEMETRIA: uma linha por varredura (cron / guarda / manual).
+    // Separa "rodou e achou 0" de "não rodou" — em 9 de 22 dias o radar
+    // inseriu 0 e o dado não dizia qual dos dois (o único traço era um efeito
+    // colateral em comment_drafts). Best-effort: nunca derruba a varredura.
+    try {
+      await db.insert(radarRuns).values({
+        userId,
+        trigger: gatilho,
+        seed: rotationWindowIndex() + seedOffset,
+        seedOffset,
+        found: found.length,
+        rejectedHeuristic,
+        deduped: dedupedByUrl + dismissedByTopic.length,
+        rejectedJudge: rejectedByJudge,
+        inserted,
+        expired,
+        durationMs: Date.now() - inicio,
+      });
+    } catch (err) {
+      logger.warn("discover-viral-clips: telemetria radar_runs falhou (segue)", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+
     logger.info("discover-viral-clips: concluído", result);
     return result;
   },
@@ -424,7 +465,7 @@ export const discoverViralClipsTask = schedules.task({
   // humano triar candidatos antes de montar reels no dia).
   cron: "0 7 * * *",
   run: async () => {
-    const r = await discoverViralClipsRunTask.triggerAndWait();
+    const r = await discoverViralClipsRunTask.triggerAndWait({ trigger: "cron" });
     logger.info("discover-viral-clips: varredura disparada pelo cron", {
       ok: r.ok,
       runId: r.id,
@@ -443,7 +484,10 @@ export const discoverViralClipsTask = schedules.task({
  * passamos o Bearer pro fetcher. Sem canal YouTube ativo / sem credenciais →
  * lista vazia (graceful, sem crash). Roda todas as queries default (ou env).
  */
-async function fetchYouTubeFromDono(userId: string): Promise<RadarCandidate[]> {
+async function fetchYouTubeFromDono(
+  userId: string,
+  seedOffset = 0
+): Promise<RadarCandidate[]> {
   try {
     const [account] = await db
       .select()
@@ -476,7 +520,8 @@ async function fetchYouTubeFromDono(userId: string): Promise<RadarCandidate[]> {
     // M-156b — semente por JANELA DE 6H (não por dia): o "Vasculhar agora"
     // em horário diferente varre um trecho NOVO do pool (a semente diária
     // fazia o manual repetir as queries da manhã e voltar vazio).
-    const seed = rotationWindowIndex();
+    // M-213 — seedOffset desloca a janela (a guarda passa 1; ver payload).
+    const seed = rotationWindowIndex() + seedOffset;
     // M-153 — 5→8 queries por modo/varredura: 16 searches ≈ 1.6k units da
     // quota de 10k do YouTube Data API. Env VIRAL_QUERIES_PER_DAY ajusta.
     const queriesPerDay = envInt("VIRAL_QUERIES_PER_DAY", 8);

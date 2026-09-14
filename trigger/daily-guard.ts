@@ -41,6 +41,7 @@ import {
   avaliaDia,
   montaAviso,
   janelaDoDiaBrt,
+  esperaAteQue,
   ALVO_POSTS_DIA,
   PISO_ESTOQUE_VIDEO,
 } from "../src/orchestration/daily-guard-core.js";
@@ -95,12 +96,24 @@ export const dailyGuardRunTask = task({
         );
       return r[0]?.n ?? 0;
     };
+    // M-213 — o que o radar das 04:00 TROUXE hoje. Às 08:00 o estoque está
+    // no mínimo por construção (o enqueue das 06:00 acabou de consumir); o
+    // sinal de "radar seco" é este, não o leftover. discovered_at é
+    // timestamptz e `de` já é o início do dia BRT em UTC.
+    const contarDescobertosHoje = async () => {
+      const r = await db
+        .select({ n: raw<number>`count(*)::int` })
+        .from(viralCandidates)
+        .where(gte(viralCandidates.discoveredAt, de));
+      return r[0]?.n ?? 0;
+    };
 
     // ── 1. MEDE ────────────────────────────────────────────────────────
     let postsDoDia = await contarPostsDoDia();
     let estoqueVideo = await contarEstoqueVideo();
-    const antes = { postsDoDia, estoqueVideo };
-    let diag = avaliaDia({ postsDoDia, estoqueVideo });
+    let descobertosHoje = await contarDescobertosHoje();
+    const antes = { postsDoDia, estoqueVideo, descobertosHoje };
+    let diag = avaliaDia({ postsDoDia, estoqueVideo, descobertosHoje });
 
     logger.info("daily-guard: estado do dia", { ...antes, ...diag });
     if (diag.ok) {
@@ -116,8 +129,14 @@ export const dailyGuardRunTask = task({
       tentouVarredura = true;
       logger.warn("daily-guard: estoque de vídeo baixo — varredura extra", { estoqueVideo });
       try {
-        await discoverViralClipsRunTask.triggerAndWait().unwrap();
+        // M-213 — seedOffset=1: o cron (07:00 UTC) e a guarda (11:00 UTC) caem
+        // na MESMA janela de 6h da rotação → mesma semente → as 16 queries que
+        // o dedup acabou de esgotar. Deslocar a semente varre outro trecho.
+        await discoverViralClipsRunTask
+          .triggerAndWait({ seedOffset: 1, trigger: "guard" })
+          .unwrap();
         estoqueVideo = await contarEstoqueVideo();
+        descobertosHoje = await contarDescobertosHoje();
       } catch (err) {
         logger.error("daily-guard: varredura extra falhou", {
           error: err instanceof Error ? err.message : String(err),
@@ -135,6 +154,15 @@ export const dailyGuardRunTask = task({
       try {
         // Idempotente por janela: o enqueue pula slot já ocupado (M-138).
         await enqueueForActiveAccountsRunTask.triggerAndWait().unwrap();
+        // M-213 — o enqueue dispara os assemble-* e RETORNA (fire-and-forget,
+        // ~400 ms); a linha em publications nasce 60-90 s depois. Re-medir na
+        // hora dava ok:false em 16/16 dias tendo consertado 15. Espera o dia
+        // fechar ou 8 min — e então mede o que existe de verdade.
+        const fechou = await esperaAteQue(
+          async () => (await contarPostsDoDia()) >= ALVO_POSTS_DIA,
+          { timeoutMs: 8 * 60_000, intervaloMs: 30_000 }
+        );
+        logger.info("daily-guard: espera pelas montagens", { fechou });
       } catch (err) {
         logger.error("daily-guard: replanejamento falhou", {
           error: err instanceof Error ? err.message : String(err),
@@ -145,8 +173,14 @@ export const dailyGuardRunTask = task({
     // ── 3. RE-MEDE ─────────────────────────────────────────────────────
     postsDoDia = await contarPostsDoDia();
     estoqueVideo = await contarEstoqueVideo();
-    diag = avaliaDia({ postsDoDia, estoqueVideo });
-    logger.info("daily-guard: depois da tentativa", { postsDoDia, estoqueVideo, ...diag });
+    descobertosHoje = await contarDescobertosHoje();
+    diag = avaliaDia({ postsDoDia, estoqueVideo, descobertosHoje });
+    logger.info("daily-guard: depois da tentativa", {
+      postsDoDia,
+      estoqueVideo,
+      descobertosHoje,
+      ...diag,
+    });
 
     if (diag.ok) {
       // Consertou sozinho — o dono não precisa saber. É o objetivo.

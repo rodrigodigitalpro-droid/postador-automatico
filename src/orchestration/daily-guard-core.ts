@@ -5,6 +5,18 @@
 // nem SDK do Trigger, e deixar a REGRA legível num arquivo curto.
 //
 // Contexto em trigger/daily-guard.ts.
+//
+// M-213 — O QUE A AUDITORIA DE 14/09/2026 MOSTROU SOBRE A GUARDA:
+//   • Rodou 22/22 dias e devolveu ok:false em 16/16 — tendo, no banco,
+//     consertado 15. Ela re-media ~90 s antes de os assemble-* filhos gravarem
+//     a linha em publications (o enqueue dispara e RETORNA).
+//   • Media o estoque às 08:00, a única hora do dia em que ele está no
+//     mínimo (o enqueue das 06:00 acabou de consumir). "Seco" às 08:00 não
+//     diz nada sobre amanhã — o que diz é se o radar das 04:00 TROUXE algo.
+//   • A varredura de resgate usava a MESMA semente do cron (mesma janela de
+//     6h) e repetia as 16 queries já esgotadas pelo dedup.
+// As três correções: `descobertosHoje` entra na regra, `esperaAteQue` segura
+// a re-medição até as montagens fecharem, e a task passa seedOffset=1.
 
 /** Quantos posts o dia deveria ter (env acompanha o postsPerDay do produto). */
 export const ALVO_POSTS_DIA = Number(process.env.DAILY_GUARD_TARGET ?? "3");
@@ -25,18 +37,57 @@ export interface DiagnosticoDia {
   radarSeco: boolean;
 }
 
-/** PURA — o dia está saudável? É a regra de negócio da guarda. */
+/**
+ * PURA — o dia está saudável? É a regra de negócio da guarda.
+ *
+ * M-213 — `radarSeco` exige DUAS coisas: estoque abaixo do piso E o radar de
+ * hoje ter trazido menos que o piso. Só o leftover às 08:00 é sinal ruim: o
+ * enqueue das 06:00 acabou de consumir o que o radar das 04:00 trouxe — 0 em
+ * estoque com 5 descobertos hoje é um dia PRODUTIVO, não um radar seco.
+ * Chamador antigo (sem `descobertosHoje`) mantém a regra do M-207.
+ */
 export function avaliaDia(input: {
   postsDoDia: number;
   estoqueVideo: number;
+  /** Candidatos que o radar descobriu HOJE (dia BRT). Ausente = 0. */
+  descobertosHoje?: number;
   alvo?: number;
   pisoVideo?: number;
 }): DiagnosticoDia {
   const alvo = input.alvo ?? ALVO_POSTS_DIA;
   const piso = input.pisoVideo ?? PISO_ESTOQUE_VIDEO;
   const faltamPosts = Math.max(0, alvo - input.postsDoDia);
-  const radarSeco = input.estoqueVideo < piso;
+  const descobertos = input.descobertosHoje ?? 0;
+  const radarSeco = input.estoqueVideo < piso && descobertos < piso;
   return { ok: faltamPosts === 0 && !radarSeco, faltamPosts, radarSeco };
+}
+
+/**
+ * M-213 — PURA (relógio e sono injetáveis): espera até `cond` ficar
+ * verdadeira ou o tempo acabar. Devolve true se a condição fechou.
+ *
+ * Existe porque o enqueue dispara os assemble-* e retorna em ~400 ms; a
+ * linha em publications nasce 60-90 s depois. Re-medir na hora (o que a
+ * guarda fazia) reportava "não consertou" em 16/16 dias tendo consertado 15.
+ */
+export async function esperaAteQue(
+  cond: () => Promise<boolean>,
+  opts: {
+    timeoutMs: number;
+    intervaloMs: number;
+    sleep?: (ms: number) => Promise<void>;
+    agora?: () => number;
+  }
+): Promise<boolean> {
+  const sleep =
+    opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const agora = opts.agora ?? Date.now;
+  const inicio = agora();
+  for (;;) {
+    if (await cond()) return true;
+    if (agora() - inicio >= opts.timeoutMs) return false;
+    await sleep(opts.intervaloMs);
+  }
 }
 
 /**
