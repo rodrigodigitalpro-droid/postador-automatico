@@ -17,6 +17,18 @@
 //     6h) e repetia as 16 queries já esgotadas pelo dedup.
 // As três correções: `descobertosHoje` entra na regra, `esperaAteQue` segura
 // a re-medição até as montagens fecharem, e a task passa seedOffset=1.
+//
+// M-211 — FALHA POR REDE. O TikTok ficou 11 dias com 0/32 (100% falha, um
+// único motivo: Zernio "at capacity") e NINGUÉM soube: a publicação-mãe vira
+// 'published' se qualquer outra rede publicou, o e-mail de sucesso lista só
+// as que saíram, e a guarda contava posts do dia em `publications` — sem
+// nenhum eixo "rede". Agora a guarda lê publication_targets por rede, uma
+// rede com N falhas e 0 sucessos no dia entra no aviso com o motivo literal,
+// e 3 dias seguidos nesse estado PAUSAM a rede nas redes-padrão da conta
+// (consertar antes de avisar: parar de acumular falha muda é o conserto
+// possível quando a causa é externa). O dono reativa no painel.
+
+import { parseDefaultPlatforms } from "../scheduling/schedule-plan.js";
 
 /** Quantos posts o dia deveria ter (env acompanha o postsPerDay do produto). */
 export const ALVO_POSTS_DIA = Number(process.env.DAILY_GUARD_TARGET ?? "3");
@@ -31,10 +43,61 @@ export const ALVO_POSTS_DIA = Number(process.env.DAILY_GUARD_TARGET ?? "3");
  */
 export const PISO_ESTOQUE_VIDEO = 2;
 
+/**
+ * M-211 — falhas no dia a partir das quais uma rede com ZERO sucessos conta
+ * como quebrada. 2 e não 1: uma falha isolada é a rede oscilando (rate limit,
+ * corrida de container); duas sem nenhum sucesso é padrão.
+ */
+export const MIN_FALHAS_REDE_QUEBRADA = 2;
+
+/**
+ * M-211 — dias consecutivos de rede quebrada até o motor pausá-la sozinho.
+ * 3: dá tempo de o problema externo (capacidade do provedor, bloqueio) se
+ * resolver, e limita a 3 o número de dias de falha muda acumulada.
+ */
+export const DIAS_PARA_AUTOPAUSA = 3;
+
+/** M-211 — resumo de uma rede no dia (de publication_targets). */
+export interface FalhaRede {
+  platform: string;
+  failed: number;
+  published: number;
+  /** Um failure_reason da rede no dia (o mais recente/qualquer) — o motivo literal vai no aviso. */
+  motivo: string | null;
+}
+
 export interface DiagnosticoDia {
   ok: boolean;
   faltamPosts: number;
   radarSeco: boolean;
+  /** M-211 — redes com falhas e zero sucessos no dia. */
+  redesQuebradas: FalhaRede[];
+}
+
+/** M-211 — PURA: quais redes falharam no dia sem nenhum sucesso. */
+export function redesQuebradas(
+  falhas: ReadonlyArray<FalhaRede>,
+  minFalhas: number = MIN_FALHAS_REDE_QUEBRADA
+): FalhaRede[] {
+  return falhas.filter((f) => f.published === 0 && f.failed >= minFalhas);
+}
+
+/** M-211 — PURA: dias consecutivos quebrada → o motor pausa a rede? */
+export function deveAutoPausar(diasConsecutivos: number): boolean {
+  return diasConsecutivos >= DIAS_PARA_AUTOPAUSA;
+}
+
+/**
+ * M-211 — PURA: o JSON de redes-padrão SEM a rede pausada, no MESMO formato
+ * que o painel grava (JSON.stringify de array). Nunca deixa a lista vazia:
+ * o Instagram é a rede-fonte e fica.
+ */
+export function semPlataforma(
+  defaultPlatformsJson: string | null | undefined,
+  platform: string
+): string {
+  const lista = parseDefaultPlatforms(defaultPlatformsJson).filter((p) => p !== platform);
+  return JSON.stringify(lista.length > 0 ? lista : ["instagram"]);
 }
 
 /**
@@ -45,12 +108,17 @@ export interface DiagnosticoDia {
  * enqueue das 06:00 acabou de consumir o que o radar das 04:00 trouxe — 0 em
  * estoque com 5 descobertos hoje é um dia PRODUTIVO, não um radar seco.
  * Chamador antigo (sem `descobertosHoje`) mantém a regra do M-207.
+ *
+ * M-211 — uma rede quebrada também derruba o `ok`: o dia "publicou 3" mas
+ * uma das redes não recebeu nenhum — o dono precisa saber.
  */
 export function avaliaDia(input: {
   postsDoDia: number;
   estoqueVideo: number;
   /** Candidatos que o radar descobriu HOJE (dia BRT). Ausente = 0. */
   descobertosHoje?: number;
+  /** M-211 — resumo por rede do dia (publication_targets). Ausente = sem eixo de rede. */
+  falhasPorRede?: ReadonlyArray<FalhaRede>;
   alvo?: number;
   pisoVideo?: number;
 }): DiagnosticoDia {
@@ -59,7 +127,13 @@ export function avaliaDia(input: {
   const faltamPosts = Math.max(0, alvo - input.postsDoDia);
   const descobertos = input.descobertosHoje ?? 0;
   const radarSeco = input.estoqueVideo < piso && descobertos < piso;
-  return { ok: faltamPosts === 0 && !radarSeco, faltamPosts, radarSeco };
+  const quebradas = redesQuebradas(input.falhasPorRede ?? []);
+  return {
+    ok: faltamPosts === 0 && !radarSeco && quebradas.length === 0,
+    faltamPosts,
+    radarSeco,
+    redesQuebradas: quebradas,
+  };
 }
 
 /**
@@ -103,9 +177,12 @@ export function montaAviso(input: {
   tentouEnqueue: boolean;
   tentouVarredura: boolean;
   pisoVideo?: number;
+  /** M-211 — redes quebradas no dia; `pausada` = o motor já a tirou das redes-padrão. */
+  redesQuebradas?: ReadonlyArray<FalhaRede & { pausada?: boolean }>;
 }): { subject: string; html: string } {
   const { postsDoDia, alvo, estoqueVideo, tentouEnqueue, tentouVarredura } = input;
   const piso = input.pisoVideo ?? PISO_ESTOQUE_VIDEO;
+  const redes = input.redesQuebradas ?? [];
   const linhas: string[] = [];
   if (postsDoDia < alvo) {
     linhas.push(
@@ -121,10 +198,24 @@ export function montaAviso(input: {
         ` Sem vídeo não há reel — e sem reel não há Story.</li>`
     );
   }
+  for (const r of redes) {
+    const motivo = r.motivo ? ` Motivo: <i>${escapeHtml(r.motivo.slice(0, 160))}</i>.` : "";
+    linhas.push(
+      `<li><b>${r.platform}</b>: ${r.failed} envio(s) falharam hoje e nenhum saiu.${motivo}` +
+        (r.pausada
+          ? ` O motor <b>pausou esta rede</b> após ${DIAS_PARA_AUTOPAUSA} dias seguidos assim — reative em Configurações → Agenda do piloto → Redes quando o problema passar.`
+          : "") +
+        `</li>`
+    );
+  }
   const subject =
     postsDoDia < alvo
       ? `Postador: o dia está com ${postsDoDia} de ${alvo} posts`
-      : `Postador: estoque de vídeo baixo (${estoqueVideo})`;
+      : estoqueVideo < piso
+        ? `Postador: estoque de vídeo baixo (${estoqueVideo})`
+        : redes.length > 0
+          ? `Postador: ${redes.map((r) => r.platform).join(", ")} não publicou hoje (${redes[0].failed} falha(s))`
+          : `Postador: o dia precisa de atenção`;
   const html = `
     <p>A guarda diária tentou corrigir sozinha e não deu conta. O que está pendente:</p>
     <ul>${linhas.join("")}</ul>
@@ -133,6 +224,14 @@ export function montaAviso(input: {
       Silêncio significa que o dia está em ordem.
     </p>`;
   return { subject, html };
+}
+
+function escapeHtml(s: string): string {
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
 }
 
 /**

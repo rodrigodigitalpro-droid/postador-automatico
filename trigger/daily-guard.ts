@@ -32,7 +32,12 @@
 import { schedules, task, logger } from "@trigger.dev/sdk";
 import { and, eq, gte, lt, isNull, sql as raw } from "drizzle-orm";
 import { db } from "../src/db/client.js";
-import { publications, socialAccounts, viralCandidates } from "../src/db/schema.js";
+import {
+  publications,
+  publicationTargets,
+  socialAccounts,
+  viralCandidates,
+} from "../src/db/schema.js";
 // M-209 — o aviso é gravado em system_alerts antes da entrega (o e-mail
 // morria com 403 e 16/16 avisos se perderam sem deixar rastro).
 import { registraAlerta } from "../src/notifications/alert-log.js";
@@ -42,6 +47,10 @@ import {
   montaAviso,
   janelaDoDiaBrt,
   esperaAteQue,
+  redesQuebradas,
+  deveAutoPausar,
+  semPlataforma,
+  type FalhaRede,
   ALVO_POSTS_DIA,
   PISO_ESTOQUE_VIDEO,
 } from "../src/orchestration/daily-guard-core.js";
@@ -107,13 +116,37 @@ export const dailyGuardRunTask = task({
         .where(gte(viralCandidates.discoveredAt, de));
       return r[0]?.n ?? 0;
     };
+    // M-211 — resumo POR REDE dos alvos dos posts do dia. O TikTok ficou 11
+    // dias com 0/32 e ninguém soube: a publicação-mãe vira 'published' se
+    // qualquer rede publicou, e nada olhava publication_targets. O join por
+    // scheduled_for usa a MESMA janela BRT dos posts do dia.
+    const falhasPorRede = async (j: { de: Date; ate: Date }): Promise<FalhaRede[]> => {
+      const rows = await db
+        .select({
+          platform: publicationTargets.platform,
+          failed: raw<number>`count(*) filter (where ${publicationTargets.status} = 'failed')::int`,
+          published: raw<number>`count(*) filter (where ${publicationTargets.status} = 'published')::int`,
+          motivo: raw<string | null>`max(${publicationTargets.failureReason})`,
+        })
+        .from(publicationTargets)
+        .innerJoin(publications, eq(publicationTargets.publicationId, publications.id))
+        .where(and(gte(publications.scheduledFor, j.de), lt(publications.scheduledFor, j.ate)))
+        .groupBy(publicationTargets.platform);
+      return rows.map((r) => ({
+        platform: r.platform,
+        failed: r.failed ?? 0,
+        published: r.published ?? 0,
+        motivo: r.motivo ?? null,
+      }));
+    };
 
     // ── 1. MEDE ────────────────────────────────────────────────────────
     let postsDoDia = await contarPostsDoDia();
     let estoqueVideo = await contarEstoqueVideo();
     let descobertosHoje = await contarDescobertosHoje();
-    const antes = { postsDoDia, estoqueVideo, descobertosHoje };
-    let diag = avaliaDia({ postsDoDia, estoqueVideo, descobertosHoje });
+    let falhas = await falhasPorRede({ de, ate });
+    const antes = { postsDoDia, estoqueVideo, descobertosHoje, falhas };
+    let diag = avaliaDia({ postsDoDia, estoqueVideo, descobertosHoje, falhasPorRede: falhas });
 
     logger.info("daily-guard: estado do dia", { ...antes, ...diag });
     if (diag.ok) {
@@ -170,11 +203,51 @@ export const dailyGuardRunTask = task({
       }
     }
 
+    // ── M-211 — REDE QUEBRADA: 3 dias seguidos de 100% falha → PAUSA ────
+    // Consertar antes de avisar: quando a causa é externa (capacidade do
+    // provedor, bloqueio da rede), o conserto possível é parar de acumular
+    // falha muda. A rede sai das redes-padrão da conta; o dono reativa no
+    // painel quando o problema passar. Hoje já conta como 1 dia.
+    const pausadas: string[] = [];
+    for (const rede of diag.redesQuebradas) {
+      let dias = 1;
+      for (const k of [1, 2]) {
+        const j = janelaDoDiaBrt(new Date(agora.getTime() - k * 86_400_000));
+        const naquele = redesQuebradas(await falhasPorRede(j));
+        if (naquele.some((r) => r.platform === rede.platform)) dias++;
+      }
+      if (!deveAutoPausar(dias)) continue;
+      try {
+        const contas = await db
+          .select({ id: socialAccounts.id, defaultPlatforms: socialAccounts.defaultPlatforms })
+          .from(socialAccounts)
+          .where(eq(socialAccounts.isActive, true));
+        for (const c of contas) {
+          if (!(c.defaultPlatforms ?? "").includes(`"${rede.platform}"`)) continue;
+          await db
+            .update(socialAccounts)
+            .set({ defaultPlatforms: semPlataforma(c.defaultPlatforms, rede.platform) })
+            .where(eq(socialAccounts.id, c.id));
+          pausadas.push(rede.platform);
+          logger.error(
+            "daily-guard: M-211 — rede PAUSADA pelo motor após dias seguidos de 100% falha",
+            { platform: rede.platform, dias, socialAccountId: c.id, motivo: rede.motivo }
+          );
+        }
+      } catch (err) {
+        logger.error("daily-guard: M-211 — falha ao pausar rede", {
+          platform: rede.platform,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+
     // ── 3. RE-MEDE ─────────────────────────────────────────────────────
     postsDoDia = await contarPostsDoDia();
     estoqueVideo = await contarEstoqueVideo();
     descobertosHoje = await contarDescobertosHoje();
-    diag = avaliaDia({ postsDoDia, estoqueVideo, descobertosHoje });
+    falhas = await falhasPorRede({ de, ate });
+    diag = avaliaDia({ postsDoDia, estoqueVideo, descobertosHoje, falhasPorRede: falhas });
     logger.info("daily-guard: depois da tentativa", {
       postsDoDia,
       estoqueVideo,
@@ -197,6 +270,11 @@ export const dailyGuardRunTask = task({
       estoqueVideo,
       tentouEnqueue,
       tentouVarredura,
+      // M-211 — qual rede, quantas falhas, o motivo literal e se foi pausada.
+      redesQuebradas: diag.redesQuebradas.map((r) => ({
+        ...r,
+        pausada: pausadas.includes(r.platform),
+      })),
     });
     const alerta = await registraAlerta({
       source: "daily-guard",
@@ -220,6 +298,8 @@ export const dailyGuardRunTask = task({
       tentouVarredura,
       avisou: alerta.entregue,
       alertaId: alerta.id,
+      redesQuebradas: diag.redesQuebradas.map((r) => r.platform),
+      pausadas,
     };
   },
 });
