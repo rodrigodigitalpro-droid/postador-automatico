@@ -23,6 +23,11 @@ import {
   DEFAULT_PROFILE,
 } from "../src/niches/niche-profile.js";
 import { parseAutoPublishMode } from "../src/orchestration/auto-publish-mode.js";
+// M-214 — decisão PURA do formato pelo material; a lane tweet-print nasce desligada.
+import {
+  decideMaterialFormat,
+  tweetPrintLaneEnabled,
+} from "../src/orchestration/slot-material.js";
 // M-119c — o radar abastece o autopilot: no slot de reel, candidato viral
 // baixável vira tweet-reel automático (helpers com o claim/frase isolados em
 // src/intelligence pra este cron não ganhar queries difíceis de testar).
@@ -536,16 +541,22 @@ export const enqueueForActiveAccountsRunTask = task({
           // decisão. Kill-switch: MATERIAL_FIRST=off volta ao rodízio puro.
           let forceFormat: string | undefined;
           const materialFirst = envFlag("MATERIAL_FIRST", true);
-          const querVideo =
-            materialFirst &&
-            radarSupply.comVideo > radarReelsUsed &&
-            radarReelsUsed < RADAR_MAX_REELS &&
-            allowedFormats.includes("reel");
-          const querPrint =
-            materialFirst &&
-            !querVideo &&
-            radarSupply.xTextComFrase > radarPrintsUsed &&
-            allowedFormats.includes("image");
+          // M-214 — a lane tweet-print (format 'image') está DESLIGADA por
+          // padrão no piloto: alcance 4-7 em 7/7 posts da vida (mediana 5 vs
+          // 145 do reel), e cada um gera 2 skips (Story + YouTube). Doutrina
+          // M-187: slot vazio > post morto. TWEET_PRINT_LANE=on religa.
+          const material = decideMaterialFormat({
+            materialFirst,
+            comVideo: radarSupply.comVideo,
+            reelsUsed: radarReelsUsed,
+            maxReels: RADAR_MAX_REELS,
+            xTextComFrase: radarSupply.xTextComFrase,
+            printsUsed: radarPrintsUsed,
+            allowed: allowedFormats,
+            tweetPrintLane: tweetPrintLaneEnabled(),
+          });
+          const querVideo = material === "video";
+          const querPrint = material === "image";
 
           if (querVideo) {
             forceFormat = "video";
@@ -607,6 +618,7 @@ export const enqueueForActiveAccountsRunTask = task({
           // corpos do slot de reel; falha/ausência → geração normal abaixo.
           if (
             forceFormat === "image" &&
+            tweetPrintLaneEnabled() && // M-214
             envFlag("RADAR_AUTOPILOT", true) &&
             account.radarAutopilotEnabled !== false
           ) {
