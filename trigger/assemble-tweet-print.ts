@@ -36,7 +36,7 @@ import {
 import { generateImage } from "../src/media/image-generator.js";
 import { uploadToR2 } from "../src/r2-client.js";
 import { makeR2Key } from "../src/media/r2-keys.js";
-import { formatHashtags } from "../src/orchestration/publication-row.js";
+import { formatHashtags, fallbackHashtags } from "../src/orchestration/publication-row.js";
 import { composeTweetReelCaption } from "../src/media/tweet-reel-caption.js";
 import { generateTweetReelCopy } from "../src/generation/tweet-reel-copy.js";
 // M-201 — mesmo loader das lanes do radar; aqui alimenta o anti-fórmula.
@@ -443,14 +443,11 @@ export const assembleTweetPrint = task({
         sourcePlatform: candidate.sourcePlatform,
         sourceUrl: candidate.sourceUrl,
       });
-      const nicheTag = (niche || "")
-        .trim()
-        .toLowerCase()
-        .replace(/[^a-z0-9]/g, "");
+      // M-215 — nicho transliterado + denylist (ver assemble-tweet-reel).
       const hashtags =
         generatedCopy && generatedCopy.hashtags.length > 0
           ? formatHashtags(generatedCopy.hashtags)
-          : formatHashtags([nicheTag, "ia", "tecnologia"].filter(Boolean));
+          : fallbackHashtags(niche, ["ia", "tecnologia"]);
 
       // ── Agenda (M-138: post do radar NUNCA "agora" — próximo slot livre) ──
       // M-167 — o AUTOPILOT passa o slot dele; o cálculo abaixo é só do manual.

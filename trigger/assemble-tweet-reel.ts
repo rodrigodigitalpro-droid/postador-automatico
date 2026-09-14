@@ -50,7 +50,7 @@ import {
   buildStoryVariant,
   STORY_TRIM_SECONDS,
 } from "../src/media/story-variant.js";
-import { formatHashtags } from "../src/orchestration/publication-row.js";
+import { formatHashtags, fallbackHashtags } from "../src/orchestration/publication-row.js";
 import { composeTweetReelCaption } from "../src/media/tweet-reel-caption.js";
 import { generateTweetReelCopy } from "../src/generation/tweet-reel-copy.js";
 // M-201 — mesmo loader que as lanes do radar já usam para o anti-repetição de
@@ -539,14 +539,14 @@ export const assembleTweetReel = task({
       });
       // Hashtags: as GERADAS (específicas da notícia, já sanitizadas — denylist
       // + teto de 8 no tweet-reel-copy) quando a copy veio E sobrou tag após a
-      // limpeza; senão o trio do nicho (comportamento de hoje, byte a byte).
-      const nicheTag = (niche || "").trim().toLowerCase().replace(/[^a-z0-9]/g, "");
+      // limpeza; senão o fallback do nicho.
+      // M-215 — o fallback antigo apagava o acento ("#intelignciaartificial",
+      // 11 posts) e trazia "viral"/"reels" — tags da denylist do próprio motor
+      // (8 posts). Agora translitera e passa pela mesma sanitização da copy.
       const hashtags =
         generatedCopy && generatedCopy.hashtags.length > 0
           ? formatHashtags(generatedCopy.hashtags)
-          : formatHashtags(
-              [nicheTag, "viral", "reels"].filter((t) => t.length > 0)
-            );
+          : fallbackHashtags(niche, ["ia", "tecnologia"]);
 
       const publicationId = randomUUID();
       const now = new Date();

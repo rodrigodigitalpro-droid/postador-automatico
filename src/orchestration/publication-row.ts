@@ -12,6 +12,8 @@
  */
 import type { GeneratedContent } from "../schemas/generated-content.js";
 import type { ProducedMedia } from "./produce-media.js";
+// M-215 — o fallback de hashtags passa pela MESMA denylist da copy gerada.
+import { sanitizeHashtags } from "../generation/anti-slop-guard.js";
 import type { NewPublication } from "../db/schema.js";
 
 /**
@@ -22,6 +24,38 @@ export function formatHashtags(hashtags: string[]): string {
   return hashtags
     .map((h) => (h.startsWith("#") ? h : `#${h}`))
     .join(" ");
+}
+
+/**
+ * M-215 — hashtag do NICHO: translitera acentos (NFD) antes de filtrar.
+ * O filtro antigo /[^a-z0-9]/ APAGAVA o acento — "Inteligência Artificial"
+ * virou "#intelignciaartificial" em 11 posts publicados. PURA.
+ */
+export function nicheHashtag(niche: string | null | undefined): string {
+  return (niche ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
+}
+
+/**
+ * M-215 — hashtags de FALLBACK (quando a copy gerada não trouxe nenhuma):
+ * nicho transliterado + extras, tudo passando por sanitizeHashtags — a
+ * denylist do próprio motor. "#viral #reels" (ambas na denylist) saíram em 8
+ * posts porque formatHashtags só prefixa '#'. Sem tag boa → string vazia:
+ * melhor nenhuma hashtag que tag de spam. PURA.
+ */
+export function fallbackHashtags(
+  niche: string | null | undefined,
+  extras: readonly string[]
+): string {
+  const candidatas = Array.from(
+    new Set([nicheHashtag(niche), ...extras.map((e) => e.trim().toLowerCase())])
+  ).filter((t) => t.length > 0);
+  const { hashtags } = sanitizeHashtags(candidatas);
+  return formatHashtags(hashtags);
 }
 
 /**
