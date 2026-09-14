@@ -959,3 +959,74 @@ export type EnqueueLane =
   | 'geracao-normal'
   | 'slot-ocupado'
   | 'vazio';
+
+// ============================================================
+// M-209 — LOG DE ALERTAS (system_alerts).
+// O motor ESCREVE (watchdog, daily-guard, send-weekly-report, collect-insights,
+// publish-approved); o painel LÊ (card "Alertas" no dashboard).
+//
+// Por que existe: o Resend rejeitava todo e-mail com 403 (domínio não
+// verificado) e NENHUM alerta chegou ao dono em 9 semanas — sem que nada no
+// produto mostrasse isso. A regra: o alerta é GRAVADO antes de qualquer
+// tentativa de entrega; a entrega é best-effort e registra como foi.
+// Espelhado em src/db/schema.ts (motor) — manter em sincronia.
+// ============================================================
+export const systemAlerts = pgTable(
+  'system_alerts',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    // Dono a quem o alerta diz respeito (null = operacional/global).
+    userId: text('user_id'),
+    // Quem gerou: 'watchdog' | 'daily-guard' | 'send-weekly-report' | ...
+    source: text('source').notNull(),
+    // 'info' | 'warn' | 'error'
+    severity: text('severity').notNull(),
+    subject: text('subject').notNull(),
+    body: text('body').notNull(),
+    // 'domain' (remetente próprio) | 'sandbox' (onboarding@resend.dev) | null.
+    deliveredVia: text('delivered_via'),
+    deliveredAt: timestamp('delivered_at', { withTimezone: true }),
+    // Motivo da não-entrega.
+    error: text('error'),
+  },
+  (t) => [
+    index('system_alerts_created_idx').on(t.createdAt),
+    index('system_alerts_user_created_idx').on(t.userId, t.createdAt),
+  ],
+);
+
+export type SystemAlert = typeof systemAlerts.$inferSelect;
+export type NewSystemAlert = typeof systemAlerts.$inferInsert;
+
+// ============================================================
+// M-213 — TELEMETRIA DO RADAR (radar_runs): uma linha por execução do
+// discover-viral-clips (cron, resgate da guarda ou manual). Separa "rodou e
+// achou 0" de "não rodou" — em 9 de 22 dias o radar inseriu 0 candidatos e
+// o dado não permitia dizer qual dos dois aconteceu.
+// Espelhado em src/db/schema.ts (motor) — manter em sincronia.
+// ============================================================
+export const radarRuns = pgTable(
+  'radar_runs',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ranAt: timestamp('ran_at', { withTimezone: true }).defaultNow().notNull(),
+    userId: text('user_id').notNull(),
+    // 'cron' | 'guard' | 'manual'
+    trigger: text('trigger').notNull(),
+    seed: integer('seed'),
+    seedOffset: integer('seed_offset').notNull().default(0),
+    found: integer('found').notNull().default(0),
+    rejectedHeuristic: integer('rejected_heuristic').notNull().default(0),
+    deduped: integer('deduped').notNull().default(0),
+    rejectedJudge: integer('rejected_judge').notNull().default(0),
+    inserted: integer('inserted').notNull().default(0),
+    expired: integer('expired').notNull().default(0),
+    durationMs: integer('duration_ms'),
+    error: text('error'),
+  },
+  (t) => [index('radar_runs_user_ran_idx').on(t.userId, t.ranAt)],
+);
+
+export type RadarRun = typeof radarRuns.$inferSelect;
+export type NewRadarRun = typeof radarRuns.$inferInsert;

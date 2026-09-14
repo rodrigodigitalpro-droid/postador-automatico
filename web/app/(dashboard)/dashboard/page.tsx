@@ -3,13 +3,14 @@ import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { auth } from '@/lib/auth';
 import { db } from '@/lib/db';
-import { publications, socialAccounts, publicationTargets } from '@/db/schema';
-import { eq, and, desc, inArray } from 'drizzle-orm';
+import { publications, socialAccounts, publicationTargets, systemAlerts } from '@/db/schema';
+import { eq, and, desc, inArray, or, isNull } from 'drizzle-orm';
 import { CheckCircle2, AlertTriangle, Rocket } from 'lucide-react';
 import { PublicationTimeline } from '@/components/publication-timeline';
 import { ConnectInstagramButton } from '@/components/connect-instagram-button';
 import { AutopilotModeCard } from '@/components/autopilot-mode-card';
 import { ReadyStatusPanel } from '@/components/ready-status-panel';
+import { SystemAlertsCard } from '@/components/system-alerts-card';
 import { AutoRefresh } from '@/components/auto-refresh';
 import { PageHeader } from '@/components/page-header';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -42,6 +43,23 @@ export default async function DashboardPage({
   const plan = toPlan(subscription.plan);
   // W-26 — paywall: sem plano ativo/trial válido, geração e publicação pausam.
   const entitled = hasActiveAccess(subscription);
+
+  // M-209 — alertas que o motor gravou (entregues por e-mail ou não). Os
+  // operacionais (user_id null) também aparecem: hoje o dono é o operador.
+  const recentAlerts = await db
+    .select({
+      id: systemAlerts.id,
+      createdAt: systemAlerts.createdAt,
+      source: systemAlerts.source,
+      severity: systemAlerts.severity,
+      subject: systemAlerts.subject,
+      deliveredVia: systemAlerts.deliveredVia,
+      error: systemAlerts.error,
+    })
+    .from(systemAlerts)
+    .where(or(eq(systemAlerts.userId, userId), isNull(systemAlerts.userId)))
+    .orderBy(desc(systemAlerts.createdAt))
+    .limit(10);
 
   // Buscar contas sociais do usuário
   const userSocialAccounts = await db
@@ -337,6 +355,9 @@ export default async function DashboardPage({
           lastPublishedPlatform={lastPublishedPlatform}
         />
       )}
+
+      {/* M-209 — o que o motor tentou te dizer (entregue por e-mail ou não). */}
+      {primaryAccount && <SystemAlertsCard alerts={recentAlerts} />}
 
       {/* M-63 — "O que o Postador fez" reorganizado: PASSADO · PRESENTE · FUTURO,
           com edição/cancelamento antecipado dos próximos posts. Substitui o

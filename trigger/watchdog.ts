@@ -1,9 +1,16 @@
 // trigger/watchdog.ts
 import { schedules, logger, runs } from "@trigger.dev/sdk";
-import { asc, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { db } from "../src/db/client.js";
-import { users, viralCandidates } from "../src/db/schema.js";
-import { sendEmail } from "../src/notifications/resend.js";
+import { viralCandidates } from "../src/db/schema.js";
+// M-209 — o alerta é gravado em system_alerts ANTES de tentar o e-mail, e
+// avisar nunca derruba o vigia (caso real: 6/6 runs FAILED ao alertar).
+import { registraAlerta, resolveAlertEmail } from "../src/notifications/alert-log.js";
+
+// resolveAlertEmail morava aqui (exportada desde o M-207 para a guarda usar o
+// MESMO destinatário). Mudou para src/notifications/alert-log.ts no M-209;
+// segue re-exportada para não quebrar quem importava daqui.
+export { resolveAlertEmail };
 
 /** Janela de varredura. Cron 30min + janela 40min = sobreposição proposital
  *  (preferimos alerta duplicado a falha não-alertada). */
@@ -48,11 +55,14 @@ export function formatBreakdown(failures: Array<{ task: string }>): string {
  *   3. Se houver falha em qualquer frente → e-mail imediato ao operador.
  *
  * Destinatário: ALERT_EMAIL (env) ou, na ausência, o e-mail do usuário mais
- * antigo do banco (o fundador). RESEND_API_KEY ausente → throw (run vermelho
- * — o vigia nunca falha em silêncio).
+ * antigo do banco (o fundador).
  *
- * Auto-exclusão: runs do próprio watchdog não geram alerta (evita loop de
- * e-mail caso o envio falhe e o run fique vermelho).
+ * M-209 — o vigia NUNCA morre ao avisar: o alerta é gravado em system_alerts
+ * (visível no painel) e a entrega por e-mail é best-effort. Antes, o
+ * sendEmail lançava (Resend 403) e o run terminava FAILED — 100% das vezes em
+ * que havia algo a avisar, o vigia morreu em vez de avisar. Por isso a
+ * auto-exclusão de runs do próprio watchdog também saiu: sem throw no envio
+ * não há loop, e um watchdog que falhe por outro motivo merece ser visto.
  *
  * Limite: o watchdog roda DENTRO do Trigger.dev — se o projeto inteiro parar
  * de agendar, ele também para. Cobertura externa adicional é o item F-7
@@ -64,19 +74,11 @@ export const watchdogTask = schedules.task({
   id: "watchdog",
   cron: "*/30 * * * *",
   run: async () => {
-    const apiKey = process.env.RESEND_API_KEY;
-    if (!apiKey) {
-      throw new Error(
-        "watchdog: RESEND_API_KEY ausente — alertas de produção NÃO serão enviados. Configure no Trigger.dev."
-      );
-    }
-
     // ── 1. Runs com falha na janela ──
     const failures: Array<{ task: string; status: string; id: string }> = [];
     try {
       const page = await runs.list({ period: SCAN_WINDOW, limit: 100 });
       for (const r of page.data) {
-        if (r.taskIdentifier === "watchdog") continue; // auto-exclusão
         if (FAILURE_STATUSES.has(String(r.status))) {
           failures.push({
             task: r.taskIdentifier ?? "?",
@@ -154,13 +156,6 @@ export const watchdogTask = schedules.task({
     let alerted = false;
 
     if (hasProblem) {
-      const to = await resolveAlertEmail();
-      if (!to) {
-        throw new Error(
-          "watchdog: problema detectado mas sem destinatário (defina ALERT_EMAIL ou cadastre um usuário)."
-        );
-      }
-
       const lines: string[] = [];
       if (failures.length > 0) {
         lines.push(`<p><strong>${failures.length} run(s) com falha</strong> nos últimos ${SCAN_WINDOW}:</p>`);
@@ -189,18 +184,24 @@ export const watchdogTask = schedules.task({
         `<p>Painel do motor: <a href="https://cloud.trigger.dev">cloud.trigger.dev</a></p>`
       );
 
-      await sendEmail(apiKey, {
-        to,
+      // M-209 — grava SEMPRE; entrega se puder; nunca lança.
+      const alerta = await registraAlerta({
+        source: "watchdog",
+        severity: "error",
         subject: `🚨 Postador: ${failures.length > 0 ? `${failures.length} falha(s) no motor` : "painel fora do ar"}`,
         html: `<div style="font-family:sans-serif;font-size:14px;color:#111">${lines.join("\n")}</div>`,
+        to: await resolveAlertEmail(),
       });
-      alerted = true;
-      logger.error("watchdog: ALERTA enviado", {
+      alerted = alerta.entregue;
+      logger.error("watchdog: ALERTA registrado", {
         failedRuns: failures.length,
         // AUD-F9 — breakdown por task também no log estruturado do run.
         breakdown: failures.length > 0 ? formatBreakdown(failures) : "",
         healthOk,
-        to: "(oculto)",
+        gravado: alerta.gravado,
+        entregue: alerta.entregue,
+        via: alerta.via,
+        erroEntrega: alerta.erro,
       });
     } else {
       logger.info("watchdog: tudo saudável", { healthOk });
@@ -209,27 +210,3 @@ export const watchdogTask = schedules.task({
     return { failedRuns: failures.length, healthOk, alerted };
   },
 });
-
-/**
- * ALERT_EMAIL (env) ou o e-mail do usuário mais antigo (fundador).
- *
- * EXPORTADA desde o M-207: a guarda diária precisa do MESMO destinatário, e
- * duplicar a regra criaria duas verdades — a segunda inevitavelmente lendo
- * um env diferente e ficando muda. (Foi o que quase aconteceu: a 1ª versão
- * do daily-guard lia WATCHDOG_ALERT_EMAIL, que não existe no .env, e teria
- * nascido sem conseguir avisar ninguém.)
- */
-export async function resolveAlertEmail(): Promise<string | null> {
-  const fromEnv = process.env.ALERT_EMAIL;
-  if (fromEnv && fromEnv.includes("@")) return fromEnv;
-  try {
-    const rows = await db
-      .select({ email: users.email })
-      .from(users)
-      .orderBy(asc(users.id))
-      .limit(1);
-    return rows[0]?.email ?? null;
-  } catch {
-    return null;
-  }
-}

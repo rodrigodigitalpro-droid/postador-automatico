@@ -11,7 +11,8 @@ import {
   users,
 } from "../src/db/schema.js";
 import { fetchYouTubeComplianceStatuses } from "../src/publish/youtube-client.js";
-import { sendEmail } from "../src/notifications/resend.js";
+// M-209 — alerta gravado em system_alerts antes da entrega por e-mail.
+import { registraAlerta } from "../src/notifications/alert-log.js";
 import {
   fetchMediaInsights,
   computeEngagementRate,
@@ -354,31 +355,26 @@ export const collectInsightsTask = schedules.task({
             );
           }
 
-          // Alerta o dono por e-mail (best-effort; nunca derruba a coleta).
+          // Alerta o dono (M-209: gravado no painel; e-mail best-effort).
           if (blockedNow.length > 0) {
-            const apiKey = process.env.RESEND_API_KEY;
             const [owner] = await db
               .select({ email: users.email })
               .from(users)
               .where(eq(users.id, userId))
               .limit(1);
-            if (apiKey && owner?.email) {
-              await sendEmail(apiKey, {
-                to: owner.email,
-                subject: `⚠️ Postador: ${blockedNow.length} Short(s) bloqueado(s) pelo YouTube`,
-                html:
-                  `<div style="font-family:sans-serif;font-size:14px;color:#111">` +
-                  `<p>O YouTube bloqueou Short(s) publicados (Content ID — em geral, música reivindicada):</p>` +
-                  `<ul>${blockedNow.map((b) => `<li>${b}</li>`).join("")}</ul>` +
-                  `<p>O status no painel foi atualizado para "falhou" nessas redes. ` +
-                  `Você pode contestar a claim no YouTube Studio com o certificado da licença da faixa.</p></div>`,
-              }).catch((e) => {
-                logger.warn(
-                  "collect-insights: M-139 — e-mail de bloqueio falhou (segue)",
-                  { error: e instanceof Error ? e.message : String(e) }
-                );
-              });
-            }
+            await registraAlerta({
+              source: "collect-insights",
+              severity: "warn",
+              userId,
+              to: owner?.email ?? null,
+              subject: `⚠️ Postador: ${blockedNow.length} Short(s) bloqueado(s) pelo YouTube`,
+              html:
+                `<div style="font-family:sans-serif;font-size:14px;color:#111">` +
+                `<p>O YouTube bloqueou Short(s) publicados (Content ID — em geral, música reivindicada):</p>` +
+                `<ul>${blockedNow.map((b) => `<li>${b}</li>`).join("")}</ul>` +
+                `<p>O status no painel foi atualizado para "falhou" nessas redes. ` +
+                `Você pode contestar a claim no YouTube Studio com o certificado da licença da faixa.</p></div>`,
+            });
           }
         } catch (err) {
           logger.warn(

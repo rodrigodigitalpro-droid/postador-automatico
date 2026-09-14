@@ -33,7 +33,9 @@ import { schedules, task, logger } from "@trigger.dev/sdk";
 import { and, eq, gte, lt, isNull, sql as raw } from "drizzle-orm";
 import { db } from "../src/db/client.js";
 import { publications, socialAccounts, viralCandidates } from "../src/db/schema.js";
-import { sendEmail } from "../src/notifications/resend.js";
+// M-209 — o aviso é gravado em system_alerts antes da entrega (o e-mail
+// morria com 403 e 16/16 avisos se perderam sem deixar rastro).
+import { registraAlerta } from "../src/notifications/alert-log.js";
 // M-207 — as REGRAS puras vivem no core (testáveis sem banco nem SDK).
 import {
   avaliaDia,
@@ -152,15 +154,9 @@ export const dailyGuardRunTask = task({
     }
 
     // ── 4. AVISA (só agora) ────────────────────────────────────────────
-    const apiKey = process.env.RESEND_API_KEY;
-    const destino = await resolveAlertEmail();
-    if (!apiKey || !destino) {
-      logger.warn("daily-guard: problema aberto mas sem canal de aviso configurado", {
-        temApiKey: !!apiKey,
-        temDestino: !!destino,
-      });
-      return { ok: false, postsDoDia, estoqueVideo, tentouEnqueue, tentouVarredura, avisou: false };
-    }
+    // M-209 — registraAlerta grava SEMPRE (aparece no painel) e entrega se
+    // houver canal; nunca lança. Antes, sem RESEND_API_KEY ou com 403 do
+    // Resend, o aviso simplesmente sumia.
     const { subject, html } = montaAviso({
       postsDoDia,
       alvo: ALVO_POSTS_DIA,
@@ -168,16 +164,29 @@ export const dailyGuardRunTask = task({
       tentouEnqueue,
       tentouVarredura,
     });
-    try {
-      await sendEmail(apiKey, { to: destino, subject, html });
-      logger.info("daily-guard: aviso enviado", { subject });
-    } catch (err) {
-      logger.error("daily-guard: falha ao enviar aviso", {
-        error: err instanceof Error ? err.message : String(err),
-      });
-      return { ok: false, postsDoDia, estoqueVideo, tentouEnqueue, tentouVarredura, avisou: false };
-    }
-    return { ok: false, postsDoDia, estoqueVideo, tentouEnqueue, tentouVarredura, avisou: true };
+    const alerta = await registraAlerta({
+      source: "daily-guard",
+      severity: "warn",
+      subject,
+      html,
+      to: await resolveAlertEmail(),
+    });
+    logger.warn("daily-guard: aviso registrado", {
+      subject,
+      gravado: alerta.gravado,
+      entregue: alerta.entregue,
+      via: alerta.via,
+      erroEntrega: alerta.erro,
+    });
+    return {
+      ok: false,
+      postsDoDia,
+      estoqueVideo,
+      tentouEnqueue,
+      tentouVarredura,
+      avisou: alerta.entregue,
+      alertaId: alerta.id,
+    };
   },
 });
 

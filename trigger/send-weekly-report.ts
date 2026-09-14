@@ -14,6 +14,9 @@ import {
   renderWeeklyReportHtml,
 } from "../src/reporting/weekly-report.js";
 import { sendEmail, EMAIL_FROM } from "../src/notifications/resend.js";
+// M-209 — sent:0 com contas é FALHA (run vermelho + alerta), não sucesso.
+import { registraAlerta } from "../src/notifications/alert-log.js";
+import { relatorioSemanalFalhou } from "../src/notifications/alert-log-core.js";
 
 const FROM = EMAIL_FROM;
 const WINDOW_DAYS = 7;
@@ -203,6 +206,22 @@ export const sendWeeklyReportTask = task({
     }
 
     logger.info("send-weekly-report: concluído", { sent, skipped, failed });
+
+    // M-209 — 9/9 runs devolviam {sent:0, failed:1} e terminavam VERDES; o
+    // watchdog só olha status de run, então 9 semanas sem relatório passaram
+    // invisíveis. Agora: registra o alerta (fica no painel mesmo sem e-mail)
+    // e LANÇA — o run fica vermelho e o vigia enxerga.
+    if (relatorioSemanalFalhou(sent, accounts.length)) {
+      await registraAlerta({
+        source: "send-weekly-report",
+        severity: "error",
+        subject: "Relatório semanal não foi entregue",
+        html: `<p>O motor tentou enviar o relatório semanal para ${accounts.length} conta(s) e nenhum e-mail saiu (falhas: ${failed}, puladas: ${skipped}).</p><p>Causa mais comum: domínio não verificado no Resend. Verifique <code>postadorautomatico.com</code> em resend.com/domains.</p>`,
+      });
+      throw new Error(
+        `send-weekly-report: 0 de ${accounts.length} relatórios entregues (failed=${failed}, skipped=${skipped})`
+      );
+    }
     return { sent, skipped, failed };
   },
 });

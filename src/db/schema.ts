@@ -664,3 +664,55 @@ export type EnqueueLane =
   | "geracao-normal"
   | "slot-ocupado"
   | "vazio";
+
+// M-209 — LOG DE ALERTAS (system_alerts). O motor ESCREVE; o painel LÊ.
+// Espelha web/db/schema.ts — manter em sincronia (mesmas colunas, mesmos índices).
+// Regra: o alerta é GRAVADO antes de qualquer tentativa de entrega por e-mail.
+export const systemAlerts = pgTable(
+  "system_alerts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+    userId: text("user_id"),
+    source: text("source").notNull(),
+    severity: text("severity").notNull(),
+    subject: text("subject").notNull(),
+    body: text("body").notNull(),
+    deliveredVia: text("delivered_via"),
+    deliveredAt: timestamp("delivered_at", { withTimezone: true }),
+    error: text("error"),
+  },
+  (t) => [
+    index("system_alerts_created_idx").on(t.createdAt),
+    index("system_alerts_user_created_idx").on(t.userId, t.createdAt),
+  ]
+);
+
+export type SystemAlert = typeof systemAlerts.$inferSelect;
+export type NewSystemAlert = typeof systemAlerts.$inferInsert;
+
+// M-213 — TELEMETRIA DO RADAR (radar_runs): uma linha por execução do
+// discover-viral-clips. Espelha web/db/schema.ts — manter em sincronia.
+export const radarRuns = pgTable(
+  "radar_runs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    ranAt: timestamp("ran_at", { withTimezone: true }).defaultNow().notNull(),
+    userId: text("user_id").notNull(),
+    trigger: text("trigger").notNull(),
+    seed: integer("seed"),
+    seedOffset: integer("seed_offset").notNull().default(0),
+    found: integer("found").notNull().default(0),
+    rejectedHeuristic: integer("rejected_heuristic").notNull().default(0),
+    deduped: integer("deduped").notNull().default(0),
+    rejectedJudge: integer("rejected_judge").notNull().default(0),
+    inserted: integer("inserted").notNull().default(0),
+    expired: integer("expired").notNull().default(0),
+    durationMs: integer("duration_ms"),
+    error: text("error"),
+  },
+  (t) => [index("radar_runs_user_ran_idx").on(t.userId, t.ranAt)]
+);
+
+export type RadarRun = typeof radarRuns.$inferSelect;
+export type NewRadarRun = typeof radarRuns.$inferInsert;
