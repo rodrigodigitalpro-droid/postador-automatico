@@ -35,6 +35,8 @@ import {
 } from "../src/publish/zernio-client.js";
 import { decryptToken, encryptToken } from "../src/crypto/token-crypto.js";
 import { sendEmail, EMAIL_FROM } from "../src/notifications/resend.js";
+// M-209/M-210 — alertas gravados em system_alerts (painel) + e-mail best-effort.
+import { registraAlerta } from "../src/notifications/alert-log.js";
 import {
   buildAlreadyPublishedMap,
   buildUncertainProcessingSet,
@@ -47,6 +49,7 @@ import {
 import {
   refreshLongLivedToken,
   decideOn190,
+  deveDesativarContaSecundaria,
 } from "../src/orchestration/refresh-token-core.js";
 import { detectCtaViolationsInText } from "../src/generation/quality-gate.js";
 import { stripSystemAppends } from "../src/publish/strip-system-appends.js";
@@ -759,6 +762,45 @@ export const publishApprovedRunTask = task({
                 unavailable: targetErr instanceof PlatformUnavailableError,
                 error: reason,
               });
+              // M-210 — token morto (190) numa rede com conta PRÓPRIA (Threads):
+              // desativa a conta e avisa. Antes: 'failed' mudo — e a rede que
+              // mais entrega (72 posts/30d) morreria em silêncio no dia em que
+              // o token de 60 dias vencesse. facebook/instagram_story usam a
+              // conta do Instagram; o 190 delas é tratado pelo alvo primário.
+              if (
+                account &&
+                deveDesativarContaSecundaria({
+                  platform,
+                  accountPlatform: account.platform,
+                  metaCode: metaCodeSec,
+                })
+              ) {
+                try {
+                  await db
+                    .update(socialAccounts)
+                    .set({ isActive: false })
+                    .where(eq(socialAccounts.id, account.id));
+                  logger.error(
+                    "publish-approved: M-210 — TOKEN INVÁLIDO (190) em rede secundária; conta DESATIVADA, requer reconexão",
+                    { publicationId: pub.id, platform, socialAccountId: account.id }
+                  );
+                } catch (deactivateErr) {
+                  logger.error("publish-approved: M-210 — falha ao desativar conta secundária", {
+                    platform,
+                    error:
+                      deactivateErr instanceof Error
+                        ? deactivateErr.message
+                        : String(deactivateErr),
+                  });
+                }
+                await registraAlerta({
+                  source: "publish-approved",
+                  severity: "error",
+                  userId: pub.userId,
+                  subject: `Acesso ao ${platform} expirou — reconecte no painel`,
+                  html: `<p>A rede recusou o token do <b>${platform}</b> (erro 190) ao publicar. A conta foi desativada para não acumular falhas; reconecte em <b>Configurações → Conexões</b> para voltar a publicar nessa rede.</p>`,
+                });
+              }
             }
           }
         }
