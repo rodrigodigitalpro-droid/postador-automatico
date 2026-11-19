@@ -1,14 +1,12 @@
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { db } from "@/lib/db";
-import { users, sessions, accounts, verifications } from "@/db/schema";
-import { Resend } from "resend";
+import { users, sessions, accounts, verifications, systemAlerts } from "@/db/schema";
+import { googleProviderFromEnv, sendAuthEmail, type InsertAlert } from "@/lib/auth-email";
 
-const resendApiKey = process.env.RESEND_API_KEY;
-if (!resendApiKey) {
-  throw new Error('RESEND_API_KEY environment variable is not set');
-}
-const resend = new Resend(resendApiKey);
+// W-52 — Resend é lazy (lib/auth-email.ts): faltar RESEND_API_KEY não derruba
+// mais o import; a falha de envio vira Sentry + linha em system_alerts.
+const insertAuthAlert: InsertAlert = (alert) => db.insert(systemAlerts).values(alert);
 
 export const auth = betterAuth({
   baseURL: process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000",
@@ -22,38 +20,34 @@ export const auth = betterAuth({
     // W-02 — recuperação de senha. Mesmo padrão fire-and-forget do e-mail
     // de verificação (não usar await — previne timing attacks).
     sendResetPassword: async ({ user, url }) => {
-      void resend.emails
-        .send({
-          from: "Postador Automático <noreply@postadorautomatico.com>",
+      void sendAuthEmail(
+        "reset-password",
+        {
           to: user.email,
           subject: "Redefina sua senha",
           html: `<p>Recebemos um pedido para redefinir sua senha. Clique <a href="${url}">aqui</a> para criar uma nova senha. Se não foi você, ignore este e-mail.</p>`,
-        })
-        .catch((err) => {
-          console.error('[auth] Failed to send reset password email to', user.email, err);
-        });
+        },
+        insertAuthAlert,
+      );
     },
   },
   emailVerification: {
     sendVerificationEmail: async ({ user, url }) => {
       // NÃO usar await aqui — previne timing attacks (RESEARCH.md §1)
-      void resend.emails.send({
-        from: "Postador Automático <noreply@postadorautomatico.com>",
-        to: user.email,
-        subject: "Verifique seu email",
-        html: `<p>Clique <a href="${url}">aqui</a> para ativar sua conta.</p>`,
-      }).catch((err) => {
-        console.error('[auth] Failed to send verification email to', user.email, err);
-      });
+      void sendAuthEmail(
+        "verification",
+        {
+          to: user.email,
+          subject: "Verifique seu email",
+          html: `<p>Clique <a href="${url}">aqui</a> para ativar sua conta.</p>`,
+        },
+        insertAuthAlert,
+      );
     },
     sendOnSignUp: true,
   },
-  socialProviders: {
-    google: {
-      clientId: process.env.GOOGLE_CLIENT_ID!,
-      clientSecret: process.env.GOOGLE_CLIENT_SECRET!,
-    },
-  },
+  // W-52 — Google só entra com GOOGLE_CLIENT_ID e GOOGLE_CLIENT_SECRET.
+  socialProviders: googleProviderFromEnv(),
   user: {
     additionalFields: {
       onboardingCompleted: {
