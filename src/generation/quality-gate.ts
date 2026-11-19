@@ -12,7 +12,7 @@
 import { GoogleGenerativeAI } from "@google/generative-ai";
 // M-136 — módulo-FOLHA (não importa nada do projeto): usar o fallback daqui
 // não cria ciclo com gemini-client (que importa scoreContentQuality daqui).
-import { withModelFallback } from "./model-fallback.js";
+import { withModelFallback, judgeGenerationConfig } from "./model-fallback.js";
 import type { GeneratedContent } from "../schemas/generated-content.js";
 import {
   selectLensesForPost,
@@ -355,6 +355,7 @@ export async function scoreContentQuality(
             generationConfig: {
               responseMimeType: "application/json",
               temperature: 0, // avaliação consistente entre execuções
+              ...judgeGenerationConfig(), // M-223 — juiz sem thinking (flag)
             },
           })
           .generateContent(buildQualityGatePrompt(content, niche, lenses)),

@@ -35,6 +35,7 @@ import { detectHardSlopInText } from "../generation/anti-slop-guard.js";
 import {
   withModelFallback,
   GEMINI_PRIMARY_MODEL,
+  judgeGenerationConfig,
 } from "../generation/model-fallback.js";
 
 /** Input do gerador de rascunho. */
@@ -158,7 +159,8 @@ export async function generateCommentDraft(
       const genAI = new GoogleGenerativeAI(apiKey);
       const model = genAI.getGenerativeModel({
         model: modelName,
-        generationConfig: { temperature: 0.7 },
+        // M-223 — rascunho curto sem thinking (flag GEMINI_JUDGE_THINKING)
+        generationConfig: { temperature: 0.7, ...judgeGenerationConfig() },
       });
       const result = await model.generateContent(buildCommentDraftPrompt(input));
       return result.response.text();

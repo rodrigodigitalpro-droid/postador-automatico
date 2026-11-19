@@ -27,6 +27,30 @@ export const GEMINI_FALLBACK_MODEL =
   process.env.GEMINI_FALLBACK_MODEL ?? "gemini-2.5-flash-lite";
 
 /**
+ * M-223 — "thinking" desligado nos JUÍZES e RESPOSTAS curtas (quality-gate,
+ * resposta/rascunho de comentário, frase do radar, reescrita de legenda). O
+ * gemini-2.5-flash pensa por padrão: tokens de raciocínio contam na cota grátis
+ * e somam segundos a tarefas de classificação/texto curto que não ganham com
+ * isso. Flag GEMINI_JUDGE_THINKING="0" → `thinkingBudget: 0`; vazio/"default"
+ * (ou qualquer outro valor) → `{}` = comportamento atual. Lida a cada chamada
+ * (não no load) para os testes poderem alternar.
+ *
+ * NÃO usar em visual-qa nem na geração criativa (lá o raciocínio paga a conta).
+ *
+ * O SDK @google/generative-ai 0.24 não tipa `thinkingConfig`, mas repassa o
+ * generationConfig cru ao REST. Os chamadores fazem SPREAD deste retorno no
+ * literal do generationConfig (spread não sofre checagem de propriedade
+ * excedente) — sem migrar SDK e sem cast espalhado. Lido via process.env
+ * direto porque este módulo-folha não importa nada (nem src/config/env.ts).
+ */
+export function judgeGenerationConfig(): {
+  thinkingConfig?: { thinkingBudget: number };
+} {
+  const raw = (process.env.GEMINI_JUDGE_THINKING ?? "").trim();
+  return raw === "0" ? { thinkingConfig: { thinkingBudget: 0 } } : {};
+}
+
+/**
  * Detecta erro de QUOTA/rate-limit do Gemini (429 / RESOURCE_EXHAUSTED).
  * O retry padrão do Trigger.dev usa backoff de 1–10s — rápido demais para
  * quota, que reseta em janelas de minutos. Sem isso, as 3 tentativas queimam

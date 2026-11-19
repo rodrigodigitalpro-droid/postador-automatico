@@ -18,7 +18,10 @@ import { GoogleGenerativeAI } from "@google/generative-ai";
 import { META_GRAPH_BASE } from "../publish/meta-api-version.js";
 import type { Strategy } from "../orchestration/editorial-planner.js";
 import { detectHardSlopInText } from "../generation/anti-slop-guard.js";
-import { withModelFallback } from "../generation/model-fallback.js";
+import {
+  withModelFallback,
+  judgeGenerationConfig,
+} from "../generation/model-fallback.js";
 
 const REPLY_MODEL = process.env.GEMINI_MODEL ?? "gemini-2.5-flash";
 
@@ -210,7 +213,8 @@ export async function generateCommentReply(input: {
         genAI
           .getGenerativeModel({
             model: modelName,
-            generationConfig: { temperature: 0.7 },
+            // M-223 — resposta curta sem thinking (flag GEMINI_JUDGE_THINKING)
+            generationConfig: { temperature: 0.7, ...judgeGenerationConfig() },
           })
           .generateContent(buildReplyPrompt(input)),
       REPLY_MODEL

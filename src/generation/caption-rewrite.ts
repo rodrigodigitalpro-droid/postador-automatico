@@ -17,7 +17,7 @@
 //   • slop duro (detectHardSlopInText) → mantém a original;
 //   • idêntica → sem mudança (null).
 import { GoogleGenerativeAI } from "@google/generative-ai";
-import { withModelFallback } from "./model-fallback.js";
+import { withModelFallback, judgeGenerationConfig } from "./model-fallback.js";
 import { detectCtaViolationsInText } from "./quality-gate.js";
 import { detectHardSlopInText } from "./anti-slop-guard.js";
 
@@ -67,7 +67,8 @@ export async function rewriteCaptionFromEditorNotes(input: {
         .getGenerativeModel({
           model: modelName,
           systemInstruction,
-          generationConfig: { temperature: 0.4 },
+          // M-223 — reescrita curta sem thinking (flag GEMINI_JUDGE_THINKING)
+          generationConfig: { temperature: 0.4, ...judgeGenerationConfig() },
         })
         .generateContent(prompt)
     );

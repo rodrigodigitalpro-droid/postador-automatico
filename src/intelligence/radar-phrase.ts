@@ -12,6 +12,7 @@
 // radar que puxa o cliente Gemini.
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { withModelFallback } from "../generation/gemini-client.js";
+import { judgeGenerationConfig } from "../generation/model-fallback.js";
 import { judgeDownDefaultRelevant } from "./viral-radar.js";
 
 /** Subconjunto do candidato que o juiz/fraseador usa (título + contexto). */
@@ -144,6 +145,7 @@ export async function judgeAndPhraseBatch(
         generationConfig: {
           responseMimeType: "application/json",
           temperature: 0.9,
+          ...judgeGenerationConfig(), // M-223 — classificação sem thinking (flag)
         },
       })
       .generateContent(prompt)
