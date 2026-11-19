@@ -6,6 +6,7 @@ import { eq, and, desc, gte, inArray } from 'drizzle-orm';
 import { Radar, Flame } from 'lucide-react';
 import { PageHeader } from '@/components/page-header';
 import { AutoRefresh } from '@/components/auto-refresh';
+import { isRadarOwner as checkRadarOwner } from '@/lib/radar-owner';
 import {
   ViralCandidateCard,
   AddManualCandidateForm,
@@ -36,8 +37,8 @@ export default async function RadarPage() {
 
   // Dono do radar (v1: só o fundador). Comparação server-only — o valor do env
   // NUNCA é enviado ao cliente nem exibido; só decide o que renderizar.
-  const radarUserId = process.env.VIRAL_RADAR_USER_ID?.trim();
-  const isRadarOwner = Boolean(radarUserId) && userId === radarUserId;
+  // W-46 — checagem única em lib/radar-owner (a mesma que barra scanRadarNow).
+  const isRadarOwner = checkRadarOwner(userId);
 
   // Candidatos 'new' do usuário, mais recentes primeiro (M-111 #1 — viral tem
   // prazo de validade: o que o radar achou HOJE vale mais que o recorde de

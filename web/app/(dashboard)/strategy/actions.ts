@@ -8,6 +8,7 @@ import { auth } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { brandStrategies } from '@/db/schema';
 import { eq } from 'drizzle-orm';
+import { getUserAccess, PAYWALL_MESSAGE } from '@/lib/access';
 import {
   synthesizeStrategy,
   briefingSchema,
@@ -88,6 +89,14 @@ export async function generateStrategy(): Promise<GenerateStrategyResult> {
   const userId = await requireUserId();
 
   try {
+    // W-46 — PAYWALL (a síntese chama o Gemini, custo real por chamada). Mesmo
+    // padrão do radar/actions.ts. saveBriefing/updateStrategy seguem livres
+    // (só gravam no banco, sem custo de IA).
+    const { entitled } = await getUserAccess(userId);
+    if (!entitled) {
+      return { success: false, error: PAYWALL_MESSAGE };
+    }
+
     const existing = await getOwnedStrategy(userId);
     if (!existing?.briefing) {
       return { success: false, error: 'Preencha e salve o briefing antes de gerar a estratégia.' };

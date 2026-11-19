@@ -9,6 +9,7 @@ import { db } from '@/lib/db';
 import { viralCandidates, socialAccounts, publications } from '@/db/schema';
 import { eq, and } from 'drizzle-orm';
 import { getUserAccess, PAYWALL_MESSAGE } from '@/lib/access';
+import { isRadarOwner, RADAR_NOT_AVAILABLE_MESSAGE } from '@/lib/radar-owner';
 import { triggerTask } from '@/lib/trigger';
 import { resolveXPost } from '@/lib/x-video';
 
@@ -345,6 +346,14 @@ export async function scanRadarNow(): Promise<ScanRadarNowResult> {
   const userId = session.user.id;
 
   try {
+    // W-46 — GATE DE DONO. A task varre o radar do FUNDADOR (VIRAL_RADAR_USER_ID
+    // no motor) e gasta a cota diária do YouTube dele; qualquer assinante podia
+    // disparar via POST direto (a página só escondia o botão). Não-dono recebe
+    // mensagem genérica — sem revelar o env nem quem tem acesso.
+    if (!isRadarOwner(userId)) {
+      return { success: false, error: RADAR_NOT_AVAILABLE_MESSAGE };
+    }
+
     // PAYWALL (a varredura gasta quota do YouTube + Gemini de frases).
     const { entitled } = await getUserAccess(userId);
     if (!entitled) {
