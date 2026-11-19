@@ -241,3 +241,122 @@ describe("gemini-client", () => {
     expect(mockGenerateContent).toHaveBeenCalled();
   });
 });
+
+// M-225 — instrução JSON por formato (flag JSON_INSTRUCTION_SCOPED, default OFF).
+describe("M-225 — JSON_INSTRUCTION por formato", () => {
+  // sha256 do texto histórico (pré-M-225), 9594 caracteres. Mudou o texto de
+  // propósito? Recalcule o hash — mas a montagem em blocos deve preservá-lo.
+  const ORIGINAL_SHA256 =
+    "2be435d9042cb10ca35660c37a166723bab0e12eacf4ff2afff39a138985cf43";
+  const sha256 = async (s: string) =>
+    (await import("node:crypto")).createHash("sha256").update(s).digest("hex");
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockGenerateContent.mockResolvedValue({
+      response: { text: () => VALID_IMAGE_JSON },
+    });
+    process.env.GEMINI_API_KEY = "test-key-for-smoke";
+    delete process.env.JSON_INSTRUCTION_SCOPED;
+    delete process.env.JSON_RESPONSE_SCHEMA;
+  });
+
+  it("a montagem em blocos é byte a byte o texto histórico", async () => {
+    const { JSON_INSTRUCTION } = await import("./gemini-client.js");
+    expect(JSON_INSTRUCTION.length).toBe(9594);
+    expect(await sha256(JSON_INSTRUCTION)).toBe(ORIGINAL_SHA256);
+  });
+
+  it("sem a flag, qualquer formato devolve o texto original idêntico", async () => {
+    const { JSON_INSTRUCTION, buildJsonInstruction, buildResponseSchema } =
+      await import("./gemini-client.js");
+    for (const f of [undefined, "image", "carousel", "video", "text"]) {
+      expect(buildJsonInstruction(f)).toBe(JSON_INSTRUCTION);
+      expect(buildResponseSchema(f)).toBeUndefined();
+    }
+  });
+
+  it("com a flag, vídeo não leva o bloco de carrossel (e vice-versa)", async () => {
+    process.env.JSON_INSTRUCTION_SCOPED = "on";
+    const { JSON_INSTRUCTION, buildJsonInstruction } = await import(
+      "./gemini-client.js"
+    );
+    const video = buildJsonInstruction("video");
+    expect(video).not.toContain("For carousel format");
+    expect(video).not.toContain("sourceProof");
+    expect(video).not.toContain("For image format");
+    expect(video).toContain("For video format");
+    expect(video).toContain('The "sceneLabels" (video ONLY)');
+    expect(video).toContain('The "imageQuery" is');
+    expect(video.length).toBeLessThan(JSON_INSTRUCTION.length);
+
+    const carousel = buildJsonInstruction("carousel");
+    expect(carousel).toContain("For carousel format");
+    expect(carousel).toContain('"template":"dramatic"');
+    expect(carousel).not.toContain("For video format");
+    expect(carousel).not.toContain("musicMood");
+    expect(carousel.startsWith("\nYou MUST respond")).toBe(true);
+    expect(carousel.endsWith("No explanation.")).toBe(true);
+
+    const image = buildJsonInstruction("image");
+    expect(image).toContain("For image format");
+    expect(image).toContain('The "imageQuery" is');
+    expect(image).not.toContain("For carousel format");
+    expect(image).not.toContain("brollQueries");
+
+    // Sem formato (ou "text"), mesmo com a flag, segue o texto completo.
+    expect(buildJsonInstruction(undefined)).toBe(JSON_INSTRUCTION);
+    expect(buildJsonInstruction("text")).toBe(JSON_INSTRUCTION);
+  });
+
+  it("generateContent com forceFormat + flag envia só o bloco do formato", async () => {
+    process.env.JSON_INSTRUCTION_SCOPED = "on";
+    const { generateContent } = await import("./gemini-client.js");
+    await generateContent(fakeConfig, undefined, undefined, undefined, undefined, undefined, "image");
+    const draftCall = mockGetGenerativeModel.mock.calls[0][0];
+    expect(draftCall.systemInstruction).toContain("For image format");
+    expect(draftCall.systemInstruction).not.toContain("For carousel format");
+    // Sem JSON_RESPONSE_SCHEMA, nenhum responseSchema vai no pedido.
+    expect(draftCall.generationConfig.responseSchema).toBeUndefined();
+    expect(draftCall.generationConfig.responseMimeType).toBe("application/json");
+  });
+
+  it("generateContent sem a flag mantém a instrução completa", async () => {
+    const { generateContent, JSON_INSTRUCTION } = await import("./gemini-client.js");
+    await generateContent(fakeConfig, undefined, undefined, undefined, undefined, undefined, "video");
+    const draftCall = mockGetGenerativeModel.mock.calls[0][0];
+    expect(draftCall.systemInstruction.endsWith("\n\n" + JSON_INSTRUCTION)).toBe(true);
+    expect(draftCall.generationConfig.responseSchema).toBeUndefined();
+  });
+
+  it("responseSchema por formato (flags ligadas) espelha os obrigatórios do zod", async () => {
+    process.env.JSON_INSTRUCTION_SCOPED = "on";
+    process.env.JSON_RESPONSE_SCHEMA = "on";
+    const { buildResponseSchema, generateContent } = await import("./gemini-client.js");
+    const video = buildResponseSchema("video") as unknown as {
+      type: string;
+      required: string[];
+      properties: Record<string, { enum?: string[] }>;
+    };
+    expect(video.type).toBe("object");
+    expect(video.required).toEqual(["format", "script", "caption", "hashtags"]);
+    expect(video.properties.format.enum).toEqual(["video"]);
+    expect(Object.keys(video.properties)).toContain("sceneLabels");
+    const carousel = buildResponseSchema("carousel") as unknown as {
+      required: string[];
+      properties: Record<string, unknown>;
+    };
+    expect(carousel.required).toContain("slides");
+    expect(Object.keys(carousel.properties)).not.toContain("slideQueries");
+    // Só com a flag de escopo: sem ela, o schema não vai.
+    process.env.JSON_INSTRUCTION_SCOPED = "off";
+    expect(buildResponseSchema("video")).toBeUndefined();
+    process.env.JSON_INSTRUCTION_SCOPED = "on";
+
+    await generateContent(fakeConfig, undefined, undefined, undefined, undefined, undefined, "image");
+    const draftCall = mockGetGenerativeModel.mock.calls[0][0];
+    expect(draftCall.generationConfig.responseSchema.properties.format.enum).toEqual(["image"]);
+    delete process.env.JSON_INSTRUCTION_SCOPED;
+    delete process.env.JSON_RESPONSE_SCHEMA;
+  });
+});

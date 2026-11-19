@@ -1,5 +1,6 @@
 // src/generation/gemini-client.ts
 import { GoogleGenerativeAI } from "@google/generative-ai";
+import type { ResponseSchema, Schema } from "@google/generative-ai";
 import type { ClientConfig } from "../schemas/client-config.js";
 import type {
   Strategy,
@@ -282,13 +283,22 @@ function localHeadlineFallback(transcript: string): string {
   return normalizeHeadline(sentence) || "ASSISTA ATÉ O FIM";
 }
 
-const JSON_INSTRUCTION = `
+// M-225 — a instrução JSON é montada por BLOCOS de formato. A concatenação de
+// todos, na ordem abaixo, é BYTE A BYTE o texto histórico (teste por hash): sem
+// a flag JSON_INSTRUCTION_SCOPED nada muda. Com a flag e um formato forçado, só
+// os blocos daquele formato vão no systemInstruction (~-60% de tokens de
+// entrada no carrossel/imagem). Ao editar um bloco, atualize o hash do teste.
+const JSON_HEADER = `
 You MUST respond with ONLY valid JSON matching exactly one of these structures (no text outside the JSON):
 
-For image format:
+`;
+
+const JSON_BLOCK_IMAGE = `For image format:
 {"format":"image","script":"<one scroll-stopping line to overlay>","caption":"<caption with CTA>","hashtags":["<tag1>","<tag2>",...],"imageQuery":"<2-4 EN keywords for a real, on-topic background photo>"}
 
-For carousel format (default visual — short punchy slides):
+`;
+
+const JSON_BLOCK_CAROUSEL = `For carousel format (default visual — short punchy slides):
 {"format":"carousel","slides":["<hook slide>","<point>","...","<CTA slide>"],"caption":"<caption with CTA>","hashtags":["<tag1>","<tag2>",...],"imageQuery":"<2-4 EN keywords for a real, on-topic background photo>"}
 
 For carousel in THREAD / "fio" style (tweet-card visual — see <thread_format>; each slide is a SHORT TWEET, not a 7-word phrase):
@@ -300,18 +310,147 @@ CAROUSEL IS TYPOGRAPHIC (M-179): the generated carousel has NO photos, so do NOT
 "sourceProof" (DRAMATIC news carousels ONLY — OPTIONAL, OMIT it otherwise): a structured reference to a REAL external source so the renderer can draw a small "documentary proof" card. Emit it ONLY when a <market_pulse> angle you build on carries a "[source: <url>]" tag; copy publisher/headline/url FAITHFULLY from that angle. NEVER invent a publisher, a headline, or a URL, and NEVER sensationalize the headline. The engine cross-checks "url" against the brief and DISCARDS the whole sourceProof if it does not match (the post then ships without the proof slide — it never blocks). This is the ONLY place a real, brief-backed URL may appear; do NOT write URLs in slides/caption. Omit the field entirely for any non-news carousel or when the brief has no source tag.
 "slideDomains" / "slideQueries" (LEGACY — M-179): these were the per-slide logo domain and per-slide background-photo query of the OLD photo-illustrated carousel. The generated carousel is now 100% TYPOGRAPHIC and uses NO photos, so for "format":"carousel" you MUST NOT emit them — leave both out (the engine ignores them for the typographic template anyway). The fields remain in the schema ONLY for backward compatibility with legacy callers; they are never requested for a new carousel.
 
-For video format (@odanilogato doutrina — see <format_playbook> video beats):
+`;
+
+const JSON_BLOCK_VIDEO = `For video format (@odanilogato doutrina — see <format_playbook> video beats):
 {"format":"video","hookFrase":"<5-9 word ALL-CAPS anchor phrase in BRAZILIAN PORTUGUESE for the RED HOOK BANNER (promise/shock/question, no final punctuation, NO English words — translate 'agents'->'agentes' etc.; keep only real product names like ChatGPT/Gemini)>","script":"<30-45s narration, ~80-115 words MAX, as ONE cohesive video (HOOK → BODY → CTA, in that order): open loop → 3-5 stacked value items with proof, each line SEWN into the next (no CTA/follow/interaction anywhere in the body) → a SINGLE final CTA at the very end (follow + 'os links estão na legenda' IF there are real links, else pure engagement; NEVER 'link na bio', NEVER invent a URL), written for the ear — keep it TIGHT, do NOT pad to fill time. COMPLETENESS RULE (M-112c, founder feedback): NEVER state a capability without its concrete HOW — every claim names the tool AND the action (\"no app do ChatGPT: escreve a cena e o vídeo sai pronto\"). A claim that teases without delivering (\"agora dá pra criar vídeo no navegador\" with no how) is an INCOMPLETE beat — forbidden>","caption":"<caption with CTA; if the post cites real linkable resources, LIST the real links here>","hashtags":["<tag1>","<tag2>",...],"imageQuery":"<2-4 EN keywords for a real, on-topic background photo>","musicMood":"<one of: energetic|uplifting|chill|cinematic|dark|electronic|acoustic>","brollQueries":["<2-5 EN words of WHAT to show for sentence 1 of the script>","<...for sentence 2>","..."],"brollDomains":["<official root domain if sentence 1 names a tool, e.g. canva.com; for a FEATURE/product of a known company use the PARENT product domain (Gemini Spark->gemini.google.com, Claude Cowork->claude.ai), else \"\">","..."],"sceneLabels":["<2-4 word ALL-CAPS label SPECIFIC to sentence 1's CONTENT, e.g. \"VAZAMENTO NA ANTHROPIC\", \"3 FERRAMENTAS GRÁTIS\", \"R$ 0 POR MÊS\"; \"\" if no strong specific label>","<...for sentence 2>","..."]}
 
-The "musicMood" (video only) is the BACKGROUND-MUSIC vibe that MATCHES THIS VIDEO'S TONE — pick EXACTLY one of: energetic, uplifting, chill, cinematic, dark, electronic, acoustic. Match the content's feeling: hype/tips/listicle => energetic or electronic; inspirational/transformation => uplifting; calm tutorial/storytelling => chill or acoustic; serious/cautionary/"dark side" => cinematic or dark. It is NOT the niche default — it is THIS post's mood.
+`;
 
-The "imageQuery" is 2-4 ENGLISH keywords for the stock-photo search that picks THIS post's background. M-121 (founder's rule after a real miss): it is the LITERAL SCENE OF THE HOOK, not the post's general theme — the image must answer "what is this post about?" before the reader reads a word. Hook "sua IA não funciona? o problema é seu processo bagunçado" -> "messy desk chaotic paperwork laptop" (a random artistic portrait of a person is WRONG); hook about a tool -> the tool's device/screen in use. M-125 (second real miss — harden further): the scene must contain THE HOOK'S OBJECT AS IT EXISTS IN REALITY, never a look-alike physical analog of a digital thing. A hook about a PDF / digital document / e-book lives on a SCREEN -> "person reading document laptop screen" (NEVER a physical book or paper stack — real published mistake: the post "PARE DE LER PDF GIGANTE" shipped with a photo of a PHYSICAL BOOK, the exact object the hook tells the reader to leave behind); a hook about an app -> the phone/screen RUNNING that app; a hook about a chatbot -> the chat UI on a device. Before emitting the query, ask: "does this scene show the hook's object the way the reader actually experiences it?" — if not, rewrite the query. Make it a REAL, concrete, photographable scene (e.g. "person planning week calendar", "hands typing laptop cafe", "team meeting whiteboard") — never abstract, never "robot"/"futuristic"/"AI brain", never a person portrait disconnected from the action. NEVER an unrelated stock cliché — no animals, pets, wildlife, nature/landscape, or random objects that have nothing to do with the post. Omit it only for thread/"fio" posts (they use no photo).
+const JSON_NOTE_MUSIC_MOOD = `The "musicMood" (video only) is the BACKGROUND-MUSIC vibe that MATCHES THIS VIDEO'S TONE — pick EXACTLY one of: energetic, uplifting, chill, cinematic, dark, electronic, acoustic. Match the content's feeling: hype/tips/listicle => energetic or electronic; inspirational/transformation => uplifting; calm tutorial/storytelling => chill or acoustic; serious/cautionary/"dark side" => cinematic or dark. It is NOT the niche default — it is THIS post's mood.
 
-The "brollQueries"/"brollDomains" (video ONLY) personalize the moving B-ROLL per scene. Split your "script" into its sentences; for EACH sentence (in the SAME order, one entry per sentence) give "brollQueries[i]" = 2-5 ENGLISH keywords for the concrete clip/UI that ILLUSTRATES what that sentence says (e.g. "chatgpt code editor screen", "person editing video canva", "hand scheduling phone calendar") — concrete and on-topic, NEVER a generic cliché (no animals, nature, "robot", "futuristic AI"). When a sentence names a REAL, recognizable tool/app/brand, put its official root domain (lowercase, no http/www, e.g. "canva.com", "chatgpt.com") in "brollDomains[i]" so the reel can show the tool's REAL UI; use "" for sentences that don't name a tool. Give the canonical domain you are sure of — a wrong domain is worse than none. These apply ONLY to "video"; omit for other formats.
+`;
 
-The "sceneLabels" (video ONLY) is the small ALL-CAPS KICKER stamped over each scene of the reel — one entry per sentence of the "script", in the SAME order, mirroring "brollQueries". Each "sceneLabels[i]" is a 2-4 WORD label that is SPECIFIC TO THE CONTENT of that sentence — the concrete thing, tool, number, or fact that scene is about (e.g. "VAZAMENTO NA ANTHROPIC", "3 FERRAMENTAS GRÁTIS", "R$ 0 POR MÊS", "GEMINI 3 CHEGOU", "SEM CARTÃO DE CRÉDITO"). It must add real information a viewer couldn't already read in the caption. If a scene has NO strong specific label, use "" — an empty label is CORRECT and the scene simply shows no kicker. FORBIDDEN: generic, content-free template labels — NEVER "O PROBLEMA", "A VERDADE", "A VIRADA", "ATENÇÃO", "IMPORTANTE", "OLHA ISSO", "A SOLUÇÃO", "O SEGREDO", "SPOILER", "PLOT TWIST", "RESUMINDO", "NA PRÁTICA", "FICA LIGADO", or any other label that could sit on ANY reel. Write them in BRAZILIAN PORTUGUESE (same anglicism rule as hookFrase — keep only real product names). This applies ONLY to "video"; omit for other formats.
+const JSON_NOTE_IMAGE_QUERY = `The "imageQuery" is 2-4 ENGLISH keywords for the stock-photo search that picks THIS post's background. M-121 (founder's rule after a real miss): it is the LITERAL SCENE OF THE HOOK, not the post's general theme — the image must answer "what is this post about?" before the reader reads a word. Hook "sua IA não funciona? o problema é seu processo bagunçado" -> "messy desk chaotic paperwork laptop" (a random artistic portrait of a person is WRONG); hook about a tool -> the tool's device/screen in use. M-125 (second real miss — harden further): the scene must contain THE HOOK'S OBJECT AS IT EXISTS IN REALITY, never a look-alike physical analog of a digital thing. A hook about a PDF / digital document / e-book lives on a SCREEN -> "person reading document laptop screen" (NEVER a physical book or paper stack — real published mistake: the post "PARE DE LER PDF GIGANTE" shipped with a photo of a PHYSICAL BOOK, the exact object the hook tells the reader to leave behind); a hook about an app -> the phone/screen RUNNING that app; a hook about a chatbot -> the chat UI on a device. Before emitting the query, ask: "does this scene show the hook's object the way the reader actually experiences it?" — if not, rewrite the query. Make it a REAL, concrete, photographable scene (e.g. "person planning week calendar", "hands typing laptop cafe", "team meeting whiteboard") — never abstract, never "robot"/"futuristic"/"AI brain", never a person portrait disconnected from the action. NEVER an unrelated stock cliché — no animals, pets, wildlife, nature/landscape, or random objects that have nothing to do with the post. Omit it only for thread/"fio" posts (they use no photo).
 
-Respond with valid JSON only. No markdown code blocks. No explanation.`;
+`;
+
+const JSON_NOTE_BROLL = `The "brollQueries"/"brollDomains" (video ONLY) personalize the moving B-ROLL per scene. Split your "script" into its sentences; for EACH sentence (in the SAME order, one entry per sentence) give "brollQueries[i]" = 2-5 ENGLISH keywords for the concrete clip/UI that ILLUSTRATES what that sentence says (e.g. "chatgpt code editor screen", "person editing video canva", "hand scheduling phone calendar") — concrete and on-topic, NEVER a generic cliché (no animals, nature, "robot", "futuristic AI"). When a sentence names a REAL, recognizable tool/app/brand, put its official root domain (lowercase, no http/www, e.g. "canva.com", "chatgpt.com") in "brollDomains[i]" so the reel can show the tool's REAL UI; use "" for sentences that don't name a tool. Give the canonical domain you are sure of — a wrong domain is worse than none. These apply ONLY to "video"; omit for other formats.
+
+`;
+
+const JSON_NOTE_SCENE_LABELS = `The "sceneLabels" (video ONLY) is the small ALL-CAPS KICKER stamped over each scene of the reel — one entry per sentence of the "script", in the SAME order, mirroring "brollQueries". Each "sceneLabels[i]" is a 2-4 WORD label that is SPECIFIC TO THE CONTENT of that sentence — the concrete thing, tool, number, or fact that scene is about (e.g. "VAZAMENTO NA ANTHROPIC", "3 FERRAMENTAS GRÁTIS", "R$ 0 POR MÊS", "GEMINI 3 CHEGOU", "SEM CARTÃO DE CRÉDITO"). It must add real information a viewer couldn't already read in the caption. If a scene has NO strong specific label, use "" — an empty label is CORRECT and the scene simply shows no kicker. FORBIDDEN: generic, content-free template labels — NEVER "O PROBLEMA", "A VERDADE", "A VIRADA", "ATENÇÃO", "IMPORTANTE", "OLHA ISSO", "A SOLUÇÃO", "O SEGREDO", "SPOILER", "PLOT TWIST", "RESUMINDO", "NA PRÁTICA", "FICA LIGADO", or any other label that could sit on ANY reel. Write them in BRAZILIAN PORTUGUESE (same anglicism rule as hookFrase — keep only real product names). This applies ONLY to "video"; omit for other formats.
+
+`;
+
+const JSON_FOOTER = `Respond with valid JSON only. No markdown code blocks. No explanation.`;
+
+/** Texto histórico (todos os formatos) — usado sempre que a flag M-225 está OFF. */
+export const JSON_INSTRUCTION =
+  JSON_HEADER +
+  JSON_BLOCK_IMAGE +
+  JSON_BLOCK_CAROUSEL +
+  JSON_BLOCK_VIDEO +
+  JSON_NOTE_MUSIC_MOOD +
+  JSON_NOTE_IMAGE_QUERY +
+  JSON_NOTE_BROLL +
+  JSON_NOTE_SCENE_LABELS +
+  JSON_FOOTER;
+
+/**
+ * M-225 — blocos de cada formato, na MESMA ordem relativa do texto histórico.
+ * A nota de imageQuery vale p/ image e video (o carrossel é tipográfico, M-179,
+ * e o próprio bloco dele manda NÃO emitir imageQuery).
+ */
+const JSON_BLOCKS_BY_FORMAT: Record<string, readonly string[]> = {
+  image: [JSON_BLOCK_IMAGE, JSON_NOTE_IMAGE_QUERY],
+  carousel: [JSON_BLOCK_CAROUSEL],
+  video: [
+    JSON_BLOCK_VIDEO,
+    JSON_NOTE_MUSIC_MOOD,
+    JSON_NOTE_IMAGE_QUERY,
+    JSON_NOTE_BROLL,
+    JSON_NOTE_SCENE_LABELS,
+  ],
+};
+
+/** M-225 — escopo só vale com a flag ligada E um formato conhecido. */
+function scopedFormat(format?: string): string | undefined {
+  if (!format || !JSON_BLOCKS_BY_FORMAT[format]) return undefined;
+  return envFlag("JSON_INSTRUCTION_SCOPED", false) ? format : undefined;
+}
+
+/**
+ * M-225 — instrução JSON do pedido. Sem a flag JSON_INSTRUCTION_SCOPED (default
+ * OFF), ou sem formato forçado/conhecido, devolve o texto histórico idêntico.
+ * Com a flag e um formato, só o cabeçalho + os blocos daquele formato + rodapé.
+ */
+export function buildJsonInstruction(format?: string): string {
+  const scoped = scopedFormat(format);
+  if (!scoped) return JSON_INSTRUCTION;
+  return JSON_HEADER + JSON_BLOCKS_BY_FORMAT[scoped].join("") + JSON_FOOTER;
+}
+
+// M-225 — literais do SchemaType do SDK ("string"/"array"/"object"): o enum não
+// é importado em runtime p/ não depender dele nos mocks de teste.
+const S_STRING = { type: "string" } as unknown as Schema;
+const S_STRING_ARRAY = { type: "array", items: S_STRING } as unknown as Schema;
+
+function objectSchema(
+  properties: Record<string, Schema>,
+  required: string[]
+): ResponseSchema {
+  return { type: "object", properties, required } as unknown as ResponseSchema;
+}
+
+/**
+ * M-225 — responseSchema por formato, COERENTE com GeneratedContentSchema
+ * (mesmos campos e obrigatórios; limites de tamanho continuam no zod, que segue
+ * validando tudo depois). Só com JSON_INSTRUCTION_SCOPED + JSON_RESPONSE_SCHEMA
+ * (ambas default OFF) e formato forçado — schema errado vira 400 do Gemini.
+ */
+export function buildResponseSchema(format?: string): ResponseSchema | undefined {
+  const scoped = scopedFormat(format);
+  if (!scoped || !envFlag("JSON_RESPONSE_SCHEMA", false)) return undefined;
+  const base = {
+    format: { type: "string", format: "enum", enum: [scoped] } as unknown as Schema,
+    caption: S_STRING,
+    hashtags: S_STRING_ARRAY,
+  };
+  if (scoped === "image") {
+    return objectSchema(
+      { ...base, script: S_STRING, imageQuery: S_STRING },
+      ["format", "script", "caption", "hashtags"]
+    );
+  }
+  if (scoped === "carousel") {
+    return objectSchema(
+      {
+        ...base,
+        slides: S_STRING_ARRAY,
+        template: {
+          type: "string",
+          format: "enum",
+          enum: ["default", "thread", "dramatic"],
+        } as unknown as Schema,
+        sourceProof: {
+          type: "object",
+          properties: {
+            publisher: S_STRING,
+            headline: S_STRING,
+            dateISO: S_STRING,
+            url: S_STRING,
+          },
+          required: ["publisher", "headline", "url"],
+        } as unknown as Schema,
+      },
+      ["format", "slides", "caption", "hashtags"]
+    );
+  }
+  return objectSchema(
+    {
+      ...base,
+      script: S_STRING,
+      hookFrase: S_STRING,
+      imageQuery: S_STRING,
+      musicMood: S_STRING,
+      brollQueries: S_STRING_ARRAY,
+      brollDomains: S_STRING_ARRAY,
+      sceneLabels: S_STRING_ARRAY,
+    },
+    ["format", "script", "caption", "hashtags"]
+  );
+}
 
 /** Extrai e valida GeneratedContent do texto bruto retornado pelo Gemini. */
 function parseGeneratedContent(text: string): GeneratedContent {
@@ -352,7 +491,9 @@ async function refineContent(
         strategyContext?.pick
       ) +
       "\n\n" +
-      JSON_INSTRUCTION;
+      // M-225 — o refino nunca troca o formato: escopa pelo formato do rascunho.
+      buildJsonInstruction(draft.format);
+    const responseSchema = buildResponseSchema(draft.format);
 
     // M-42 — o refino roda em loop (até 3x/post). M-219 — usa o mesmo
     // withModelFallback do rascunho (antes só withQuotaBackoff, sem troca de
@@ -366,6 +507,7 @@ async function refineContent(
           systemInstruction,
           generationConfig: {
             responseMimeType: "application/json",
+            ...(responseSchema ? { responseSchema } : {}),
             temperature: 0.7, // refino é mais cirúrgico que a criação
           },
         })
@@ -499,6 +641,9 @@ export async function generateContent(
   // legenda; deixá-la de fora tornaria o anti-fórmula quase decorativo.
   const formulaBlock = buildFormulaPromptBlock(recentCaptions ?? []);
   const userPrompt = buildUserPrompt(recentFormats, forceFormat);
+  // M-225 — com forceFormat + JSON_INSTRUCTION_SCOPED, só o bloco do formato.
+  const jsonInstruction = buildJsonInstruction(forceFormat);
+  const responseSchema = buildResponseSchema(forceFormat);
 
   // M-218 — o rascunho é função do bloco anti-repetição: a regeneração por
   // tema genérico reaproveita o MESMO prompt (inclusive o <anti_formula>)
@@ -527,9 +672,10 @@ ${formulaBlock}`
       genAI
         .getGenerativeModel({
           model: modelName,
-          systemInstruction: systemPrompt + "\n\n" + JSON_INSTRUCTION,
+          systemInstruction: systemPrompt + "\n\n" + jsonInstruction,
           generationConfig: {
             responseMimeType: "application/json",
+            ...(responseSchema ? { responseSchema } : {}),
             temperature: TEMPERATURE,
           },
         })
