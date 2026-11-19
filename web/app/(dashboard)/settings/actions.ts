@@ -18,6 +18,8 @@ import {
   zernioPlatformsForUser,
 } from '@/lib/platforms';
 import { isKnownNiche } from '@/lib/niche-windows';
+// W-50 — catch devolvem só mensagem escrita para o usuário (nunca err.message cru).
+import { toUserMessage } from '@/lib/action-error';
 
 // ============================================================
 // W-32 — Desconectar uma rede social (controle do usuário).
@@ -63,7 +65,7 @@ export async function disconnectSocialAccount(platform: string): Promise<Disconn
   } catch (err) {
     return {
       success: false,
-      error: err instanceof Error ? err.message : 'Erro ao desconectar',
+      error: toUserMessage(err, 'Erro ao desconectar. Tente de novo.', 'disconnectSocialAccount'),
     };
   }
 }
@@ -173,8 +175,7 @@ export async function updateAccountSettings(
     }
     return { success: true };
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Erro desconhecido';
-    return { success: false, error: message };
+    return { success: false, error: toUserMessage(err, 'Não foi possível salvar as configurações. Tente de novo.', 'updateAccountSettings') };
   }
 }
 
@@ -229,8 +230,7 @@ export async function setCommentDmEnabled(
     revalidatePath('/settings');
     return { success: true };
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Erro desconhecido';
-    return { success: false, error: message };
+    return { success: false, error: toUserMessage(err, 'Não foi possível alterar a resposta por DM. Tente de novo.', 'setCommentDmEnabled') };
   }
 }
 
@@ -382,8 +382,7 @@ export async function updateAutopilotSchedule(
     }
     return { success: true };
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Erro desconhecido';
-    return { success: false, error: message };
+    return { success: false, error: toUserMessage(err, 'Não foi possível salvar o horário do piloto automático. Tente de novo.', 'updateAutopilotSchedule') };
   }
 }
 
@@ -429,8 +428,7 @@ export async function deleteMyAccount(): Promise<DeleteAccountResult> {
     // (3) Exclusão com CASCADE de todo o grafo de dados do usuário.
     await db.delete(users).where(eq(users.id, userId));
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Erro desconhecido';
-    return { success: false, error: message };
+    return { success: false, error: toUserMessage(err, 'Não foi possível excluir a conta. Tente de novo ou fale com o suporte.', 'deleteMyAccount') };
   }
 
   redirect('/?conta=excluida');

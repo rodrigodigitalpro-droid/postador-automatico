@@ -10,6 +10,8 @@ import { auth } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { users } from '@/db/schema';
 import { presignVideoUpload } from '@/lib/r2-presign';
+// W-50 — catch devolvem só mensagem escrita para o usuário (nunca err.message cru).
+import { toUserMessage } from '@/lib/action-error';
 
 // ============================================================
 // W-42 — PERFIL DO USUÁRIO (nome + foto)
@@ -77,7 +79,7 @@ export async function getAvatarUploadUrl(
   } catch (err) {
     return {
       success: false,
-      error: err instanceof Error ? err.message : 'Erro ao preparar o upload.',
+      error: toUserMessage(err, 'Erro ao preparar o upload.', 'getAvatarUploadUrl'),
     };
   }
 }

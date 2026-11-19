@@ -10,6 +10,11 @@ import 'server-only';
 //
 // Env: TRIGGER_SECRET_KEY — chave de produção (tr_prod_...). Sem ela, o
 // disparo falha com mensagem clara (nunca derruba a request).
+//
+// W-50 — `error` é mostrado ao usuário pelos chamadores ("Não foi possível
+// iniciar a geração: <error>"). Por isso ele carrega só texto em pt-BR sem
+// detalhe interno; o corpo da resposta do Trigger, o nome da env e a mensagem
+// de rede ficam SÓ no log do servidor (tag [trigger]).
 // ============================================================
 
 const TRIGGER_API_BASE = 'https://api.trigger.dev/api/v1';
@@ -29,10 +34,10 @@ export async function triggerTask(
 ): Promise<TriggerResult> {
   const secretKey = process.env.TRIGGER_SECRET_KEY;
   if (!secretKey) {
+    console.error(`[trigger] ${taskId}: TRIGGER_SECRET_KEY ausente no ambiente do painel.`);
     return {
       ok: false,
-      error:
-        'Integração com o motor não configurada (TRIGGER_SECRET_KEY ausente no ambiente).',
+      error: 'a integração com o motor não está configurada. Avise o suporte.',
     };
   }
 
@@ -50,18 +55,22 @@ export async function triggerTask(
 
     if (!res.ok) {
       const detail = await res.text().catch(() => '');
+      console.error(
+        `[trigger] ${taskId}: Trigger respondeu ${res.status}${detail ? `: ${detail.slice(0, 500)}` : ''}`,
+      );
       return {
         ok: false,
-        error: `Trigger respondeu ${res.status}${detail ? `: ${detail.slice(0, 200)}` : ''}`,
+        error: `o motor recusou o pedido (HTTP ${res.status}). Tente de novo em instantes.`,
       };
     }
 
     const data = (await res.json().catch(() => ({}))) as { id?: string };
     return { ok: true, runId: data.id ?? '' };
   } catch (err) {
+    console.error(`[trigger] ${taskId}: falha de rede no disparo`, err);
     return {
       ok: false,
-      error: err instanceof Error ? err.message : String(err),
+      error: 'o motor não respondeu a tempo. Tente de novo em instantes.',
     };
   }
 }

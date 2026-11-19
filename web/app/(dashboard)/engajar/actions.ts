@@ -7,6 +7,8 @@ import { auth } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { commentDrafts } from '@/db/schema';
 import { eq, and } from 'drizzle-orm';
+// W-50 — catch devolvem só mensagem escrita para o usuário (nunca err.message cru).
+import { toUserMessage } from '@/lib/action-error';
 
 // ============================================================
 // M-182 — PAUTA DE COMENTÁRIOS (server actions do painel /engajar).
@@ -60,8 +62,7 @@ export async function markCommentDraftUsed(
     revalidatePath('/engajar');
     return { success: true };
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Erro desconhecido';
-    return { success: false, error: message };
+    return { success: false, error: toUserMessage(err, 'Não foi possível marcar o rascunho como usado. Tente de novo.', 'markCommentDraftUsed') };
   }
 }
 
@@ -102,7 +103,6 @@ export async function dismissCommentDraft(
     revalidatePath('/engajar');
     return { success: true };
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Erro desconhecido';
-    return { success: false, error: message };
+    return { success: false, error: toUserMessage(err, 'Não foi possível descartar o rascunho. Tente de novo.', 'dismissCommentDraft') };
   }
 }

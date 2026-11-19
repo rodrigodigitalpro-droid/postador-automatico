@@ -8,6 +8,8 @@ import { auth } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { publications } from '@/db/schema';
 import { eq, and, ne, gte, lt, isNotNull, inArray, sql } from 'drizzle-orm';
+// W-50 — catch devolvem só mensagem escrita para o usuário (nunca err.message cru).
+import { UserFacingError, toUserMessage } from '@/lib/action-error';
 
 // ============================================================
 // CONSTANTES DE LIMITE DE AGENDAMENTO
@@ -56,7 +58,7 @@ async function getOwnedPublication(publicationId: string, userId: string) {
     .limit(1);
 
   if (!pub) {
-    throw new Error('Publicação não encontrada ou acesso negado');
+    throw new UserFacingError('Publicação não encontrada ou acesso negado');
   }
   return pub;
 }
@@ -198,8 +200,7 @@ export async function reschedulePublication(
     revalidatePath('/calendar');
     return { success: true, scheduledFor: newScheduledFor.toISOString() };
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Erro desconhecido';
-    return { success: false, error: message };
+    return { success: false, error: toUserMessage(err, 'Não foi possível reagendar o post. Tente de novo.', 'reschedulePublication') };
   }
 }
 

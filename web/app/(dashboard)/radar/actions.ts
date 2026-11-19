@@ -12,6 +12,8 @@ import { getUserAccess, PAYWALL_MESSAGE } from '@/lib/access';
 import { isRadarOwner, RADAR_NOT_AVAILABLE_MESSAGE } from '@/lib/radar-owner';
 import { triggerTask } from '@/lib/trigger';
 import { resolveXPost } from '@/lib/x-video';
+// W-50 — catch devolvem só mensagem escrita para o usuário (nunca err.message cru).
+import { UserFacingError, toUserMessage } from '@/lib/action-error';
 
 // ============================================================
 // M-111 — RADAR DE VIRAIS (actions do painel).
@@ -39,7 +41,7 @@ async function getOwnedCandidate(candidateId: string, userId: string) {
     .limit(1);
 
   if (!candidate) {
-    throw new Error('Candidato não encontrado ou acesso negado');
+    throw new UserFacingError('Candidato não encontrado ou acesso negado');
   }
   return candidate;
 }
@@ -193,8 +195,7 @@ export async function buildViralReel(
 
     return { success: true };
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Erro desconhecido';
-    return { success: false, error: message };
+    return { success: false, error: toUserMessage(err, 'Não foi possível iniciar a montagem do reel. Tente de novo.', 'buildViralReel') };
   }
 }
 
@@ -323,8 +324,7 @@ export async function buildTweetPrint(
     revalidatePath('/dashboard');
     return { success: true };
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Erro desconhecido';
-    return { success: false, error: message };
+    return { success: false, error: toUserMessage(err, 'Não foi possível iniciar a montagem do print. Tente de novo.', 'buildTweetPrint') };
   }
 }
 
@@ -383,8 +383,7 @@ export async function scanRadarNow(): Promise<ScanRadarNowResult> {
     revalidatePath('/radar');
     return { success: true };
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Erro desconhecido';
-    return { success: false, error: message };
+    return { success: false, error: toUserMessage(err, 'Não foi possível disparar a varredura. Tente de novo.', 'scanRadarNow') };
   }
 }
 
@@ -425,8 +424,7 @@ export async function dismissCandidate(
     revalidatePath('/radar');
     return { success: true };
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Erro desconhecido';
-    return { success: false, error: message };
+    return { success: false, error: toUserMessage(err, 'Não foi possível descartar o candidato. Tente de novo.', 'dismissCandidate') };
   }
 }
 
@@ -630,7 +628,6 @@ export async function addManualCandidate(
     revalidatePath('/radar');
     return { success: true, resolved: Boolean(xPost) };
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Erro desconhecido';
-    return { success: false, error: message };
+    return { success: false, error: toUserMessage(err, 'Não foi possível adicionar o link. Tente de novo.', 'addManualCandidate') };
   }
 }

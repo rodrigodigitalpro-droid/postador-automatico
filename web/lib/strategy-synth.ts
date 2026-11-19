@@ -1,5 +1,7 @@
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import { z } from 'zod';
+// W-50 — falhas daqui são mostradas ao usuário como estão (texto já em pt-BR).
+import { UserFacingError } from '@/lib/action-error';
 
 // ============================================================
 // CONTRATO DA ESTRATÉGIA — Fase 1A "Estrategista Digital"
@@ -165,7 +167,7 @@ const SYNTH_MAX_ATTEMPTS = 3;
 export async function synthesizeStrategy(briefing: Briefing): Promise<Strategy> {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
-    throw new Error(
+    throw new UserFacingError(
       'A geração por IA não está configurada (GEMINI_API_KEY ausente). Tente novamente mais tarde.',
     );
   }
@@ -207,7 +209,7 @@ export async function synthesizeStrategy(briefing: Briefing): Promise<Strategy> 
 
   // Esgotou as tentativas — mensagem amigável conforme a última falha.
   if (lastReason === 'api') {
-    throw new Error('Não foi possível gerar a estratégia agora. Tente novamente em instantes.');
+    throw new UserFacingError('Não foi possível gerar a estratégia agora. Tente novamente em instantes.');
   }
-  throw new Error('A estratégia gerada está incompleta. Tente gerar novamente.');
+  throw new UserFacingError('A estratégia gerada está incompleta. Tente gerar novamente.');
 }

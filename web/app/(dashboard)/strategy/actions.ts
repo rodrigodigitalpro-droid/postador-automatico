@@ -8,6 +8,8 @@ import { auth } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { brandStrategies } from '@/db/schema';
 import { eq } from 'drizzle-orm';
+// W-50 — catch devolvem só mensagem escrita para o usuário (nunca err.message cru).
+import { toUserMessage } from '@/lib/action-error';
 import { getUserAccess, PAYWALL_MESSAGE } from '@/lib/access';
 import {
   synthesizeStrategy,
@@ -72,8 +74,7 @@ export async function saveBriefing(rawData: unknown): Promise<SaveBriefingResult
     revalidatePath('/strategy');
     return { success: true };
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Erro ao salvar o briefing.';
-    return { success: false, error: message };
+    return { success: false, error: toUserMessage(err, 'Erro ao salvar o briefing.', 'saveBriefing') };
   }
 }
 
@@ -119,8 +120,7 @@ export async function generateStrategy(): Promise<GenerateStrategyResult> {
     revalidatePath('/strategy');
     return { success: true };
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Erro ao gerar a estratégia.';
-    return { success: false, error: message };
+    return { success: false, error: toUserMessage(err, 'Erro ao gerar a estratégia.', 'generateStrategy') };
   }
 }
 
@@ -154,8 +154,7 @@ export async function updateStrategy(rawStrategy: unknown): Promise<UpdateStrate
     revalidatePath('/strategy');
     return { success: true };
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Erro ao salvar a estratégia.';
-    return { success: false, error: message };
+    return { success: false, error: toUserMessage(err, 'Erro ao salvar a estratégia.', 'updateStrategy') };
   }
 }
 
@@ -184,7 +183,6 @@ export async function activateStrategy(): Promise<ActivateStrategyResult> {
     revalidatePath('/strategy');
     return { success: true };
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Erro ao ativar a estratégia.';
-    return { success: false, error: message };
+    return { success: false, error: toUserMessage(err, 'Erro ao ativar a estratégia.', 'activateStrategy') };
   }
 }

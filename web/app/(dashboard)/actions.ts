@@ -39,6 +39,8 @@ import { getCreditAccounting, startOfCurrentMonth } from '@/lib/credit-accountin
 // M-160 — checkPublicationCta: a MESMA régua do backstop de publicação roda na
 // aprovação e na edição da legenda (fail-fast — nunca falhar só no horário).
 import { checkCustomContentCta, checkPublicationCta } from '@/lib/cta-check';
+// W-50 — catch devolvem só mensagem escrita para o usuário (nunca err.message cru).
+import { UserFacingError, toUserMessage } from '@/lib/action-error';
 
 // ============================================================
 // HELPERS
@@ -59,7 +61,7 @@ async function getOwnedPublication(publicationId: string, userId: string) {
     .limit(1);
 
   if (!pub) {
-    throw new Error('Publicação não encontrada ou acesso negado');
+    throw new UserFacingError('Publicação não encontrada ou acesso negado');
   }
   return pub;
 }
@@ -157,8 +159,7 @@ export async function updateCaption(rawData: unknown): Promise<UpdateCaptionResu
 
     return { success: true };
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Erro desconhecido';
-    return { success: false, error: message };
+    return { success: false, error: toUserMessage(err, 'Não foi possível salvar a legenda. Tente de novo.', 'updateCaption') };
   }
 }
 
@@ -379,8 +380,7 @@ export async function approvePublication(
 
     return { success: true };
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Erro desconhecido';
-    return { success: false, error: message };
+    return { success: false, error: toUserMessage(err, 'Não foi possível aprovar o post. Tente de novo.', 'approvePublication') };
   }
 }
 
@@ -575,8 +575,7 @@ export async function requestRegeneration(publicationId: string): Promise<Reques
 
     return { success: true, used: updated[0]!.regenerationsUsedThisMonth, limit };
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Erro desconhecido';
-    return { success: false, error: message };
+    return { success: false, error: toUserMessage(err, 'Não foi possível pedir a regeneração. Tente de novo.', 'requestRegeneration') };
   }
 }
 
@@ -711,7 +710,7 @@ export async function generateNow(
   } catch (err) {
     return {
       success: false,
-      error: err instanceof Error ? err.message : 'Erro desconhecido',
+      error: toUserMessage(err, 'Não foi possível iniciar a geração. Tente de novo.', 'generateNow'),
     };
   }
 }
@@ -786,7 +785,7 @@ export async function getVideoUploadUrl(
     const { uploadUrl, publicUrl } = await presignVideoUpload(key, contentType, contentLength);
     return { success: true, uploadUrl, publicUrl };
   } catch (err) {
-    return { success: false, error: err instanceof Error ? err.message : 'Erro ao preparar o upload.' };
+    return { success: false, error: toUserMessage(err, 'Erro ao preparar o upload.', 'getVideoUploadUrl') };
   }
 }
 
@@ -799,7 +798,7 @@ async function generateVideoCaption(input: {
 }): Promise<{ caption: string; hashtags: string[] }> {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
-    throw new Error('Geração de legenda indisponível (GEMINI_API_KEY ausente no painel).');
+    throw new UserFacingError('Geração de legenda indisponível (GEMINI_API_KEY ausente no painel).');
   }
   const niche = input.niche?.trim() || 'conteúdo';
   const tom = input.tom?.trim() || 'casual';
@@ -835,7 +834,7 @@ Responda APENAS JSON válido, sem markdown: {"caption":"<legenda>","hashtags":["
   try {
     parsed = JSON.parse(raw);
   } catch {
-    throw new Error('A IA retornou um formato inesperado. Tente de novo.');
+    throw new UserFacingError('A IA retornou um formato inesperado. Tente de novo.');
   }
   const caption = typeof parsed.caption === 'string' ? parsed.caption.trim() : '';
   const rawHashtags = Array.isArray(parsed.hashtags)
@@ -861,7 +860,7 @@ Responda APENAS JSON válido, sem markdown: {"caption":"<legenda>","hashtags":["
           .replace(/[̀-ͯ]/g, '')
       )
   );
-  if (!caption) throw new Error('A IA não retornou uma legenda válida.');
+  if (!caption) throw new UserFacingError('A IA não retornou uma legenda válida.');
   return { caption, hashtags };
 }
 
@@ -1006,11 +1005,11 @@ export async function createVideoPost(
         .where(and(eq(socialAccounts.id, account.id), eq(socialAccounts.userId, userId)));
       return {
         success: false,
-        error: genErr instanceof Error ? genErr.message : 'Erro ao criar o post.',
+        error: toUserMessage(genErr, 'Erro ao criar o post.', 'createVideoPost'),
       };
     }
   } catch (err) {
-    return { success: false, error: err instanceof Error ? err.message : 'Erro ao criar o post.' };
+    return { success: false, error: toUserMessage(err, 'Erro ao criar o post.', 'createVideoPost') };
   }
 }
 
@@ -1049,7 +1048,7 @@ export async function deletePublication(
   } catch (err) {
     return {
       success: false,
-      error: err instanceof Error ? err.message : 'Erro desconhecido',
+      error: toUserMessage(err, 'Não foi possível excluir o post. Tente de novo.', 'deletePublication'),
     };
   }
 }
@@ -1113,8 +1112,7 @@ export async function setAutoPublishMode(
 
     return { success: true, mode };
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Erro desconhecido';
-    return { success: false, error: message };
+    return { success: false, error: toUserMessage(err, 'Não foi possível alterar o modo de publicação. Tente de novo.', 'setAutoPublishMode') };
   }
 }
 
@@ -1185,7 +1183,7 @@ export async function generateScriptNow(
 
     return { success: true };
   } catch (err) {
-    return { success: false, error: err instanceof Error ? err.message : 'Erro desconhecido' };
+    return { success: false, error: toUserMessage(err, 'Não foi possível iniciar o roteiro. Tente de novo.', 'generateScriptNow') };
   }
 }
 
@@ -1225,7 +1223,7 @@ export async function updateCreditBudget(rawData: unknown): Promise<UpdateCredit
     }
     return { success: true };
   } catch (err) {
-    return { success: false, error: err instanceof Error ? err.message : 'Erro desconhecido' };
+    return { success: false, error: toUserMessage(err, 'Não foi possível salvar o teto de créditos. Tente de novo.', 'updateCreditBudget') };
   }
 }
 
@@ -1272,7 +1270,7 @@ export async function markScriptUsed(rawData: unknown): Promise<MarkScriptUsedRe
     }
     return { success: true, used: parsed.data.used };
   } catch (err) {
-    return { success: false, error: err instanceof Error ? err.message : 'Erro desconhecido' };
+    return { success: false, error: toUserMessage(err, 'Não foi possível atualizar o roteiro. Tente de novo.', 'markScriptUsed') };
   }
 }
 
@@ -1349,7 +1347,7 @@ async function generateCustomContent(input: {
 > {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
-    throw new Error('Geração indisponível (GEMINI_API_KEY ausente no painel).');
+    throw new UserFacingError('Geração indisponível (GEMINI_API_KEY ausente no painel).');
   }
   const niche = input.niche?.trim() || 'conteúdo';
   const tom = input.tom?.trim() || 'casual';
@@ -1414,7 +1412,7 @@ Responda APENAS JSON válido, sem markdown:
   try {
     parsedJson = JSON.parse(raw);
   } catch {
-    throw new Error('A IA retornou um formato inesperado. Tente de novo.');
+    throw new UserFacingError('A IA retornou um formato inesperado. Tente de novo.');
   }
 
   // Valida o shape localmente (zod mínimo do formato pedido). Erro claro se a IA
@@ -1422,7 +1420,7 @@ Responda APENAS JSON válido, sem markdown:
   const shape = input.format === 'carousel' ? customCarouselSchema : customTextSchema;
   const parsed = shape.safeParse(parsedJson);
   if (!parsed.success) {
-    throw new Error('A IA não seguiu o formato pedido. Tente de novo.');
+    throw new UserFacingError('A IA não seguiu o formato pedido. Tente de novo.');
   }
   return parsed.data;
 }
@@ -1594,13 +1592,13 @@ export async function createCustomPost(rawData: unknown): Promise<CreateCustomPo
       }
       return {
         success: false,
-        error: genErr instanceof Error ? genErr.message : 'Erro ao criar o post.',
+        error: toUserMessage(genErr, 'Erro ao criar o post.', 'createCustomPost'),
       };
     }
   } catch (err) {
     return {
       success: false,
-      error: err instanceof Error ? err.message : 'Erro desconhecido',
+      error: toUserMessage(err, 'Erro ao criar o post.', 'createCustomPost'),
     };
   }
 }

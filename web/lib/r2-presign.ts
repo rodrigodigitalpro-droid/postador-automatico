@@ -1,6 +1,8 @@
 import 'server-only';
 import { S3Client, PutObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+// W-50 — mensagens de config ausente são escritas para o usuário (não genéricas).
+import { UserFacingError } from '@/lib/action-error';
 
 // ============================================================
 // R2 PRESIGN (W-41) — gera URL pré-assinada para o navegador subir o vídeo
@@ -13,7 +15,7 @@ function r2Client(): S3Client {
   const accessKeyId = process.env.R2_ACCESS_KEY_ID;
   const secretAccessKey = process.env.R2_SECRET_ACCESS_KEY;
   if (!accountId || !accessKeyId || !secretAccessKey) {
-    throw new Error(
+    throw new UserFacingError(
       'Armazenamento de vídeo não configurado (faltam CLOUDFLARE_ACCOUNT_ID / R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY no ambiente do painel).',
     );
   }
@@ -43,7 +45,7 @@ export async function presignVideoUpload(
   const bucket = process.env.R2_BUCKET_NAME;
   const publicDomain = process.env.R2_PUBLIC_DOMAIN;
   if (!bucket || !publicDomain) {
-    throw new Error(
+    throw new UserFacingError(
       'Armazenamento de vídeo não configurado (faltam R2_BUCKET_NAME / R2_PUBLIC_DOMAIN no ambiente do painel).',
     );
   }

@@ -256,8 +256,9 @@ export async function POST(req: NextRequest) {
     } catch (cleanupErr) {
       console.error('[stripe/webhook] falha ao limpar registro de dedupe após erro no handler', event.id, cleanupErr);
     }
-    const message = err instanceof Error ? err.message : 'erro ao processar evento';
-    return NextResponse.json({ error: message }, { status: 500 });
+    // W-50 — detalhe do erro (driver/Stripe) só no log; a resposta HTTP é genérica.
+    console.error('[stripe/webhook] falha no handler do evento', event.id, event.type, err);
+    return NextResponse.json({ error: 'erro ao processar evento' }, { status: 500 });
   }
 
   return NextResponse.json({ received: true });
