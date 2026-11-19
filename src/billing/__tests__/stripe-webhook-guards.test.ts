@@ -6,8 +6,10 @@ import { describe, it, expect } from "vitest";
 // EXCLUÍDO do tsc da raiz (tsconfig.typecheck.json ignora *.test.ts), então a
 // importação cross-boundary não afeta nenhum dos gates de tipos.
 import {
+  mapStatus,
   shouldApplyEvent,
   shouldNotifyPastDue,
+  statusFromCheckout,
   stripeEventDate,
 } from "../../../web/lib/stripe-webhook-guards";
 
@@ -63,6 +65,47 @@ describe("AUD-F4 · stripe-webhook-guards", () => {
     it("notifica quando não há status anterior conhecido (null/undefined)", () => {
       expect(shouldNotifyPastDue(null, "past_due")).toBe(true);
       expect(shouldNotifyPastDue(undefined, "past_due")).toBe(true);
+    });
+  });
+
+  describe("W-49 · mapStatus (status do Stripe → status local)", () => {
+    it("mantém active/trialing", () => {
+      expect(mapStatus("active")).toBe("active");
+      expect(mapStatus("trialing")).toBe("trialing");
+    });
+
+    it("bloqueia (past_due) cobrança pendente/pausada", () => {
+      for (const s of ["past_due", "unpaid", "incomplete", "paused"]) {
+        expect(mapStatus(s)).toBe("past_due");
+      }
+    });
+
+    it("mapeia terminais para canceled", () => {
+      expect(mapStatus("canceled")).toBe("canceled");
+      expect(mapStatus("incomplete_expired")).toBe("canceled");
+    });
+
+    it("status desconhecido NÃO concede acesso", () => {
+      expect(mapStatus("status_novo_do_stripe")).toBe("past_due");
+    });
+  });
+
+  describe("W-49 · statusFromCheckout (checkout.session.completed)", () => {
+    it("com subscription usa o status REAL dela (não 'active' fixo)", () => {
+      expect(statusFromCheckout("paid", "active")).toBe("active");
+      expect(statusFromCheckout("paid", "trialing")).toBe("trialing");
+      expect(statusFromCheckout("unpaid", "incomplete")).toBe("past_due");
+      expect(statusFromCheckout("paid", "incomplete_expired")).toBe("canceled");
+    });
+
+    it("sem subscription: active só se pago ou sem cobrança", () => {
+      expect(statusFromCheckout("paid", null)).toBe("active");
+      expect(statusFromCheckout("no_payment_required", undefined)).toBe("active");
+    });
+
+    it("sem subscription e pagamento pendente fica bloqueado", () => {
+      expect(statusFromCheckout("unpaid", null)).toBe("past_due");
+      expect(statusFromCheckout(null, null)).toBe("past_due");
     });
   });
 });

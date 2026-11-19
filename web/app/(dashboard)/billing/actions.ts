@@ -11,6 +11,12 @@ const createCheckoutSchema = z.object({
   plan: z.enum(['starter', 'pro', 'agency']),
 });
 
+/**
+ * W-49 — status locais que indicam assinatura viva no Stripe (com
+ * stripeSubscriptionId): bloqueiam um novo checkout para não duplicar cobrança.
+ */
+const ACTIVE_STRIPE_STATUSES = new Set(['active', 'past_due', 'trialing']);
+
 export type CreateCheckoutResult = { success: false; error: string };
 
 /**
@@ -49,6 +55,21 @@ export async function createCheckoutSession(rawData: unknown): Promise<CreateChe
   let checkoutUrl: string;
   try {
     const subscription = await getOrCreateSubscription(userId);
+
+    // W-49 — quem JÁ tem assinatura no Stripe (ativa, em trial do Stripe ou com
+    // cobrança pendente) não pode abrir um 2º checkout: o Stripe criaria uma
+    // SEGUNDA assinatura e cobraria em dobro. Troca de plano/cartão vai pelo portal.
+    if (
+      subscription.stripeSubscriptionId &&
+      ACTIVE_STRIPE_STATUSES.has(subscription.status)
+    ) {
+      return {
+        success: false,
+        error:
+          'Você já tem uma assinatura ativa. Use "Gerenciar assinatura" para trocar de plano ou atualizar o pagamento.',
+      };
+    }
+
     const stripe = getStripe();
 
     const checkout = await stripe.checkout.sessions.create({
@@ -56,6 +77,10 @@ export async function createCheckoutSession(rawData: unknown): Promise<CreateChe
       line_items: [{ price: priceId, quantity: 1 }],
       success_url: `${appUrl}/billing?success=true`,
       cancel_url: `${appUrl}/billing?canceled=true`,
+      // W-49 — Checkout em português e com campo de cupom (promotion codes
+      // criados no painel do Stripe; sem custo extra).
+      locale: 'pt-BR',
+      allow_promotion_codes: true,
       // Reaproveita o customer se já existir; senão deixa o Stripe criar.
       ...(subscription.stripeCustomerId
         ? { customer: subscription.stripeCustomerId }

@@ -6,8 +6,10 @@ import { subscriptions, stripeWebhookEvents, users } from '@/db/schema';
 import { eq } from 'drizzle-orm';
 import { toPlan, type Plan } from '@/lib/plans';
 import {
+  mapStatus,
   shouldApplyEvent,
   shouldNotifyPastDue,
+  statusFromCheckout,
   stripeEventDate,
 } from '@/lib/stripe-webhook-guards';
 import { sendPaymentFailedEmail } from '@/lib/email';
@@ -16,32 +18,6 @@ import { sendPaymentFailedEmail } from '@/lib/email';
 // assinatura. Em Next 15 App Router lemos com await req.text().
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
-
-/** Mapeia o status do Stripe para o status local da tabela subscriptions. */
-function mapStatus(stripeStatus: Stripe.Subscription.Status): string {
-  switch (stripeStatus) {
-    case 'trialing':
-      return 'trialing';
-    case 'active':
-      return 'active';
-    case 'past_due':
-    case 'unpaid':
-    // D3 (M-108) — 'incomplete' (1ª cobrança ainda não confirmada) e 'paused'
-    // (pausa de cobrança) NÃO dão acesso: mapeiam para 'past_due' (bloqueado
-    // pelo paywall) até o Stripe confirmar o pagamento e emitir 'active'.
-    case 'incomplete':
-    case 'paused':
-      return 'past_due';
-    case 'canceled':
-    case 'incomplete_expired':
-      return 'canceled';
-    default:
-      // D3 (M-108) — status desconhecido NÃO pode conceder acesso. Cai para
-      // 'past_due' (bloqueado) e avisa para investigarmos o status novo do Stripe.
-      console.warn('[stripe/webhook] status de subscription desconhecido — tratado como past_due:', stripeStatus);
-      return 'past_due';
-  }
-}
 
 /** Deriva o Plan a partir do priceId presente na subscription do Stripe. */
 function planFromSubscription(sub: Stripe.Subscription): Plan {
@@ -156,17 +132,22 @@ export async function POST(req: NextRequest) {
         // Busca a subscription completa para extrair plano e período.
         let plan: Plan = toPlan(sessionObj.metadata?.plan);
         let currentPeriodEnd: Date | null = null;
+        let subStatus: string | null = null;
         if (subscriptionId) {
           const stripeSub = await getStripe().subscriptions.retrieve(subscriptionId);
           plan = planFromSubscription(stripeSub);
           currentPeriodEnd = periodEnd(stripeSub);
+          subStatus = stripeSub.status;
         }
 
         await db
           .update(subscriptions)
           .set({
             plan,
-            status: 'active',
+            // W-49 — status REAL (da subscription do Stripe, ou do payment_status
+            // da sessão), não 'active' fixo: pagamento assíncrono/pendente não
+            // pode liberar o paywall antes de confirmar.
+            status: statusFromCheckout(sessionObj.payment_status, subStatus),
             stripeCustomerId: customerId,
             stripeSubscriptionId: subscriptionId,
             currentPeriodEnd,
