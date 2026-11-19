@@ -5,6 +5,7 @@ import { eq, and, desc, gte, inArray } from 'drizzle-orm';
 import { Radar, Flame } from 'lucide-react';
 import { PageHeader } from '@/components/page-header';
 import { AutoRefresh } from '@/components/auto-refresh';
+import { hasRadarCandidateInFlight } from '@/lib/auto-refresh-policy';
 import { isRadarOwner as checkRadarOwner } from '@/lib/radar-owner';
 import {
   ViralCandidateCard,
@@ -101,8 +102,9 @@ export default async function RadarPage() {
   return (
     <div className="space-y-6">
       {/* Repõe a lista sozinha quando a descoberta/montagem termina na nuvem
-          (mesmo padrão do dashboard/roteiros), sem F5. */}
-      <AutoRefresh />
+          (mesmo padrão do dashboard/roteiros), sem F5.
+          W-60 — 15 s enquanto a frase da IA de um candidato recente não chegou. */}
+      <AutoRefresh inFlight={hasRadarCandidateInFlight(newCandidates)} />
 
       <PageHeader
         eyebrow="Creator Studio"

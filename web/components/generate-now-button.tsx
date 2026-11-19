@@ -6,6 +6,7 @@ import { toast } from 'sonner';
 import { Sparkles, Loader2, Film } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { generateNow } from '@/app/(dashboard)/actions';
+import { markAutoRefreshInFlight } from '@/components/auto-refresh';
 
 // W-39 — "Gerar conteúdo agora": cria 1 post sob demanda (sem esperar a geração
 // automática diária e sem precisar de um post existente pra Regenerar). O post
@@ -42,6 +43,8 @@ export function GenerateNowButton({
             : 'Gerando um post novo — chega na fila em alguns minutos.',
         );
         router.refresh();
+        // W-60 — a geração não cria linha até terminar: acelera o AutoRefresh.
+        markAutoRefreshInFlight();
       }
     });
   }

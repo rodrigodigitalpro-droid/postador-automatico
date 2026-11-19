@@ -11,6 +11,7 @@ import { AutopilotModeCard } from '@/components/autopilot-mode-card';
 import { ReadyStatusPanel } from '@/components/ready-status-panel';
 import { SystemAlertsCard } from '@/components/system-alerts-card';
 import { AutoRefresh } from '@/components/auto-refresh';
+import { hasInFlightPublication } from '@/lib/auto-refresh-policy';
 import { PageHeader } from '@/components/page-header';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import Link from 'next/link';
@@ -238,8 +239,9 @@ export default async function DashboardPage({
 
   return (
     <div className="space-y-6">
-      {/* W-33 — atualiza a fila sozinha (sem F5) quando o motor gera um post. */}
-      <AutoRefresh />
+      {/* W-33 — atualiza a fila sozinha (sem F5) quando o motor gera um post.
+          W-60 — 15 s enquanto há publicação regenerando/publicando; 120 s parado. */}
+      <AutoRefresh inFlight={hasInFlightPublication(livePublications)} />
 
       {/* Cabeçalho da página */}
       <PageHeader

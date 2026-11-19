@@ -13,6 +13,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Textarea } from '@/components/ui/textarea';
 import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from '@/components/ui/tooltip';
 import { Input } from '@/components/ui/input';
+import { markAutoRefreshInFlight } from '@/components/auto-refresh';
 import {
   buildViralReel,
   buildTweetPrint,
@@ -494,6 +495,8 @@ export function ScanNowButton() {
           'Varredura disparada — os candidatos novos aparecem aqui em ~1 minuto.',
         );
         router.refresh();
+        // W-60 — a varredura não deixa marcador no banco: acelera o AutoRefresh.
+        markAutoRefreshInFlight();
       }
     });
   }

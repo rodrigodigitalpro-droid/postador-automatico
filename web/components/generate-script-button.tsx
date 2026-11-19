@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { Clapperboard, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { generateScriptNow } from '@/app/(dashboard)/actions';
+import { markAutoRefreshInFlight } from '@/components/auto-refresh';
 
 // M-53 — "Gerar roteiro agora": dispara o Roteirista credit-aware sob demanda.
 // O roteiro novo aparece na lista ao recarregar (a task roda na nuvem ~1-2 min).
@@ -26,6 +27,8 @@ export function GenerateScriptButton({ className }: { className?: string }) {
         // G6-roteiros-refresh — a task roda na nuvem ~1-2 min; um setTimeout(4000)
         // de router.refresh() nunca alcançava isso (roteiro ainda não estava
         // pronto). Quem repõe a lista sozinho é o <AutoRefresh /> da página.
+        // W-60 — avisa o AutoRefresh pra acelerar (15 s) enquanto a task roda.
+        markAutoRefreshInFlight();
         toast.success('Gerando um roteiro novo — chega na lista em alguns minutos.');
       }
     });

@@ -76,8 +76,10 @@ export default async function RoteirosPage() {
   return (
     <div className="space-y-6">
       {/* G6-roteiros-refresh — repõe a lista sozinha quando a task da nuvem
-          termina o roteiro novo (mesmo padrão do dashboard), sem F5. */}
-      <AutoRefresh />
+          termina o roteiro novo (mesmo padrão do dashboard), sem F5.
+          W-60 — a geração não deixa marcador no banco: o GenerateScriptButton
+          acelera o polling via markAutoRefreshInFlight(). */}
+      <AutoRefresh inFlight={false} />
 
       <PageHeader
         eyebrow="Creator Studio"
