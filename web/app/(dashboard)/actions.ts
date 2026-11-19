@@ -27,6 +27,8 @@ import {
 } from '@/lib/platforms';
 import { triggerTask } from '@/lib/trigger';
 import { presignVideoUpload } from '@/lib/r2-presign';
+// W-48 — gate puro de paywall + cota (somente leitura) antes de assinar o upload.
+import { canPresignVideo, effectiveUsedThisMonth } from '@/lib/video-presign';
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import { randomUUID } from 'crypto';
 // M-108 #A4 — getCreditAccounting/CreditAccounting/startOfCurrentMonth moram em
@@ -748,6 +750,38 @@ export async function getVideoUploadUrl(
     return { success: false, error: 'Vídeo inválido ou muito grande (máx. 200MB).' };
   }
   try {
+    // W-48 — só assina o PUT de 200 MB no R2 para quem conseguiria criar o post
+    // depois (mesma conta ativa, paywall e cota do createVideoPost). Checagem de
+    // cota SOMENTE LEITURA: o crédito é consumido no createVideoPost.
+    const [account] = await db
+      .select({
+        regenerationsUsedThisMonth: socialAccounts.regenerationsUsedThisMonth,
+        regenerationsResetAt: socialAccounts.regenerationsResetAt,
+      })
+      .from(socialAccounts)
+      .where(and(eq(socialAccounts.userId, userId), eq(socialAccounts.isActive, true)))
+      .limit(1);
+    if (!account) {
+      return { success: false, error: 'Conecte uma conta do Instagram primeiro.' };
+    }
+    const { entitled, subscription } = await getUserAccess(userId);
+    const gate = canPresignVideo({
+      entitled,
+      used: effectiveUsedThisMonth(
+        account.regenerationsUsedThisMonth,
+        account.regenerationsResetAt,
+        startOfCurrentMonth(),
+      ),
+      limit: regenerationLimit(toPlan(subscription.plan)),
+    });
+    if (!gate.ok) {
+      return {
+        success: false,
+        error:
+          gate.reason === 'paywall' ? PAYWALL_MESSAGE : 'Limite de gerações atingido para este mês.',
+      };
+    }
+
     const key = `uploads/${userId}/${randomUUID()}.${ext}`;
     const { uploadUrl, publicUrl } = await presignVideoUpload(key, contentType, contentLength);
     return { success: true, uploadUrl, publicUrl };
