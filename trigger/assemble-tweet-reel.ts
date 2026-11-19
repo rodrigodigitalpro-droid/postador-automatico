@@ -53,6 +53,14 @@ import {
 import { formatHashtags, fallbackHashtags } from "../src/orchestration/publication-row.js";
 import { composeTweetReelCaption } from "../src/media/tweet-reel-caption.js";
 import { generateTweetReelCopy } from "../src/generation/tweet-reel-copy.js";
+import { shouldOmitCta } from "../src/generation/formula-guard.js";
+import {
+  chooseCtaArmForAccount,
+  ctaBanditMode,
+  ctaDirectiveForArm,
+  formatCtaArmStats,
+} from "../src/intelligence/cta-bandit.js";
+import { loadCtaArmStats } from "../src/orchestration/performance-loader.js";
 // M-201 — mesmo loader que as lanes do radar já usam para o anti-repetição de
 // assunto (M-185). Aqui as legendas servem ao anti-repetição de FORMA.
 import { loadRecentCaptionsForAccount } from "../src/intelligence/radar-autopilot.js";
@@ -524,12 +532,29 @@ export const assembleTweetReel = task({
           }`
         );
       }
+      // M-228 — bandit de Thompson por tipo de CTA. Só roda quando a cota
+      // M-201 NÃO manda omitir a CTA. 'shadow' (default) só loga a escolha;
+      // 'on' passa a diretiva do braço como ctaDirective. Falha graciosa:
+      // loader devolve null → segue sem bandit (copy de antes).
+      let ctaDirective: string | undefined;
+      const banditMode = ctaBanditMode();
+      if (banditMode !== "off" && !shouldOmitCta(recentCaptions)) {
+        const stats = await loadCtaArmStats(socialAccountId);
+        if (stats) {
+          const escolha = chooseCtaArmForAccount(stats, socialAccountId);
+          console.info(
+            `[assemble-tweet-reel] M-228 cta-bandit mode=${banditMode} arm=${escolha.arm} reason=${escolha.reason} ${formatCtaArmStats(stats)}`
+          );
+          if (banditMode === "on") ctaDirective = ctaDirectiveForArm(escolha.arm);
+        }
+      }
       const generatedCopy = await generateTweetReelCopy({
         tweetText: candidate.title ?? "",
         phrase,
         author: candidate.author,
         niche,
         recentCaptions,
+        ctaDirective,
       });
       const caption = composeTweetReelCaption(generatedCopy, {
         phrase,

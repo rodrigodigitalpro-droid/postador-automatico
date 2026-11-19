@@ -26,6 +26,14 @@ import {
   hasEpisodeMarker,
 } from "../intelligence/outlier-series.js";
 import { isClicheOpener } from "../generation/anti-slop-guard.js";
+import {
+  tallyCtaArms,
+  type CtaArmStats,
+} from "../intelligence/cta-bandit.js";
+import {
+  buildFirstComment,
+  firstCommentEnabled,
+} from "../publish/first-comment.js";
 
 /** Quantas publicações recentes considerar na análise por conta. */
 const ANALYSIS_WINDOW = 60;
@@ -200,6 +208,55 @@ export async function loadOutlierSeries(
     // vira template — senão a série replicaria estrutura hoje proibida.
     if (isClicheOpener(template.hook)) return null;
     return formatSeriesDirective(template);
+  } catch {
+    return null;
+  }
+}
+
+/** M-228 — amostra do bandit de CTA: últimos N posts publicados com métrica. */
+const CTA_BANDIT_SAMPLE_LIMIT = 60;
+
+/**
+ * M-228 — contagens de sucesso/fracasso por tipo de CTA da conta, montadas
+ * das publicações recentes com classifyCta(caption) (sem coluna nova). O
+ * primeiro comentário próprio (M-227) não é gravado por post: com a flag
+ * FIRST_COMMENT ligada, assume-se que saiu quando buildFirstComment(caption)
+ * não é null (mesma regra do publish) e desconta 1. NUNCA lança: erro de
+ * banco → null (o chamador segue sem bandit).
+ */
+export async function loadCtaArmStats(
+  socialAccountId: string,
+  now: Date = new Date()
+): Promise<CtaArmStats | null> {
+  try {
+    const rows = await db
+      .select({
+        caption: publications.caption,
+        comments: publications.comments,
+        publishedAt: publications.publishedAt,
+      })
+      .from(publications)
+      .where(
+        and(
+          eq(publications.socialAccountId, socialAccountId),
+          eq(publications.status, "published"),
+          isNotNull(publications.comments)
+        )
+      )
+      .orderBy(desc(publications.publishedAt))
+      .limit(CTA_BANDIT_SAMPLE_LIMIT);
+
+    const comPrimeiroComentario = firstCommentEnabled();
+    return tallyCtaArms(
+      rows.map((r) => ({
+        caption: r.caption,
+        comments: r.comments,
+        publishedAt: r.publishedAt,
+        ownFirstComment:
+          comPrimeiroComentario && buildFirstComment(r.caption) !== null,
+      })),
+      now
+    );
   } catch {
     return null;
   }
