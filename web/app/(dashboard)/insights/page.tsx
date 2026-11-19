@@ -1,9 +1,20 @@
 import { getSessionCached } from '@/lib/session';
 import { db } from '@/lib/db';
 import { publications, publicationTargets, linkClicks } from '@/db/schema';
-import { and, eq, inArray, isNotNull, sql } from 'drizzle-orm';
+import { and, eq, gte, inArray, isNotNull, sql } from 'drizzle-orm';
+import Link from 'next/link';
 import { BarChart3 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
+import {
+  INSIGHTS_PERIODS,
+  PERIOD_LABEL,
+  delta,
+  formatDelta,
+  parsePeriod,
+  periodBounds,
+  splitWindows,
+  type InsightsPeriod,
+} from '@/lib/insights-window';
 
 // ============================================================
 // /insights (v3.0 Fase 3/4) — "O que está funcionando"
@@ -46,10 +57,28 @@ type Row = {
   // IG por esse id). M-110: já NÃO é o único sinal de "coletável" — posts só do
   // Threads têm o id no publication_targets, não aqui (ver hasThreadsMetricTarget).
   platformMediaId: string | null;
+  // W-61 — data de publicação: define em qual janela (atual/anterior) o post cai.
+  publishedAt: Date | null;
 };
 
 function interactions(r: Row): number {
   return (r.likes ?? 0) + (r.comments ?? 0) + (r.saves ?? 0) + (r.shares ?? 0);
+}
+
+// W-61 — engajamento médio e alcance total de um conjunto (usado no período
+// atual e no anterior, para a variação dos cards de topo).
+function summarize(rows: Row[]): {
+  withMetrics: Row[];
+  avgRate: number | null;
+  totalReach: number;
+} {
+  const withMetrics = rows.filter((r) => r.metricsCollectedAt != null);
+  const rates = withMetrics.map(rateOf).filter((x): x is number => x != null);
+  return {
+    withMetrics,
+    avgRate: rates.length ? rates.reduce((s, x) => s + x, 0) / rates.length : null,
+    totalReach: withMetrics.reduce((s, r) => s + (r.reach ?? 0), 0),
+  };
 }
 
 function rateOf(r: Row): number | null {
@@ -119,11 +148,21 @@ function aggregate(rows: Row[], keyOf: (r: Row) => string | null): Segment[] {
   return out;
 }
 
-export default async function InsightsPage() {
+export default async function InsightsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ p?: string }>;
+}) {
   const session = (await getSessionCached())!;
   const userId = session.user.id;
 
-  const rows: Row[] = await db
+  // W-61 — janela temporal (?p=7|30|90|all, padrão 30). A query traz desde o
+  // início do período ANTERIOR (2× a janela) para calcular a variação.
+  const period = parsePeriod((await searchParams).p);
+  const now = new Date();
+  const { since, prevSince } = periodBounds(period, now);
+
+  const fetched: Row[] = await db
     .select({
       id: publications.id,
       format: publications.format,
@@ -140,9 +179,19 @@ export default async function InsightsPage() {
       // M-108 #C5 — necessário para separar "coleta ainda vai rodar" (tem
       // platformMediaId) de "nunca terá métricas" (sem id, ex.: texto do Threads).
       platformMediaId: publications.platformMediaId,
+      publishedAt: publications.publishedAt,
     })
     .from(publications)
-    .where(and(eq(publications.userId, userId), eq(publications.status, 'published')));
+    .where(
+      and(
+        eq(publications.userId, userId),
+        eq(publications.status, 'published'),
+        prevSince ? gte(publications.publishedAt, prevSince) : undefined,
+      ),
+    );
+  // W-61 — `rows` é o período ATUAL (tudo abaixo segue igual); `prevRows` só
+  // alimenta as variações dos cards de topo.
+  const { current: rows, previous: prevRows } = splitWindows(fetched, period, now);
 
   // M-110 #threads-metrics — quais publicações têm um alvo THREADS publicado com
   // media id (portanto COLETÁVEL: o collect-insights busca /insights do Threads
@@ -167,14 +216,20 @@ export default async function InsightsPage() {
     threadsTargetRows.map((t) => t.publicationId),
   );
 
-  // Cliques por publicação (funil de conversão — Fase 4).
+  // Cliques por publicação (funil de conversão — Fase 4). W-61 — mesma janela
+  // do período atual (cliques feitos desde `since`).
   const clickRows = await db
     .select({
       publicationId: linkClicks.publicationId,
       count: sql<number>`count(*)::int`,
     })
     .from(linkClicks)
-    .where(eq(linkClicks.userId, userId))
+    .where(
+      and(
+        eq(linkClicks.userId, userId),
+        since ? gte(linkClicks.createdAt, since) : undefined,
+      ),
+    )
     .groupBy(linkClicks.publicationId);
 
   const clicksByPub = new Map<string, number>();
@@ -184,12 +239,13 @@ export default async function InsightsPage() {
     if (c.publicationId) clicksByPub.set(c.publicationId, c.count);
   }
 
-  const withMetrics = rows.filter((r) => r.metricsCollectedAt != null);
-  const allRates = withMetrics.map(rateOf).filter((x): x is number => x != null);
-  const avgRate = allRates.length
-    ? allRates.reduce((s, x) => s + x, 0) / allRates.length
-    : null;
-  const totalReach = withMetrics.reduce((s, r) => s + (r.reach ?? 0), 0);
+  const { withMetrics, avgRate, totalReach } = summarize(rows);
+  // W-61 — período anterior, para os badges de variação ("all" não compara).
+  const prev = summarize(prevRows);
+  const compare = period !== 'all';
+  const postsDelta = compare ? delta(rows.length, prevRows.length) : null;
+  const reachDelta = compare ? delta(totalReach, prev.totalReach) : null;
+  const rateDelta = compare ? delta(avgRate, prev.avgRate) : null;
 
   // P2 — coleta mais recente entre as publicações com métricas: alimenta o selo
   // "Métricas coletadas há X" no topo. Quantos posts ainda aguardam coleta
@@ -262,23 +318,33 @@ export default async function InsightsPage() {
         </p>
       </div>
 
+      <PeriodSelector current={period} />
+
       {rows.length === 0 ? (
         <div className="flex flex-col items-center py-16">
           <BarChart3 className="size-12 text-muted-foreground" />
-          <h3 className="mt-4 text-center text-lg font-bold">Sem dados ainda</h3>
+          <h3 className="mt-4 text-center text-lg font-bold">
+            {period === 'all' ? 'Sem dados ainda' : 'Nada publicado neste período'}
+          </h3>
           <p className="mt-2 max-w-sm text-center text-sm text-muted-foreground">
-            Quando suas publicações forem ao ar e as métricas forem coletadas,
-            o desempenho aparecerá aqui.
+            {period === 'all'
+              ? 'Quando suas publicações forem ao ar e as métricas forem coletadas, o desempenho aparecerá aqui.'
+              : 'Escolha um período maior acima para ver publicações mais antigas.'}
           </p>
         </div>
       ) : (
         <>
           {/* Cards de topo */}
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <StatCard label="Posts publicados" value={num(rows.length)} />
+            <StatCard
+              label="Posts publicados"
+              value={num(rows.length)}
+              delta={postsDelta}
+            />
             <StatCard
               label="Engajamento médio"
               value={pct(avgRate)}
+              delta={rateDelta}
               // M-110 — o engajamento agora vem do Instagram E do Threads (o
               // collect-insights lê /insights das duas redes); posts sem métricas
               // ainda ficam de fora dessa média.
@@ -288,7 +354,7 @@ export default async function InsightsPage() {
                   : `${withMetrics.length} com métricas · Instagram e Threads`
               }
             />
-            <StatCard label="Alcance total" value={num(totalReach)} />
+            <StatCard label="Alcance total" value={num(totalReach)} delta={reachDelta} />
             <StatCard label="Cliques no link" value={num(totalClicks)} />
           </div>
 
@@ -462,13 +528,63 @@ export default async function InsightsPage() {
   );
 }
 
-function StatCard({ label, value, hint }: { label: string; value: string; hint?: string }) {
+function StatCard({
+  label,
+  value,
+  hint,
+  delta: d,
+}: {
+  label: string;
+  value: string;
+  hint?: string;
+  // W-61 — variação vs. período anterior; null = sem base (badge omitido).
+  delta?: number | null;
+}) {
+  const deltaLabel = formatDelta(d ?? null);
   return (
     <div className="rounded-lg border bg-card p-4">
       <p className="text-sm text-muted-foreground">{label}</p>
-      <p className="mt-1 text-3xl font-bold">{value}</p>
+      <div className="mt-1 flex items-baseline gap-2">
+        <p className="text-3xl font-bold">{value}</p>
+        {deltaLabel && (
+          <Badge
+            variant={d != null && d < 0 ? 'destructive' : 'secondary'}
+            className="text-[10px]"
+            title="Variação em relação ao período anterior"
+          >
+            {deltaLabel}
+          </Badge>
+        )}
+      </div>
       {hint && <p className="mt-1 text-xs text-muted-foreground">{hint}</p>}
     </div>
+  );
+}
+
+// W-61 — seletor de período por links (?p=), sem JS no cliente.
+function PeriodSelector({ current }: { current: InsightsPeriod }) {
+  return (
+    <nav aria-label="Período" className="flex flex-wrap items-center gap-2 text-sm">
+      {INSIGHTS_PERIODS.map((p) => (
+        <Link
+          key={p}
+          href={`/insights?p=${p}`}
+          aria-current={p === current ? 'page' : undefined}
+          className={
+            p === current
+              ? 'rounded-full border border-primary bg-primary px-3 py-1 font-medium text-primary-foreground'
+              : 'rounded-full border px-3 py-1 text-muted-foreground hover:bg-muted hover:text-foreground'
+          }
+        >
+          {PERIOD_LABEL[p]}
+        </Link>
+      ))}
+      {current !== 'all' && (
+        <span className="text-xs text-muted-foreground">
+          Variação em relação aos {PERIOD_LABEL[current]} anteriores.
+        </span>
+      )}
+    </nav>
   );
 }
 
