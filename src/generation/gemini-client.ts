@@ -22,6 +22,14 @@ import {
   optimizeContent,
   DEFAULT_OPTIMIZE_CONFIG,
 } from "./content-optimizer.js";
+// M-218 — a denylist de tema genérico (M-167/M-169) age no RASCUNHO, antes do
+// otimizador: tema banido custa 1 chamada extra (novo draft) em vez de ~4.
+import {
+  evaluateGeneratedContent,
+  hasGenericThemeViolation,
+  buildGenericThemeRetryNote,
+} from "./anti-slop-guard.js";
+import { envFlag } from "../config/env.js";
 // M-136 — resiliência de quota extraída pro módulo-folha model-fallback.ts
 // (o quality-gate também precisa dela; importar daqui criaria ciclo). Os
 // aliases preservam os nomes internos históricos deste arquivo.
@@ -476,45 +484,108 @@ export async function generateContent(
 ): Promise<{
   content: GeneratedContent;
   quality: { score: number; notes: string } | null;
+  /**
+   * M-218 — true quando o rascunho caiu na denylist de tema genérico e já foi
+   * refeito 1x aqui dentro (com a diretiva M-169). O chamador NÃO deve
+   * regenerar de novo: se ainda violar, segue o tratamento jusante.
+   */
+  genericThemeRetried: boolean;
 }> {
   const genAI = getGeminiClient();
-  const baseSystemPrompt = buildSystemPrompt(
-    clientConfig,
-    strategyContext?.strategy,
-    strategyContext?.pick,
-    marketPulse,
-    performancePulse,
-    recentContent,
-    newsMode
-  );
   // M-201 — a lane DIÁRIA (imagem, carrossel, reel b-roll) é a que mais gera
   // legenda; deixá-la de fora tornaria o anti-fórmula quase decorativo.
   const formulaBlock = buildFormulaPromptBlock(recentCaptions ?? []);
-  const systemPrompt = formulaBlock
-    ? `${baseSystemPrompt}
-
-${formulaBlock}`
-    : baseSystemPrompt;
   const userPrompt = buildUserPrompt(recentFormats, forceFormat);
 
-  // Free tier resiliente: sob 429 persistente no flash, cai para o flash-lite
-  // (pool de quota grátis separado) em vez de derrubar o post — ver withModelFallback.
-  const result = await withModelFallback((modelName) =>
-    genAI
-      .getGenerativeModel({
-        model: modelName,
-        systemInstruction: systemPrompt + "\n\n" + JSON_INSTRUCTION,
-        generationConfig: {
-          responseMimeType: "application/json",
-          temperature: TEMPERATURE,
-        },
-      })
-      .generateContent(userPrompt)
-  );
-  const draft = parseGeneratedContent(result.response.text());
+  // M-218 — o rascunho é função do bloco anti-repetição: a regeneração por
+  // tema genérico reaproveita o MESMO prompt (inclusive o <anti_formula>)
+  // trocando só a diretiva.
+  const generateDraft = async (
+    recentForPrompt: string | undefined
+  ): Promise<GeneratedContent> => {
+    const baseSystemPrompt = buildSystemPrompt(
+      clientConfig,
+      strategyContext?.strategy,
+      strategyContext?.pick,
+      marketPulse,
+      performancePulse,
+      recentForPrompt,
+      newsMode
+    );
+    const systemPrompt = formulaBlock
+      ? `${baseSystemPrompt}
+
+${formulaBlock}`
+      : baseSystemPrompt;
+
+    // Free tier resiliente: sob 429 persistente no flash, cai para o flash-lite
+    // (pool de quota grátis separado) em vez de derrubar o post — ver withModelFallback.
+    const result = await withModelFallback((modelName) =>
+      genAI
+        .getGenerativeModel({
+          model: modelName,
+          systemInstruction: systemPrompt + "\n\n" + JSON_INSTRUCTION,
+          generationConfig: {
+            responseMimeType: "application/json",
+            temperature: TEMPERATURE,
+          },
+        })
+        .generateContent(userPrompt)
+    );
+    return parseGeneratedContent(result.response.text());
+  };
+
+  let draft = await generateDraft(recentContent);
+
+  // ── M-218 — TEMA GENÉRICO NO RASCUNHO → 1 NOVO DRAFT, ANTES DO OTIMIZADOR ──
+  // A checagem M-169 rodava depois do otimizador completo, e a regeneração
+  // refazia tudo (draft + score + refine): tema banido custava ~4 chamadas.
+  // Aqui só o rascunho é refeito, uma vez, com a diretiva <banned_attempt> no
+  // bloco anti-repetição. Persistiu → segue com o 2º rascunho (teve a
+  // diretiva) e o jusante decide (auto descarta / manual pending). Kill
+  // switch: GENERIC_THEME_DRAFT_RETRY=off devolve a regeneração ao chamador.
+  let genericThemeRetried = false;
+  if (envFlag("GENERIC_THEME_DRAFT_RETRY", true)) {
+    const report = evaluateGeneratedContent(draft);
+    if (hasGenericThemeViolation(report)) {
+      const bannedHook = (draft.caption ?? "").slice(0, 200);
+      console.warn(
+        `[gemini-client] M-218: tema genérico banido no rascunho ("${bannedHook.slice(0, 80)}") — refazendo o rascunho 1x com diretiva`
+      );
+      const retryNote = buildGenericThemeRetryNote(
+        bannedHook,
+        report.hardViolations
+      );
+      // A diretiva viaja no bloco de anti-repetição (é semanticamente isso:
+      // "não repita este tema") — mesmo canal do M-169.
+      const retryRecent = [recentContent, retryNote]
+        .filter(Boolean)
+        .join("\n\n");
+      genericThemeRetried = true;
+      try {
+        draft = await generateDraft(retryRecent);
+        if (hasGenericThemeViolation(evaluateGeneratedContent(draft))) {
+          console.warn(
+            "[gemini-client] M-218: tema genérico PERSISTIU no novo rascunho — seguindo pro tratamento jusante (auto descarta / manual pending)"
+          );
+        } else {
+          console.log(
+            "[gemini-client] M-218: novo rascunho limpou o tema genérico"
+          );
+        }
+      } catch (err) {
+        // Novo rascunho falhou (quota/JSON) — mantém o 1º; o jusante trata.
+        console.warn(
+          `[gemini-client] M-218: novo rascunho falhou, mantendo o 1º: ${
+            err instanceof Error ? err.message : String(err)
+          }`
+        );
+      }
+    }
+  }
 
   if (!REFINE_ENABLED) {
-    return { content: draft, quality: null };
+    return { content: draft, quality: null, genericThemeRetried };
   }
 
   // M-42 — otimização iterativa "nota → crítica → reescrita": pontua o rascunho,
@@ -543,9 +614,11 @@ ${formulaBlock}`
   // quanto cada post custa ANTES do 429 aparecer (grep: gemini-quota).
   const scoreCalls = optimized.trajectory.length;
   const refineCalls = Math.max(0, optimized.trajectory.length - 1);
+  // M-218 — o novo rascunho por tema genérico também conta.
+  const draftCalls = genericThemeRetried ? 2 : 1;
   console.log(
-    `[gemini-client] gemini-quota: post gerado com ~${1 + scoreCalls + refineCalls} chamadas ` +
-      `(1 draft + ${scoreCalls} score + ${refineCalls} refine)`
+    `[gemini-client] gemini-quota: post gerado com ~${draftCalls + scoreCalls + refineCalls} chamadas ` +
+      `(${draftCalls} draft + ${scoreCalls} score + ${refineCalls} refine)`
   );
 
   // M-65 #5: devolve a NOTA do otimizador junto do conteúdo. O gate do
@@ -555,7 +628,7 @@ ${formulaBlock}`
     optimized.score != null
       ? { score: optimized.score, notes: optimized.notes ?? "" }
       : null;
-  return { content: optimized.content, quality };
+  return { content: optimized.content, quality, genericThemeRetried };
 }
 
 // ============================================================

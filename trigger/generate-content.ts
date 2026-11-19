@@ -269,7 +269,7 @@ export const generateContentTask = task({
     }
 
     // generateContent handles JSON parsing and Zod validation internally
-    let { content, quality } = await generateContent(
+    let { content, quality, genericThemeRetried } = await generateContent(
       client,
       payload.recentFormats,
       strategyContext,
@@ -289,8 +289,16 @@ export const generateContentTask = task({
     // Uma tentativa só (padrão do auto-conserto M-135 — custo de cota
     // controlado); persistiu → segue o fluxo atual (auto descarta no enqueue,
     // manual cai pending pro humano ver — nunca silencioso).
+    // M-218 — a checagem agora roda no RASCUNHO, dentro do gerador (1 chamada
+    // extra em vez do ciclo completo). Esta regeneração fica como rede de
+    // segurança só quando o gerador NÃO refez o rascunho (kill switch
+    // GENERIC_THEME_DRAFT_RETRY=off, ou o otimizador introduziu o tema).
     const firstReport = evaluateGeneratedContent(content);
-    if (hasGenericThemeViolation(firstReport)) {
+    if (genericThemeRetried && hasGenericThemeViolation(firstReport)) {
+      console.warn(
+        "[generate-content] M-218: tema genérico persistiu após o novo rascunho no gerador — seguindo pro tratamento jusante (auto descarta / manual pending)"
+      );
+    } else if (hasGenericThemeViolation(firstReport)) {
       const bannedHook = (content.caption ?? "").slice(0, 200);
       console.warn(
         `[generate-content] M-169: tema genérico banido na 1ª tentativa ("${bannedHook.slice(0, 80)}") — regenerando 1x com diretiva`
@@ -312,7 +320,9 @@ export const generateContentTask = task({
         performancePulse,
         retryRecent,
         payload.forceFormat,
-        newsMode
+        newsMode,
+        // M-218 — sem isto a regeneração perdia o bloco <anti_formula> (M-201).
+        recentCaptions
       );
       const secondReport = evaluateGeneratedContent(second.content);
       if (hasGenericThemeViolation(secondReport)) {
