@@ -1,4 +1,4 @@
-import { desc, eq, ilike, or, and, count, isNotNull, lt, gt } from 'drizzle-orm';
+import { desc, eq, ilike, or, and, count, isNotNull, lt, gt, sql } from 'drizzle-orm';
 import { Users, CheckCircle2, Timer, XCircle } from 'lucide-react';
 import { requireAdmin } from '@/lib/admin';
 import { db } from '@/lib/db';
@@ -23,6 +23,8 @@ import {
   type TokenIssueRow,
   type RecentFailureRow,
 } from '@/components/admin/ops-tables';
+import { ConversionFunnel } from '@/components/admin/conversion-funnel';
+import { computeFunnel } from '@/lib/funnel';
 
 export const metadata = {
   title: 'Admin', // W-54 — sufixo vem do title.template do layout
@@ -99,6 +101,34 @@ export default async function AdminPage({
   for (const r of statusCountsRaw) {
     if (r.status) statusCounts[r.status] = r.value;
   }
+
+  // ============================================================
+  // W-58 — Funil de conversão (sem analytics externo): UMA query agregada
+  // sobre `user`, com as condições em CASCATA (cada etapa exige as
+  // anteriores). EXISTS por usuário evita contar o mesmo usuário 2x.
+  //   conta social ativa  = social_accounts.is_active = true
+  //   publicação          = publications.status = 'published'
+  //   assinatura ativa    = subscriptions.status = 'active' (pago; trial não)
+  // ============================================================
+  const hasSocial = sql`exists (select 1 from ${socialAccounts} where ${socialAccounts.userId} = ${users.id} and ${socialAccounts.isActive} = true)`;
+  const hasPublished = sql`exists (select 1 from ${publications} where ${publications.userId} = ${users.id} and ${publications.status} = 'published')`;
+  const hasActiveSub = sql`exists (select 1 from ${subscriptions} where ${subscriptions.userId} = ${users.id} and ${subscriptions.status} = 'active')`;
+  const s1 = sql`${users.emailVerified} = true`;
+  const s2 = sql`${s1} and ${users.onboardingCompleted} = true`;
+  const s3 = sql`${s2} and ${hasSocial}`;
+  const s4 = sql`${s3} and ${hasPublished}`;
+  const s5 = sql`${s4} and ${hasActiveSub}`;
+  const [funnelRaw] = await db
+    .select({
+      signup: count(),
+      emailVerified: sql<number>`count(*) filter (where ${s1})`.mapWith(Number),
+      onboarded: sql<number>`count(*) filter (where ${s2})`.mapWith(Number),
+      socialConnected: sql<number>`count(*) filter (where ${s3})`.mapWith(Number),
+      published: sql<number>`count(*) filter (where ${s4})`.mapWith(Number),
+      subscribed: sql<number>`count(*) filter (where ${s5})`.mapWith(Number),
+    })
+    .from(users);
+  const funnelSteps = computeFunnel(funnelRaw ?? {});
 
   // ============================================================
   // G7-admin-ops — 2 seções operacionais SOMENTE LEITURA (100% via Neon).
@@ -274,6 +304,9 @@ export default async function AdminPage({
           </Card>
         ))}
       </div>
+
+      {/* W-58 — funil de conversão (contagens agregadas, sem PII). */}
+      <ConversionFunnel steps={funnelSteps} />
 
       <UsersTable
         rows={rows}
