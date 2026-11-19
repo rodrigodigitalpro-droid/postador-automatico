@@ -149,7 +149,7 @@ export function UploadVideoButton({ className }: { className?: string }) {
                 onChange={(e) => setTopic(e.target.value)}
                 disabled={busy}
                 placeholder="Ex.: como usar IA pra resumir um PDF de 30 páginas em 2 minutos"
-                className="mt-1 min-h-[70px] text-sm"
+                className="mt-1 min-h-[70px] text-base md:text-sm"
               />
             </div>
 

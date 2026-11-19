@@ -280,7 +280,7 @@ export function AutopilotScheduleCard({
                       type="time"
                       value={t}
                       onChange={(e) => setTime(i, e.target.value)}
-                      className="h-8 w-24 text-xs"
+                      className="h-8 w-24 text-base md:text-xs"
                     />
                   ))}
                   {times.length < 3 && (
@@ -376,7 +376,7 @@ export function AutopilotScheduleCard({
                 id="threads-text-cadence"
                 value={threadsTextHours}
                 onChange={(e) => setThreadsTextHours(Number(e.target.value))}
-                className="h-8 rounded-md border bg-background px-2 text-sm"
+                className="h-8 rounded-md border bg-background px-2 text-base md:text-sm"
               >
                 {/* F2 (M-108) — sentinela -1 = 'Desligado' de verdade (não cai no
                     fallback do env). 0 permanece = 'padrão do sistema'. */}

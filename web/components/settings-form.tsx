@@ -136,7 +136,7 @@ export function SettingsForm({
   }
 
   const selectClass =
-    'w-full rounded-md border bg-background px-3 py-2 text-sm shadow-xs outline-none focus-visible:ring-2 focus-visible:ring-ring';
+    'w-full rounded-md border bg-background px-3 py-2 text-base md:text-sm shadow-xs outline-none focus-visible:ring-2 focus-visible:ring-ring';
 
   return (
     <div className="space-y-6">

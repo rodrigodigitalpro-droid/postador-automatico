@@ -52,7 +52,7 @@ export function CarouselImagePreview({ urls, slideCount, className }: CarouselIm
         aria-label="Ver carrossel em tamanho grande"
       >
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={urls[0]} alt="Slide 1 do carrossel" className="w-full h-full object-cover" />
+        <img src={urls[0]} alt="Slide 1 do carrossel" className="w-full h-full object-cover" loading="lazy" decoding="async" />
         <span className="absolute top-1.5 right-1.5 flex items-center gap-1 rounded-full bg-black/65 px-2 py-0.5 text-[10px] font-medium text-white">
           <Images className="size-3" /> {urls.length}
         </span>

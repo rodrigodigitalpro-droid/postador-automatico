@@ -525,7 +525,7 @@ export function PublicationCard({
                 <Textarea
                   value={editCaption}
                   onChange={(e) => setEditCaption(e.target.value)}
-                  className="min-h-[80px] resize-none text-sm"
+                  className="min-h-[80px] resize-none text-base md:text-sm"
                   autoFocus
                   aria-label="Editar legenda"
                 />

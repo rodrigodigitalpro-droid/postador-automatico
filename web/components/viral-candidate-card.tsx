@@ -219,6 +219,8 @@ export function ViralCandidateCard({ candidate }: ViralCandidateCardProps) {
               src={candidate.thumbnailUrl}
               alt=""
               className="h-full w-full object-cover"
+              loading="lazy"
+              decoding="async"
               // Fallback gracioso: thumbnail fora do ar → esconde a img (o bloco
               // com o ícone da fonte fica de fundo). Nunca quebra o card.
               onError={(e) => {

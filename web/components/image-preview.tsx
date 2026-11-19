@@ -39,7 +39,7 @@ export function ImagePreview({ url, className }: ImagePreviewProps) {
         aria-label="Ver imagem em tamanho grande"
       >
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={url} alt="Preview do conteúdo" className="w-full h-full object-cover" />
+        <img src={url} alt="Preview do conteúdo" className="w-full h-full object-cover" loading="lazy" decoding="async" />
         <span className="absolute inset-0 flex items-center justify-center gap-1 bg-black/0 group-hover:bg-black/45 text-white text-xs font-medium opacity-0 group-hover:opacity-100 transition">
           <Maximize2 className="size-4" /> Ampliar
         </span>

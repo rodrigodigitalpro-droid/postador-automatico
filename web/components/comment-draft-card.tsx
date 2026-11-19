@@ -201,7 +201,7 @@ export function CommentDraftCard({ draft }: CommentDraftCardProps) {
           value={text}
           onChange={(e) => setText(e.target.value)}
           placeholder="Escreva um comentário que agrega…"
-          className="min-h-[80px] resize-none text-sm"
+          className="min-h-[80px] resize-none text-base md:text-sm"
           disabled={isPending}
           aria-label="Rascunho do comentário"
         />

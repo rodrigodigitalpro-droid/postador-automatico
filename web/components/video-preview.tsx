@@ -45,6 +45,8 @@ export function VideoPreview({ url, poster, className }: VideoPreviewProps) {
             src={poster}
             alt="Capa do reel"
             className="w-full h-full object-cover"
+            loading="lazy"
+            decoding="async"
           />
         ) : (
           <div className="w-full h-full bg-muted" />

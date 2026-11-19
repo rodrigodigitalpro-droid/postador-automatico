@@ -163,6 +163,8 @@ function DraggablePublication({ publication }: { publication: Publication }) {
                 src={publication.coverUrl}
                 alt="Capa do reel"
                 className="size-full object-cover"
+                loading="lazy"
+                decoding="async"
                 draggable={false}
               />
             ) : (
@@ -174,6 +176,8 @@ function DraggablePublication({ publication }: { publication: Publication }) {
               src={publication.mediaUrl}
               alt="Preview"
               className="size-full object-cover"
+              loading="lazy"
+              decoding="async"
               draggable={false}
             />
           ) : (

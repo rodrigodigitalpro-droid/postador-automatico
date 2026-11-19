@@ -76,9 +76,9 @@ export const viewport: Viewport = {
   themeColor: '#22d3cb',
   width: 'device-width',
   initialScale: 1,
-  // Evita zoom automático no iOS ao focar inputs (padrão UX mobile).
-  maximumScale: 1,
-  userScalable: false,
+  // W-57 — removidos maximumScale e userScalable (bloquear o zoom viola WCAG 1.4.4).
+  // O zoom automático do iOS ao focar campos é evitado pela fonte >= 16px
+  // no mobile (text-base md:text-sm) em inputs/textarea/select.
 };
 
 export default function RootLayout({

@@ -104,7 +104,7 @@ export function CustomPostDialog({ className }: { className?: string }) {
               disabled={busy}
               maxLength={2000}
               placeholder="Ex.: Lancei um novo recurso no meu app que gera legendas automáticas. Ele já foi testado por 200 usuários e economiza cerca de 3 horas por semana."
-              className="mt-1 min-h-[110px] text-sm"
+              className="mt-1 min-h-[110px] text-base md:text-sm"
             />
 
             <div className="mt-4">

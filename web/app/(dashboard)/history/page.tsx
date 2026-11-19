@@ -425,6 +425,8 @@ export default async function HistoryPage({
                               src={thumb}
                               alt=""
                               className="size-10 rounded object-cover"
+                              loading="lazy"
+                              decoding="async"
                             />
                           </a>
                         ) : (
@@ -433,6 +435,8 @@ export default async function HistoryPage({
                             src={thumb}
                             alt=""
                             className="size-10 rounded object-cover"
+                            loading="lazy"
+                            decoding="async"
                           />
                         )
                       ) : postUrl ? (
