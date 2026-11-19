@@ -102,9 +102,11 @@ describe("M-125 — completude, CTA única e hashtags enxutas", () => {
     expect(prompt).toContain("teases without delivering is FORBIDDEN");
   });
 
-  it("caption_rules exige EXATAMENTE UMA CTA — nunca empilhada (caso real: 'comenta!' + 'me segue')", () => {
+  it("caption_rules exige NO MÁXIMO UMA CTA — nunca empilhada (caso real: 'comenta!' + 'me segue')", () => {
     const prompt = buildSystemPrompt(baseConfig);
-    expect(prompt).toContain("EXACTLY ONE CTA");
+    // M-226 — "EXACTLY ONE" contradizia o "sem CTA é aceitável" do M-186.
+    expect(prompt).toContain("AT MOST ONE CTA");
+    expect(prompt).not.toContain("EXACTLY ONE CTA");
     expect(prompt).toContain("NEVER STACK CTAs");
     // a pergunta de comentário É a CTA — sem follow/save depois dela
     expect(prompt).toContain("that question IS the CTA");
@@ -122,8 +124,66 @@ describe("M-125 — completude, CTA única e hashtags enxutas", () => {
   it("o refino (M-42) também cobra completude e CTA única — defesa nos dois passes", () => {
     const prompt = buildRefineSystemPrompt(baseConfig);
     expect(prompt).toContain("COMPLETENESS");
-    expect(prompt).toContain("EXACTLY ONE directive growth CTA");
+    expect(prompt).toContain("AT MOST ONE directive growth CTA");
     expect(prompt).not.toContain("15–25");
+  });
+});
+
+describe("M-226 — prompt de geração e de reescrita sem contradições", () => {
+  it("número como FATO é bom; listicle segue proibido (sem exemplos de listicle)", () => {
+    const prompt = buildSystemPrompt(baseConfig);
+    expect(prompt).toContain("NÚMERO COMO FATO É BOM, NÚMERO COMO LISTICLE É PROIBIDO");
+    expect(prompt).toContain("a listicle count like \"5 ferramentas\" does NOT count");
+    // contradições removidas
+    expect(prompt).not.toContain("STRONGLY PREFER a hook built around ONE specific number");
+    expect(prompt).not.toContain("LIST-WITH-SAVINGS");
+    expect(prompt).not.toContain("ANOTA ESTAS 7 IAS GRATUITAS");
+    expect(prompt).not.toContain("3 FERRAMENTAS GRÁTIS");
+    expect(prompt).not.toContain('"X tools"');
+    expect(prompt).not.toContain("estas N fazem de graça\")");
+  });
+
+  it("thread não é mais preferido: carrossel novo é sempre dramatic (M-179)", () => {
+    const prompt = buildSystemPrompt(baseConfig);
+    expect(prompt).not.toContain("PREFER it (with \"dramatic\")");
+    expect(prompt).not.toContain('A narrative first-person story is still "thread"');
+    expect(prompt).toContain('NEVER choose "thread" for a new post');
+    expect(prompt).toContain('Do NOT use "thread" or "default"');
+  });
+
+  it("carrossel sem foto: a regra de query concreta não cita mais slideQuery", () => {
+    const prompt = buildSystemPrompt(baseConfig);
+    expect(prompt).not.toContain("slideQuery");
+    expect(prompt).toContain("every brollQueries entry (reel)");
+  });
+
+  it("CTA: zero é válido pelo <anti_formula> e sem promessa de resposta", () => {
+    const prompt = buildSystemPrompt(baseConfig);
+    expect(prompt).toContain("ZERO CTA is VALID (M-226) when the <anti_formula>");
+    expect(prompt).not.toContain("I'll reply");
+    expect(prompt).toContain("never promise to reply to comments");
+  });
+
+  it("quality_bar usa exemplo PT-BR do nicho de IA, sem emoji, com aviso de não copiar", () => {
+    const prompt = buildSystemPrompt(baseConfig);
+    const bar = prompt.slice(prompt.indexOf("<quality_bar>"), prompt.indexOf("</quality_bar>"));
+    expect(bar).not.toContain("Health is important");
+    expect(bar).not.toContain("3 swaps");
+    expect(bar).toContain("ChatGPT");
+    expect(bar).toContain("NEVER copy their subject");
+    expect(bar).not.toMatch(/\p{Extended_Pictographic}/u);
+  });
+
+  it("reescrita aceita zero CTA, pode devolver sem mudança e alinha listicle/emoji/tamanho", () => {
+    const prompt = buildRefineSystemPrompt(baseConfig);
+    expect(prompt).not.toContain("EXACTLY ONE");
+    expect(prompt).not.toContain("never return it unchanged");
+    expect(prompt).toContain("ZERO CTA is VALID");
+    expect(prompt).toContain("you MAY return it UNCHANGED");
+    expect(prompt).toContain("a listicle hook (\"N ferramentas...\"");
+    expect(prompt).toContain("at most 1 emoji per post");
+    expect(prompt).toContain("200-400 characters");
+    expect(prompt).toContain("500-1800 characters");
   });
 });
 
@@ -245,7 +305,9 @@ describe("buildSystemPrompt — condicionado pela estratégia (Fase 1B)", () => 
 describe("M-186 — padrões do criador (42 posts manuais analisados)", () => {
   it("proíbe abertura com número/listicle (0 de 42 posts manuais abrem assim)", () => {
     const prompt = buildSystemPrompt(baseConfig);
-    expect(prompt).toContain("PROIBIDO ABRIR COM NÚMERO/LISTICLE");
+    // M-226 — o título antigo proibia NÚMERO (contradizia "número como fato").
+    expect(prompt).toContain("PROIBIDO ABRIR COM LISTICLE");
+    expect(prompt).not.toContain("PROIBIDO ABRIR COM NÚMERO/LISTICLE");
     expect(prompt).toContain("0 (ZERO) dos 42 posts manuais analisados");
     expect(prompt).toContain("N ferramentas");
   });

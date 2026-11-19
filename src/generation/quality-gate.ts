@@ -100,7 +100,7 @@ export function buildQualityGatePrompt(
 
   return `Você é um EDITOR-CHEFE rigoroso de uma agência premium de social media, obcecado por CRESCIMENTO de audiência (alcance vem de salvamentos, compartilhamentos e comentários — não de venda). Avalie o ${target} abaixo (nicho: ${niche}) e atribua uma NOTA DE 0 A 100, somando os critérios:
 
-1. HOOK (0-30): a primeira linha/slide para o scroll? Aplique o TESTE DO HOOK — precisa acertar pelo menos 2 de 4: (a) número específico, (b) coisa concreta nomeada (ferramenta, app, lugar, pessoa, marca), (c) tensão/curiosidade real que puxa a próxima linha, (d) detalhe tão específico do nicho que não serviria em outro. Acertou 0 ou 1, ou é anúncio genérico de tópico = nota baixa.
+1. HOOK (0-30): a primeira linha/slide para o scroll? Aplique o TESTE DO HOOK — precisa acertar pelo menos 2 de 4: (a) número como FATO (preço, dado medido, data — M-226: contagem de listicle como "5 ferramentas"/"3 dicas" NÃO conta e gancho de listicle é nota baixa), (b) coisa concreta nomeada (ferramenta, app, lugar, pessoa, marca), (c) tensão/curiosidade real que puxa a próxima linha, (d) detalhe tão específico do nicho que não serviria em outro. Acertou 0 ou 1, ou é anúncio genérico de tópico = nota baixa.
 2. ESPECIFICIDADE (0-20): tem ao menos UM artefato concreto (número real, ferramenta/exemplo nomeado, passo preciso)? Conselho genérico que serviria em qualquer nicho = nota baixa.
 3. ANTI-SLOP (0-15): livre de clichês de IA ("desbloqueie", "eleve", "no mundo de hoje", "mergulhe")? Cada clichê derruba pontos.
 4. VOZ HUMANA (0-20): soa como uma pessoa falando (frases curtas, ritmo, "você")? Tom de panfleto corporativo = nota baixa.
@@ -122,7 +122,7 @@ ${content.caption}
 HASHTAGS: ${(content.hashtags ?? []).join(" ")}
 ${lensSection}${reelSection}
 Responda APENAS com JSON válido (sem markdown):
-{"score": <0-100>, "notes": "<1-2 frases em pt-BR ACIONÁVEIS: aponte a MAIOR fraqueza e o conserto concreto (ex.: 'hook fraco — abra com um número específico'; 'sem artefato — cite a ferramenta'). Este texto vira a instrução de reescrita, então diga O QUE mudar, não só a nota.>"}`;
+{"score": <0-100>, "notes": "<1-2 frases em pt-BR ACIONÁVEIS: aponte a MAIOR fraqueza e o conserto concreto (ex.: 'hook fraco — abra com um fato concreto (preço, dado, data)'; 'sem artefato — cite a ferramenta'). Este texto vira a instrução de reescrita, então diga O QUE mudar, não só a nota.>"}`;
 }
 
 /**

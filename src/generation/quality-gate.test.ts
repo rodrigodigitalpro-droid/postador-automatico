@@ -381,6 +381,19 @@ describe("QUALITY_GATE_THRESHOLD", () => {
 });
 
 // M-186 — CTA ausente não é penalizada quando o conteúdo é auto-suficiente
+describe("M-226 — critério (a) do TESTE DO HOOK: número como fato, não listicle", () => {
+  it("o juiz conta número como FATO e não aceita contagem de listicle", () => {
+    const p = buildQualityGatePrompt(
+      { format: "carousel", slides: ["Hook"], caption: "Legenda", hashtags: [] } as GeneratedContent,
+      "ia"
+    );
+    expect(p).toContain("(a) número como FATO (preço, dado medido, data");
+    expect(p).toContain("NÃO conta e gancho de listicle é nota baixa");
+    expect(p).not.toContain("(a) número específico,");
+    expect(p).not.toContain("abra com um número específico");
+  });
+});
+
 describe("M-186 — rubrica de CTA no quality-gate", () => {
   it("o critério 5 (Instagram) aceita ausência de CTA quando conteúdo é auto-suficiente", () => {
     const p = buildQualityGatePrompt(
