@@ -29,7 +29,7 @@ import {
   hasGenericThemeViolation,
   buildGenericThemeRetryNote,
 } from "./anti-slop-guard.js";
-import { envFlag } from "../config/env.js";
+import { envFlag, envInt } from "../config/env.js";
 // M-136 — resiliência de quota extraída pro módulo-folha model-fallback.ts
 // (o quality-gate também precisa dela; importar daqui criaria ciclo). Os
 // aliases preservam os nomes internos históricos deste arquivo.
@@ -595,12 +595,26 @@ ${formulaBlock}`
   // critica e reescreve mantendo SEMPRE a melhor versão, até a nota estabilizar.
   // Degradação graciosa embutida no optimizeContent (gate indisponível → 1 refino
   // simples; qualquer erro → melhor conteúdo conhecido).
+  // M-221 — saída cedo: se o rascunho já tem nota >= CONTENT_OPTIMIZE_SKIP_AT
+  // E está limpo no anti-slop determinístico (sem violação dura nem fraca), o
+  // otimizador devolve o rascunho sem refinar. Vazio = comportamento atual.
+  const skipAt = envInt("CONTENT_OPTIMIZE_SKIP_AT", -1);
+  let optimizeConfig = DEFAULT_OPTIMIZE_CONFIG;
+  if (skipAt >= 0) {
+    const draftReport = evaluateGeneratedContent(draft);
+    if (
+      draftReport.hardViolations.length === 0 &&
+      draftReport.softViolations.length === 0
+    ) {
+      optimizeConfig = { ...DEFAULT_OPTIMIZE_CONFIG, skipAtOrAbove: skipAt };
+    }
+  }
   const optimized = await optimizeContent(
     draft,
     (content) => scoreContentQuality(content, clientConfig.nicho),
     (content, critique) =>
       refineContent(genAI, clientConfig, content, strategyContext, critique),
-    DEFAULT_OPTIMIZE_CONFIG
+    optimizeConfig
   );
 
   if (optimized.trajectory.length > 1) {

@@ -23,6 +23,12 @@ export interface OptimizeConfig {
   margin: number;
   /** Rounds consecutivos sem ganho antes de parar (detecção de plateau). */
   patience: number;
+  /**
+   * M-221 — nota inicial a partir da qual o rascunho é devolvido SEM refino
+   * (economiza ~2 chamadas por post quando o rascunho já passa). Ausente =
+   * comportamento atual (sempre tenta refinar).
+   */
+  skipAtOrAbove?: number;
 }
 
 /** Lê um inteiro de env com fallback seguro (valor não-numérico → default). */
@@ -106,6 +112,20 @@ export async function optimizeContent(
     );
     const refined = await refine(draft, "").catch(() => draft);
     return { content: refined, score: null, notes: null, trajectory: [] };
+  }
+
+  // M-221 — rascunho já passa na régua → não gasta refine/score à toa.
+  if (
+    config.skipAtOrAbove !== undefined &&
+    Number.isFinite(config.skipAtOrAbove) &&
+    initial.score >= config.skipAtOrAbove
+  ) {
+    return {
+      content: draft,
+      score: initial.score,
+      notes: initial.notes,
+      trajectory: [initial.score],
+    };
   }
 
   let best = { content: draft, score: initial.score, notes: initial.notes };

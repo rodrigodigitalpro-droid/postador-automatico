@@ -154,4 +154,50 @@ describe("optimizeContent", () => {
     expect(res.trajectory).toEqual([80]);
     expect(res.content.caption).toBe("caption draft");
   });
+  it("M-221 — nota inicial acima do limite devolve o rascunho sem refinar", async () => {
+    const score = vi.fn(async () => ({ score: 80, notes: "ok" }));
+    const refine = vi.fn(async () => content("nao-roda"));
+
+    const res = await optimizeContent(content("draft"), score, refine, {
+      ...CONFIG,
+      skipAtOrAbove: 75,
+    });
+
+    expect(refine).toHaveBeenCalledTimes(0);
+    expect(score).toHaveBeenCalledTimes(1);
+    expect(res.content.caption).toBe("caption draft");
+    expect(res.score).toBe(80);
+    expect(res.notes).toBe("ok");
+    expect(res.trajectory).toEqual([80]);
+  });
+
+  it("M-221 — nota inicial abaixo do limite segue refinando", async () => {
+    const scores = [70, 85];
+    let si = 0;
+    const score = vi.fn(async () => ({ score: scores[si++], notes: "n" }));
+    const refine = vi.fn(async () => content("v1"));
+
+    const res = await optimizeContent(content("draft"), score, refine, {
+      maxRounds: 1,
+      margin: 2,
+      patience: 1,
+      skipAtOrAbove: 75,
+    });
+
+    expect(refine).toHaveBeenCalledTimes(1);
+    expect(res.content.caption).toBe("caption v1");
+  });
+
+  it("M-221 — sem skipAtOrAbove mantém o comportamento atual (refina mesmo com nota alta)", async () => {
+    const scores = [95, 95];
+    let si = 0;
+    const score = vi.fn(async () => ({ score: scores[si++], notes: "n" }));
+    const refine = vi.fn(async () => content("v1"));
+
+    const res = await optimizeContent(content("draft"), score, refine, CONFIG);
+
+    expect(refine).toHaveBeenCalledTimes(1);
+    expect(res.trajectory).toEqual([95, 95]);
+    expect(res.content.caption).toBe("caption draft");
+  });
 });
