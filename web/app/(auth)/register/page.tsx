@@ -4,7 +4,6 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { z } from 'zod';
 import { Eye, EyeOff, Loader2, Globe, MailCheck } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -18,20 +17,9 @@ import {
 } from '@/components/ui/form';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { authClient } from '@/lib/auth-client';
-
-const registerSchema = z
-  .object({
-    name: z.string().min(1, 'Este campo é obrigatório'),
-    email: z.string().email('Digite um email válido'),
-    password: z.string().min(8, 'A senha deve ter pelo menos 8 caracteres'),
-    confirmPassword: z.string(),
-  })
-  .refine((d) => d.password === d.confirmPassword, {
-    message: 'As senhas não coincidem',
-    path: ['confirmPassword'],
-  });
-
-type RegisterValues = z.infer<typeof registerSchema>;
+import { LEGAL_ROUTES } from '@/lib/legal';
+// W-55 — schema em lib/ para o teste travar o aceite obrigatório dos termos.
+import { registerSchema, type RegisterValues } from '@/lib/register-schema';
 
 export default function RegisterPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -51,6 +39,7 @@ export default function RegisterPage() {
       email: '',
       password: '',
       confirmPassword: '',
+      acceptTerms: false,
     },
   });
 
@@ -272,6 +261,48 @@ export default function RegisterPage() {
               )}
             />
 
+            {/* W-55 — aceite obrigatório dos Termos e da Política (LGPD/Meta) */}
+            <FormField
+              control={form.control}
+              name="acceptTerms"
+              render={({ field }) => (
+                <FormItem>
+                  <div className="flex items-start gap-2">
+                    <FormControl>
+                      <input
+                        type="checkbox"
+                        className="mt-0.5 size-4 shrink-0 accent-primary"
+                        checked={field.value}
+                        onChange={(e) => field.onChange(e.target.checked)}
+                        onBlur={field.onBlur}
+                        name={field.name}
+                        ref={field.ref}
+                      />
+                    </FormControl>
+                    <FormLabel className="block text-sm font-normal leading-snug text-muted-foreground">
+                      Li e aceito os{' '}
+                      <Link
+                        href={LEGAL_ROUTES.termos}
+                        target="_blank"
+                        className="text-primary underline-offset-4 hover:underline"
+                      >
+                        Termos de Uso
+                      </Link>{' '}
+                      e a{' '}
+                      <Link
+                        href={LEGAL_ROUTES.privacidade}
+                        target="_blank"
+                        className="text-primary underline-offset-4 hover:underline"
+                      >
+                        Política de Privacidade
+                      </Link>
+                    </FormLabel>
+                  </div>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+
             {/* Primary CTA */}
             <Button
               type="submit"
@@ -318,6 +349,18 @@ export default function RegisterPage() {
           )}
           Continuar com Google
         </Button>
+        {/* W-55 — o cadastro via Google também implica o aceite. */}
+        <p className="text-center text-xs text-muted-foreground">
+          Ao continuar com Google você aceita os{' '}
+          <Link href={LEGAL_ROUTES.termos} className="underline underline-offset-4 hover:text-foreground">
+            Termos
+          </Link>{' '}
+          e a{' '}
+          <Link href={LEGAL_ROUTES.privacidade} className="underline underline-offset-4 hover:text-foreground">
+            Política de Privacidade
+          </Link>
+          .
+        </p>
 
         {/* Footer zone */}
         <div className="space-y-2 text-center text-sm">

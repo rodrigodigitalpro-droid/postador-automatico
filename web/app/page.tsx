@@ -857,6 +857,9 @@ export default function LandingPage() {
             <a href="#planos" className="link-underline transition-colors hover:text-foreground">Planos</a>
             <a href="#faq" className="link-underline transition-colors hover:text-foreground">FAQ</a>
             <Link href="/login" className="link-underline transition-colors hover:text-foreground">Entrar</Link>
+            {/* W-55 — links legais (exigidos pela Meta e pela LGPD). */}
+            <Link href="/privacidade" className="link-underline transition-colors hover:text-foreground">Privacidade</Link>
+            <Link href="/termos" className="link-underline transition-colors hover:text-foreground">Termos</Link>
           </nav>
           <p className="text-center text-xs sm:text-right">
             &copy; {year} Postador Automático.
