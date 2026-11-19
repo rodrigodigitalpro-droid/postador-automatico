@@ -25,7 +25,7 @@ import {
 } from '@/components/admin/ops-tables';
 
 export const metadata = {
-  title: 'Admin — Postador Automático',
+  title: 'Admin', // W-54 — sufixo vem do title.template do layout
 };
 
 const PAGE_SIZE = 50;

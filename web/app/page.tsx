@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import type { Metadata } from 'next';
 import {
   ArrowRight,
   BarChart3,
@@ -49,6 +50,12 @@ import {
   PLATFORM_LABEL,
   PLATFORM_AUTOMATION,
 } from '@/lib/platforms';
+import { buildLandingJsonLd, siteUrl } from '@/lib/seo';
+
+// W-54 — canonical SÓ da home (no layout seria herdado por todas as rotas).
+export const metadata: Metadata = {
+  alternates: { canonical: '/' },
+};
 
 // ============================================================
 // LANDING PAGE PÚBLICA — redesign premium "Nebula" (W-23).
@@ -138,7 +145,8 @@ const BENEFICIOS = [
 const PUBLICO = [
   'Criadores e profissionais autônomos que vendem a própria autoridade',
   'Donos de pequenos negócios sem equipe de marketing dedicada',
-  'Especialistas e consultores construindo autoridade no LinkedIn e no Instagram',
+  // W-54 — só redes com publicação 'ready' (LinkedIn aguarda a API oficial).
+  'Especialistas e consultores construindo autoridade no Instagram e no Threads',
   'Infoprodutores e mentores que precisam de pauta constante',
   'Agências que querem escalar a produção sem inchar a operação',
   'Quem já tem o que dizer, mas não tem tempo para a rotina de publicação',
@@ -233,12 +241,18 @@ export default function LandingPage() {
       acceptedAnswer: { '@type': 'Answer', text: item.a },
     })),
   };
+  // W-54 — Organization + SoftwareApplication com ofertas derivadas de PLANS.
+  const appJsonLd = buildLandingJsonLd(siteUrl());
 
   return (
     <div className="lp-premium flex min-h-screen flex-col overflow-x-clip bg-background text-foreground">
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(faqJsonLd) }}
+      />
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(appJsonLd) }}
       />
       <MotionProvider>
       <SiteHeader />
@@ -260,7 +274,8 @@ export default function LandingPage() {
               Você não tem um problema de criatividade. Tem um problema de tempo.
             </h2>
             <p className="mt-4 text-muted-foreground text-pretty">
-              Manter cinco redes ativas exige pesquisar tendências, planejar a pauta, criar,
+              {/* W-54 — contagem derivada das redes 'ready' (platforms.ts). */}
+              Manter {REDES_PUBLICA.length} redes ativas exige pesquisar tendências, planejar a pauta, criar,
               agendar, publicar e ainda ler métricas toda semana. Sozinho, isso vira trabalho de
               tempo integral.
             </p>

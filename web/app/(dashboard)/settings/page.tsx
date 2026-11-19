@@ -29,7 +29,7 @@ function parseJsonArray<T>(raw: string | null, fallback: T[]): T[] {
 }
 
 export const metadata = {
-  title: 'Configurações — Postador Automático',
+  title: 'Configurações', // W-54 — sufixo vem do title.template do layout
 };
 
 // ============================================================

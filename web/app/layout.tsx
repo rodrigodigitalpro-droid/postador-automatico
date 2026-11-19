@@ -1,6 +1,7 @@
 import { ThemeProvider } from 'next-themes';
 import type { Metadata, Viewport } from 'next';
 import { Inter, Space_Grotesk } from 'next/font/google';
+import { SITE_DESCRIPTION, SITE_NAME, siteUrl } from '@/lib/seo';
 import './globals.css';
 
 // Tipografia ÚNICA do produto (W-25 — LP + painel na mesma identidade):
@@ -21,12 +22,33 @@ const fontSans = Inter({
 });
 
 export const metadata: Metadata = {
-  title: 'Postador Automático — seu estrategista digital automatizado',
+  // W-54 — SEO técnico: metadataBase resolve URLs relativas (OG, canonical)
+  // a partir de NEXT_PUBLIC_APP_URL, com fallback seguro em lib/seo.ts.
+  metadataBase: new URL(siteUrl()),
+  title: {
+    default: 'Postador Automático — seu estrategista digital automatizado',
+    template: '%s · Postador Automático',
+  },
   // D1 (M-108) — HONESTIDADE: publicação automática só nas redes com API oficial
   // liberada (Instagram, Threads, YouTube Shorts). TikTok e LinkedIn não entram na
   // promessa aqui (aguardando aprovação das APIs oficiais).
-  description:
-    'Um estrategista com IA que estuda sua marca, pesquisa o que está em alta agora e transforma isso em conteúdo pronto e publicado no Instagram, Threads e YouTube Shorts. Da estratégia ao post publicado — você decide o quanto quer participar.',
+  description: SITE_DESCRIPTION,
+  applicationName: SITE_NAME,
+  // W-54 — canonical fica em app/page.tsx (no layout seria herdado por TODAS
+  // as rotas e apontaria /login etc. para a home). A imagem vem de app/opengraph-image.tsx (Next injeta og:image e
+  // twitter:image automaticamente a partir da convenção de arquivo).
+  openGraph: {
+    type: 'website',
+    locale: 'pt_BR',
+    siteName: SITE_NAME,
+    title: 'Postador Automático — seu estrategista digital automatizado',
+    description: SITE_DESCRIPTION,
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'Postador Automático — seu estrategista digital automatizado',
+    description: SITE_DESCRIPTION,
+  },
   // W-27 — PWA: ícone Apple Touch (180x180) para "Adicionar à tela de início" no iOS.
   appleWebApp: {
     capable: true,
@@ -34,6 +56,11 @@ export const metadata: Metadata = {
     title: 'Postador',
   },
   icons: {
+    // W-54 — ícones existentes em public/icons (os mesmos do manifest PWA).
+    icon: [
+      { url: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' },
+      { url: '/icons/icon-512.png', sizes: '512x512', type: 'image/png' },
+    ],
     apple: '/icons/apple-touch-icon.png',
   },
   other: {

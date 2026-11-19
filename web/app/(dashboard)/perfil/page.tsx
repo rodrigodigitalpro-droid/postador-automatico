@@ -17,7 +17,7 @@ import {
 import { Badge } from '@/components/ui/badge';
 
 export const metadata = {
-  title: 'Perfil — Postador Automático',
+  title: 'Perfil', // W-54 — sufixo vem do title.template do layout
 };
 
 const STATUS_LABELS: Record<string, string> = {
