@@ -4,7 +4,7 @@ import { and, eq, gte, ne, desc, inArray, isNotNull } from "drizzle-orm";
 import { db } from "../src/db/client.js";
 import { publications, socialAccounts, subscriptions } from "../src/db/schema.js";
 import { hasActiveAccess } from "../src/billing/access.js";
-import { envFlag, envInt } from "../src/config/env.js";
+import { envEnum, envFlag, envInt } from "../src/config/env.js";
 import { allowedFormatsForPlan } from "../src/billing/plan-formats.js";
 import { ClientConfigSchema } from "../src/schemas/client-config.js";
 import { accountToClientConfig } from "../src/orchestration/account-to-config.js";
@@ -15,7 +15,10 @@ import {
   parseDefaultPlatforms,
 } from "../src/scheduling/schedule-plan.js";
 // M-174 — janelas adaptativas por conta (fallback: picos do nicho).
-import { loadLearnedWindows } from "../src/scheduling/adaptive-windows.js";
+import {
+  ADAPTIVE_WINDOWS_MODES,
+  loadLearnedWindows,
+} from "../src/scheduling/adaptive-windows.js";
 import { windowsForNiche } from "../src/scheduling/optimal-time.js";
 import { pickNextFormat, producibleFromAllowed } from "../src/generation/format-rotation.js";
 import {
@@ -377,9 +380,14 @@ export const enqueueForActiveAccountsRunTask = task({
         // APRENDIDAS do engajamento da conta (M-174) OU picos do nicho
         // (fallback frio). 1 post gerado POR HORÁRIO.
         const niche = account.nicho ?? "";
+        // M-230 — ADAPTIVE_WINDOWS_V2: off | shadow (default: loga V1 e V2
+        // lado a lado e usa o V1) | on (usa o V2 normalizado por formato).
         const learnedWindows = await loadLearnedWindows(
           account.id,
-          windowsForNiche(niche)
+          windowsForNiche(niche),
+          {
+            mode: envEnum("ADAPTIVE_WINDOWS_V2", ADAPTIVE_WINDOWS_MODES, "shadow"),
+          }
         );
         const publishTimes = planPublishTimes({
           niche,

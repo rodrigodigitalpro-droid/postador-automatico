@@ -6,9 +6,12 @@
 import { describe, it, expect } from "vitest";
 import {
   pickLearnedWindows,
+  pickLearnedWindowsV2,
   engagementScore,
   brtHourOf,
+  brtDayOfYear,
   type EngagementRow,
+  type FormatEngagementRow,
 } from "../adaptive-windows.js";
 
 /** Post publicado às `hourBrt` com o engajamento dado. */
@@ -135,5 +138,122 @@ describe("pickLearnedWindows (M-174)", () => {
       ...Array.from({ length: 6 }, () => post(12, {})),
     ];
     expect(pickLearnedWindows(rows, { nicheWindows: NICHE })).toBeNull();
+  });
+});
+
+// ── M-230 — V2: normalizado por formato + exploração determinística ─────
+
+/** Post de `format` às `hourBrt` com alcance e likes dados. */
+function fpost(
+  format: string,
+  hourBrt: number,
+  reach: number | null,
+  likes = 0
+): FormatEngagementRow {
+  return { ...post(hourBrt, { likes }), format, reach };
+}
+
+const DAY = new Date("2026-01-01T15:00:00Z"); // 12h BRT, dia do ano 1
+const noNight = () => false;
+
+describe("pickLearnedWindowsV2 (M-230)", () => {
+  it("imagens de alcance 5 NÃO derrubam a hora boa de reel", () => {
+    const rows = [
+      // 21h: reels fortes + imagens fracas (típicas do formato).
+      fpost("reel", 21, 145, 30),
+      fpost("reel", 21, 150, 30),
+      fpost("reel", 21, 140, 30),
+      fpost("image", 21, 5, 1),
+      fpost("image", 21, 5, 1),
+      fpost("image", 21, 5, 1),
+      fpost("image", 21, 5, 1),
+      // 12h: reels fracos + imagens típicas.
+      fpost("reel", 12, 50, 10),
+      fpost("reel", 12, 55, 10),
+      fpost("reel", 12, 45, 10),
+      fpost("image", 12, 5, 1),
+      fpost("image", 12, 6, 1),
+      fpost("image", 12, 4, 1),
+    ];
+    // V1 (engajamento absoluto misturado): a mediana das 21h vira a das
+    // imagens (1 like) e cai no piso de sinal — a hora de reel some.
+    expect(pickLearnedWindows(rows, { nicheWindows: NICHE })).not.toContain(21);
+    // V2: 21h segue no topo; 15.5 entra como exploração (bucket nunca
+    // amostrado; 19.5 também não, mas fura o gap com 21).
+    const v2 = pickLearnedWindowsV2(rows, {
+      nicheWindows: NICHE,
+      now: DAY,
+      isNightHour: noNight,
+    });
+    expect(v2).toEqual([12, 15.5, 21]);
+    const top = pickLearnedWindowsV2(rows, {
+      nicheWindows: NICHE,
+      now: DAY,
+      targetCount: 1,
+      isNightHour: noNight,
+    });
+    expect(top).toEqual([21]);
+  });
+
+  it("exploração determinística: mesmo dia → mesma hora; rodízio pelo dia do ano", () => {
+    const rows = [
+      ...Array.from({ length: 6 }, () => fpost("reel", 9, 200)),
+      ...Array.from({ length: 6 }, () => fpost("reel", 12, 100)),
+    ];
+    const niche = [15.5, 18, 21]; // nenhum bucket amostrado
+    const at = (iso: string) =>
+      pickLearnedWindowsV2(rows, {
+        nicheWindows: niche,
+        now: new Date(iso),
+        isNightHour: noNight,
+      });
+    expect(brtDayOfYear(DAY)).toBe(1);
+    expect(at("2026-01-01T15:00:00Z")).toEqual([9, 12, 18]); // 1 % 3 = 1
+    expect(at("2026-01-01T23:00:00Z")).toEqual([9, 12, 18]); // mesmo dia BRT
+    expect(at("2026-01-02T15:00:00Z")).toEqual([9, 12, 21]); // 2 % 3 = 2
+    expect(at("2026-01-03T15:00:00Z")).toEqual([9, 12, 15.5]); // 3 % 3 = 0
+    // 02h UTC do dia 2 ainda é dia 1 em BRT.
+    expect(at("2026-01-02T02:00:00Z")).toEqual([9, 12, 18]);
+  });
+
+  it("respeita o gap mínimo (13h e 14h nunca saem juntas)", () => {
+    const rows = [
+      ...Array.from({ length: 3 }, () => fpost("reel", 13, 200)),
+      ...Array.from({ length: 3 }, () => fpost("reel", 14, 190)),
+      ...Array.from({ length: 3 }, () => fpost("reel", 18, 100)),
+      ...Array.from({ length: 3 }, () => fpost("reel", 9, 50)),
+    ];
+    const w = pickLearnedWindowsV2(rows, {
+      nicheWindows: NICHE,
+      now: DAY,
+      isNightHour: noNight,
+    });
+    // 14h fura o gap com 13h; sem candidata de exploração (12/15.5 já
+    // amostrados, 19.5 fura o gap com 18h) → a vaga volta pro aprendizado.
+    expect(w).toEqual([9, 13, 18]);
+    for (let i = 1; i < w!.length; i++) {
+      expect(w![i] - w![i - 1]).toBeGreaterThanOrEqual(2);
+    }
+  });
+
+  it("piso de madrugada: hora forte às 3h não ocupa vaga", () => {
+    const rows = [
+      ...Array.from({ length: 4 }, () => fpost("reel", 3, 1000)),
+      ...Array.from({ length: 4 }, () => fpost("reel", 12, 200)),
+      ...Array.from({ length: 4 }, () => fpost("reel", 18, 100)),
+    ];
+    const w = pickLearnedWindowsV2(rows, {
+      nicheWindows: [],
+      now: DAY,
+      isNightHour: (h) => h < 8,
+    });
+    expect(w).toEqual([12, 18]);
+  });
+
+  it("dados insuficientes → null (caller usa o nicho)", () => {
+    const rows = [fpost("reel", 12, 100), fpost("reel", 19, 300)];
+    expect(
+      pickLearnedWindowsV2(rows, { nicheWindows: NICHE, isNightHour: noNight })
+    ).toBeNull();
   });
 });
