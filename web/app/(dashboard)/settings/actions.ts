@@ -4,10 +4,26 @@ import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
-import { eq, and } from 'drizzle-orm';
+import { eq, and, inArray } from 'drizzle-orm';
 import { auth } from '@/lib/auth';
 import { db } from '@/lib/db';
-import { socialAccounts, subscriptions, users, linkClicks } from '@/db/schema';
+import {
+  socialAccounts,
+  subscriptions,
+  users,
+  linkClicks,
+  publications,
+  dmReplies,
+  viralCandidates,
+  commentDrafts,
+  commentTargets,
+  enqueueRuns,
+  enqueueRunSlots,
+  systemAlerts,
+  radarRuns,
+} from '@/db/schema';
+import { deleteR2Objects } from '@/lib/r2-presign';
+import { publicationMediaUrls, r2KeysFromUrls } from '@/lib/r2-keys';
 import { getStripe } from '@/lib/stripe';
 import {
   isPlatform,
@@ -392,10 +408,15 @@ export type DeleteAccountResult = { success: false; error: string };
  * Exclui a conta do usuário e TODOS os seus dados (LGPD art. 18).
  *
  * Ordem: (1) cancela a assinatura Stripe (best-effort — a exclusão não pode
- * ficar refém do gateway); (2) anonimiza link_clicks (sem FK — não cascateia);
- * (3) deleta a linha de `user` — sessions/accounts/social_accounts/
- * publications/subscriptions/brand_strategies/comment_replies caem por
- * CASCADE. Em sucesso, redireciona para a home (sessão morta).
+ * ficar refém do gateway); (2) coleta as URLs de mídia das publicações (antes
+ * do CASCADE apagá-las); (3) numa transação: anonimiza link_clicks, apaga as
+ * tabelas SEM FK para user (W-53 — dm_replies, viral_candidates,
+ * comment_drafts, comment_targets, enqueue_run_slots via run, enqueue_runs,
+ * system_alerts, radar_runs) e por último a linha de `user` —
+ * sessions/accounts/social_accounts/publications/subscriptions/
+ * brand_strategies/comment_replies caem por CASCADE; (4) depois do commit,
+ * best-effort: apaga as mídias do usuário no R2 (W-53). Em sucesso,
+ * redireciona para a home (sessão morta).
  */
 export async function deleteMyAccount(): Promise<DeleteAccountResult> {
   const session = await auth.api.getSession({ headers: await headers() });
@@ -403,6 +424,7 @@ export async function deleteMyAccount(): Promise<DeleteAccountResult> {
     redirect('/login');
   }
   const userId = session.user.id;
+  let mediaUrls: string[] = [];
 
   try {
     // (1) Stripe — best-effort.
@@ -419,16 +441,57 @@ export async function deleteMyAccount(): Promise<DeleteAccountResult> {
       console.error('[settings] falha ao cancelar Stripe (seguindo com exclusão):', stripeErr);
     }
 
-    // (2) link_clicks não tem FK — anonimizar referências ao usuário.
-    await db
-      .update(linkClicks)
-      .set({ userId: null, socialAccountId: null, publicationId: null })
-      .where(eq(linkClicks.userId, userId));
+    // (2) W-53 — URLs de mídia ANTES do CASCADE levar as publicações.
+    const pubs = await db
+      .select({
+        mediaUrl: publications.mediaUrl,
+        mediaUrls: publications.mediaUrls,
+        coverUrl: publications.coverUrl,
+        mediaUrlNoMusic: publications.mediaUrlNoMusic,
+      })
+      .from(publications)
+      .where(eq(publications.userId, userId));
+    mediaUrls = pubs.flatMap(publicationMediaUrls);
 
-    // (3) Exclusão com CASCADE de todo o grafo de dados do usuário.
-    await db.delete(users).where(eq(users.id, userId));
+    // (3) Tudo ou nada: sem FK não cascateia, então apaga explicitamente
+    // (W-53) e só então o user. Falha no meio = rollback, conta intacta.
+    await db.transaction(async (tx) => {
+      // link_clicks não tem FK — anonimizar (métrica agregada do link público).
+      await tx
+        .update(linkClicks)
+        .set({ userId: null, socialAccountId: null, publicationId: null })
+        .where(eq(linkClicks.userId, userId));
+
+      const runIds = tx
+        .select({ id: enqueueRuns.id })
+        .from(enqueueRuns)
+        .where(eq(enqueueRuns.userId, userId));
+      await tx.delete(enqueueRunSlots).where(inArray(enqueueRunSlots.runId, runIds));
+      await tx.delete(enqueueRuns).where(eq(enqueueRuns.userId, userId));
+      await tx.delete(dmReplies).where(eq(dmReplies.userId, userId));
+      await tx.delete(viralCandidates).where(eq(viralCandidates.userId, userId));
+      await tx.delete(commentDrafts).where(eq(commentDrafts.userId, userId));
+      await tx.delete(commentTargets).where(eq(commentTargets.userId, userId));
+      await tx.delete(systemAlerts).where(eq(systemAlerts.userId, userId));
+      await tx.delete(radarRuns).where(eq(radarRuns.userId, userId));
+
+      // Exclusão com CASCADE de todo o grafo de dados do usuário.
+      await tx.delete(users).where(eq(users.id, userId));
+    });
   } catch (err) {
     return { success: false, error: toUserMessage(err, 'Não foi possível excluir a conta. Tente de novo ou fale com o suporte.', 'deleteMyAccount') };
+  }
+
+  // (4) W-53 — R2 best-effort, DEPOIS do commit (o banco já não referencia as
+  // mídias). deleteR2Objects nunca lança; o catch é só cinto de segurança.
+  try {
+    const keys = r2KeysFromUrls(mediaUrls, process.env.R2_PUBLIC_DOMAIN);
+    const { deleted, failed } = await deleteR2Objects(userId, keys);
+    if (failed) {
+      console.error(`[settings] W-53 — R2: ${deleted} apagado(s), ${failed} falha(s) na exclusão da conta`);
+    }
+  } catch (r2Err) {
+    console.error('[settings] W-53 — falha ao apagar mídias no R2 (seguindo):', r2Err);
   }
 
   redirect('/?conta=excluida');
