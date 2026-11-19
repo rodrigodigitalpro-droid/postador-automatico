@@ -36,5 +36,11 @@ export const config = {
     "/roteiros/:path*",
     "/strategy/:path*",
     "/insights/:path*",
+    // W-47 — /engajar estava fora: o x-pathname chegava do CLIENTE e um valor
+    // forjado (/billing) furava a suspensão no layout. O Next exige matcher
+    // LITERAL estático; o espelho reutilizável é PROTECTED_ROUTE_PREFIXES em
+    // lib/protected-routes.ts (o teste lib/middleware-matcher.test.ts trava os
+    // dois em sincronia e exige toda pasta de app/(dashboard) coberta).
+    "/engajar/:path*",
   ],
 };
