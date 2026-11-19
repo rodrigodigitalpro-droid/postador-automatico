@@ -2,9 +2,12 @@ import { describe, it, expect } from "vitest";
 import {
   buildWeeklyReportData,
   buildFormatStats,
+  buildRecommendations,
+  MAX_RECOMMENDATIONS,
   renderWeeklyReportHtml,
   type ReportPublicationRow,
 } from "./weekly-report.js";
+import { classifyCta } from "../generation/formula-guard.js";
 
 const pub = (over: Partial<ReportPublicationRow>): ReportPublicationRow => ({
   status: "published",
@@ -258,5 +261,210 @@ describe("renderWeeklyReportHtml", () => {
     // Quadro presente (há publicações) mas alcance é "—".
     expect(html).toContain("Formato × Desempenho");
     expect(html).toContain("—");
+  });
+});
+
+// ============================================================
+// M-231 — recomendações determinísticas
+// ============================================================
+describe("M-231 — buildRecommendations", () => {
+  const FECHADA = "A OpenAI liberou o Sora.\nVocê pagaria por isso: sim ou não?";
+  const SALVA = "Cinco atalhos que poupam horas.\nSalva esse post pra usar depois.";
+  // 20h BRT (noite) e 09h BRT (manhã) — BRT = UTC-3.
+  const NOITE = new Date("2026-11-10T23:00:00Z");
+  const MANHA = new Date("2026-11-10T12:00:00Z");
+
+  it("sanidade: as legendas de fixture caem nos fechos esperados", () => {
+    expect(classifyCta(FECHADA)).toBe("closed_question");
+    expect(classifyCta(SALVA)).toBe("save_share");
+  });
+
+  it("dados vazios → lista vazia", () => {
+    expect(buildRecommendations({ rows: [] })).toEqual([]);
+    expect(buildWeeklyReportData([], 0).recommendations).toEqual([]);
+  });
+
+  describe("regra de rede", () => {
+    it("dispara com falha > 50% na semana, citando o número", () => {
+      const recs = buildRecommendations({
+        rows: [],
+        falhasPorRede: [
+          { platform: "tiktok", failed: 8, published: 2, motivo: null },
+          { platform: "threads", failed: 0, published: 10, motivo: null },
+        ],
+      });
+      expect(recs).toHaveLength(1);
+      expect(recs[0].rule).toBe("rede");
+      expect(recs[0].text).toContain("TikTok");
+      expect(recs[0].text).toContain("8 de 10");
+      expect(recs[0].text).toContain("80%");
+    });
+
+    it("não dispara com falha de exatamente 50% nem com 1 falha isolada", () => {
+      const recs = buildRecommendations({
+        rows: [],
+        falhasPorRede: [
+          { platform: "tiktok", failed: 5, published: 5, motivo: null },
+          { platform: "youtube", failed: 1, published: 0, motivo: null },
+        ],
+      });
+      expect(recs).toEqual([]);
+    });
+  });
+
+  describe("regra de formato", () => {
+    it("dispara quando a mediana de um formato < 10% da do melhor", () => {
+      const recs = buildRecommendations({
+        rows: [
+          pub({ format: "reel", reach: 5000 }),
+          pub({ format: "reel", reach: 3000 }),
+          pub({ format: "image", reach: 100 }),
+          pub({ format: "image", reach: 200 }),
+        ],
+      });
+      expect(recs).toHaveLength(1);
+      expect(recs[0].rule).toBe("formato");
+      expect(recs[0].text).toContain("Pare de produzir Imagem");
+      expect(recs[0].text).toContain("150");
+      expect(recs[0].text).toContain("4.000");
+    });
+
+    it("não dispara quando o pior formato tem >= 10% do melhor", () => {
+      const recs = buildRecommendations({
+        rows: [
+          pub({ format: "reel", reach: 1000 }),
+          pub({ format: "reel", reach: 1000 }),
+          pub({ format: "image", reach: 150 }),
+          pub({ format: "image", reach: 150 }),
+        ],
+      });
+      expect(recs.find((r) => r.rule === "formato")).toBeUndefined();
+    });
+
+    it("não dispara com amostra de 1 post no formato fraco", () => {
+      const recs = buildRecommendations({
+        rows: [
+          pub({ format: "reel", reach: 5000 }),
+          pub({ format: "reel", reach: 3000 }),
+          pub({ format: "image", reach: 10 }),
+        ],
+      });
+      expect(recs).toEqual([]);
+    });
+  });
+
+  describe("regra de CTA", () => {
+    it("dispara apontando o fecho com mais comentários e o % de posts sem comentário", () => {
+      const recs = buildRecommendations({
+        rows: [
+          pub({ caption: FECHADA, comments: 6 }),
+          pub({ caption: FECHADA, comments: 2 }),
+          pub({ caption: SALVA, comments: 0 }),
+          pub({ caption: SALVA, comments: 0 }),
+        ],
+      });
+      expect(recs).toHaveLength(1);
+      expect(recs[0].rule).toBe("cta");
+      expect(recs[0].text).toContain("pergunta fechada");
+      expect(recs[0].text).toContain("4 comentários/post");
+      expect(recs[0].text).toContain("50% dos posts");
+    });
+
+    it("não dispara sem legenda, com um só fecho ou com empate", () => {
+      expect(
+        buildRecommendations({ rows: [pub({ comments: 5 }), pub({ comments: 0 })] })
+      ).toEqual([]);
+      expect(
+        buildRecommendations({
+          rows: [pub({ caption: FECHADA, comments: 5 }), pub({ caption: FECHADA, comments: 1 })],
+        })
+      ).toEqual([]);
+      expect(
+        buildRecommendations({
+          rows: [
+            pub({ caption: FECHADA, comments: 1 }),
+            pub({ caption: FECHADA, comments: 1 }),
+            pub({ caption: SALVA, comments: 1 }),
+            pub({ caption: SALVA, comments: 1 }),
+          ],
+        })
+      ).toEqual([]);
+    });
+  });
+
+  describe("regra de horário", () => {
+    it("dispara apontando a faixa BRT com maior mediana de alcance", () => {
+      const recs = buildRecommendations({
+        rows: [
+          pub({ publishedAt: NOITE, reach: 1200 }),
+          pub({ publishedAt: NOITE, reach: 800 }),
+          pub({ publishedAt: MANHA, reach: 300 }),
+          pub({ publishedAt: MANHA, reach: 100 }),
+        ],
+      });
+      expect(recs).toHaveLength(1);
+      expect(recs[0].rule).toBe("horario");
+      expect(recs[0].text).toContain("noite (18h–24h)");
+      expect(recs[0].text).toContain("1.000");
+      expect(recs[0].text).toContain("manhã (6h–12h)");
+    });
+
+    it("não dispara com uma só faixa ou sem publishedAt", () => {
+      expect(
+        buildRecommendations({
+          rows: [pub({ publishedAt: NOITE, reach: 100 }), pub({ publishedAt: NOITE, reach: 200 })],
+        })
+      ).toEqual([]);
+      expect(
+        buildRecommendations({ rows: [pub({ reach: 100 }), pub({ reach: 900 })] })
+      ).toEqual([]);
+    });
+  });
+
+  it("todas as regras disparando → no máximo 3, na ordem de prioridade", () => {
+    const rows = [
+      pub({ format: "reel", reach: 5000, publishedAt: NOITE, caption: FECHADA, comments: 6 }),
+      pub({ format: "reel", reach: 3000, publishedAt: NOITE, caption: FECHADA, comments: 2 }),
+      pub({ format: "image", reach: 100, publishedAt: MANHA, caption: SALVA, comments: 0 }),
+      pub({ format: "image", reach: 200, publishedAt: MANHA, caption: SALVA, comments: 0 }),
+    ];
+    const falhasPorRede = [{ platform: "tiktok", failed: 9, published: 1, motivo: null }];
+    const recs = buildRecommendations({ rows, falhasPorRede });
+    expect(recs).toHaveLength(MAX_RECOMMENDATIONS);
+    expect(recs.map((r) => r.rule)).toEqual(["rede", "formato", "cta"]);
+
+    // Sem a rede quebrada, o horário entra como 3ª.
+    expect(buildRecommendations({ rows }).map((r) => r.rule)).toEqual([
+      "formato",
+      "cta",
+      "horario",
+    ]);
+  });
+
+  it("buildWeeklyReportData repassa falhasPorRede e o HTML renderiza a seção", () => {
+    const data = buildWeeklyReportData([pub({})], 0, [
+      { platform: "tiktok", failed: 4, published: 0, motivo: null },
+    ]);
+    expect(data.recommendations).toHaveLength(1);
+    const html = renderWeeklyReportHtml({
+      userName: "Rodrigo",
+      accountUsername: "conta",
+      periodLabel: "14/07 – 21/07",
+      data,
+      dashboardUrl: "https://app.example.com/dashboard",
+    });
+    expect(html).toContain("Recomendações para a próxima semana");
+    expect(html).toContain("4 de 4 publicações");
+  });
+
+  it("sem recomendações → seção ausente do HTML", () => {
+    const html = renderWeeklyReportHtml({
+      userName: "Rodrigo",
+      accountUsername: "conta",
+      periodLabel: "14/07 – 21/07",
+      data: buildWeeklyReportData([pub({})], 0),
+      dashboardUrl: "https://app.example.com/dashboard",
+    });
+    expect(html).not.toContain("Recomendações para a próxima semana");
   });
 });

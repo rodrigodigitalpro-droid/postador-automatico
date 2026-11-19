@@ -1,9 +1,10 @@
 // trigger/send-weekly-report.ts
 import { task, logger } from "@trigger.dev/sdk";
-import { and, eq, gte, count, desc, asc } from "drizzle-orm";
+import { and, eq, gte, count, desc, asc, sql as raw } from "drizzle-orm";
 import { db } from "../src/db/client.js";
 import {
   publications,
+  publicationTargets,
   socialAccounts,
   linkClicks,
   users,
@@ -13,6 +14,7 @@ import {
   buildWeeklyReportData,
   renderWeeklyReportHtml,
 } from "../src/reporting/weekly-report.js";
+import type { FalhaRede } from "../src/orchestration/daily-guard-core.js";
 import { sendEmail, EMAIL_FROM } from "../src/notifications/resend.js";
 // M-209 — sent:0 com contas é FALHA (run vermelho + alerta), não sucesso.
 import { registraAlerta } from "../src/notifications/alert-log.js";
@@ -115,6 +117,10 @@ export const sendWeeklyReportTask = task({
             // (saves+shares por post — sinal top do ranking do Instagram).
             shares: publications.shares,
             qualityScore: publications.qualityScore,
+            // M-231 — fecho da legenda (classifyCta) e hora de publicação
+            // alimentam as recomendações de CTA e de faixa de horário.
+            caption: publications.caption,
+            publishedAt: publications.publishedAt,
           })
           .from(publications)
           .where(
@@ -172,7 +178,38 @@ export const sendWeeklyReportTask = task({
           // seguidores são enriquecimento — nunca derrubam o relatório
         }
 
-        const data = buildWeeklyReportData(rows, clicks);
+        // M-231 — resumo por rede (publication_targets) da semana: mesma
+        // consulta da guarda diária (M-211), na janela do relatório. A
+        // publicação-mãe vira 'published' se QUALQUER rede publicou, então só
+        // os alvos mostram a rede que falha calada.
+        let falhasPorRede: FalhaRede[] = [];
+        try {
+          const redes = await db
+            .select({
+              platform: publicationTargets.platform,
+              failed: raw<number>`count(*) filter (where ${publicationTargets.status} = 'failed')::int`,
+              published: raw<number>`count(*) filter (where ${publicationTargets.status} = 'published')::int`,
+            })
+            .from(publicationTargets)
+            .innerJoin(publications, eq(publicationTargets.publicationId, publications.id))
+            .where(
+              and(
+                eq(publications.socialAccountId, account.id),
+                gte(publications.createdAt, since)
+              )
+            )
+            .groupBy(publicationTargets.platform);
+          falhasPorRede = redes.map((r) => ({
+            platform: r.platform,
+            failed: r.failed ?? 0,
+            published: r.published ?? 0,
+            motivo: null,
+          }));
+        } catch {
+          // recomendação de rede é enriquecimento — nunca derruba o relatório
+        }
+
+        const data = buildWeeklyReportData(rows, clicks, falhasPorRede);
         const html = renderWeeklyReportHtml({
           userName: owner.name || "tudo certo por aí",
           accountUsername: account.platformUsername,

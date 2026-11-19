@@ -10,6 +10,16 @@
 // M-179 (Movimento 4): adicionado quadro "formato × desempenho" com reach,
 // likes, comments, saves, shares e destaque saves+shares/post (régua viral
 // M-141: interações que o algoritmo do Instagram recompensa de verdade).
+//
+// M-231: seção "o que fazer na próxima semana" — até 3 recomendações
+// DETERMINÍSTICAS (sem LLM), cada uma com o número que a justifica.
+
+import { classifyCta, type CtaKind } from "../generation/formula-guard.js";
+import {
+  MIN_FALHAS_REDE_QUEBRADA,
+  type FalhaRede,
+} from "../orchestration/daily-guard-core.js";
+import { brtHourOfDate } from "../scheduling/schedule-plan.js";
 
 /** Linha mínima de publicação que o relatório consome. */
 export interface ReportPublicationRow {
@@ -25,6 +35,10 @@ export interface ReportPublicationRow {
   // esta coluna, então o cruzamento formato×saves+shares era impossível.
   shares: number | null;
   qualityScore: number | null;
+  /** M-231 — legenda (classifyCta mede o fecho). Ausente = regra de CTA não roda. */
+  caption?: string | null;
+  /** M-231 — instante de publicação (faixa de horário BRT). */
+  publishedAt?: Date | null;
 }
 
 /**
@@ -143,12 +157,16 @@ export interface WeeklyReportData {
    * Array vazio quando não há publicações na janela.
    */
   formatStats: FormatStats[];
+  /** M-231 — até 3 recomendações determinísticas (vazio = nada a recomendar). */
+  recommendations: Recommendation[];
 }
 
 /** Agrega as publicações da semana em dados de relatório. PURA. */
 export function buildWeeklyReportData(
   rows: ReportPublicationRow[],
-  linkClicksCount: number
+  linkClicksCount: number,
+  /** M-231 — resumo por rede (publication_targets) da janela. */
+  falhasPorRede: ReadonlyArray<FalhaRede> = []
 ): WeeklyReportData {
   const published = rows.filter((r) => r.status === "published");
   const failed = rows.filter((r) => r.status === "failed").length;
@@ -212,7 +230,192 @@ export function buildWeeklyReportData(
     avgQualityScore,
     formats,
     formatStats,
+    recommendations: buildRecommendations({ rows, formatStats, falhasPorRede }),
   };
+}
+
+// ============================================================
+// M-231 — RECOMENDAÇÕES DETERMINÍSTICAS
+// ============================================================
+
+/** M-231 — máximo de recomendações por relatório (mais que isso vira ruído). */
+export const MAX_RECOMMENDATIONS = 3;
+/** M-231 — formato com mediana < 10% da do melhor formato → "pare de produzir". */
+export const FORMAT_WEAK_RATIO = 0.1;
+/** M-231 — posts mínimos num formato/fecho/faixa pra ele entrar na comparação. */
+export const RECO_MIN_POSTS = 2;
+/** M-231 — taxa de falha (falhas / tentativas) acima da qual a rede é sinalizada. */
+export const NETWORK_FAIL_RATIO = 0.5;
+
+export type RecommendationRule = "rede" | "formato" | "cta" | "horario";
+
+export interface Recommendation {
+  rule: RecommendationRule;
+  /** Frase pt-BR com o número que justifica a recomendação. */
+  text: string;
+}
+
+export interface RecommendationInput {
+  rows: ReportPublicationRow[];
+  /** Default: buildFormatStats(rows). */
+  formatStats?: FormatStats[];
+  falhasPorRede?: ReadonlyArray<FalhaRede>;
+}
+
+const CTA_LABEL: Record<CtaKind, string> = {
+  none: "sem CTA (post que termina afirmando)",
+  closed_question: "pergunta fechada",
+  open_question: "pergunta aberta",
+  save_share: "\"salva/compartilha\"",
+  follow: "\"segue o perfil\"",
+};
+
+const PLATFORM_LABEL: Record<string, string> = {
+  instagram: "Instagram",
+  threads: "Threads",
+  youtube: "YouTube",
+  tiktok: "TikTok",
+  facebook: "Facebook",
+};
+
+/** Faixas de horário BRT (início inclusivo, fim exclusivo). */
+const TIME_BANDS: ReadonlyArray<{ label: string; from: number; to: number }> = [
+  { label: "madrugada (0h–6h)", from: 0, to: 6 },
+  { label: "manhã (6h–12h)", from: 6, to: 12 },
+  { label: "tarde (12h–18h)", from: 12, to: 18 },
+  { label: "noite (18h–24h)", from: 18, to: 24 },
+];
+
+function medianOf(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
+}
+
+function fmtNum(n: number): string {
+  return round2(n).toLocaleString("pt-BR");
+}
+
+function pct(n: number): string {
+  return `${Math.round(n * 100)}%`;
+}
+
+/** Rede com mais da metade das tentativas falhando na semana (pior primeiro). */
+function networkRecommendation(
+  falhas: ReadonlyArray<FalhaRede>
+): Recommendation | null {
+  const quebradas = falhas
+    .filter((f) => f.failed >= MIN_FALHAS_REDE_QUEBRADA)
+    .map((f) => ({ f, ratio: f.failed / (f.failed + f.published) }))
+    .filter((x) => x.ratio > NETWORK_FAIL_RATIO)
+    .sort((a, b) => b.ratio - a.ratio || b.f.failed - a.f.failed);
+  const pior = quebradas[0];
+  if (!pior) return null;
+  const nome = PLATFORM_LABEL[pior.f.platform] ?? pior.f.platform;
+  const total = pior.f.failed + pior.f.published;
+  return {
+    rule: "rede",
+    text:
+      `Conserte ou pause o ${nome}: ${pior.f.failed} de ${total} publicações ` +
+      `falharam na semana (${pct(pior.ratio)}). Reconecte a conta no painel.`,
+  };
+}
+
+/** Formato com mediana de alcance < 10% da do melhor formato. */
+function formatRecommendation(stats: FormatStats[]): Recommendation | null {
+  const comReach = stats.filter(
+    (s): s is FormatStats & { medianReach: number } =>
+      s.medianReach !== null && s.posts >= RECO_MIN_POSTS
+  );
+  if (comReach.length < 2) return null;
+  const melhor = comReach.reduce((a, b) => (b.medianReach > a.medianReach ? b : a));
+  if (melhor.medianReach <= 0) return null;
+  const pior = comReach.reduce((a, b) => (b.medianReach < a.medianReach ? b : a));
+  const ratio = pior.medianReach / melhor.medianReach;
+  if (pior === melhor || ratio >= FORMAT_WEAK_RATIO) return null;
+  const nomePior = FORMAT_LABEL[pior.format] ?? pior.format;
+  const nomeMelhor = FORMAT_LABEL[melhor.format] ?? melhor.format;
+  return {
+    rule: "formato",
+    text:
+      `Pare de produzir ${nomePior}: mediana de alcance de ${fmtNum(pior.medianReach)} ` +
+      `contra ${fmtNum(melhor.medianReach)} de ${nomeMelhor} (${pct(ratio)} do melhor formato).`,
+  };
+}
+
+/** Fecho (classifyCta, M-227) com mais comentários por post + % de posts sem comentário. */
+function ctaRecommendation(rows: ReportPublicationRow[]): Recommendation | null {
+  const medidos = rows.filter(
+    (r) => r.status === "published" && typeof r.caption === "string" && r.comments !== null
+  );
+  if (medidos.length === 0) return null;
+  const porTipo = new Map<CtaKind, { posts: number; comments: number }>();
+  for (const r of medidos) {
+    const kind = classifyCta(r.caption ?? "");
+    const cur = porTipo.get(kind) ?? { posts: 0, comments: 0 };
+    cur.posts += 1;
+    cur.comments += r.comments ?? 0;
+    porTipo.set(kind, cur);
+  }
+  const elegiveis = [...porTipo.entries()]
+    .filter(([, v]) => v.posts >= RECO_MIN_POSTS)
+    .map(([kind, v]) => ({ kind, posts: v.posts, avg: v.comments / v.posts }));
+  if (elegiveis.length < 2) return null;
+  // Desempate determinístico: mais posts, depois ordem alfabética do tipo.
+  elegiveis.sort((a, b) => b.avg - a.avg || b.posts - a.posts || a.kind.localeCompare(b.kind));
+  const [melhor, segundo] = elegiveis;
+  if (melhor.avg <= 0 || melhor.avg === segundo.avg) return null;
+  const zeros = medidos.filter((r) => (r.comments ?? 0) === 0).length;
+  return {
+    rule: "cta",
+    text:
+      `Feche mais legendas com ${CTA_LABEL[melhor.kind]}: ${fmtNum(melhor.avg)} comentários/post ` +
+      `contra ${fmtNum(segundo.avg)} de ${CTA_LABEL[segundo.kind]}. ` +
+      `${pct(zeros / medidos.length)} dos posts da semana tiveram zero comentário.`,
+  };
+}
+
+/** Faixa de horário BRT com a maior mediana de alcance. */
+function timeBandRecommendation(rows: ReportPublicationRow[]): Recommendation | null {
+  const porFaixa = TIME_BANDS.map((band) => ({ band, reach: [] as number[] }));
+  for (const r of rows) {
+    if (r.status !== "published" || r.reach === null || !r.publishedAt) continue;
+    const h = brtHourOfDate(r.publishedAt);
+    porFaixa.find((f) => h >= f.band.from && h < f.band.to)?.reach.push(r.reach);
+  }
+  const elegiveis = porFaixa
+    .filter((f) => f.reach.length >= RECO_MIN_POSTS)
+    .map((f) => ({ label: f.band.label, posts: f.reach.length, median: medianOf(f.reach) }));
+  if (elegiveis.length < 2) return null;
+  elegiveis.sort((a, b) => b.median - a.median || b.posts - a.posts);
+  const melhor = elegiveis[0];
+  const pior = elegiveis[elegiveis.length - 1];
+  if (melhor.median <= 0 || melhor.median === elegiveis[1].median) return null;
+  return {
+    rule: "horario",
+    text:
+      `Concentre posts na faixa da ${melhor.label}: mediana de alcance de ${fmtNum(melhor.median)} ` +
+      `contra ${fmtNum(pior.median)} na ${pior.label}.`,
+  };
+}
+
+/**
+ * M-231 — PURA: até 3 recomendações para a próxima semana, sem LLM. Ordem de
+ * prioridade: rede quebrada (publicação jogada fora) > formato fraco > fecho
+ * de CTA > faixa de horário. Cada regra só dispara com amostra mínima e emite
+ * no máximo uma frase; dados vazios → lista vazia.
+ */
+export function buildRecommendations(input: RecommendationInput): Recommendation[] {
+  const { rows } = input;
+  const formatStats = input.formatStats ?? buildFormatStats(rows);
+  return [
+    networkRecommendation(input.falhasPorRede ?? []),
+    formatRecommendation(formatStats),
+    ctaRecommendation(rows),
+    timeBandRecommendation(rows),
+  ]
+    .filter((r): r is Recommendation => r !== null)
+    .slice(0, MAX_RECOMMENDATIONS);
 }
 
 function round2(n: number): number {
@@ -334,6 +537,17 @@ export function renderWeeklyReportHtml(input: RenderReportInput): string {
          </div>`
       : "";
 
+  // M-231 — "o que fazer na próxima semana": cada item traz o número que o justifica.
+  const recommendationsBlock =
+    data.recommendations.length > 0
+      ? `<div style="margin-top:20px;padding:16px;background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px">
+           <div style="font-size:13px;font-weight:600;color:#1e3a8a;margin-bottom:8px">🎯 Recomendações para a próxima semana</div>
+           <ol style="margin:0;padding-left:20px;font-size:14px;color:#374151;line-height:1.6">
+             ${data.recommendations.map((r) => `<li style="margin:0 0 6px">${esc(r.text)}</li>`).join("")}
+           </ol>
+         </div>`
+      : "";
+
   return `<!DOCTYPE html>
 <html lang="pt-BR"><body style="margin:0;padding:0;background:#eef0f3;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:32px 16px">
@@ -377,6 +591,8 @@ export function renderWeeklyReportHtml(input: RenderReportInput): string {
           ${gateBlock}
           ${failBlock}
         </div>
+
+        ${recommendationsBlock}
 
         ${formatStatsBlock}
 
