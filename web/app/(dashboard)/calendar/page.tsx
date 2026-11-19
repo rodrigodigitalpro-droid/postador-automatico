@@ -1,5 +1,4 @@
-import { headers } from 'next/headers';
-import { auth } from '@/lib/auth';
+import { getSessionCached } from '@/lib/session';
 import { db } from '@/lib/db';
 import { publications } from '@/db/schema';
 import { eq, and, gte, lt, isNotNull } from 'drizzle-orm';
@@ -18,7 +17,7 @@ export default async function CalendarPage({
   searchParams: Promise<{ y?: string; m?: string }>;
 }) {
   // Layout já valida sessão; relê para obter userId de forma autoritativa.
-  const session = (await auth.api.getSession({ headers: await headers() }))!;
+  const session = (await getSessionCached())!;
   const userId = session.user.id;
 
   // Mês visível: lido da URL com validação/clamp. Fallback = mês atual (UTC).

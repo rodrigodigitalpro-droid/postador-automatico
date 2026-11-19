@@ -1,5 +1,4 @@
-import { headers } from 'next/headers';
-import { auth } from '@/lib/auth';
+import { getSessionCached } from '@/lib/session';
 import { db } from '@/lib/db';
 import { viralCandidates, socialAccounts, publications } from '@/db/schema';
 import { eq, and, desc, gte, inArray } from 'drizzle-orm';
@@ -32,7 +31,7 @@ const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 
 export default async function RadarPage() {
   // Layout já valida a sessão; aqui só relemos pra pegar o userId.
-  const session = (await auth.api.getSession({ headers: await headers() }))!;
+  const session = (await getSessionCached())!;
   const userId = session.user.id;
 
   // Dono do radar (v1: só o fundador). Comparação server-only — o valor do env

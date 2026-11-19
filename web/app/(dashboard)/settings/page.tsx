@@ -1,7 +1,6 @@
-import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { eq } from 'drizzle-orm';
-import { auth } from '@/lib/auth';
+import { getSessionCached } from '@/lib/session';
 import { db } from '@/lib/db';
 import { socialAccounts } from '@/db/schema';
 import { SettingsForm } from '@/components/settings-form';
@@ -38,7 +37,7 @@ export const metadata = {
 // ============================================================
 
 export default async function SettingsPage() {
-  const session = (await auth.api.getSession({ headers: await headers() }))!;
+  const session = (await getSessionCached())!;
   if (!session?.user) {
     redirect('/login');
   }

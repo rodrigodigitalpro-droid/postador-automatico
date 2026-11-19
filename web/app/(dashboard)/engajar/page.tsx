@@ -1,5 +1,4 @@
-import { headers } from 'next/headers';
-import { auth } from '@/lib/auth';
+import { getSessionCached } from '@/lib/session';
 import { db } from '@/lib/db';
 import { commentDrafts } from '@/db/schema';
 import { eq, and, desc, gte } from 'drizzle-orm';
@@ -26,7 +25,7 @@ const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 
 export default async function EngajarPage() {
   // Layout já valida a sessão; só relemos pra pegar o userId.
-  const session = (await auth.api.getSession({ headers: await headers() }))!;
+  const session = (await getSessionCached())!;
   const userId = session.user.id;
 
   const [newDrafts, usedToday] = await Promise.all([

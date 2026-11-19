@@ -1,7 +1,6 @@
 import { withDerivedPlatforms } from '@/lib/platforms';
-import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
-import { auth } from '@/lib/auth';
+import { getSessionCached, getSubscriptionCached } from '@/lib/session';
 import { db } from '@/lib/db';
 import { publications, socialAccounts, publicationTargets, systemAlerts } from '@/db/schema';
 import { eq, and, desc, inArray, or, isNull } from 'drizzle-orm';
@@ -15,7 +14,6 @@ import { AutoRefresh } from '@/components/auto-refresh';
 import { PageHeader } from '@/components/page-header';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import Link from 'next/link';
-import { getOrCreateSubscription } from '@/lib/stripe';
 import { hasActiveAccess } from '@/lib/access';
 import { regenerationLimit, toPlan } from '@/lib/plans';
 import { zernioPlatformsForUser } from '@/lib/platforms';
@@ -28,7 +26,7 @@ export default async function DashboardPage({
 }) {
   const igStatus = (await searchParams).ig ?? null;
   // Layout já valida sessão — relê apenas para verificar onboardingCompleted
-  const session = (await auth.api.getSession({ headers: await headers() }))!;
+  const session = (await getSessionCached())!;
   const user = session.user as typeof session.user & { onboardingCompleted?: boolean };
   const onboardingCompleted = user.onboardingCompleted ?? false;
 
@@ -38,42 +36,47 @@ export default async function DashboardPage({
 
   const userId = session.user.id;
 
-  // BILL-01 — garante que o usuário tenha uma subscription 'trial' (7 dias, sem cartão).
-  // Criada no primeiro acesso ao dashboard se ainda não existir.
-  const subscription = await getOrCreateSubscription(userId);
-  const plan = toPlan(subscription.plan);
-  // W-26 — paywall: sem plano ativo/trial válido, geração e publicação pausam.
-  const entitled = hasActiveAccess(subscription);
-
-  // M-209 — alertas que o motor gravou (entregues por e-mail ou não).
   // W-45 — os operacionais (user_id null) e o `error` cru só para admin
   // (ADMIN_EMAILS); antes vazavam para qualquer cliente logado.
   const seesOperationalAlerts = canSeeOperationalAlerts(session.user.email);
-  const alertRows = await db
-    .select({
-      id: systemAlerts.id,
-      createdAt: systemAlerts.createdAt,
-      source: systemAlerts.source,
-      severity: systemAlerts.severity,
-      subject: systemAlerts.subject,
-      deliveredVia: systemAlerts.deliveredVia,
-      error: systemAlerts.error,
-    })
-    .from(systemAlerts)
-    .where(
-      seesOperationalAlerts
-        ? or(eq(systemAlerts.userId, userId), isNull(systemAlerts.userId))
-        : eq(systemAlerts.userId, userId),
-    )
-    .orderBy(desc(systemAlerts.createdAt))
-    .limit(10);
-  const recentAlerts = alertRows.map((a) => redactAlertError(a, seesOperationalAlerts));
 
-  // Buscar contas sociais do usuário
-  const userSocialAccounts = await db
-    .select()
-    .from(socialAccounts)
-    .where(eq(socialAccounts.userId, userId));
+  // W-59 — assinatura, alertas e contas sociais são independentes entre si:
+  // rodam em paralelo (antes eram 3 round-trips em série). A assinatura vem do
+  // cache por request — o layout já a leu para o gate de suspensão (M-148).
+  const [subscription, alertRows, userSocialAccounts] = await Promise.all([
+    // BILL-01 — garante que o usuário tenha uma subscription 'trial' (7 dias, sem cartão).
+    // Criada no primeiro acesso ao dashboard se ainda não existir.
+    getSubscriptionCached(userId),
+    // M-209 — alertas que o motor gravou (entregues por e-mail ou não).
+    db
+      .select({
+        id: systemAlerts.id,
+        createdAt: systemAlerts.createdAt,
+        source: systemAlerts.source,
+        severity: systemAlerts.severity,
+        subject: systemAlerts.subject,
+        deliveredVia: systemAlerts.deliveredVia,
+        error: systemAlerts.error,
+      })
+      .from(systemAlerts)
+      .where(
+        seesOperationalAlerts
+          ? or(eq(systemAlerts.userId, userId), isNull(systemAlerts.userId))
+          : eq(systemAlerts.userId, userId),
+      )
+      .orderBy(desc(systemAlerts.createdAt))
+      .limit(10),
+    // Buscar contas sociais do usuário
+    db
+      .select()
+      .from(socialAccounts)
+      .where(eq(socialAccounts.userId, userId)),
+  ]);
+
+  const plan = toPlan(subscription.plan);
+  // W-26 — paywall: sem plano ativo/trial válido, geração e publicação pausam.
+  const entitled = hasActiveAccess(subscription);
+  const recentAlerts = alertRows.map((a) => redactAlertError(a, seesOperationalAlerts));
 
   const hasNoSocialAccount = userSocialAccounts.length === 0;
   // P1.11 — churn de 1ª sessão: o autopilot só liga com UMA rede CONECTADA e

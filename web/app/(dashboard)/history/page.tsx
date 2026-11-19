@@ -1,7 +1,6 @@
 import Link from 'next/link';
-import { headers } from 'next/headers';
 import { History as HistoryIcon, ExternalLink } from 'lucide-react';
-import { auth } from '@/lib/auth';
+import { getSessionCached } from '@/lib/session';
 import { db } from '@/lib/db';
 import { publications, socialAccounts, publicationTargets } from '@/db/schema';
 import { and, eq, desc, gte, lt, sql, inArray } from 'drizzle-orm';
@@ -163,7 +162,7 @@ export default async function HistoryPage({
   searchParams: Promise<{ page?: string }>;
 }) {
   // Layout já valida sessão; relê para obter userId de forma autoritativa.
-  const session = (await auth.api.getSession({ headers: await headers() }))!;
+  const session = (await getSessionCached())!;
   const userId = session.user.id;
 
   // AUD-F9 — página atual (>=0, tolerante a lixo no query string).

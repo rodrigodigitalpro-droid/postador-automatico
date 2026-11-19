@@ -1,8 +1,6 @@
-import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { CheckCircle2, Timer } from 'lucide-react';
-import { auth } from '@/lib/auth';
-import { getOrCreateSubscription } from '@/lib/stripe';
+import { getSessionCached, getSubscriptionCached } from '@/lib/session';
 import { hasActiveAccess } from '@/lib/access';
 import { PLANS, toPlan } from '@/lib/plans';
 import { PageHeader } from '@/components/page-header';
@@ -33,12 +31,12 @@ const STATUS_LABELS: Record<string, string> = {
 // ============================================================
 
 export default async function PerfilPage() {
-  const session = await auth.api.getSession({ headers: await headers() });
+  const session = await getSessionCached();
   if (!session?.user) {
     redirect('/login');
   }
 
-  const subscription = await getOrCreateSubscription(session.user.id);
+  const subscription = await getSubscriptionCached(session.user.id);
   const plan = toPlan(subscription.plan);
   const active = hasActiveAccess(subscription);
 

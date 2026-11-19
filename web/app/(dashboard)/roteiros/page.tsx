@@ -1,8 +1,7 @@
-import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import Link from 'next/link';
 import { AlertTriangle } from 'lucide-react';
-import { auth } from '@/lib/auth';
+import { getSessionCached, getSubscriptionCached } from '@/lib/session';
 import { db } from '@/lib/db';
 import { socialAccounts, videoScripts } from '@/db/schema';
 import { eq, and, desc } from 'drizzle-orm';
@@ -13,7 +12,6 @@ import { GenerateScriptButton } from '@/components/generate-script-button';
 import { AutoRefresh } from '@/components/auto-refresh';
 import { ScriptList, type ScriptItem } from '@/components/script-list';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { getOrCreateSubscription } from '@/lib/stripe';
 import { hasActiveAccess } from '@/lib/access';
 // M-108 #A4 — getCreditAccounting saiu do actions.ts ('use server' virava
 // endpoint aberto por userId) para @/lib/credit-accounting (módulo normal).
@@ -52,10 +50,10 @@ function toScriptItem(row: typeof videoScripts.$inferSelect): ScriptItem {
 }
 
 export default async function RoteirosPage() {
-  const session = (await auth.api.getSession({ headers: await headers() }))!;
+  const session = (await getSessionCached())!;
   const userId = session.user.id;
 
-  const subscription = await getOrCreateSubscription(userId);
+  const subscription = await getSubscriptionCached(userId);
   const entitled = hasActiveAccess(subscription);
 
   const [account] = await db

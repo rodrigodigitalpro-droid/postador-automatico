@@ -1,9 +1,10 @@
 import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { Toaster } from 'sonner';
-import { auth } from '@/lib/auth';
 import { isAdminEmail } from '@/lib/admin';
-import { getUserAccess } from '@/lib/access';
+import { hasActiveAccess } from '@/lib/access';
+// W-59 — sessão/assinatura memoizadas por request (a página reaproveita).
+import { getSessionCached, getSubscriptionCached } from '@/lib/session';
 import { AppSidebar } from '@/components/app-sidebar';
 // W-27 — menu hambúrguer mobile (visível apenas em <md).
 import { MobileNav } from '@/components/mobile-nav';
@@ -23,7 +24,7 @@ export default async function DashboardLayout({
   // Proteção autoritativa — valida sessão no banco via Better Auth
   // (complementa o middleware otimista do middleware.ts)
   const hdrs = await headers();
-  const session = await auth.api.getSession({ headers: hdrs });
+  const session = await getSessionCached();
 
   if (!session?.user) {
     redirect('/login');
@@ -33,7 +34,9 @@ export default async function DashboardLayout({
   // billing/perfil. Admin NUNCA é suspenso (operação do dono não depende do
   // Stripe). O paywall das AÇÕES (W-26) segue como segunda camada.
   if (!isAdminEmail(session.user.email)) {
-    const { entitled } = await getUserAccess(session.user.id);
+    const entitled = hasActiveAccess(
+      await getSubscriptionCached(session.user.id)
+    );
     if (!entitled) {
       const pathname = hdrs.get('x-pathname') ?? '';
       const allowed = SUSPENDED_ALLOWED_PREFIXES.some((p) =>

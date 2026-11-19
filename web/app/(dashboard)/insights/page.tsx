@@ -1,5 +1,4 @@
-import { headers } from 'next/headers';
-import { auth } from '@/lib/auth';
+import { getSessionCached } from '@/lib/session';
 import { db } from '@/lib/db';
 import { publications, publicationTargets, linkClicks } from '@/db/schema';
 import { and, eq, inArray, isNotNull, sql } from 'drizzle-orm';
@@ -121,7 +120,7 @@ function aggregate(rows: Row[], keyOf: (r: Row) => string | null): Segment[] {
 }
 
 export default async function InsightsPage() {
-  const session = (await auth.api.getSession({ headers: await headers() }))!;
+  const session = (await getSessionCached())!;
   const userId = session.user.id;
 
   const rows: Row[] = await db

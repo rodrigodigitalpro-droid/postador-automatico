@@ -1,7 +1,5 @@
-import { headers } from 'next/headers';
 import { Check, X, Timer } from 'lucide-react';
-import { auth } from '@/lib/auth';
-import { getOrCreateSubscription } from '@/lib/stripe';
+import { getSessionCached, getSubscriptionCached } from '@/lib/session';
 import {
   PLANS,
   PURCHASABLE_PLANS,
@@ -51,10 +49,10 @@ export default async function BillingPage({
 }) {
   const params = await searchParams;
   // Layout já valida sessão; relê para obter userId de forma autoritativa.
-  const session = (await auth.api.getSession({ headers: await headers() }))!;
+  const session = (await getSessionCached())!;
   const userId = session.user.id;
 
-  const subscription = await getOrCreateSubscription(userId);
+  const subscription = await getSubscriptionCached(userId);
   const currentPlan = toPlan(subscription.plan);
 
   // W-07 — urgência de conversão: trial terminando em <= 3 dias.

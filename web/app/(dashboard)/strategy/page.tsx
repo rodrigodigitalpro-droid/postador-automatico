@@ -1,5 +1,4 @@
-import { headers } from 'next/headers';
-import { auth } from '@/lib/auth';
+import { getSessionCached } from '@/lib/session';
 import { db } from '@/lib/db';
 import { brandStrategies } from '@/db/schema';
 import { eq } from 'drizzle-orm';
@@ -13,7 +12,7 @@ import { StrategyFlow } from '@/components/strategy-flow';
 
 export default async function StrategyPage() {
   // Layout já valida sessão; relemos para obter o userId.
-  const session = (await auth.api.getSession({ headers: await headers() }))!;
+  const session = (await getSessionCached())!;
   const userId = session.user.id;
 
   const [row] = await db
