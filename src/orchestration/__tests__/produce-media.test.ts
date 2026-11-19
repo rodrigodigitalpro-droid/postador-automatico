@@ -1,5 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { produceMedia, type ProduceMediaTasks } from "../produce-media.js";
+import {
+  produceMedia,
+  generatedFormatBlockedReason,
+  type ProduceMediaTasks,
+} from "../produce-media.js";
 import type { GeneratedContent } from "../../schemas/generated-content.js";
 import type { ClientConfig } from "../../schemas/client-config.js";
 
@@ -532,5 +536,44 @@ describe("produceMedia — M-187 (default, sem kill-switch)", () => {
       hashtags: ["h1"] } as unknown as GeneratedContent;
     const out = await produceMedia(content, baseConfig, baseConfig, tasks);
     expect(out.format).toBe("text");
+  });
+});
+
+// M-220 — a decisão do 'none' do M-187, pura, para checar ANTES da geração.
+describe("generatedFormatBlockedReason (M-220)", () => {
+  it("imagem e carrossel do zero bloqueados por default, com o motivo do M-187", () => {
+    expect(generatedFormatBlockedReason("image", {})).toMatch(/imagem gerada do zero.*M-187/);
+    expect(generatedFormatBlockedReason("carousel", {})).toMatch(/carrossel gerado do zero.*M-187/);
+  });
+
+  it("kill-switches IMAGE_GENERATED/CAROUSEL_GENERATED=on liberam", () => {
+    expect(generatedFormatBlockedReason("image", { IMAGE_GENERATED: "on" })).toBeNull();
+    expect(generatedFormatBlockedReason("carousel", { CAROUSEL_GENERATED: "ON" })).toBeNull();
+  });
+
+  it("vídeo, texto e formato livre (undefined) nunca são bloqueados antes de tentar", () => {
+    expect(generatedFormatBlockedReason("video", {})).toBeNull();
+    expect(generatedFormatBlockedReason("text", {})).toBeNull();
+    expect(generatedFormatBlockedReason(undefined, {})).toBeNull();
+  });
+
+  it("o motivo é o MESMO que o produceMedia devolve no 'none'", async () => {
+    vi.stubEnv("IMAGE_GENERATED", "");
+    try {
+      const tasks = makeTasks();
+      const res = await produceMedia(
+        { format: "image", script: "x", caption: "y" } as unknown as GeneratedContent,
+        baseConfig,
+        baseConfig,
+        tasks
+      );
+      expect(res).toEqual({
+        format: "none",
+        reason: generatedFormatBlockedReason("image", {}),
+      });
+      expect(tasks.imageTask).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

@@ -170,6 +170,10 @@ describe("enqueue-for-active-accounts", () => {
     mockRelease.mockResolvedValue(undefined);
     mockAssembleTrigger.mockResolvedValue({ id: "run-radar" });
     mockAssemblePrintTrigger.mockResolvedValue({ id: "run-print" });
+    // M-220 — os testes de despacho anteriores exercitam o disparo do
+    // enqueue-content em slots de imagem/carrossel (geração do zero desligada
+    // por default); a checagem pré-geração tem teste próprio abaixo.
+    vi.stubEnv("PREGEN_PRODUCIBLE_CHECK", "off");
   });
 
   afterEach(() => {
@@ -616,6 +620,38 @@ describe("enqueue-for-active-accounts", () => {
 
     expect(mockFetchCarouselCandidate).not.toHaveBeenCalled();
     expect(mockAssemblePrintTrigger).not.toHaveBeenCalled();
+    expect(mockTrigger.mock.calls[0][0].forceFormat).toBe("carousel");
+  });
+
+  it("M-220: slot de carrossel sem candidato e geração do zero desligada → NÃO dispara enqueue-content (sem gasto de LLM)", async () => {
+    vi.stubEnv("PREGEN_PRODUCIBLE_CHECK", "on");
+    dbState.activeAccounts = [makeAccount({ id: "acc-1" })];
+    dbState.recentFormats = carouselSlotHistory();
+    mockFetchCarouselCandidate.mockResolvedValue(null);
+
+    const result = await run();
+
+    // O radar foi consultado (o slot ainda tentou material real)…
+    expect(mockFetchCarouselCandidate).toHaveBeenCalled();
+    // …mas sem ele a geração não é disparada: morreria em 'none' (M-187).
+    expect(mockTrigger).not.toHaveBeenCalled();
+    expect(result.enqueued).toBe(0);
+    expect(mockLogger.info).toHaveBeenCalledWith(
+      expect.stringContaining("M-220"),
+      expect.objectContaining({ forceFormat: "carousel", motivo: expect.stringContaining("M-187") })
+    );
+  });
+
+  it("M-220: CAROUSEL_GENERATED=on → o mesmo slot volta a gerar", async () => {
+    vi.stubEnv("PREGEN_PRODUCIBLE_CHECK", "on");
+    vi.stubEnv("CAROUSEL_GENERATED", "on");
+    dbState.activeAccounts = [makeAccount({ id: "acc-1" })];
+    dbState.recentFormats = carouselSlotHistory();
+    mockFetchCarouselCandidate.mockResolvedValue(null);
+
+    await run();
+
+    expect(mockTrigger).toHaveBeenCalledTimes(1);
     expect(mockTrigger.mock.calls[0][0].forceFormat).toBe("carousel");
   });
 

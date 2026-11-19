@@ -219,6 +219,33 @@ export interface ProduceMediaLogger {
 }
 
 /**
+ * M-220 — PURA: o formato GERADO pedido está bloqueado pelos kill-switches do
+ * M-187? Devolve o motivo legível (o MESMO que o 'none' do produceMedia
+ * carrega) ou null quando o formato pode ser produzido.
+ *
+ * Existe para o dispatcher e o enqueue-content checarem ANTES de gastar as
+ * chamadas de LLM do generate-content: antes, o motor gerava o post inteiro e
+ * só aqui descobria que imagem/carrossel do zero estavam desligados. O reel
+ * não entra: o 'none' dele depende do video-task falhar (sem vídeo real), o
+ * que só se sabe depois de tentar.
+ */
+export function generatedFormatBlockedReason(
+  format: string | undefined,
+  env: Record<string, string | undefined> = process.env
+): string | null {
+  if (format === "image" && (env.IMAGE_GENERATED ?? "").toLowerCase() !== "on") {
+    return "imagem gerada do zero não tem material real (M-187) — só o radar atende este formato";
+  }
+  if (
+    format === "carousel" &&
+    (env.CAROUSEL_GENERATED ?? "").toLowerCase() !== "on"
+  ) {
+    return "carrossel gerado do zero não tem material real (M-187) — só o radar atende este formato";
+  }
+  return null;
+}
+
+/**
  * Produz a mídia para o conteúdo gerado, roteando por formato.
  * O clientConfig já validado é passado como `rawClientConfig` para as tasks
  * (elas revalidam internamente via ClientConfigSchema).
@@ -243,16 +270,15 @@ export async function produceMedia(
       // REAL desde o M-167: o radar-first monta o tweet-print (card real de um
       // post real do X, com o texto e o avatar verdadeiros). Sem candidato do
       // radar, o slot fica vazio. Kill-switch: IMAGE_GENERATED=on reabre.
-      if ((process.env.IMAGE_GENERATED ?? "").toLowerCase() !== "on") {
+      // M-220 — a decisão mora em generatedFormatBlockedReason (reusada antes
+      // da geração pelo dispatcher/enqueue-content).
+      const imageBlocked = generatedFormatBlockedReason("image");
+      if (imageBlocked) {
         logger?.info(
           "produce-media: M-187 — imagem gerada do zero está desativada (sem material real); o slot só é atendido pelo radar (tweet-print)",
           { clientId: clientConfig.clientId }
         );
-        return {
-          format: "none",
-          reason:
-            "imagem gerada do zero não tem material real (M-187) — só o radar atende este formato",
-        };
+        return { format: "none", reason: imageBlocked };
       }
 
       logger?.info("produce-media: roteando para image-task", {
@@ -314,16 +340,14 @@ export async function produceMedia(
       // carrossel que o fundador aprovou sem ressalva. Sem candidato do radar,
       // o slot fica vazio em vez de virar gradiente.
       // Kill-switch de emergência: CAROUSEL_GENERATED=on reabre o caminho.
-      if ((process.env.CAROUSEL_GENERATED ?? "").toLowerCase() !== "on") {
+      // M-220 — mesma decisão do generatedFormatBlockedReason.
+      const carouselBlocked = generatedFormatBlockedReason("carousel");
+      if (carouselBlocked) {
         logger?.info(
           "produce-media: M-187 — carrossel gerado do zero está desativado (sem material real); o slot só é atendido pelo radar",
           { clientId: clientConfig.clientId, template: carouselTemplate }
         );
-        return {
-          format: "none",
-          reason:
-            "carrossel gerado do zero não tem material real (M-187) — só o radar atende este formato",
-        };
+        return { format: "none", reason: carouselBlocked };
       }
       const carouselResult = await tasks.carouselTask({
         slides: generatedContent.slides,

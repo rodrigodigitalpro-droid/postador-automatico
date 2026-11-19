@@ -27,6 +27,8 @@ import { parseAutoPublishMode } from "../src/orchestration/auto-publish-mode.js"
 import {
   decideMaterialFormat,
   tweetPrintLaneEnabled,
+  // M-220 — mesma decisão do 'none' do produce-media, checada ANTES da geração.
+  pregenBlockedReason,
 } from "../src/orchestration/slot-material.js";
 // M-119c — o radar abastece o autopilot: no slot de reel, candidato viral
 // baixável vira tweet-reel automático (helpers com o claim/frase isolados em
@@ -681,6 +683,33 @@ export const enqueueForActiveAccountsRunTask = task({
               });
               continue;
             }
+          }
+
+          // M-220 — NÃO GERAR COM LLM O QUE NÃO SERÁ PRODUZIDO: se nenhuma lane
+          // do radar serviu e o formato do slot é um que o M-187 desligou na
+          // geração do zero (imagem/carrossel), o enqueue-content geraria o
+          // post inteiro (várias chamadas de LLM) só pro produce-media devolver
+          // 'none' no fim. O publicado é idêntico (nada); só corta o gasto — e
+          // a telemetria passa a dizer o motivo real em vez de 'geracao-normal'.
+          // PREGEN_PRODUCIBLE_CHECK=off volta a disparar.
+          const pregenBlocked = pregenBlockedReason(forceFormat);
+          if (pregenBlocked) {
+            slotRecords.push({
+              scheduledFor,
+              formatPicked: forceFormat,
+              laneUsed: "vazio",
+              emptyReason: `sem material para o formato (M-220): ${pregenBlocked}`,
+            });
+            logger.info(
+              "enqueue-for-active-accounts: M-220 — slot sem material; geração não disparada",
+              {
+                socialAccountId: account.id,
+                scheduledFor: scheduledFor.toISOString(),
+                forceFormat,
+                motivo: pregenBlocked,
+              }
+            );
+            continue;
           }
 
           // M-150 — concurrencyKey serializa a geração POR CONTA: o slot 2 só

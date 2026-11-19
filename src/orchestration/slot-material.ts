@@ -13,6 +13,8 @@
 // existindo (curadoria manual em /radar e TWEET_PRINT_LANE=on religam), mas
 // o piloto automático não a escolhe mais sozinho.
 
+import { generatedFormatBlockedReason } from "./produce-media.js";
+
 /** M-214 — env que religa a lane tweet-print no piloto (on|1|true). Default: off. */
 export const TWEET_PRINT_LANE_ENV = "TWEET_PRINT_LANE";
 
@@ -56,4 +58,25 @@ export function decideMaterialFormat(i: MaterialDoSlot): "video" | "image" | nul
     return "image";
   }
   return null;
+}
+
+/** M-220 — env que desliga a checagem pré-geração (off|0|false). Default: on. */
+export const PREGEN_PRODUCIBLE_CHECK_ENV = "PREGEN_PRODUCIBLE_CHECK";
+
+/**
+ * M-220 — PURA: o slot que NENHUMA lane do radar serviu deve deixar de
+ * disparar a geração por LLM? Devolve o motivo (vai para o emptyReason da
+ * telemetria / o reason do enqueue-content) ou null = gerar normalmente.
+ * Mesmo veredito do 'none' do produce-media (generatedFormatBlockedReason),
+ * antecipado para antes das chamadas de LLM. O publicado é idêntico (nada);
+ * só corta o gasto. PREGEN_PRODUCIBLE_CHECK=off volta ao fluxo antigo.
+ */
+export function pregenBlockedReason(
+  forceFormat: string | undefined,
+  env: Record<string, string | undefined> = process.env
+): string | null {
+  if (/^(off|0|false)$/i.test((env[PREGEN_PRODUCIBLE_CHECK_ENV] ?? "").trim())) {
+    return null;
+  }
+  return generatedFormatBlockedReason(forceFormat, env);
 }

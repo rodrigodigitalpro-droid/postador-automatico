@@ -34,6 +34,9 @@
 // run do cron, fora do loop de slots — sem N+1).
 // Kill-switch FORMAT_PRODUCIBLE_FILTER=off volta ao comportamento anterior.
 
+import { envFlag } from "../config/env.js";
+import { tweetPrintLaneEnabled } from "../orchestration/slot-material.js";
+
 /** Formatos que a GERAÇÃO emite. 'video' vira 'reel' depois (produce-media). */
 export type GenFormat = "image" | "carousel" | "video";
 
@@ -62,7 +65,8 @@ export type ProducedFormat = "image" | "carousel" | "reel";
  * considerando os kill-switches do M-187 e as lanes radar-first.
  *
  * REGRA POR FORMATO (com `suprimento` informado):
- *   • "image"   — IMAGE_GENERATED=on OU (radar ligado E há x-text com frase)
+ *   • "image"   — IMAGE_GENERATED=on OU (radar ligado E lane tweet-print
+ *                 ligada [M-220] E há x-text com frase)
  *   • "carousel"— só CAROUSEL_GENERATED=on. A lane radar dele (M-179) exige
  *                 candidato com 2+ FOTOS, e descobrir isso custa re-resolver o
  *                 post na fxtwitter — caro demais pra um filtro por conta. Como
@@ -114,10 +118,16 @@ export function producibleFromAllowed(
   // candidato DE VERDADE pra servi-la.
   const temVideo = suprimento ? suprimento.comVideo > 0 : true;
   const temTexto = suprimento ? suprimento.xTextComFrase > 0 : true;
+  // M-220 — x-text só abastece a IMAGEM se a lane tweet-print estiver ligada:
+  // o M-214 a desligou no piloto, e contar o estoque mesmo assim sorteava
+  // 'image' para um slot que gerava o post inteiro (LLM) e morria em 'none'.
+  // PREGEN_PRODUCIBLE_CHECK=off volta à contagem antiga.
+  const printLaneOn =
+    !envFlag("PREGEN_PRODUCIBLE_CHECK", true) || tweetPrintLaneEnabled();
 
   const filtered = allowed.filter((f) => {
     // imagem: gerada do zero (kill-switch) OU tweet-print de um x-text real.
-    if (f === "image") return imageGenOn || (radarOn && temTexto);
+    if (f === "image") return imageGenOn || (radarOn && printLaneOn && temTexto);
     // carrossel: a lane radar-first dele (M-179) exige candidato com 2+ FOTOS,
     // e saber isso custa re-resolver o post na fxtwitter — caro demais pra um
     // filtro que roda por conta. Como o suprimento de 2+ fotos é raro, tratamos

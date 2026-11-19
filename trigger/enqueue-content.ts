@@ -5,6 +5,8 @@ import { and, eq, sql } from "drizzle-orm";
 import { ClientConfigSchema } from "../src/schemas/client-config.js";
 import { GeneratedContentSchema } from "../src/schemas/generated-content.js";
 import { produceMedia } from "../src/orchestration/produce-media.js";
+// M-220 — checagem pré-geração (mesmo veredito do 'none' do produce-media).
+import { pregenBlockedReason } from "../src/orchestration/slot-material.js";
 import { buildPublicationRow } from "../src/orchestration/publication-row.js";
 import { parseAutoPublishMode } from "../src/orchestration/auto-publish-mode.js";
 import { buildTrackedLink } from "../src/intelligence/utm.js";
@@ -242,6 +244,28 @@ export const enqueueContentTask = task({
         format: generatedContent.format,
       });
     } else {
+      // M-220 — formato forçado que o produce-media vai recusar ('none' do
+      // M-187) não chega a gastar LLM: cobre o "Gerar agora" do painel e as
+      // retentativas que vêm com forceFormat. Mesmo resultado do 'none' de
+      // hoje (nenhuma publicação), só que antes do generate-content.
+      // PREGEN_PRODUCIBLE_CHECK=off volta a gerar antes de checar.
+      const pregenBlocked = pregenBlockedReason(payload.forceFormat);
+      if (pregenBlocked) {
+        logger.info(
+          "enqueue-content: M-220 — formato sem material real; geração não executada (nenhuma publicação criada)",
+          {
+            clientId: clientConfig.clientId,
+            formatoPretendido: payload.forceFormat,
+            motivo: pregenBlocked,
+          }
+        );
+        return {
+          ok: true as const,
+          skipped: true as const,
+          reason: pregenBlocked,
+        };
+      }
+
       const generateResult = await generateContentTask.triggerAndWait({
         clientConfig: payload.clientConfig,
         recentFormats: payload.recentFormats,

@@ -103,8 +103,15 @@ describe("pickNextFormat (M-69 — rodízio de formato)", () => {
 
   // ── M-192 — filtro de produzibilidade (producibleFromAllowed + integração com pickNextFormat).
   describe("M-192: filtro de produzibilidade", () => {
+    // M-220 — estes casos descrevem a lane tweet-print LIGADA (era o default
+    // quando o M-192 nasceu); o M-214 a desligou e o caso desligado tem
+    // describe próprio no fim do arquivo.
+    beforeEach(() => {
+      process.env.TWEET_PRINT_LANE = "on";
+    });
     // Limpa env vars após cada teste para não vazar entre casos.
     afterEach(() => {
+      delete process.env.TWEET_PRINT_LANE;
       delete process.env.IMAGE_GENERATED;
       delete process.env.CAROUSEL_GENERATED;
       delete process.env.RADAR_AUTOPILOT;
@@ -248,8 +255,11 @@ describe("producibleFromAllowed — M-192: suprimento real do radar", () => {
     delete process.env.IMAGE_GENERATED;
     delete process.env.CAROUSEL_GENERATED;
     delete process.env.RADAR_AUTOPILOT;
+    // M-220 — lane tweet-print ligada, como no 31/07 (ver describe M-220).
+    process.env.TWEET_PRINT_LANE = "on";
   });
   afterEach(() => {
+    delete process.env.TWEET_PRINT_LANE;
     delete process.env.FORMAT_PRODUCIBLE_FILTER;
     delete process.env.IMAGE_GENERATED;
     delete process.env.CAROUSEL_GENERATED;
@@ -297,6 +307,51 @@ describe("producibleFromAllowed — M-192: suprimento real do radar", () => {
   it("sem suprimento informado → comportamento legado (assume material disponível)", () => {
     const r = producibleFromAllowed(TODOS);
     expect(r).toContain("reel");
+    expect(r).toContain("image");
+  });
+});
+
+// M-220 — com a lane tweet-print desligada (M-214, default), o estoque de
+// x-text não abastece mais a IMAGEM: sortear 'image' gerava o post inteiro
+// com LLM só pro produce-media devolver 'none'.
+describe("producibleFromAllowed — M-220: x-text só conta com a lane tweet-print ligada", () => {
+  const TODOS = ["image", "carousel", "reel"] as const;
+  const limpa = () => {
+    delete process.env.FORMAT_PRODUCIBLE_FILTER;
+    delete process.env.IMAGE_GENERATED;
+    delete process.env.CAROUSEL_GENERATED;
+    delete process.env.RADAR_AUTOPILOT;
+    delete process.env.TWEET_PRINT_LANE;
+    delete process.env.PREGEN_PRODUCIBLE_CHECK;
+  };
+  beforeEach(limpa);
+  afterEach(limpa);
+
+  it("lane desligada (default) + 17 x-text → imagem sai, reel fica", () => {
+    const r = producibleFromAllowed(TODOS, { comVideo: 5, xTextComFrase: 17 });
+    expect(r).not.toContain("image");
+    expect(r).toContain("reel");
+  });
+
+  it("lane desligada e sem suprimento informado → imagem também sai", () => {
+    expect(producibleFromAllowed(TODOS)).not.toContain("image");
+  });
+
+  it("TWEET_PRINT_LANE=on devolve a imagem ao rodízio", () => {
+    process.env.TWEET_PRINT_LANE = "on";
+    const r = producibleFromAllowed(TODOS, { comVideo: 5, xTextComFrase: 17 });
+    expect(r).toContain("image");
+  });
+
+  it("IMAGE_GENERATED=on mantém a imagem mesmo com a lane desligada", () => {
+    process.env.IMAGE_GENERATED = "on";
+    const r = producibleFromAllowed(TODOS, { comVideo: 5, xTextComFrase: 0 });
+    expect(r).toContain("image");
+  });
+
+  it("PREGEN_PRODUCIBLE_CHECK=off volta à contagem antiga", () => {
+    process.env.PREGEN_PRODUCIBLE_CHECK = "off";
+    const r = producibleFromAllowed(TODOS, { comVideo: 5, xTextComFrase: 17 });
     expect(r).toContain("image");
   });
 });
