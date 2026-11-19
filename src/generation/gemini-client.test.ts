@@ -190,6 +190,49 @@ describe("gemini-client", () => {
     });
   });
 
+  // M-219 — o refino usa withModelFallback (antes só withQuotaBackoff): sob 429
+  // persistente no primário, a reescrita cai pro modelo de fallback.
+  it("M-219 — 429 no primário durante o refino cai no modelo de fallback", async () => {
+    vi.useFakeTimers();
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const refineModels: string[] = [];
+    mockGetGenerativeModel.mockImplementation((cfg: { model: string }) => ({
+      generateContent: (prompt: unknown) => {
+        if (String(prompt).includes("draft post to improve")) {
+          if (cfg.model === "gemini-2.5-flash") {
+            return Promise.reject(
+              new Error("429 Too Many Requests: RESOURCE_EXHAUSTED")
+            );
+          }
+          refineModels.push(cfg.model);
+        }
+        return mockGenerateContent(prompt);
+      },
+    }));
+    try {
+      const { generateContent } = await import("./gemini-client.js");
+      let settled = false;
+      const p = generateContent(fakeConfig).finally(() => {
+        settled = true;
+      });
+      // Os backoffs de quota (45s) rodam em ms virtuais.
+      for (let i = 0; i < 50 && !settled; i++) {
+        await vi.advanceTimersByTimeAsync(45_000);
+      }
+      const result = await p;
+      expect(result.content.format).toBe("image");
+      expect(refineModels.length).toBeGreaterThan(0);
+      expect(refineModels.every((m) => m === "gemini-2.5-flash-lite")).toBe(true);
+    } finally {
+      vi.useRealTimers();
+      warnSpy.mockRestore();
+      mockGetGenerativeModel.mockReset();
+      mockGetGenerativeModel.mockReturnValue({
+        generateContent: mockGenerateContent,
+      });
+    }
+  });
+
   it("does not call any real network endpoint", async () => {
     const { generateContent } = await import("./gemini-client.js");
     await generateContent(fakeConfig);

@@ -345,28 +345,31 @@ async function refineContent(
   critique?: string
 ): Promise<GeneratedContent> {
   try {
-    const model = genAI.getGenerativeModel({
-      model: MODEL,
-      systemInstruction:
-        buildRefineSystemPrompt(
-          clientConfig,
-          strategyContext?.strategy,
-          strategyContext?.pick
-        ) +
-        "\n\n" +
-        JSON_INSTRUCTION,
-      generationConfig: {
-        responseMimeType: "application/json",
-        temperature: 0.7, // refino é mais cirúrgico que a criação
-      },
-    });
+    const systemInstruction =
+      buildRefineSystemPrompt(
+        clientConfig,
+        strategyContext?.strategy,
+        strategyContext?.pick
+      ) +
+      "\n\n" +
+      JSON_INSTRUCTION;
 
-    // M-42 — o refino agora roda em loop (até 3x/post); cobre cada chamada com o
-    // mesmo backoff de quota do draft inicial para não perder a otimização sob 429.
-    const result = await withQuotaBackoff(() =>
-      model.generateContent(
-        buildRefineUserPrompt(JSON.stringify(draft), critique)
-      )
+    // M-42 — o refino roda em loop (até 3x/post). M-219 — usa o mesmo
+    // withModelFallback do rascunho (antes só withQuotaBackoff, sem troca de
+    // modelo): sob cota diária estourada do primário, o refino cai pro
+    // GEMINI_FALLBACK_MODEL em vez de perder a otimização. O modelo é construído
+    // DENTRO do callback (padrão dos outros chamadores).
+    const result = await withModelFallback((modelName) =>
+      genAI
+        .getGenerativeModel({
+          model: modelName,
+          systemInstruction,
+          generationConfig: {
+            responseMimeType: "application/json",
+            temperature: 0.7, // refino é mais cirúrgico que a criação
+          },
+        })
+        .generateContent(buildRefineUserPrompt(JSON.stringify(draft), critique))
     );
     const refined = parseGeneratedContent(result.response.text());
 

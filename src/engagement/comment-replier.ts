@@ -18,6 +18,7 @@ import { GoogleGenerativeAI } from "@google/generative-ai";
 import { META_GRAPH_BASE } from "../publish/meta-api-version.js";
 import type { Strategy } from "../orchestration/editorial-planner.js";
 import { detectHardSlopInText } from "../generation/anti-slop-guard.js";
+import { withModelFallback } from "../generation/model-fallback.js";
 
 const REPLY_MODEL = process.env.GEMINI_MODEL ?? "gemini-2.5-flash";
 
@@ -118,7 +119,9 @@ export async function fetchComments(
   const url =
     `${META_GRAPH_BASE}/${mediaId}/comments` +
     `?fields=id,text,username,timestamp&limit=${limit}&access_token=${encodeURIComponent(accessToken)}`;
-  const res = await fetch(url);
+  // M-219 — timeout duro (padrão da casa): um fetch pendurado na Graph não pode
+  // segurar o run inteiro até o kill de maxDuration.
+  const res = await fetch(url, { signal: AbortSignal.timeout(15_000) });
   const data = (await res.json()) as {
     data?: Array<{
       id?: string;
@@ -155,6 +158,8 @@ export async function postCommentReply(
   const res = await fetch(url, {
     method: "POST",
     body: new URLSearchParams({ message, access_token: accessToken }),
+    // M-219 — timeout duro, mesmo motivo do fetchComments.
+    signal: AbortSignal.timeout(15_000),
   });
   const data = (await res.json()) as {
     id?: string;
@@ -197,11 +202,19 @@ export async function generateCommentReply(input: {
   }
   try {
     const genAI = new GoogleGenerativeAI(apiKey);
-    const model = genAI.getGenerativeModel({
-      model: REPLY_MODEL,
-      generationConfig: { temperature: 0.7 },
-    });
-    const result = await model.generateContent(buildReplyPrompt(input));
+    // M-219 — resiliência de quota do free tier (mesmo padrão do
+    // comment-draft-writer): sob 429 persistente no primário, cai para o
+    // GEMINI_FALLBACK_MODEL (pool grátis separado) em vez de virar "unavailable".
+    const result = await withModelFallback(
+      (modelName) =>
+        genAI
+          .getGenerativeModel({
+            model: modelName,
+            generationConfig: { temperature: 0.7 },
+          })
+          .generateContent(buildReplyPrompt(input)),
+      REPLY_MODEL
+    );
     const text = parseReplyText(result.response.text());
     if (!text) return { kind: "skip" };
     // M-70 — TRAVA ANTI-SLOP: mesmo instruída, se a IA prometeu "link na bio",
