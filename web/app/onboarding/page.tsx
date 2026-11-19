@@ -1,11 +1,18 @@
 'use client';
 
 import { useEffect, useState, useTransition } from 'react';
-import { CheckCircle2, ChevronLeft, ChevronRight, Loader2 } from 'lucide-react';
+import { CheckCircle2, ChevronLeft, ChevronRight, Loader2, Plug } from 'lucide-react';
+import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { ConnectInstagramButton } from '@/components/connect-instagram-button';
+import {
+  SUPPORTED_PLATFORMS,
+  CONNECT_URL,
+  PLATFORM_LABEL,
+  PLATFORM_AUTOMATION,
+  DERIVED_FROM_INSTAGRAM,
+} from '@/lib/platforms';
 import {
   Select,
   SelectContent,
@@ -25,6 +32,38 @@ const IG_MESSAGES: Record<string, { variant: 'default' | 'destructive'; text: st
   },
   invalid_state: { variant: 'destructive', text: 'Sessão de conexão inválida ou expirada. Tente novamente.' },
   error: { variant: 'destructive', text: 'Não foi possível conectar sua conta. Tente novamente.' },
+};
+
+// W-56 — resultado do OAuth de Threads/YouTube (?conn=<rede>_<status>), que
+// agora também volta ao wizard enquanto o onboarding não foi concluído.
+const CONN_MESSAGES: Record<string, { variant: 'default' | 'destructive'; text: string }> = {
+  threads_connected: { variant: 'default', text: 'Conta do Threads conectada com sucesso!' },
+  threads_error: { variant: 'destructive', text: 'Não foi possível conectar o Threads. Tente novamente.' },
+  threads_config: { variant: 'destructive', text: 'A conexão com o Threads ainda não está disponível. Tente mais tarde.' },
+  youtube_connected: { variant: 'default', text: 'Canal do YouTube conectado com sucesso!' },
+  youtube_error: { variant: 'destructive', text: 'Não foi possível conectar o YouTube. Tente novamente.' },
+  youtube_config: { variant: 'destructive', text: 'A conexão com o YouTube ainda não está disponível. Tente mais tarde.' },
+  youtube_no_refresh: {
+    variant: 'destructive',
+    text: 'O Google não liberou o acesso contínuo ao canal. Conecte de novo e aceite todas as permissões.',
+  },
+  youtube_no_channel: { variant: 'destructive', text: 'Nenhum canal do YouTube foi encontrado nesta conta Google.' },
+};
+
+// W-56 — redes que o passo 1 oferece: as 'ready' com fluxo OAuth PRÓPRIO
+// (mesma fonte do ConnectionsCard). As derivadas do Instagram (Página do
+// Facebook, Story) vêm junto com ele e não ganham botão separado.
+const ONBOARDING_PLATFORMS = SUPPORTED_PLATFORMS.filter(
+  (p) =>
+    PLATFORM_AUTOMATION[p] === 'ready' &&
+    !DERIVED_FROM_INSTAGRAM.includes(p) &&
+    CONNECT_URL[p] !== undefined
+);
+
+type ConnectMessage = {
+  variant: 'default' | 'destructive';
+  text: string;
+  connected: boolean;
 };
 
 // ──────────────────────────────────────────────────
@@ -122,23 +161,22 @@ function StepIndicator({
 // Step components
 // ──────────────────────────────────────────────────
 
-function StepInstagram({
+function StepConectar({
   onSkip,
-  igStatus,
+  message,
 }: {
   onSkip: () => void;
-  igStatus: string | null;
+  message: ConnectMessage | null;
 }) {
-  const message = igStatus ? IG_MESSAGES[igStatus] : undefined;
-  const isConnected = igStatus === 'connected';
+  const isConnected = message?.connected ?? false;
 
   return (
     <div className="space-y-4">
       <div className="space-y-2 text-center">
-        <h2 className="text-2xl font-bold">Conectar Instagram</h2>
+        <h2 className="text-2xl font-bold">Conectar suas redes</h2>
         <p className="text-sm text-muted-foreground">
-          Conecte sua conta do Instagram (Business ou Creator) para começar a
-          publicar automaticamente.
+          Conecte as contas onde o conteúdo será publicado automaticamente. Dá
+          para conectar outras depois, nas configurações.
         </p>
       </div>
 
@@ -149,8 +187,28 @@ function StepInstagram({
         </Alert>
       )}
 
+      {/* W-56 — antes só oferecia o Instagram; agora lista as redes prontas. */}
+      <ul className="divide-y rounded-md border">
+        {ONBOARDING_PLATFORMS.map((p) => (
+          <li key={p} className="flex items-center gap-3 px-3 py-2.5 text-sm">
+            <span className="font-medium">{PLATFORM_LABEL[p]}</span>
+            <a
+              href={CONNECT_URL[p]}
+              className="ml-auto inline-flex items-center gap-1.5 font-medium text-primary underline-offset-4 hover:underline"
+            >
+              <Plug className="size-4" />
+              Conectar
+            </a>
+          </li>
+        ))}
+      </ul>
+      <p className="text-xs text-muted-foreground">
+        O Instagram precisa ser Business ou Creator. A Página do Facebook e o
+        Story vêm junto com a conexão do Instagram.
+      </p>
+
       <div className="space-y-3 pt-2">
-        {isConnected ? (
+        {isConnected && (
           <Button
             type="button"
             variant="default"
@@ -161,8 +219,6 @@ function StepInstagram({
             Continuar
             <ChevronRight className="ml-1 h-4 w-4" />
           </Button>
-        ) : (
-          <ConnectInstagramButton variant="outline" className="w-full" />
         )}
         {!isConnected && (
           <div className="text-center">
@@ -335,16 +391,20 @@ function StepFrequencia({
 export default function OnboardingPage() {
   const [step, setStep] = useState(1);
   const [isPending, startTransition] = useTransition();
-  const [igStatus, setIgStatus] = useState<string | null>(null);
+  const [connectMessage, setConnectMessage] = useState<ConnectMessage | null>(null);
 
-  // Lê o resultado do fluxo OAuth (?ig=...) após o redirect do callback.
+  // Lê o resultado do fluxo OAuth (?ig=... do Instagram; W-56: ?conn=... de
+  // Threads/YouTube) após o redirect do callback.
   // Usa window.location para evitar a obrigatoriedade de <Suspense> do
   // useSearchParams em páginas client estáticas.
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const ig = params.get('ig');
+    const conn = params.get('conn');
     if (ig && ig in IG_MESSAGES) {
-      setIgStatus(ig);
+      setConnectMessage({ ...IG_MESSAGES[ig], connected: ig === 'connected' });
+    } else if (conn && conn in CONN_MESSAGES) {
+      setConnectMessage({ ...CONN_MESSAGES[conn], connected: conn.endsWith('_connected') });
     }
   }, []);
 
@@ -379,13 +439,20 @@ export default function OnboardingPage() {
       setStep((s) => s + 1);
     } else {
       // Step 4: submit
+      // W-56 — a action devolve { success:false, error } em vez de lançar;
+      // no sucesso ela redireciona (sem retorno). O catch cobre falha de rede.
       startTransition(async () => {
-        await completeOnboarding({
-          nicho: resolvedNicho,
-          tom,
-          idioma,
-          frequencia: parseInt(frequencia, 10),
-        });
+        try {
+          const result = await completeOnboarding({
+            nicho: resolvedNicho,
+            tom,
+            idioma,
+            frequencia: parseInt(frequencia, 10),
+          });
+          if (result && !result.success) toast.error(result.error);
+        } catch {
+          toast.error('Não foi possível salvar agora. Verifique sua conexão e tente de novo.');
+        }
       });
     }
   };
@@ -394,8 +461,8 @@ export default function OnboardingPage() {
     if (step > 1) setStep((s) => s - 1);
   };
 
-  // Step 1: Instagram — skip advances to step 2
-  const handleInstagramSkip = () => setStep(2);
+  // Step 1: conexões — skip advances to step 2
+  const handleConnectSkip = () => setStep(2);
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
@@ -406,7 +473,7 @@ export default function OnboardingPage() {
         {/* Step content */}
         <div className="space-y-6">
           {step === 1 && (
-            <StepInstagram onSkip={handleInstagramSkip} igStatus={igStatus} />
+            <StepConectar onSkip={handleConnectSkip} message={connectMessage} />
           )}
           {step === 2 && (
             <StepNicho

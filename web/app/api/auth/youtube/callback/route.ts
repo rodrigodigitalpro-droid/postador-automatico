@@ -8,6 +8,7 @@ import { socialAccounts } from '@/db/schema';
 import { encryptToken } from '@/lib/token-crypto';
 import { getOrCreateSubscription } from '@/lib/stripe';
 import { canAddAccount, toPlan } from '@/lib/plans';
+import { isOnboardingCompleted, oauthReturnPath } from '@/lib/oauth-return';
 
 // Callback do OAuth do YOUTUBE (v4.2 — M-27): valida state, troca o code por
 // access+REFRESH token, identifica o canal e grava a conexão. O refresh
@@ -15,9 +16,10 @@ import { canAddAccount, toPlan } from '@/lib/plans';
 
 const OAUTH_STATE_COOKIE = 'yt_oauth_state';
 
-function redirectTo(request: NextRequest, status: string): NextResponse {
+// W-56 — durante o onboarding volta ao wizard; depois dele, ao /settings.
+function redirectTo(request: NextRequest, completed: boolean, status: string): NextResponse {
   return NextResponse.redirect(
-    new URL(`/settings?conn=youtube_${status}`, request.url),
+    new URL(oauthReturnPath('youtube', status, completed), request.url),
   );
 }
 
@@ -32,6 +34,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.redirect(new URL('/login', request.url));
   }
   const userId = session.user.id;
+  const completed = isOnboardingCompleted(session.user);
 
   const url = new URL(request.url);
   const code = url.searchParams.get('code');
@@ -41,13 +44,13 @@ export async function GET(request: NextRequest) {
   const expectedState = cookieStore.get(OAUTH_STATE_COOKIE)?.value;
   cookieStore.delete(OAUTH_STATE_COOKIE);
   if (!code || !state || !expectedState || state !== expectedState) {
-    return redirectTo(request, 'error');
+    return redirectTo(request, completed, 'error');
   }
 
   const clientId = process.env.GOOGLE_CLIENT_ID;
   const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
   if (!clientId || !clientSecret) {
-    return redirectTo(request, 'config');
+    return redirectTo(request, completed, 'config');
   }
 
   try {
@@ -74,11 +77,11 @@ export async function GET(request: NextRequest) {
         '[youtube-callback] troca de code falhou:',
         tokenData.error ?? tokenRes.status,
       );
-      return redirectTo(request, 'error');
+      return redirectTo(request, completed, 'error');
     }
     if (!tokenData.refresh_token) {
       // Sem refresh token o motor não consegue publicar de forma duradoura.
-      return redirectTo(request, 'no_refresh');
+      return redirectTo(request, completed, 'no_refresh');
     }
 
     // 2) identificar o canal
@@ -94,7 +97,7 @@ export async function GET(request: NextRequest) {
     };
     const channel = chData.items?.[0];
     if (!chRes.ok || !channel?.id) {
-      return redirectTo(request, 'no_channel');
+      return redirectTo(request, completed, 'no_channel');
     }
 
     // 3) upsert por (userId + platform='youtube')
@@ -145,12 +148,12 @@ export async function GET(request: NextRequest) {
       });
     }
 
-    return redirectTo(request, 'connected');
+    return redirectTo(request, completed, 'connected');
   } catch (err) {
     console.error(
       '[youtube-callback] erro inesperado:',
       err instanceof Error ? err.message : String(err),
     );
-    return redirectTo(request, 'error');
+    return redirectTo(request, completed, 'error');
   }
 }

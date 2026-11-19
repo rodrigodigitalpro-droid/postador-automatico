@@ -7,6 +7,7 @@ import { auth } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { users, socialAccounts } from '@/db/schema';
 import { eq } from 'drizzle-orm';
+import { toUserMessage } from '@/lib/action-error';
 
 // F3 (M-108) — nicho deixou de ser enum de slugs: é campo LIVRE (contrato do
 // Settings). O onboarding grava o LABEL humano ou o texto de 'Outro'; a lista de
@@ -50,7 +51,14 @@ function scheduleDaysFromFrequencia(frequencia: number): number[] | null {
   }
 }
 
-export async function completeOnboarding(rawData: unknown) {
+// W-56 — a action devolve o erro em vez de lançar: antes o `throw` sumia no
+// startTransition do cliente e o botão só parava de girar, sem aviso nenhum.
+// No sucesso não retorna — o redirect('/dashboard') navega.
+export type CompleteOnboardingResult = { success: false; error: string };
+
+export async function completeOnboarding(
+  rawData: unknown
+): Promise<CompleteOnboardingResult | void> {
   const session = await auth.api.getSession({ headers: await headers() });
 
   if (!session?.user?.id) {
@@ -59,7 +67,10 @@ export async function completeOnboarding(rawData: unknown) {
 
   const parsed = onboardingSchema.safeParse(rawData);
   if (!parsed.success) {
-    throw new Error('Dados de onboarding inválidos');
+    return {
+      success: false,
+      error: 'Alguns dados do onboarding estão inválidos. Revise os passos e tente de novo.',
+    };
   }
 
   const data = parsed.data;
@@ -72,43 +83,56 @@ export async function completeOnboarding(rawData: unknown) {
   // vez de nascer eternamente vazio sem caminho de saída (churn de 1ª sessão).
 
   // Atualizar social_accounts com as preferências do usuário (se existir conta conectada)
-  const existingSocialAccounts = await db
-    .select()
-    .from(socialAccounts)
-    .where(eq(socialAccounts.userId, userId));
-
-  if (existingSocialAccounts.length > 0) {
-    // F1 (M-108) — deriva os dias da agenda da escolha de frequência e grava
-    // scheduleDays (fonte de verdade consumida pelo cron), em vez de gravar
-    // 'frequencia' (coluna morta que nenhum motor lia). LIMITAÇÃO CONHECIDA:
-    // este update só roda quando já existe conta conectada — persistência por
-    // usuário (sem conta) é projeto à parte (migration).
-    const scheduleDays = scheduleDaysFromFrequencia(data.frequencia ?? 3);
-    await db
-      .update(socialAccounts)
-      .set({
-        nicho: data.nicho,
-        tom: data.tom,
-        idioma: data.idioma,
-        scheduleDays: scheduleDays === null ? null : JSON.stringify(scheduleDays),
-      })
+  // W-56 — falha de banco vira mensagem saneada (detalhe só no log/Sentry).
+  // O redirect fica FORA do try: ele lança NEXT_REDIRECT de propósito.
+  try {
+    const existingSocialAccounts = await db
+      .select()
+      .from(socialAccounts)
       .where(eq(socialAccounts.userId, userId));
+
+    if (existingSocialAccounts.length > 0) {
+      // F1 (M-108) — deriva os dias da agenda da escolha de frequência e grava
+      // scheduleDays (fonte de verdade consumida pelo cron), em vez de gravar
+      // 'frequencia' (coluna morta que nenhum motor lia). LIMITAÇÃO CONHECIDA:
+      // este update só roda quando já existe conta conectada — persistência por
+      // usuário (sem conta) é projeto à parte (migration).
+      const scheduleDays = scheduleDaysFromFrequencia(data.frequencia ?? 3);
+      await db
+        .update(socialAccounts)
+        .set({
+          nicho: data.nicho,
+          tom: data.tom,
+          idioma: data.idioma,
+          scheduleDays: scheduleDays === null ? null : JSON.stringify(scheduleDays),
+        })
+        .where(eq(socialAccounts.userId, userId));
+    }
+
+    // Única fonte de verdade — o banco.
+    await db
+      .update(users)
+      .set({ onboardingCompleted: true })
+      .where(eq(users.id, userId));
+
+    // M-65: força o refresh do cache de sessão (cookieCache de 5 min do Better
+    // Auth). Sem isto, o /dashboard ainda leria onboardingCompleted=false do
+    // cookie por até 5 min e rebateria entre /dashboard e /onboarding no primeiro
+    // acesso. disableCookieCache relê do banco e regrava o cookie com o valor novo.
+    await auth.api.getSession({
+      headers: await headers(),
+      query: { disableCookieCache: true },
+    });
+  } catch (err) {
+    return {
+      success: false,
+      error: toUserMessage(
+        err,
+        'Não foi possível salvar suas preferências agora. Tente de novo em instantes.',
+        'completeOnboarding'
+      ),
+    };
   }
-
-  // Única fonte de verdade — o banco.
-  await db
-    .update(users)
-    .set({ onboardingCompleted: true })
-    .where(eq(users.id, userId));
-
-  // M-65: força o refresh do cache de sessão (cookieCache de 5 min do Better
-  // Auth). Sem isto, o /dashboard ainda leria onboardingCompleted=false do
-  // cookie por até 5 min e rebateria entre /dashboard e /onboarding no primeiro
-  // acesso. disableCookieCache relê do banco e regrava o cookie com o valor novo.
-  await auth.api.getSession({
-    headers: await headers(),
-    query: { disableCookieCache: true },
-  });
 
   redirect('/dashboard');
 }

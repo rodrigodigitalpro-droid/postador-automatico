@@ -8,6 +8,7 @@ import { socialAccounts } from '@/db/schema';
 import { encryptToken } from '@/lib/token-crypto';
 import { getOrCreateSubscription } from '@/lib/stripe';
 import { canAddAccount, toPlan } from '@/lib/plans';
+import { isOnboardingCompleted, oauthReturnPath } from '@/lib/oauth-return';
 
 // Callback do OAuth do THREADS (v4.2 — M-26): valida state (CSRF), troca o
 // code por token curto → token de LONGA duração (60 dias, renovável), busca
@@ -16,9 +17,10 @@ import { canAddAccount, toPlan } from '@/lib/plans';
 const OAUTH_STATE_COOKIE = 'th_oauth_state';
 const THREADS_GRAPH = 'https://graph.threads.net';
 
-function redirectTo(request: NextRequest, status: string): NextResponse {
+// W-56 — durante o onboarding volta ao wizard; depois dele, ao /settings.
+function redirectTo(request: NextRequest, completed: boolean, status: string): NextResponse {
   return NextResponse.redirect(
-    new URL(`/settings?conn=threads_${status}`, request.url),
+    new URL(oauthReturnPath('threads', status, completed), request.url),
   );
 }
 
@@ -33,6 +35,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.redirect(new URL('/login', request.url));
   }
   const userId = session.user.id;
+  const completed = isOnboardingCompleted(session.user);
 
   const url = new URL(request.url);
   const code = url.searchParams.get('code');
@@ -43,13 +46,13 @@ export async function GET(request: NextRequest) {
   const expectedState = cookieStore.get(OAUTH_STATE_COOKIE)?.value;
   cookieStore.delete(OAUTH_STATE_COOKIE);
   if (!code || !state || !expectedState || state !== expectedState) {
-    return redirectTo(request, 'error');
+    return redirectTo(request, completed, 'error');
   }
 
   const appId = process.env.THREADS_APP_ID;
   const appSecret = process.env.THREADS_APP_SECRET;
   if (!appId || !appSecret) {
-    return redirectTo(request, 'config');
+    return redirectTo(request, completed, 'config');
   }
 
   try {
@@ -76,7 +79,7 @@ export async function GET(request: NextRequest) {
         '[threads-callback] troca de code falhou:',
         shortData.error_message ?? shortRes.status,
       );
-      return redirectTo(request, 'error');
+      return redirectTo(request, completed, 'error');
     }
 
     // 2) curto → LONGA duração (~60 dias)
@@ -105,7 +108,7 @@ export async function GET(request: NextRequest) {
     );
     const me = (await meRes.json()) as { id?: string; username?: string };
     if (!meRes.ok || !me.id) {
-      return redirectTo(request, 'error');
+      return redirectTo(request, completed, 'error');
     }
 
     const encrypted = encryptToken(accessToken);
@@ -160,12 +163,12 @@ export async function GET(request: NextRequest) {
       });
     }
 
-    return redirectTo(request, 'connected');
+    return redirectTo(request, completed, 'connected');
   } catch (err) {
     console.error(
       '[threads-callback] erro inesperado:',
       err instanceof Error ? err.message : String(err),
     );
-    return redirectTo(request, 'error');
+    return redirectTo(request, completed, 'error');
   }
 }

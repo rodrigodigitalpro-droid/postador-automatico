@@ -9,6 +9,7 @@ import { encryptToken } from '@/lib/token-crypto';
 import { exchangeCodeForAccount } from '@/lib/instagram-oauth';
 import { getOrCreateSubscription } from '@/lib/stripe';
 import { canAddAccount, toPlan } from '@/lib/plans';
+import { isOnboardingCompleted, oauthReturnPath } from '@/lib/oauth-return';
 
 // Callback do fluxo OAuth do Instagram. Valida sessão + state, troca o code
 // pelo token de longa duração, descobre a conta IG business e faz upsert em
@@ -23,8 +24,11 @@ function getRedirectUri(): string {
   return `${base.replace(/\/$/, '')}/api/auth/instagram/callback`;
 }
 
-function redirectTo(request: NextRequest, ig: string): NextResponse {
-  return NextResponse.redirect(new URL(`/onboarding?ig=${ig}`, request.url));
+// W-56 — quem já concluiu o onboarding volta ao /dashboard (não ao wizard).
+function redirectTo(request: NextRequest, completed: boolean, ig: string): NextResponse {
+  return NextResponse.redirect(
+    new URL(oauthReturnPath('instagram', ig, completed), request.url),
+  );
 }
 
 export async function GET(request: NextRequest) {
@@ -33,6 +37,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.redirect(new URL('/login', request.url));
   }
   const userId = session.user.id;
+  const completed = isOnboardingCompleted(session.user);
 
   const { searchParams } = new URL(request.url);
   const cookieStore = await cookies();
@@ -42,24 +47,24 @@ export async function GET(request: NextRequest) {
 
   // Usuário negou / erro do diálogo da Meta.
   if (searchParams.get('error') || searchParams.get('error_description')) {
-    return redirectTo(request, 'denied');
+    return redirectTo(request, completed, 'denied');
   }
 
   // Validação CSRF do state.
   const state = searchParams.get('state');
   if (!state || !expectedState || state !== expectedState) {
-    return redirectTo(request, 'invalid_state');
+    return redirectTo(request, completed, 'invalid_state');
   }
 
   const code = searchParams.get('code');
   if (!code) {
-    return redirectTo(request, 'error');
+    return redirectTo(request, completed, 'error');
   }
 
   const appId = process.env.META_APP_ID;
   const appSecret = process.env.META_APP_SECRET;
   if (!appId || !appSecret) {
-    return redirectTo(request, 'error');
+    return redirectTo(request, completed, 'error');
   }
 
   let account;
@@ -73,11 +78,11 @@ export async function GET(request: NextRequest) {
     // Sem conta business -> mensagem específica; demais falhas -> erro genérico.
     const message = err instanceof Error ? err.message : String(err);
     if (message.includes('nenhuma conta Instagram business')) {
-      return redirectTo(request, 'no_business_account');
+      return redirectTo(request, completed, 'no_business_account');
     }
     // Não logar o token; só a natureza do erro.
     console.error('[instagram-callback] falha na troca OAuth:', message);
-    return redirectTo(request, 'error');
+    return redirectTo(request, completed, 'error');
   }
 
   const tokenExpiresAt = new Date(Date.now() + account.expiresInSec * 1000);
@@ -131,5 +136,5 @@ export async function GET(request: NextRequest) {
     });
   }
 
-  return redirectTo(request, 'connected');
+  return redirectTo(request, completed, 'connected');
 }
