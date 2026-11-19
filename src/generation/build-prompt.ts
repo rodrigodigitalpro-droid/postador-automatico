@@ -7,6 +7,8 @@ import {
   buildLensGenerationBlock,
   selectLensesForPost,
 } from "./expert-lenses.js";
+// M-227 — flag do modo "CTA de comentário".
+import { ctaCommentModeEnabled } from "./formula-guard.js";
 
 const LANGUAGE_MAP: Record<ClientConfig["idioma"], string> = {
   "pt-BR": "Brazilian Portuguese",
@@ -167,6 +169,14 @@ export function buildSystemPrompt(
   const signatureHashtagLine = signatureHashtag
     ? `- HASHTAG DE IDENTIDADE OBRIGATÓRIA: inclua sempre a hashtag "${signatureHashtag}" em TODOS os posts desta conta — ela é a assinatura da marca e reúne toda a audiência num feed único.`
     : "";
+
+  // M-227 — com CTA_COMMENT_MODE, "salva esse post" deixa de ser a CTA
+  // preferencial: comentário é o sinal mais fraco do perfil (7 em 24 mil de
+  // alcance), e pergunta FECHADA é a que custa menos pra responder. Flag
+  // desligada = linha M-186 de sempre, byte a byte.
+  const ctaPreferenceLine = ctaCommentModeEnabled()
+    ? `M-227 — CTA PREFERENCIAL É PERGUNTA FECHADA DE BAIXO ATRITO: quando houver CTA, prefira uma pergunta que o leitor responde em UMA palavra, escolhendo A ou B, ou com um NÚMERO, ancorada no fato específico do post (ex.: "Claude ou ChatGPT pra isso?", "Você pagaria por isso: sim ou não?", "De 0 a 10, quanto isso muda teu trabalho?"). PROIBIDO fechar com "o que você acha?"/"qual sua opinião?" — pedir uma frase inteira derruba a resposta. "Salva esse post" NÃO é mais a CTA preferencial: use só quando o post for material de consulta (lista, passo a passo). "Sem CTA" segue aceitável quando o <anti_formula> mandar ou o conteúdo se sustentar sozinho.`
+    : `M-186 — CTA PREFERENCIAL É "SALVA ESSE POST": análise de 42 posts manuais mostra que 45% fecham com "salva esse post" (e salvamento é sinal de valor alto pro algoritmo). Use "salva esse post" como CTA preferencial para conteúdo que o leitor vai querer guardar para reusar. "Comenta" e "segue" são exceção — use quando o conteúdo pede especificamente debate ou descoberta. "Sem CTA" é aceitável quando o próprio conteúdo (um reel de notícia factual impactante, por ex.) gera reação sem precisar pedir — 33% dos posts manuais não têm CTA.`;
 
   const strategyBlocks =
     strategy && pick
@@ -343,7 +353,7 @@ The caption MUST:
 5. NEVER write ANY URL, domain, or web address in the content (caption, slides, or script) — not "algumacoisa.com.br", not "https://...", not "acesse X.com". The account has NO website and you have NO real links to give, so ANY URL you write is INVENTED and FALSE (a fabricated site the user does not own — STRICTLY forbidden). The system appends real tracked links automatically when one exists — that is NOT your job. NEVER promise "link na bio" / "link no perfil" / "tá na bio" either (the account does NOT control its bio). The CTA is PURE ENGAGEMENT (save / share / follow / comment-your-opinion / tag a friend) — at most say "os links estão na legenda" WITHOUT writing any URL yourself. You MAY mention a tool/app BY NAME ("uso o ChatGPT") — just never write its URL.
 When there IS a CTA, it must be unmistakably directive — not vague encouragement.
 
-M-186 — CTA PREFERENCIAL É "SALVA ESSE POST": análise de 42 posts manuais mostra que 45% fecham com "salva esse post" (e salvamento é sinal de valor alto pro algoritmo). Use "salva esse post" como CTA preferencial para conteúdo que o leitor vai querer guardar para reusar. "Comenta" e "segue" são exceção — use quando o conteúdo pede especificamente debate ou descoberta. "Sem CTA" é aceitável quando o próprio conteúdo (um reel de notícia factual impactante, por ex.) gera reação sem precisar pedir — 33% dos posts manuais não têm CTA.
+${ctaPreferenceLine}
 
 M-186 — EMOJI: use NO MÁXIMO 1 emoji por post, e SOMENTE quando for funcional (indica uma ação, uma lista, uma divisão visual). Emoji decorativo ("🚀 para motivar", "✨ para destacar") é PROIBIDO. Na dúvida, use zero emoji.
 </caption_rules>

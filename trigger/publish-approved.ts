@@ -58,6 +58,11 @@ import {
 } from "../src/orchestration/refresh-token-core.js";
 import { detectCtaViolationsInText } from "../src/generation/quality-gate.js";
 import { stripSystemAppends } from "../src/publish/strip-system-appends.js";
+// M-227 — primeiro comentário pós-publicação (flag FIRST_COMMENT, best-effort).
+import {
+  maybePostFirstComment,
+  firstCommentEnabled,
+} from "../src/publish/first-comment.js";
 import {
   evaluateDuplicateBlock,
   DUPLICATE_WINDOW_DAYS,
@@ -900,6 +905,39 @@ export const publishApprovedRunTask = task({
           anyPublished = true;
           publishedPlatformList.push(platform); // M-143 — e-mail honesto
           if (platform === "instagram") igMediaId = semId ? null : mediaId;
+          // M-227 — primeiro comentário do próprio perfil (pergunta fechada).
+          // Só IG feed via Meta direta (o id do Zernio não é um ig-media-id) e
+          // com id recuperado. Best-effort: nunca lança, só loga. Flag
+          // FIRST_COMMENT (default OFF) é checada dentro, antes de qualquer rede.
+          if (platform === "instagram" && !zernioAccountId && !semId && account) {
+            const fc = await maybePostFirstComment({
+              mediaId,
+              caption: pub.caption,
+              accessToken: (() => {
+                try {
+                  return firstCommentEnabled() ? decryptToken(account.accessToken) : null;
+                } catch {
+                  return null;
+                }
+              })(),
+            });
+            if (fc.status === "posted") {
+              logger.info("publish-approved: M-227 — primeiro comentário publicado", {
+                publicationId: pub.id,
+                commentId: fc.commentId,
+              });
+            } else if (fc.status === "failed") {
+              logger.warn("publish-approved: M-227 — primeiro comentário falhou (post segue publicado)", {
+                publicationId: pub.id,
+                error: fc.error,
+              });
+            } else if (fc.status === "skipped") {
+              logger.info("publish-approved: M-227 — primeiro comentário pulado", {
+                publicationId: pub.id,
+                reason: fc.reason,
+              });
+            }
+          }
           logger.info("publish-approved: publicado no alvo", {
             publicationId: pub.id,
             platform,

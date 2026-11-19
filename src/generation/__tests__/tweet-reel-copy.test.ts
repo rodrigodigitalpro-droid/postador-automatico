@@ -465,3 +465,49 @@ describe("M-189b — legenda longa sobrevive quando a fonte é LISTA", () => {
     expect(copy).toBeNull();
   });
 });
+
+// M-227 — diretiva de CTA de comentário (flag CTA_COMMENT_MODE).
+import {
+  buildTweetReelSystemInstruction,
+  resolveTweetReelCtaDirective,
+} from "../tweet-reel-copy.js";
+import { CLOSED_QUESTION_CTA_DIRECTIVE } from "../formula-guard.js";
+
+describe("M-227 — ctaDirective no tweet-reel", () => {
+  const COM_PERGUNTA = "Notícia X.\nVocê usaria isso?";
+  const SEM_PERGUNTA = "Notícia seca, sem convite.";
+
+  afterEach(() => {
+    delete process.env.CTA_COMMENT_MODE;
+  });
+
+  it("sem flag: system idêntico (nenhuma diretiva)", () => {
+    const base = buildTweetReelSystemInstruction(input());
+    expect(base).not.toContain("M-227");
+    expect(resolveTweetReelCtaDirective(input())).toBeNull();
+    process.env.CTA_COMMENT_MODE = "off";
+    expect(buildTweetReelSystemInstruction(input())).toBe(base);
+  });
+
+  it("com flag: inclui a pergunta fechada e proíbe 'o que você acha?'", () => {
+    const base = buildTweetReelSystemInstruction(input());
+    process.env.CTA_COMMENT_MODE = "on";
+    const sys = buildTweetReelSystemInstruction(input());
+    expect(sys).toBe(`${base}\n\n${CLOSED_QUESTION_CTA_DIRECTIVE}`);
+    expect(sys).toContain("pergunta FECHADA");
+    expect(sys).toContain("'o que você acha?'");
+  });
+
+  it("cota M-201 vence: histórico pede post sem CTA → sem diretiva", () => {
+    process.env.CTA_COMMENT_MODE = "on";
+    const recentCaptions = Array(9).fill(COM_PERGUNTA).concat([SEM_PERGUNTA]);
+    expect(
+      resolveTweetReelCtaDirective({ ...input(), recentCaptions })
+    ).toBeNull();
+  });
+
+  it("ctaDirective explícita é usada (mesmo sem flag)", () => {
+    const d = resolveTweetReelCtaDirective({ ...input(), ctaDirective: "FECHE COM X" });
+    expect(d).toBe("FECHE COM X");
+  });
+});

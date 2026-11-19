@@ -131,3 +131,51 @@ describe("M-201 — bloco do prompt", () => {
     expect(buildFormulaPromptBlock([])).toBe("");
   });
 });
+
+// M-227 — classifyCta com legendas reais/variadas em pt-BR (appends do motor
+// incluídos de propósito: a régua tem de ignorá-los).
+import { classifyCta } from "../formula-guard.js";
+
+describe("M-227 — classifyCta", () => {
+  it("'o que você acha?' (a fórmula medida) é pergunta ABERTA", () => {
+    expect(classifyCta(COM_CTA)).toBe("open_question");
+    expect(classifyCta(OUTRA_CTA)).toBe("open_question");
+    expect(classifyCta("Tá liberado.\nQual sua opinião sobre isso?")).toBe(
+      "open_question"
+    );
+    expect(classifyCta("Mudou tudo. Como você usaria isso no trabalho?")).toBe(
+      "open_question"
+    );
+  });
+
+  it("A ou B, sim/não, número e 'você usaria' são pergunta FECHADA", () => {
+    expect(classifyCta("O Claude ganhou memória.\nClaude ou ChatGPT pra isso?")).toBe(
+      "closed_question"
+    );
+    expect(classifyCta("Você pagaria por isso: sim ou não?")).toBe("closed_question");
+    expect(
+      classifyCta("A OpenAI liberou o Sora de graça.\nSem fila.\nVocê vai testar?")
+    ).toBe("closed_question");
+    expect(classifyCta("De 0 a 10, quanto isso muda teu trabalho?")).toBe(
+      "closed_question"
+    );
+    expect(classifyCta("Qual dessas você testa primeiro?\n\n#ia #chatgpt")).toBe(
+      "closed_question"
+    );
+    expect(classifyCta('Quer o prompt? Comenta "EU QUERO".')).toBe("closed_question");
+  });
+
+  it("salvar/compartilhar, seguir e sem CTA", () => {
+    expect(classifyCta("5 atalhos do Gemini.\nSalva esse post pra não esquecer.")).toBe(
+      "save_share"
+    );
+    expect(classifyCta("Manda pra aquele amigo que ainda paga ChatGPT Plus.")).toBe(
+      "save_share"
+    );
+    expect(classifyCta("Toda semana tem mais.\nMe segue pra não perder a próxima.")).toBe(
+      "follow"
+    );
+    expect(classifyCta(SEM_CTA)).toBe("none");
+    expect(classifyCta("")).toBe("none");
+  });
+});

@@ -20,6 +20,9 @@ import {
   lensesEnabled,
   type LensId,
 } from "./expert-lenses.js";
+// M-227 — flag do modo "CTA de comentário" lida direto do env.ts (NÃO de
+// formula-guard: formula-guard → anti-slop-guard → quality-gate faria ciclo).
+import { envFlag } from "../config/env.js";
 
 /** Veredito do gate. */
 export interface QualityVerdict {
@@ -94,9 +97,16 @@ export function buildQualityGatePrompt(
   const target = isThreadsText
     ? "post de TEXTO NATIVO do Threads (text-first, opinião que gera debate)"
     : "post de Instagram";
+  // M-227 — com CTA_COMMENT_MODE, o juiz para de premiar "salva esse post"
+  // como CTA preferencial e passa a premiar pergunta FECHADA de baixo atrito
+  // (pergunta aberta "o que você acha?" pontua menos). Flag desligada = frase
+  // M-186 de sempre, byte a byte.
+  const ctaPreferenceRule = envFlag("CTA_COMMENT_MODE", false)
+    ? `A CTA PREFERENCIAL é uma PERGUNTA FECHADA de baixo atrito (M-227: comentário é o sinal mais fraco do perfil) — o leitor responde em UMA palavra, escolhendo A ou B, ou com um número, ancorada no fato do post; pergunta aberta que pede opinião ("o que você acha?", "qual sua opinião?") pontua MENOS que uma fechada, e "salva esse post" NÃO é mais a CTA preferencial (só pontua cheio em material de consulta). `
+    : `A CTA PREFERENCIAL é "salva esse post" (M-186: 45% dos posts de alta performance usam esta CTA; salvamento = sinal de valor alto pro algoritmo). `;
   const ctaCriterion = isThreadsText
     ? `5. FECHO DE ENGAJAMENTO (0-15): no Threads o contrato é NO MÁXIMO UM convite LEVE de engajamento, e SÓ quando couber natural (pergunta que faz o leitor escolher lado — 'concorda?', 'qual lado você tá?'). Um take afiado SEM CTA nenhuma é LEGÍTIMO e pontua alto (12-15) quando o próprio take provoca resposta; pergunta natural que divide a sala = 15; CTA diretiva de Instagram ('salva esse post', 'compartilha com alguém') soa deslocada no Threads = nota baixa; empilhar convites = nota baixa.`
-    : `5. COMPARTILHABILIDADE + CTA (0-15) [M-141 — sends por DM pesam 3-5x um like no ranking]: o post tem PELO MENOS UM elemento "mandável pra um amigo" (utilidade salvável, número chocante, prova visual)? A CTA PREFERENCIAL é "salva esse post" (M-186: 45% dos posts de alta performance usam esta CTA; salvamento = sinal de valor alto pro algoritmo). AUSÊNCIA DE CTA EXPLÍCITA é aceitável (pontua 10-12) quando o conteúdo em si é auto-suficiente — um reel de notícia impactante ou um fato surpreendente geram reação sem precisar pedir (M-186: 33% dos posts manuais de alto engajamento não têm CTA). Penalize nota baixa APENAS quando o post nem tem elemento mandável NEM CTA — não quando tem um dos dois. Incentivo vago = nota baixa; virar pitch de venda (sem ser post de fundo de funil) PERDE pontos.`;
+    : `5. COMPARTILHABILIDADE + CTA (0-15) [M-141 — sends por DM pesam 3-5x um like no ranking]: o post tem PELO MENOS UM elemento "mandável pra um amigo" (utilidade salvável, número chocante, prova visual)? ${ctaPreferenceRule}AUSÊNCIA DE CTA EXPLÍCITA é aceitável (pontua 10-12) quando o conteúdo em si é auto-suficiente — um reel de notícia impactante ou um fato surpreendente geram reação sem precisar pedir (M-186: 33% dos posts manuais de alto engajamento não têm CTA). Penalize nota baixa APENAS quando o post nem tem elemento mandável NEM CTA — não quando tem um dos dois. Incentivo vago = nota baixa; virar pitch de venda (sem ser post de fundo de funil) PERDE pontos.`;
 
   return `Você é um EDITOR-CHEFE rigoroso de uma agência premium de social media, obcecado por CRESCIMENTO de audiência (alcance vem de salvamentos, compartilhamentos e comentários — não de venda). Avalie o ${target} abaixo (nicho: ${niche}) e atribua uma NOTA DE 0 A 100, somando os critérios:
 

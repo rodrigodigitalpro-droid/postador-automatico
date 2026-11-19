@@ -30,7 +30,8 @@
 //     usuário para o post onde todos os links estão listados. Não colocamos
 //     URLs da IA (inventadas) nem URLs extraídas na legenda — só na fonte;
 //   • CTA HONESTA: 1 CTA de engajamento (pergunta OU salvar) — NUNCA
-//     link-na-bio/DM/prometer material (detectHardSlopInText barra);
+//     link-na-bio/DM/prometer material (detectHardSlopInText barra). M-227:
+//     com CTA_COMMENT_MODE, a CTA vira pergunta FECHADA de baixo atrito;
 //   • o CRÉDITO da fonte NUNCA vem da IA — o motor appenda deterministicamente
 //     (composeTweetReelCaption em src/media/tweet-reel-caption.ts), por isso o
 //     prompt PROÍBE a IA de escrever crédito/URL;
@@ -46,6 +47,11 @@ import { detectHardSlopInText, sanitizeHashtags } from "./anti-slop-guard.js";
 import {
   buildFormulaPromptBlock,
   detectFormulaRepetition,
+  // M-227 — CTA de comentário de baixo atrito (flag CTA_COMMENT_MODE).
+  classifyCta,
+  ctaCommentModeEnabled,
+  shouldOmitCta,
+  CLOSED_QUESTION_CTA_DIRECTIVE,
 } from "./formula-guard.js";
 import { stripMarkdown } from "../orchestration/publication-row.js";
 import {
@@ -71,6 +77,14 @@ export interface TweetReelCopyInput {
    * final. Ausente/vazio = comportamento anterior, byte a byte.
    */
   recentCaptions?: readonly string[];
+  /**
+   * M-227 — diretiva de CTA explícita do chamador (prevalece sobre a regra de
+   * CTA do system). Ausente: com CTA_COMMENT_MODE ligada usa a pergunta
+   * fechada de baixo atrito (CLOSED_QUESTION_CTA_DIRECTIVE); desligada, nada
+   * muda. Em AMBOS os casos a cota de posts sem CTA do M-201 (shouldOmitCta)
+   * vence: post que deve sair sem pergunta não recebe diretiva.
+   */
+  ctaDirective?: string;
 }
 
 // M-188 — limite de caracteres do Instagram (2200). A legenda do tweet-reel
@@ -165,6 +179,51 @@ export function buildTweetReelCopyPrompt(
   }
 
   return lines.filter(Boolean).join("\n");
+}
+
+/**
+ * M-227 — a diretiva de CTA efetiva deste post, ou null. Explícita do
+ * chamador > padrão do modo comentário (flag) > nenhuma. A cota M-201 vence
+ * sempre: se o histórico manda omitir a CTA, não há diretiva.
+ */
+export function resolveTweetReelCtaDirective(
+  input: TweetReelCopyInput
+): string | null {
+  const explicita = input.ctaDirective?.trim();
+  const diretiva =
+    explicita || (ctaCommentModeEnabled() ? CLOSED_QUESTION_CTA_DIRECTIVE : "");
+  if (!diretiva) return null;
+  if (shouldOmitCta(input.recentCaptions ?? [])) return null;
+  return diretiva;
+}
+
+/**
+ * System instruction completo (PURA salvo a leitura da flag M-227; exportada
+ * p/ teste). Sem flag e sem ctaDirective é byte a byte o de antes.
+ */
+export function buildTweetReelSystemInstruction(
+  input: TweetReelCopyInput,
+  sourceList?: SourceListResult | null
+): string {
+  // M-188 — quando é lista, o system instruction recebe o addon de MODO LISTA
+  // (instrução para entregar todos os itens, nunca só "destaques").
+  const baseSystem = sourceList
+    ? TWEET_REEL_COPY_SYSTEM + TWEET_REEL_LIST_SYSTEM_ADDON
+    : TWEET_REEL_COPY_SYSTEM;
+  // M-201 — o bloco <anti_formula> entra no SYSTEM (não no user prompt): é
+  // regra de estilo permanente, não dado do post. Vazio quando não há
+  // histórico, então o prompt fica idêntico ao de antes.
+  const formulaBlock = buildFormulaPromptBlock(input.recentCaptions ?? []);
+  let system = formulaBlock
+    ? `${baseSystem}
+
+${formulaBlock}`
+    : baseSystem;
+  // M-227 — por último: a diretiva de CTA prevalece sobre a regra "pergunta OU
+  // salvar" do system base.
+  const diretiva = resolveTweetReelCtaDirective(input);
+  if (diretiva) system = `${system}\n\n${diretiva}`;
+  return system;
 }
 
 /**
@@ -363,21 +422,8 @@ export async function generateTweetReelCopy(
     );
   }
 
-  // M-188 — quando é lista, o system instruction recebe o addon de MODO LISTA
-  // (instrução para entregar todos os itens, nunca só "destaques").
-  const baseSystem = sourceList
-    ? TWEET_REEL_COPY_SYSTEM + TWEET_REEL_LIST_SYSTEM_ADDON
-    : TWEET_REEL_COPY_SYSTEM;
-  // M-201 — o bloco <anti_formula> entra no SYSTEM (não no user prompt): é
-  // regra de estilo permanente, não dado do post. Vazio quando não há
-  // histórico, então o prompt fica idêntico ao de antes.
   const recentes = input.recentCaptions ?? [];
-  const formulaBlock = buildFormulaPromptBlock(recentes);
-  const systemInstruction = formulaBlock
-    ? `${baseSystem}
-
-${formulaBlock}`
-    : baseSystem;
+  const systemInstruction = buildTweetReelSystemInstruction(input, sourceList);
 
   try {
     const genAI = new GoogleGenerativeAI(apiKey);
@@ -415,6 +461,10 @@ ${formulaBlock}`
           .map((v) => v.detalhe)
           .join("; ")}`
       );
+    }
+    // M-227 — mede o tipo de fecho que saiu (é o que mostra se a diretiva pega).
+    if (ctaCommentModeEnabled()) {
+      console.info(`[tweet-reel-copy] M-227 cta=${classifyCta(copy.caption)}`);
     }
     return copy;
   } catch (err) {

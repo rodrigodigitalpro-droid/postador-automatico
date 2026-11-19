@@ -29,6 +29,10 @@
 // Este módulo é PURO: sem I/O, sem IA. Decisão de forma é determinística
 // (mesma doutrina do M-185), e o custo recorrente segue R$ 0.
 import { isClicheOpener } from "./anti-slop-guard.js";
+// M-227 — os dois imports abaixo são folhas sem I/O (env.ts só lê process.env
+// quando chamado; o strip é regex pura).
+import { envFlag } from "../config/env.js";
+import { stripSystemAppends } from "../publish/strip-system-appends.js";
 
 /**
  * Proporção ALVO de posts SEM CTA, medida nos 42 posts manuais do criador
@@ -85,6 +89,117 @@ export function extractCta(caption: string): string | null {
     );
   const ultima = linhas[linhas.length - 1] ?? "";
   return ultima.includes("?") ? ultima : null;
+}
+
+// ─── M-227 — CTA DE COMENTÁRIO DE BAIXO ATRITO ──────────────────────────────
+//
+// O sinal mais fraco do perfil é COMENTÁRIO (7 em 24 mil de alcance). A lane
+// que publica de verdade (tweet-reel do radar) fechava com "pergunta OU
+// salvar", e a pergunta saía aberta ("o que você acha?", 21% das legendas):
+// pedir OPINIÃO custa esforço, e quase ninguém responde. Pergunta FECHADA —
+// uma palavra, A ou B, um número — custa um toque no teclado.
+
+/** Tipos de fecho medidos por classifyCta. */
+export type CtaKind =
+  | "none"
+  | "closed_question"
+  | "open_question"
+  | "save_share"
+  | "follow";
+
+/**
+ * M-227 — liga o modo "CTA de comentário": pergunta fechada vira a diretiva
+ * padrão do tweet-reel e "salva esse post" deixa de ser a CTA preferencial no
+ * prompt de geração e no juiz. Default OFF (comportamento de antes, byte a byte).
+ */
+export function ctaCommentModeEnabled(): boolean {
+  return envFlag("CTA_COMMENT_MODE", false);
+}
+
+/**
+ * M-227 — diretiva padrão de CTA no modo comentário. Ancorada no FATO do post
+ * (a pergunta só funciona se o leitor souber responder sem pensar) e com a
+ * proibição explícita da fórmula medida ("o que você acha?").
+ */
+export const CLOSED_QUESTION_CTA_DIRECTIVE =
+  "CTA DE COMENTÁRIO (M-227 — prevalece sobre qualquer regra de CTA acima): " +
+  "feche com UMA pergunta FECHADA de baixo atrito, que o leitor responde em " +
+  "UMA palavra, escolhendo A ou B, ou com um NÚMERO — ancorada no fato " +
+  "específico desta notícia (nomeie a ferramenta/novidade). Exemplos de " +
+  "FORMA: 'Você pagaria por isso: sim ou não?', 'Claude ou ChatGPT pra " +
+  "isso?', 'De 0 a 10, quanto isso muda teu trabalho?'. PROIBIDO: 'o que " +
+  "você acha?', 'o que você pensa?', 'qual sua opinião?' e qualquer pergunta " +
+  "que peça uma frase inteira. NÃO use 'salva esse post' como fecho e não " +
+  "empilhe outro convite depois da pergunta.";
+
+// Pergunta que pede OPINIÃO/relato (resposta é uma frase inteira).
+const OPEN_QUESTION_RE =
+  /\b(?:o\s+que\s+(?:voce|voces|vc|vcs|tu)?\s*(?:acha|achou|acham|pensa|pensam|faria|faz)|o\s+que\s+acha|como\s+(?:voce|vc|voces|tu)|por\s+que|porque\s+voce|qual\s+(?:a\s+)?(?:sua|tua)\s+opiniao|conta\s+(?:aqui|pra\s+gente|nos\s+comentarios)|me\s+conta)\b/;
+
+// Pergunta que se responde em uma palavra, A ou B, ou um número.
+const CLOSED_QUESTION_RE =
+  /(?:\bou\b|\bsim\s+ou\s+nao\b|\bde\s+[01]\s+a\s+(?:5|10)\b|\bquant[oa]s?\b|\bqual\s+(?:dessas|desses|delas|deles|das\s+duas|dos\s+dois|lado|voce\s+escolhe|vc\s+escolhe)\b|^(?:e\s+)?(?:voce|vc|voces|tu)\s+(?:ja|usaria|usa|pagaria|faria|trocaria|testaria|confiaria|teria|deixaria|toparia|assinaria|instalaria|vai\s+testar|vai\s+usar)\b|^(?:concorda|faz\s+sentido|vale|valeria|seria|e\s+golpe|da\s+medo)\b)/;
+
+// Comando de comentário com resposta de UMA palavra ("comenta SIM", "comenta EU QUERO").
+const CLOSED_COMMENT_COMMAND_RE =
+  /\bcomenta\s+(?:"[^"]{1,20}"|“[^”]{1,20}”|sim\b|nao\b|eu\s+quero\b|um\s+numero\b|[a-z]\b|[0-9]+\b)/;
+const COMMENT_COMMAND_RE = /\b(?:comenta|comente|deixa\s+(?:aqui\s+)?nos\s+comentarios)\b/;
+const SAVE_SHARE_RE =
+  /\b(?:salva|salve|salvar|salvem|guarda\s+esse|compartilha|compartilhe|compartilhar|manda\s+(?:pra|para|esse|isso)|envia\s+(?:pra|para|esse)|marca\s+(?:alguem|um\s+amigo|uma\s+amiga|quem))\b/;
+const FOLLOW_RE =
+  /\b(?:me\s+segue|segue\s+(?:a|o|pra|para|aqui)|siga|seguir\s+(?:a|o)\s+(?:pagina|perfil)|se\s+inscreve|inscreva-?se|ativa\s+(?:o\s+)?sininho)\b/;
+
+/** Normaliza pra regex de CTA: minúsculas, sem acento, espaços colapsados. */
+function chaveDeCta(s: string): string {
+  return (s || "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** A última linha "do autor" — mesma régua de appends do extractCta. */
+function ultimaLinhaDoAutor(caption: string): string {
+  const linhas = stripSystemAppends(caption || "")
+    .split(/\n/)
+    .map((l) => l.trim())
+    .filter(
+      (l) =>
+        l.length > 0 &&
+        !l.startsWith("#") &&
+        !/^(?:🎥|💬|📸)/.test(l) &&
+        !/^fonte\s+original:/i.test(l)
+    );
+  return linhas[linhas.length - 1] ?? "";
+}
+
+/**
+ * PURA — M-227: que TIPO de fecho a legenda tem? Mede a ÚLTIMA linha do autor
+ * (appends do motor ignorados). Pergunta é avaliada pela última frase
+ * interrogativa; comando sem "?" cai em comentário/salvar/seguir; o resto é
+ * 'none' (post que termina afirmando — legítimo, cota M-201).
+ */
+export function classifyCta(caption: string): CtaKind {
+  const ultima = ultimaLinhaDoAutor(caption);
+  if (!ultima) return "none";
+  const n = chaveDeCta(ultima);
+
+  // Só a frase FINAL decide: "A OpenAI liberou o Sora. Você vai testar?" é
+  // pergunta; 'Quer o prompt? Comenta "EU QUERO".' é comando.
+  const frases = ultima.split(/(?<=[.!?])\s+/).filter((f) => f.trim());
+  const final = frases[frases.length - 1] ?? ultima;
+  if (final.includes("?")) {
+    const pergunta = chaveDeCta(final).replace(/^[^a-z0-9]+/, "");
+    if (OPEN_QUESTION_RE.test(pergunta)) return "open_question";
+    if (CLOSED_QUESTION_RE.test(pergunta)) return "closed_question";
+    return "open_question";
+  }
+  if (CLOSED_COMMENT_COMMAND_RE.test(n)) return "closed_question";
+  if (COMMENT_COMMAND_RE.test(n)) return "open_question";
+  if (SAVE_SHARE_RE.test(n)) return "save_share";
+  if (FOLLOW_RE.test(n)) return "follow";
+  return "none";
 }
 
 /** Normaliza para comparar fórmula (não conteúdo): minúsculas, sem acento. */
