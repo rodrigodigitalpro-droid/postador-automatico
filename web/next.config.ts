@@ -1,10 +1,15 @@
 import type { NextConfig } from 'next';
 import path from 'path';
 import { withSentryConfig } from '@sentry/nextjs';
+import { SECURITY_HEADERS } from './lib/security-headers';
 
 const nextConfig: NextConfig = {
   // Silenciar warning de múltiplos lockfiles (subprojeto independente em monorepo)
   outputFileTracingRoot: path.join(__dirname, '../'),
+  // W-51 — headers de segurança em todas as rotas (ver lib/security-headers.ts).
+  async headers() {
+    return [{ source: '/(.*)', headers: SECURITY_HEADERS }];
+  },
 };
 
 // Observabilidade central (I-03). O wrapper é obrigatório mesmo sem upload de
