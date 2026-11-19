@@ -1372,11 +1372,56 @@ export const publishApprovedRunTask = task({
  * `triggerAndWait` para o run do cron espelhar o resultado real — se o ciclo
  * falhar, o cron falha junto e aparece no painel, em vez de marcar sucesso
  * sobre um trabalho que não aconteceu.
+ *
+ * M-224 — antes de disparar o filho, uma query leve (LIMIT 1) checa se HÁ
+ * trabalho: linha 'publishing' (Passo 0 pode precisar recuperar) ou 'approved'
+ * com horário vencido (ou sem horário) — o mesmo critério da reserva do Passo
+ * 1. Fila vazia → retorna sem disparar o run filho (antes: um run ocioso a cada
+ * 10min, 144/dia, consumindo cota do plano free). Se a própria checagem falhar,
+ * dispara o filho como antes (nunca deixa de publicar por causa do atalho).
  */
 export const publishApprovedTask = schedules.task({
   id: "publish-approved",
   cron: "*/10 * * * *",
   run: async () => {
+    try {
+      const now = new Date();
+      const pendente = await db
+        .select({ id: publications.id })
+        .from(publications)
+        .where(
+          or(
+            eq(publications.status, "publishing"),
+            and(
+              eq(publications.status, "approved"),
+              or(
+                isNull(publications.scheduledFor),
+                lte(publications.scheduledFor, now)
+              )
+            )
+          )
+        )
+        .limit(1);
+      if (pendente.length === 0) {
+        logger.info("publish-approved: fila vazia — ciclo pulado (M-224)");
+        return {
+          published: 0,
+          failed: 0,
+          deferred: 0,
+          recovered: 0,
+          pausedNoPlan: 0,
+          skipped: true,
+        };
+      }
+    } catch (checkErr) {
+      logger.warn(
+        "publish-approved: checagem de fila falhou — disparando ciclo mesmo assim",
+        {
+          error:
+            checkErr instanceof Error ? checkErr.message : String(checkErr),
+        }
+      );
+    }
     const r = await publishApprovedRunTask.triggerAndWait();
     if (!r.ok) throw new Error(`ciclo de publicação falhou: ${JSON.stringify(r.error)}`);
     return r.output;

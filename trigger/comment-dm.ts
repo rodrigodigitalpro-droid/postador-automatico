@@ -34,6 +34,13 @@ import {
   getMetaErrorCode,
   isRateLimitMetaError,
 } from "../src/publish/error-classifier.js";
+import { envFlag } from "../src/config/env.js";
+import {
+  fetchMediaCommentCounts,
+  precisaBuscarComentarios,
+  deveResponderComentariosNoCiclo,
+} from "../src/engagement/comment-cycle.js";
+import { runReplyComments } from "./reply-comments.js";
 
 /**
  * Janelas de varredura (M-117b — pedido do fundador: 7d → 30d).
@@ -60,9 +67,21 @@ const MAX_DMS_PER_RUN = 10;
 const PERMISSION_ERROR_CODES = new Set([3, 10, 200, 803]);
 
 /**
+ * M-224 — prazo (desde o início do run) para as respostas a comentários
+ * encerrarem: folga sob o maxDuration global de 300s do trigger.config.
+ */
+const REPLY_DEADLINE_MS = 240_000;
+
+/**
  * comment-dm — funil comentário→direct (M-114).
  *
- * Returns: { sent, failed, permissionDenied, publicReplied }
+ * M-224 — também é o RELÓGIO do reply-comments (que deixou de ser
+ * schedules.task para liberar um dos 10 schedules do plano free): no fim do
+ * ciclo, em try/catch isolado, roda as respostas a comentários — a cada 2h por
+ * padrão (hora UTC par, ciclo :00), ou todo ciclo com REPLY_COMMENTS_FAST=on.
+ * Erro nas respostas NUNCA derruba o DM.
+ *
+ * Returns: { sent, failed, permissionDenied, publicReplied, prefiltered, replies }
  */
 export const commentDmTask = schedules.task({
   id: "comment-dm",
@@ -78,6 +97,9 @@ export const commentDmTask = schedules.task({
     // Resposta pública "te chamei no direct" é default ON; desliga com
     // COMMENT_DM_PUBLIC_REPLY=off.
     const publicReplyEnabled = process.env.COMMENT_DM_PUBLIC_REPLY !== "off";
+    // M-224 — pré-filtro por comments_count. Default ON; "off" volta ao antigo.
+    const prefilterEnabled = envFlag("COMMENTS_COUNT_PREFILTER", true);
+    const startedAt = Date.now();
 
     // Só Instagram (Private Replies são da Graph API do IG) E só contas que
     // optaram pelo funil (comment_dm_enabled=true).
@@ -100,6 +122,9 @@ export const commentDmTask = schedules.task({
     let failed = 0;
     let permissionDenied = 0;
     let publicReplied = 0;
+    let prefiltered = 0;
+    // M-224 — rate-limit da Meta neste ciclo: as respostas ficam para o próximo.
+    let rateLimited = false;
 
     outer: for (const account of accounts) {
       let dmsThisRun = 0;
@@ -130,10 +155,20 @@ export const commentDmTask = schedules.task({
           )
           .orderBy(desc(publications.publishedAt))
           .limit(pubsPerAccount);
+        if (pubs.length === 0) continue;
+
+        // M-224 — 1 chamada por conta; null (falha) → busca tudo, como antes.
+        const counts = prefilterEnabled
+          ? await fetchMediaCommentCounts(igUserId, token)
+          : null;
 
         for (const pub of pubs) {
           if (dmsThisRun >= MAX_DMS_PER_RUN) break;
           if (!pub.platformMediaId || !pub.dmKeyword || !pub.trackedUrl) {
+            continue;
+          }
+          if (!precisaBuscarComentarios(counts, pub.platformMediaId)) {
+            prefiltered++;
             continue;
           }
 
@@ -154,6 +189,7 @@ export const commentDmTask = schedules.task({
               logger.warn("comment-dm: rate-limit da Meta — encerrando ciclo", {
                 metaCode: code,
               });
+              rateLimited = true;
               break outer; // encerra a execução inteira
             }
             throw err;
@@ -202,6 +238,7 @@ export const commentDmTask = schedules.task({
                   "comment-dm: rate-limit ao enviar DM — encerrando ciclo",
                   { metaCode: code }
                 );
+                rateLimited = true;
                 break outer;
               }
               // Falha "real" de envio: GRAVA 'failed' com motivo (não retenta
@@ -272,7 +309,35 @@ export const commentDmTask = schedules.task({
       }
     }
 
-    const result = { sent, failed, permissionDenied, publicReplied };
+    // M-224 — respostas a comentários (ex-schedule reply-comments). Isolado:
+    // qualquer erro aqui só loga — o DM do ciclo já foi feito e reportado.
+    let replies: Awaited<ReturnType<typeof runReplyComments>> | null = null;
+    if (
+      !rateLimited &&
+      deveResponderComentariosNoCiclo(
+        payload.timestamp,
+        envFlag("REPLY_COMMENTS_FAST", false)
+      )
+    ) {
+      try {
+        replies = await runReplyComments({
+          deadline: startedAt + REPLY_DEADLINE_MS,
+        });
+      } catch (err) {
+        logger.error("comment-dm: falha no ciclo de respostas (DM segue ok)", {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+
+    const result = {
+      sent,
+      failed,
+      permissionDenied,
+      publicReplied,
+      prefiltered,
+      replies,
+    };
     logger.info("comment-dm: concluído", result);
     return result;
   },

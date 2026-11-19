@@ -1,0 +1,70 @@
+// src/publish/__tests__/schedules-m224.test.ts
+//
+// M-224 — UM SCHEDULE A MENOS E NENHUM RUN OCIOSO.
+//
+// O plano free do Trigger.dev tem 10 schedules e estavam 10/10 usados. O
+// reply-comments (0 */2) virou parte do ciclo do comment-dm (*/15), que já lê
+// os mesmos comentários — sobra 1 schedule para o próximo item. E o cron de
+// publicação deixou de disparar um run filho a cada 10min com a fila vazia.
+//
+// Contrato ESTÁTICO (lê os arquivos de verdade em trigger/, no padrão do
+// trigger-alvos-m205): comentário não impede, teste impede.
+import { describe, it, expect } from "vitest";
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+
+const DIR_TRIGGER = join(process.cwd(), "trigger");
+const ler = (f: string) => readFileSync(join(DIR_TRIGGER, f), "utf8");
+
+function agendadas(): string[] {
+  const ids: string[] = [];
+  for (const arquivo of readdirSync(DIR_TRIGGER).filter((f) => f.endsWith(".ts"))) {
+    for (const m of ler(arquivo).matchAll(
+      /schedules\.task\(\{[^}]*?id:\s*["'`]([^"'`]+)["'`]/gs
+    )) {
+      ids.push(m[1]);
+    }
+  }
+  return ids;
+}
+
+describe("M-224 — orçamento de schedules (plano free: 10)", () => {
+  it("no máximo 9 schedules.task em trigger/", () => {
+    const ids = agendadas();
+    expect(ids.length).toBeGreaterThan(0); // o regex ainda casa
+    expect(ids.length, `schedules: ${ids.join(", ")}`).toBeLessThanOrEqual(9);
+  });
+
+  it("reply-comments NÃO é agendada, mas segue existindo como task normal", () => {
+    expect(agendadas()).not.toContain("reply-comments");
+    const src = ler("reply-comments.ts");
+    expect(src).not.toMatch(/schedules\.task\(/);
+    expect(src).not.toMatch(/cron:/);
+    expect(src).toMatch(/\btask\(\{\s*id:\s*["']reply-comments["']/);
+  });
+
+  it("o comment-dm chama as respostas em try/catch isolado e com cadência", () => {
+    const src = ler("comment-dm.ts");
+    expect(src).toMatch(/import \{ runReplyComments \} from "\.\/reply-comments\.js"/);
+    expect(src).toMatch(/deveResponderComentariosNoCiclo\(/);
+    expect(src).toMatch(/REPLY_COMMENTS_FAST/);
+    // A chamada fica DENTRO de um try (erro de resposta não derruba o DM).
+    expect(src).toMatch(/try \{\s*replies = await runReplyComments\(/);
+  });
+});
+
+describe("M-224 — cron de publicação sem run ocioso", () => {
+  it("o wrapper checa a fila ANTES do triggerAndWait e retorna sem disparar", () => {
+    const src = ler("publish-approved.ts");
+    const inicio = src.indexOf('id: "publish-approved",');
+    expect(inicio).toBeGreaterThan(-1);
+    const wrapper = src.slice(inicio);
+    const checagem = wrapper.indexOf(".limit(1)");
+    const disparo = wrapper.indexOf("publishApprovedRunTask.triggerAndWait()");
+    expect(checagem).toBeGreaterThan(-1);
+    expect(disparo).toBeGreaterThan(checagem);
+    expect(wrapper.slice(0, disparo)).toMatch(/skipped: true/);
+    expect(wrapper.slice(0, disparo)).toMatch(/"publishing"/);
+    expect(wrapper.slice(0, disparo)).toMatch(/"approved"/);
+  });
+});
