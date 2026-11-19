@@ -19,6 +19,7 @@ import { getOrCreateSubscription } from '@/lib/stripe';
 import { hasActiveAccess } from '@/lib/access';
 import { regenerationLimit, toPlan } from '@/lib/plans';
 import { zernioPlatformsForUser } from '@/lib/platforms';
+import { canSeeOperationalAlerts, redactAlertError } from '@/lib/alerts-scope';
 
 export default async function DashboardPage({
   searchParams,
@@ -44,9 +45,11 @@ export default async function DashboardPage({
   // W-26 — paywall: sem plano ativo/trial válido, geração e publicação pausam.
   const entitled = hasActiveAccess(subscription);
 
-  // M-209 — alertas que o motor gravou (entregues por e-mail ou não). Os
-  // operacionais (user_id null) também aparecem: hoje o dono é o operador.
-  const recentAlerts = await db
+  // M-209 — alertas que o motor gravou (entregues por e-mail ou não).
+  // W-45 — os operacionais (user_id null) e o `error` cru só para admin
+  // (ADMIN_EMAILS); antes vazavam para qualquer cliente logado.
+  const seesOperationalAlerts = canSeeOperationalAlerts(session.user.email);
+  const alertRows = await db
     .select({
       id: systemAlerts.id,
       createdAt: systemAlerts.createdAt,
@@ -57,9 +60,14 @@ export default async function DashboardPage({
       error: systemAlerts.error,
     })
     .from(systemAlerts)
-    .where(or(eq(systemAlerts.userId, userId), isNull(systemAlerts.userId)))
+    .where(
+      seesOperationalAlerts
+        ? or(eq(systemAlerts.userId, userId), isNull(systemAlerts.userId))
+        : eq(systemAlerts.userId, userId),
+    )
     .orderBy(desc(systemAlerts.createdAt))
     .limit(10);
+  const recentAlerts = alertRows.map((a) => redactAlertError(a, seesOperationalAlerts));
 
   // Buscar contas sociais do usuário
   const userSocialAccounts = await db
