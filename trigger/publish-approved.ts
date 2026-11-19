@@ -29,6 +29,11 @@ import {
   publishToPlatform,
   PlatformUnavailableError,
 } from "../src/publish/multi-publisher.js";
+// M-217 — media_publish sem resposta confiável: nunca republica às cegas.
+import {
+  UncertainPublishError,
+  MEDIA_ID_NAO_RECUPERADO,
+} from "../src/publish/meta-client.js";
 import {
   zernioAccountIdFor,
   ZernioTransientError,
@@ -88,10 +93,22 @@ const TOKEN_REFRESHED_DEFER_MS = 2 * 60 * 1000; // 2 min
 const NETWORK_TIMEOUT_DEFER_MS = 5 * 60 * 1000; // 5 min
 
 /**
+ * M-217 — motivo gravado no alvo/publicação quando o media_publish ficou sem
+ * resposta confiável e a Meta não confirmou nada: o aviso padrão de estado
+ * incerto + o container, para o dono conferir na rede antes de reaprovar.
+ */
+function uncertainPublishReason(err: UncertainPublishError): string {
+  return `${UNCERTAIN_STATE_REASON} (container ${err.containerId})`;
+}
+
+/**
  * AUD-F2 (review) — o AbortSignal.timeout lança DOMException name='TimeoutError'
  * (ou 'AbortError' em runtimes antigos), que NÃO carrega metaErrorCode — sem este
  * guard, um timeout transiente da Meta caía no fallthrough genérico e virava
  * 'failed' DEFINITIVO em vez de defer.
+ * M-217 — desde o M-217 o timeout do media_publish NÃO chega aqui (vira
+ * UncertainPublishError); sobram os de criação/status de container, em que
+ * comprovadamente nada foi publicado.
  */
 function isNetworkTimeoutError(err: unknown): boolean {
   return (
@@ -108,8 +125,18 @@ function isNetworkTimeoutError(err: unknown): boolean {
  * 'processing' faria o retry tratá-lo como "estado incerto" (anti-duplicata) e
  * falhá-lo, matando um defer legítimo. 'processing' só deve sobreviver quando o
  * RUN MORREU no meio do envio (aí sim o estado é incerto de verdade).
+ *
+ * M-217 — `igFailureReason`: nos defers do catch da publicação, o alvo do
+ * Instagram JÁ foi gravado 'failed' (com a mensagem deste mesmo erro) antes
+ * do throw. Ele também volta a 'pending' — senão o retry republicava com o
+ * alvo parado em 'failed', e o guard "marca 'processing' só de 'pending'"
+ * não armava a proteção de estado incerto se o run morresse no meio.
+ * Casa pela mensagem exata para nunca ressuscitar um 'failed' de outro motivo.
  */
-async function revertProcessingTargets(publicationId: string): Promise<void> {
+async function revertProcessingTargets(
+  publicationId: string,
+  igFailureReason?: string
+): Promise<void> {
   try {
     await db
       .update(publicationTargets)
@@ -117,7 +144,16 @@ async function revertProcessingTargets(publicationId: string): Promise<void> {
       .where(
         and(
           eq(publicationTargets.publicationId, publicationId),
-          eq(publicationTargets.status, "processing")
+          igFailureReason === undefined
+            ? eq(publicationTargets.status, "processing")
+            : or(
+                eq(publicationTargets.status, "processing"),
+                and(
+                  eq(publicationTargets.platform, "instagram"),
+                  eq(publicationTargets.status, "failed"),
+                  eq(publicationTargets.failureReason, igFailureReason)
+                )
+              )
         )
       );
   } catch (revertErr) {
@@ -639,10 +675,34 @@ export const publishApprovedRunTask = task({
             );
 
           } catch (targetErr) {
-            const reason =
-              targetErr instanceof Error
+            // M-217 — media_publish sem resposta confiável e a Meta não
+            // confirmou o status: motivo de estado INCERTO + container (o
+            // alvo cai no 'failed' abaixo; nada de defer/retry automático).
+            const uncertain =
+              targetErr instanceof UncertainPublishError ? targetErr : null;
+            const reason = uncertain
+              ? uncertainPublishReason(uncertain)
+              : targetErr instanceof Error
                 ? targetErr.message
                 : String(targetErr);
+            if (uncertain) {
+              logger.error(
+                "publish-approved: M-217 — media_publish em estado INCERTO; alvo NÃO será republicado",
+                {
+                  publicationId: pub.id,
+                  platform,
+                  containerId: uncertain.containerId,
+                  error: uncertain.message,
+                }
+              );
+              await registraAlerta({
+                source: "publish-approved",
+                severity: "error",
+                userId: pub.userId,
+                subject: `Publicação no ${platform} em estado incerto — confira antes de reaprovar`,
+                html: `<p>A Meta não respondeu de forma confiável ao publicar no <b>${platform}</b> (container <code>${uncertain.containerId}</code>) e o status do container não confirmou nada. O post PODE ter saído. Para não arriscar duplicata, o alvo foi marcado como falha e NÃO será retentado: confira no perfil e só reaprove se ele não estiver lá.</p>`,
+              });
+            }
 
             // M-142 (review) — erro TRANSITÓRIO do Zernio (429/5xx/timeout):
             // NÃO marca falha permanente. Reverte o alvo pra 'pending' (o
@@ -790,12 +850,29 @@ export const publishApprovedRunTask = task({
           // gravado como falha porque o UPDATE ("Failed query: update
           // publication_targets…") caiu no catch da rede.
           if (mediaId === null) continue; // impossível (o catch dá continue), defensivo
+          // M-217 — a Meta confirmou PUBLISHED no estado incerto, mas o id não
+          // foi achado na listagem: é sucesso, gravado sem id (e o dono avisado
+          // — métricas desse post não serão coletadas automaticamente).
+          const semId = mediaId === MEDIA_ID_NAO_RECUPERADO;
+          if (semId) {
+            logger.warn(
+              "publish-approved: M-217 — publicado (status PUBLISHED) mas sem id recuperado",
+              { publicationId: pub.id, platform }
+            );
+            await registraAlerta({
+              source: "publish-approved",
+              severity: "warn",
+              userId: pub.userId,
+              subject: `Post publicado no ${platform} sem id registrado`,
+              html: `<p>A resposta da Meta se perdeu ao publicar no <b>${platform}</b>, mas o status do container confirmou que o post SAIU. O id da mídia não foi encontrado na listagem recente, então o alvo foi gravado como publicado sem id (as métricas desse post não serão coletadas automaticamente).</p>`,
+            });
+          }
           try {
             await db
               .update(publicationTargets)
               .set({
                 status: "published",
-                platformMediaId: mediaId,
+                platformMediaId: semId ? null : mediaId,
                 failureReason: null,
                 publishedAt: new Date(),
               })
@@ -822,7 +899,7 @@ export const publishApprovedRunTask = task({
 
           anyPublished = true;
           publishedPlatformList.push(platform); // M-143 — e-mail honesto
-          if (platform === "instagram") igMediaId = mediaId;
+          if (platform === "instagram") igMediaId = semId ? null : mediaId;
           logger.info("publish-approved: publicado no alvo", {
             publicationId: pub.id,
             platform,
@@ -988,7 +1065,7 @@ export const publishApprovedRunTask = task({
             // AUD-F2 (review) — o 429 GARANTE que o alvo em voo não publicou:
             // reverte 'processing'→'pending' senão o retry o marcaria como
             // "estado incerto" e falharia um defer legítimo.
-            await revertProcessingTargets(pub.id);
+            await revertProcessingTargets(pub.id, msg);
             // Este item volta com defer; os demais reservados voltam imediatos.
             await db
               .update(publications)
@@ -1037,7 +1114,7 @@ export const publishApprovedRunTask = task({
           try {
             // AUD-F2 (review) — mídia não pronta = comprovadamente NÃO publicou:
             // reverte 'processing'→'pending' pro retry não virar falso-incerto.
-            await revertProcessingTargets(pub.id);
+            await revertProcessingTargets(pub.id, msg);
             await db
               .update(publications)
               .set({ status: "approved", scheduledFor: retryAt })
@@ -1061,6 +1138,34 @@ export const publishApprovedRunTask = task({
           continue; // SEGUE o lote (não interrompe — só esta mídia espera)
         }
 
+        // ── M-217: media_publish em estado INCERTO (sem resposta confiável e a
+        // Meta não confirmou o status do container). ANTES do timeout: aqui o
+        // post PODE ter saído — sem defer, sem retry automático. O alvo já foi
+        // gravado 'failed' com o motivo e o alerta já saiu no fan-out.
+        if (error instanceof UncertainPublishError) {
+          failed++;
+          const reason = uncertainPublishReason(error);
+          try {
+            await db
+              .update(publications)
+              .set({ status: "failed", failureReason: reason })
+              .where(eq(publications.id, pub.id));
+          } catch (updateError) {
+            logger.error("publish-approved: falha ao gravar status 'failed' (M-217)", {
+              publicationId: pub.id,
+              error:
+                updateError instanceof Error
+                  ? updateError.message
+                  : String(updateError),
+            });
+          }
+          logger.error("publish-approved: M-217 — publicação em estado INCERTO, NÃO deferida", {
+            publicationId: pub.id,
+            containerId: error.containerId,
+          });
+          continue;
+        }
+
         // ── AUD-F2 (review): TIMEOUT DE REDE (AbortSignal.timeout) — transitório.
         // O DOMException 'TimeoutError' não carrega metaErrorCode, então sem este
         // guard caía no fallthrough e virava 'failed' definitivo. Defer curto e
@@ -1068,13 +1173,13 @@ export const publishApprovedRunTask = task({
         if (metaCode === undefined && isNetworkTimeoutError(error)) {
           const retryAt = new Date(Date.now() + NETWORK_TIMEOUT_DEFER_MS);
           try {
-            // Timeout = a chamada não completou; o alvo em voo não publicou de
-            // forma CONFIRMADA — mas também não temos certeza do contrário (o
-            // request pode ter chegado à Meta). Conservador: reverter para
-            // 'pending' e deixar o mapa de idempotência do retry decidir (se
-            // publicou, a Meta devolve o mesmo erro de container consumido e o
-            // alvo falha explicitamente, sem duplicar às cegas).
-            await revertProcessingTargets(pub.id);
+            // M-217 — o comentário antigo dizia que, se o post tivesse saído,
+            // "a Meta devolve erro de container consumido" no retry. FALSO: o
+            // retry cria um container NOVO e publicava em dobro. Desde o M-217
+            // o timeout do media_publish vira UncertainPublishError (tratado
+            // acima, sem defer); o que chega aqui é timeout de criação/status
+            // de container — nada foi publicado, o defer é seguro.
+            await revertProcessingTargets(pub.id, msg);
             await db
               .update(publications)
               .set({ status: "approved", scheduledFor: retryAt })
@@ -1166,7 +1271,7 @@ export const publishApprovedRunTask = task({
                 .where(eq(socialAccounts.id, pub.socialAccountId));
               // O 190 garante que o alvo em voo NÃO publicou — reverte
               // 'processing'→'pending' pro retry não virar falso-incerto.
-              await revertProcessingTargets(pub.id);
+              await revertProcessingTargets(pub.id, msg);
               await db
                 .update(publications)
                 .set({ status: "approved", scheduledFor: retryAt })

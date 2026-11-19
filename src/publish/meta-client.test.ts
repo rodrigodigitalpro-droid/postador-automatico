@@ -27,7 +27,11 @@ vi.mock("@trigger.dev/sdk", async () => {
   };
 });
 
-import { MetaApiClient } from "./meta-client.js";
+import {
+  MetaApiClient,
+  UncertainPublishError,
+  MEDIA_ID_NAO_RECUPERADO,
+} from "./meta-client.js";
 
 const IG_USER_ID = "123456789";
 const ACCESS_TOKEN = "secret-token-do-not-log";
@@ -377,5 +381,240 @@ describe("M-171 — media não pronta (9007) retenta in-place em TODOS os format
       client9007().publishImage("https://example.com/image.jpg", "caption")
     ).rejects.toThrow("Invalid parameter");
     expect(fetchMock).toHaveBeenCalledTimes(2); // sem tentativas extras
+  });
+});
+
+describe("M-217 — media_publish incerto nunca republica às cegas", () => {
+  // Caso: o media_publish passou na Meta mas a resposta se perdeu (timeout /
+  // 5xx não-JSON). Antes, o retry criava container NOVO e o post saía em dobro.
+  const timeoutErr = () => {
+    const e = new Error("The operation was aborted due to timeout");
+    e.name = "TimeoutError";
+    return e;
+  };
+  const json = (body: unknown, ok = true, status = ok ? 200 : 500) =>
+    ({ ok, status, json: async () => body }) as Response;
+
+  /**
+   * Fetch roteado por endpoint: cada rota consome a sua fila de respostas (a
+   * última se repete). Cada item é uma função: pode lançar ou produzir a
+   * resposta na hora.
+   */
+  function routedFetch(routes: {
+    media?: Array<() => Response>;
+    publish: Array<() => Response>;
+    status?: Array<() => Response>;
+    listing?: Array<() => Response>;
+  }) {
+    const queues = {
+      media: [...(routes.media ?? [() => json({ id: CONTAINER_ID })])],
+      publish: [...routes.publish],
+      status: [...(routes.status ?? [])],
+      listing: [...(routes.listing ?? [])],
+    };
+    const take = (q: Array<() => Response>) => {
+      const next = q.length > 1 ? q.shift()! : q[0];
+      if (!next) throw new Error("rota sem resposta configurada");
+      return next();
+    };
+    return vi.fn(async (input: string | URL, _init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes("/media_publish")) return take(queues.publish);
+      if (url.includes(`/${CONTAINER_ID}?fields=status_code`))
+        return take(queues.status);
+      if (
+        url.includes(`/${IG_USER_ID}/media?`) ||
+        url.includes(`/${IG_USER_ID}/stories?`)
+      )
+        return take(queues.listing);
+      if (url.includes(`/${IG_USER_ID}/media`)) return take(queues.media);
+      throw new Error(`url inesperada: ${url}`);
+    });
+  }
+  const containerPosts = (f: ReturnType<typeof routedFetch>) =>
+    f.mock.calls.filter(
+      ([u, init]) =>
+        String(u).endsWith(`/${IG_USER_ID}/media`) && init?.method === "POST"
+    ).length;
+  const publishCalls = (f: ReturnType<typeof routedFetch>) =>
+    f.mock.calls.filter(([u]) => String(u).includes("/media_publish"));
+
+  it("timeout no media_publish + status PUBLISHED → devolve o id da listagem e NÃO cria container novo", async () => {
+    const agora = new Date().toISOString();
+    const fetchMock = routedFetch({
+      publish: [
+        () => {
+          throw timeoutErr();
+        },
+      ],
+      status: [() => json({ status_code: "PUBLISHED" })],
+      listing: [
+        () =>
+          json({
+            data: [
+              { id: "outro", caption: "Post antigo", timestamp: agora },
+              { id: MEDIA_PUBLISH_ID, caption: "Minha legenda #tag", timestamp: agora },
+            ],
+          }),
+      ],
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const id = await new MetaApiClient(IG_USER_ID, ACCESS_TOKEN).publishImage(
+      "https://example.com/image.jpg",
+      "Minha legenda #tag"
+    );
+    expect(id).toBe(MEDIA_PUBLISH_ID);
+    expect(containerPosts(fetchMock)).toBe(1);
+    expect(publishCalls(fetchMock)).toHaveLength(1); // não republicou
+  });
+
+  it("PUBLISHED mas a mídia não aparece na listagem → sucesso sem id (MEDIA_ID_NAO_RECUPERADO)", async () => {
+    const fetchMock = routedFetch({
+      publish: [
+        () => {
+          throw timeoutErr();
+        },
+      ],
+      status: [() => json({ status_code: "PUBLISHED" })],
+      listing: [() => json({ data: [] })],
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const id = await new MetaApiClient(IG_USER_ID, ACCESS_TOKEN).publishImage(
+      "https://example.com/image.jpg",
+      "Minha legenda"
+    );
+    expect(id).toBe(MEDIA_ID_NAO_RECUPERADO);
+    expect(containerPosts(fetchMock)).toBe(1);
+    expect(publishCalls(fetchMock)).toHaveLength(1);
+  });
+
+  it("Story: PUBLISHED → recupera o id em /stories", async () => {
+    const fetchMock = routedFetch({
+      publish: [
+        () => {
+          throw timeoutErr();
+        },
+      ],
+      status: [
+        () => json({ status_code: "FINISHED" }), // poll inicial do Story
+        () => json({ status_code: "PUBLISHED" }), // resolvedor M-217
+      ],
+      listing: [
+        () =>
+          json({ data: [{ id: "story-1", timestamp: new Date().toISOString() }] }),
+      ],
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const id = await new MetaApiClient(IG_USER_ID, ACCESS_TOKEN).publishStory(
+      "https://example.com/v.mp4"
+    );
+    expect(id).toBe("story-1");
+    expect(
+      fetchMock.mock.calls.some(([u]) =>
+        String(u).includes(`/${IG_USER_ID}/stories?`)
+      )
+    ).toBe(true);
+  });
+
+  it("5xx não-JSON no media_publish + status FINISHED → republica o MESMO container (uma vez)", async () => {
+    const fetchMock = routedFetch({
+      publish: [
+        () =>
+          ({
+            ok: false,
+            status: 502,
+            json: async () => {
+              throw new SyntaxError("Unexpected token < in JSON");
+            },
+          }) as unknown as Response,
+        () => json({ id: MEDIA_PUBLISH_ID }),
+      ],
+      status: [() => json({ status_code: "FINISHED" })],
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const id = await new MetaApiClient(IG_USER_ID, ACCESS_TOKEN).publishImage(
+      "https://example.com/image.jpg",
+      "caption"
+    );
+    expect(id).toBe(MEDIA_PUBLISH_ID);
+    expect(containerPosts(fetchMock)).toBe(1);
+    const calls = publishCalls(fetchMock);
+    expect(calls).toHaveLength(2);
+    for (const [, init] of calls) {
+      expect((init?.body as URLSearchParams).get("creation_id")).toBe(
+        CONTAINER_ID
+      );
+    }
+  });
+
+  it("status indisponível nas 3 consultas → lança UncertainPublishError (sem republicar)", async () => {
+    vi.useFakeTimers();
+    try {
+      const fetchMock = routedFetch({
+        publish: [() => json({}, false, 503)], // 5xx sem código Meta
+        status: [
+          () => {
+            throw timeoutErr();
+          },
+        ],
+      });
+      vi.stubGlobal("fetch", fetchMock);
+
+      const pending = new MetaApiClient(IG_USER_ID, ACCESS_TOKEN)
+        .publishImage("https://example.com/image.jpg", "caption")
+        .catch((e) => e);
+      await vi.runAllTimersAsync();
+      const err = await pending;
+      expect(err).toBeInstanceOf(UncertainPublishError);
+      expect((err as UncertainPublishError).containerId).toBe(CONTAINER_ID);
+      expect(
+        fetchMock.mock.calls.filter(([u]) =>
+          String(u).includes("fields=status_code")
+        )
+      ).toHaveLength(3);
+      expect(publishCalls(fetchMock)).toHaveLength(1);
+      expect(containerPosts(fetchMock)).toBe(1);
+      expect(String(err)).not.toContain(ACCESS_TOKEN);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("timeout no createMediaContainer segue como timeout comum (nada publicado → defer seguro)", async () => {
+    const fetchMock = routedFetch({
+      media: [
+        () => {
+          throw timeoutErr();
+        },
+      ],
+      publish: [() => json({ id: MEDIA_PUBLISH_ID })],
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const err = await new MetaApiClient(IG_USER_ID, ACCESS_TOKEN)
+      .publishImage("https://example.com/image.jpg", "caption")
+      .catch((e) => e);
+    expect(err).not.toBeInstanceOf(UncertainPublishError);
+    expect((err as Error).name).toBe("TimeoutError");
+    expect(publishCalls(fetchMock)).toHaveLength(0);
+  });
+
+  it("erro COM código Meta no media_publish continua classificado (não é incerto)", async () => {
+    const fetchMock = routedFetch({
+      publish: [
+        () => json({ error: { code: 100, message: "Invalid parameter" } }, false),
+      ],
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const err = await new MetaApiClient(IG_USER_ID, ACCESS_TOKEN)
+      .publishImage("https://example.com/image.jpg", "caption")
+      .catch((e) => e);
+    expect(err).not.toBeInstanceOf(UncertainPublishError);
+    expect(String(err)).toContain("Invalid parameter");
   });
 });

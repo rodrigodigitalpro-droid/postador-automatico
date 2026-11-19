@@ -9,6 +9,47 @@ import { META_GRAPH_BASE } from "./meta-api-version.js";
 
 const META_API_BASE = META_GRAPH_BASE;
 
+/**
+ * M-217 — o POST de media_publish falhou SEM código de erro da Meta (timeout,
+ * abort, resposta não-JSON, 5xx sem corpo de erro). É o único ponto do fluxo
+ * em que "deu erro" NÃO significa "não publicou": a Meta pode ter publicado e
+ * a resposta se perdeu no caminho. Republicar às cegas (container novo no
+ * próximo ciclo) saía como post DUPLICADO. Quem captura NÃO pode deferir nem
+ * retentar: marca o alvo como incerto e avisa o dono.
+ */
+export class UncertainPublishError extends Error {
+  constructor(
+    readonly containerId: string,
+    readonly causa: unknown
+  ) {
+    const detalhe = causa instanceof Error ? causa.message : String(causa);
+    super(
+      `media_publish sem resposta confiável (container ${containerId}): ${detalhe}`
+    );
+    this.name = "UncertainPublishError";
+  }
+}
+
+/**
+ * M-217 — a Meta confirmou (status_code PUBLISHED) que o container saiu, mas o
+ * id da mídia não foi achado na listagem recente. É SUCESSO: o chamador grava
+ * o alvo como publicado sem id (platformMediaId null) e sinaliza o dono.
+ */
+export const MEDIA_ID_NAO_RECUPERADO = "";
+
+/** M-217 — quantas vezes consultar o status do container no estado incerto. */
+const UNCERTAIN_STATUS_CHECKS = 3;
+/** M-217 — janela para casar a mídia recém-publicada na listagem (timestamp). */
+const UNCERTAIN_MATCH_WINDOW_MS = 30 * 60 * 1000;
+/** M-217 — prefixo da legenda usado para casar a mídia na listagem. */
+const UNCERTAIN_CAPTION_PREFIX_CHARS = 40;
+
+/** M-217 — o que o resolvedor do estado incerto sabe sobre a mídia. */
+interface PublishHint {
+  caption?: string;
+  story?: boolean;
+}
+
 export class MetaApiClient {
   constructor(
     private igUserId: string,
@@ -28,7 +69,7 @@ export class MetaApiClient {
       image_url: imageUrl,
       caption,
     });
-    return this.publishContainerWhenReady(containerId);
+    return this.publishContainerWhenReady(containerId, { caption });
   }
 
   /**
@@ -57,7 +98,7 @@ export class MetaApiClient {
 
     // Step 3: Publicar (M-171 — com espera pro container ficar pronto; o pai
     // de carrossel também processa assíncrono e pode devolver 9007).
-    return this.publishContainerWhenReady(carouselId);
+    return this.publishContainerWhenReady(carouselId, { caption });
   }
 
   /**
@@ -113,7 +154,7 @@ export class MetaApiClient {
     );
 
     // Step 3: Publicar com espera pro container ficar pronto (M-83/M-171).
-    return this.publishContainerWhenReady(containerId);
+    return this.publishContainerWhenReady(containerId, { caption });
   }
 
   /**
@@ -163,7 +204,7 @@ export class MetaApiClient {
       }
     );
 
-    return this.publishContainerWhenReady(containerId);
+    return this.publishContainerWhenReady(containerId, { story: true });
   }
 
   // --- Métodos privados ---
@@ -178,13 +219,23 @@ export class MetaApiClient {
    * Retenta in-line por até ~2min (backoff 8s→40s); QUALQUER outro erro
    * propaga na hora. Esgotou → propaga e o publish-approved defere o alvo
    * (a rede de segurança do ciclo de 10min continua valendo).
+   *
+   * M-217 — falha SEM código Meta no POST (UncertainPublishError) não é
+   * "não publicou": vai pro resolvedor, que pergunta à Meta pelo status do
+   * MESMO container antes de qualquer outra coisa.
    */
-  private async publishContainerWhenReady(containerId: string): Promise<string> {
+  private async publishContainerWhenReady(
+    containerId: string,
+    hint: PublishHint
+  ): Promise<string> {
     const MAX_PUBLISH_TRIES = 5;
     for (let attempt = 1; ; attempt++) {
       try {
         return await this.publishContainer(containerId);
       } catch (err) {
+        if (err instanceof UncertainPublishError) {
+          return this.resolveUncertainPublish(err, hint);
+        }
         const code = getMetaErrorCode(err) ?? -1;
         if (isMediaNotReadyMetaError(code) && attempt < MAX_PUBLISH_TRIES) {
           await new Promise((r) =>
@@ -194,6 +245,85 @@ export class MetaApiClient {
         }
         throw err;
       }
+    }
+  }
+
+  /**
+   * M-217 — resolve o estado incerto de um media_publish consultando o status
+   * do MESMO container (até 3 vezes):
+   *   • PUBLISHED → saiu. Recupera o id na listagem recente (legenda +
+   *     timestamp); não achou → sucesso sem id (MEDIA_ID_NAO_RECUPERADO).
+   *   • FINISHED  → o container está pronto e NÃO foi consumido: tenta o
+   *     media_publish de novo com ESTE container, uma única vez (nunca cria
+   *     container novo — é isso que gerava a duplicata).
+   *   • qualquer outra coisa / status indisponível → propaga o
+   *     UncertainPublishError (o publish-approved marca incerto e avisa).
+   */
+  private async resolveUncertainPublish(
+    original: UncertainPublishError,
+    hint: PublishHint
+  ): Promise<string> {
+    const { containerId } = original;
+    for (let check = 1; check <= UNCERTAIN_STATUS_CHECKS; check++) {
+      let status: string | null = null;
+      try {
+        status = await this.checkContainerStatus(containerId);
+      } catch {
+        status = null; // indisponível — tenta de novo
+      }
+      if (status === "PUBLISHED") {
+        return (await this.findRecentMediaId(hint)) ?? MEDIA_ID_NAO_RECUPERADO;
+      }
+      if (status === "FINISHED") {
+        // Uma tentativa só. Erro com código Meta propaga como veio (a Meta
+        // RECUSOU: comprovadamente não publicou); nova falha sem código
+        // propaga como incerta.
+        return this.publishContainer(containerId);
+      }
+      if (check < UNCERTAIN_STATUS_CHECKS) {
+        await new Promise((r) => setTimeout(r, 5000 * check));
+      }
+    }
+    throw original;
+  }
+
+  /**
+   * M-217 — procura o id da mídia recém-publicada na listagem da conta (feed
+   * ou stories), casando prefixo da legenda + timestamp recente. Best-effort:
+   * qualquer falha → null (o post saiu; só o id fica sem gravar).
+   */
+  private async findRecentMediaId(hint: PublishHint): Promise<string | null> {
+    const edge = hint.story ? "stories" : "media";
+    const url = `${META_API_BASE}/${this.igUserId}/${edge}?fields=id,caption,timestamp&limit=5&access_token=${this.accessToken}`;
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(30_000) });
+      if (!res.ok) return null;
+      const data = (await res.json()) as {
+        data?: Array<{ id?: string; caption?: string; timestamp?: string }>;
+      };
+      const agora = Date.now();
+      const recentes = (data.data ?? []).filter((m) => {
+        const ts = m.timestamp ? Date.parse(m.timestamp) : NaN;
+        return (
+          typeof m.id === "string" &&
+          Number.isFinite(ts) &&
+          agora - ts <= UNCERTAIN_MATCH_WINDOW_MS
+        );
+      });
+      const prefixo = (hint.caption ?? "")
+        .trim()
+        .slice(0, UNCERTAIN_CAPTION_PREFIX_CHARS);
+      if (prefixo) {
+        const achou = recentes.find((m) =>
+          (m.caption ?? "").trim().startsWith(prefixo)
+        );
+        return achou?.id ?? null;
+      }
+      // Story não tem legenda: só aceita quando há UM candidato recente
+      // (dois Stories na janela = ambíguo; melhor sem id que id errado).
+      return recentes.length === 1 ? recentes[0].id! : null;
+    } catch {
+      return null;
     }
   }
 
@@ -239,18 +369,28 @@ export class MetaApiClient {
       access_token: this.accessToken,
     });
 
-    const res = await fetch(url, {
-      method: "POST",
-      body,
-      // AUD-F2 — timeout de 30s na publicação do container. Mesma razão do
-      // createMediaContainer: uma chamada pendurada consumia o run de 480s.
-      signal: AbortSignal.timeout(30_000),
-    });
+    // M-217 — daqui até ter o corpo JSON, QUALQUER exceção (timeout, abort,
+    // resposta não-JSON) é estado incerto: o POST pode ter chegado à Meta.
+    let res: Response;
+    let data: { id?: string; error?: { code: number; message: string } };
+    try {
+      res = await fetch(url, {
+        method: "POST",
+        body,
+        // AUD-F2 — timeout de 30s na publicação do container. Mesma razão do
+        // createMediaContainer: uma chamada pendurada consumia o run de 480s.
+        signal: AbortSignal.timeout(30_000),
+      });
+      data = (await res.json()) as typeof data;
+    } catch (err) {
+      throw new UncertainPublishError(containerId, err);
+    }
 
-    const data = (await res.json()) as {
-      id?: string;
-      error?: { code: number; message: string };
-    };
+    // M-217 — 5xx sem código de erro da Meta no corpo: idem (o servidor
+    // falhou sem dizer se publicou).
+    if (!res.ok && !data.error && res.status >= 500) {
+      throw new UncertainPublishError(containerId, `HTTP ${res.status}`);
+    }
 
     if (!res.ok || data.error) {
       const code = data.error?.code ?? res.status;
