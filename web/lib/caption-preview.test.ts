@@ -179,3 +179,24 @@ describe('espelho YouTube M-139 (sanitize + bytes)', () => {
     expect(buildShortDescription('legenda curta')).toBe('legenda curta\n\n#Shorts');
   });
 });
+
+describe('M-233 — teto de 5 hashtags na prévia (espelho do motor)', () => {
+  it('corta o bloco para 5 hashtags', () => {
+    const out = buildFullCaption('legenda', '#a #b #c #d #e #f #g #h');
+    expect(out).toBe('legenda\n\n#a #b #c #d #e');
+  });
+
+  it('hashtags do corpo consomem vagas do bloco', () => {
+    const out = buildFullCaption('olha #ia e #dev', '#a #b #c #d #e');
+    expect(out).toBe('olha #ia e #dev\n\n#a #b #c');
+  });
+
+  it('corpo com 5+ hashtags some com o bloco e fica intacto', () => {
+    const out = buildFullCaption('#1 #2 #3 #4 #5', '#a #b');
+    expect(out).toBe('#1 #2 #3 #4 #5');
+  });
+
+  it('até 5 hashtags passam sem mudança', () => {
+    expect(buildFullCaption('x', '#a #b #c')).toBe('x\n\n#a #b #c');
+  });
+});

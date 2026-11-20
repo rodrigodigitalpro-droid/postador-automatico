@@ -16,20 +16,73 @@
 //
 // Tudo aqui é função PURA (sem I/O, sem banco) — a prévia é só LEITURA.
 
+/** ESPELHO de src/generation/anti-slop-guard.ts (MAX_HASHTAGS_INSTAGRAM, M-233). */
+export const MAX_HASHTAGS_INSTAGRAM = 5;
+
+/** ESPELHO de anti-slop-guard.ts (getMaxHashtags) — env MAX_HASHTAGS, default 5. */
+function getMaxHashtags(): number {
+  const raw = Number.parseInt(
+    (typeof process !== 'undefined' ? process.env.MAX_HASHTAGS : '') ?? '',
+    10,
+  );
+  return Number.isFinite(raw) && raw >= 1 ? raw : MAX_HASHTAGS_INSTAGRAM;
+}
+
+/** Assinatura da conta (SIGNATURE_HASHTAG) — vazia no browser: aí corta pelas 5 primeiras. */
+function signatureHashtag(): string {
+  return ((typeof process !== 'undefined' ? process.env.SIGNATURE_HASHTAG : '') ?? '').trim();
+}
+
+/** ESPELHO de anti-slop-guard.ts (normalizeHashtag) — mudam JUNTOS. */
+function normalizeHashtag(tag: string): string {
+  return tag
+    .replace(/^#/, '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '');
+}
+
+/** ESPELHO de anti-slop-guard.ts (capHashtags) — mudam JUNTOS. */
+export function capHashtags(tags: string[], max: number, signature: string): string[] {
+  const limit = Math.max(0, Math.floor(max));
+  const sig = normalizeHashtag(signature);
+  const sigIdx = sig ? tags.findIndex((t) => normalizeHashtag(t) === sig) : -1;
+  if (sigIdx === -1 || limit === 0) return tags.slice(0, limit);
+  const sigTag = tags[sigIdx];
+  const others = tags.filter((t) => normalizeHashtag(t) !== sig);
+  return [...others.slice(0, limit - 1), sigTag];
+}
+
+/** ESPELHO de anti-slop-guard.ts (INLINE_HASHTAG_RE) — mudam JUNTOS. */
+const INLINE_HASHTAG_RE = /(^|[^\p{L}\p{N}_&])#[\p{L}\p{N}_]+/gu;
+
+/**
+ * ESPELHO de anti-slop-guard.ts (capHashtagBlock) — mudam JUNTOS. M-233: corpo
+ * + bloco somam no máximo 5 hashtags; o corpo nunca é reescrito.
+ */
+export function capHashtagBlock(caption: string, hashtags: string): string {
+  const tokens = hashtags.split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return '';
+  const inline = (caption.match(INLINE_HASHTAG_RE) ?? []).length;
+  const budget = Math.max(0, getMaxHashtags() - inline);
+  return capHashtags(tokens, budget, signatureHashtag()).join(' ');
+}
+
 /**
  * ESPELHO de src/orchestration/publish-approved-core.ts (buildFullCaption) —
  * mudam JUNTOS.
  *
  * Legenda final do INSTAGRAM (image/carousel/reel) e BASE do YouTube Shorts:
- * caption + "\n\n" + hashtags (quando há hashtags). hashtags já vem como
- * string única do banco; usada como está (só trim).
+ * caption + "\n\n" + hashtags (quando há hashtags), com o teto de 5 hashtags
+ * do M-233 (capHashtagBlock) — a prévia mostra o mesmo corte do publicado.
  */
 export function buildFullCaption(
   caption: string | null,
   hashtags: string | null,
 ): string {
   const base = caption ?? '';
-  const tags = (hashtags ?? '').trim();
+  const tags = capHashtagBlock(base, (hashtags ?? '').trim());
   return base + (tags ? '\n\n' + tags : '');
 }
 
