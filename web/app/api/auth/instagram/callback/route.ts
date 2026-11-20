@@ -10,6 +10,10 @@ import { exchangeCodeForAccount } from '@/lib/instagram-oauth';
 import { getOrCreateSubscription } from '@/lib/stripe';
 import { canAddAccount, toPlan } from '@/lib/plans';
 import { isOnboardingCompleted, oauthReturnPath } from '@/lib/oauth-return';
+import {
+  clearPendingOnboardingPrefs,
+  pendingOnboardingAccountValues,
+} from '@/lib/pending-onboarding-prefs';
 
 // Callback do fluxo OAuth do Instagram. Valida sessão + state, troca o code
 // pelo token de longa duração, descobre a conta IG business e faz upsert em
@@ -124,6 +128,9 @@ export async function GET(request: NextRequest) {
       return NextResponse.redirect(new URL('/billing?upgrade=accounts', request.url));
     }
 
+    // W-64 — prefs do onboarding gravadas sem conta (user.onboarding_prefs)
+    // entram no INSERT da conta nova; a coluna é limpa logo depois.
+    const prefs = await pendingOnboardingAccountValues(userId);
     await db.insert(socialAccounts).values({
       id: randomUUID(),
       userId,
@@ -133,7 +140,9 @@ export async function GET(request: NextRequest) {
       accessToken: encryptedToken,
       tokenExpiresAt,
       isActive: true,
+      ...prefs.values,
     });
+    if (prefs.pending) await clearPendingOnboardingPrefs(userId);
   }
 
   return redirectTo(request, completed, 'connected');

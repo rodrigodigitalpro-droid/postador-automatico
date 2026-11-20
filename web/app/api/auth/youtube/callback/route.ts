@@ -9,6 +9,10 @@ import { encryptToken } from '@/lib/token-crypto';
 import { getOrCreateSubscription } from '@/lib/stripe';
 import { canAddAccount, toPlan } from '@/lib/plans';
 import { isOnboardingCompleted, oauthReturnPath } from '@/lib/oauth-return';
+import {
+  clearPendingOnboardingPrefs,
+  pendingOnboardingAccountValues,
+} from '@/lib/pending-onboarding-prefs';
 
 // Callback do OAuth do YOUTUBE (v4.2 — M-27): valida state, troca o code por
 // access+REFRESH token, identifica o canal e grava a conexão. O refresh
@@ -140,12 +144,17 @@ export async function GET(request: NextRequest) {
         return NextResponse.redirect(new URL('/billing?upgrade=accounts', request.url));
       }
 
+      // W-64 — prefs do onboarding gravadas sem conta (user.onboarding_prefs)
+      // entram no INSERT da conta nova; a coluna é limpa logo depois.
+      const prefs = await pendingOnboardingAccountValues(userId);
       await db.insert(socialAccounts).values({
         id: randomUUID(),
         userId,
         platform: 'youtube',
         ...values,
+        ...prefs.values,
       });
+      if (prefs.pending) await clearPendingOnboardingPrefs(userId);
     }
 
     return redirectTo(request, completed, 'connected');

@@ -8,16 +8,21 @@ import { db } from '@/lib/db';
 import { users, socialAccounts } from '@/db/schema';
 import { eq } from 'drizzle-orm';
 import { toUserMessage } from '@/lib/action-error';
+import {
+  VALID_IDIOMAS,
+  VALID_TOMS,
+  accountValuesFromPrefs,
+  scheduleDaysFromFrequencia,
+  serializeOnboardingPrefs,
+  type OnboardingPrefs,
+} from '@/lib/onboarding-prefs';
 
 // F3 (M-108) — nicho deixou de ser enum de slugs: é campo LIVRE (contrato do
 // Settings). O onboarding grava o LABEL humano ou o texto de 'Outro'; a lista de
 // slugs antiga foi removida por não ter mais consumidor.
 
-// M-68 — vocabulário ÚNICO, espelha src/schemas/client-config.ts (motor) e o
-// Settings. Antes era disjunto → o motor descartava a escolha (normalizeTom/Idioma).
-const VALID_TOMS = ['formal', 'casual', 'inspirador', 'humoristico'] as const;
-
-const VALID_IDIOMAS = ['pt-BR', 'en-US', 'es-ES'] as const;
+// W-64 — VALID_TOMS/VALID_IDIOMAS e scheduleDaysFromFrequencia moraram aqui;
+// foram para lib/onboarding-prefs.ts (compartilhados com os callbacks OAuth).
 
 const onboardingSchema = z.object({
   // F3 (M-108) — nicho é campo LIVRE, mesmo contrato do Settings (input de texto):
@@ -31,25 +36,6 @@ const onboardingSchema = z.object({
   // evita quebrar submits antigos/campos residuais.
   frequencia: z.coerce.number().int().min(1).max(7).optional(),
 });
-
-// F1 (M-108) — mapeia a escolha de frequência do onboarding para os dias 0-6
-// (0=domingo..6=sábado, mesma semântica de scheduleDays no motor/Settings).
-// 7 = todos os dias → null (o motor trata "sem dias marcados" = todos os dias).
-function scheduleDaysFromFrequencia(frequencia: number): number[] | null {
-  switch (frequencia) {
-    case 1:
-      return [2]; // terça
-    case 2:
-      return [2, 4]; // terça e quinta
-    case 3:
-      return [1, 3, 5]; // seg, qua, sex
-    case 5:
-      return [1, 2, 3, 4, 5]; // seg a sex
-    case 7:
-    default:
-      return null; // todos os dias
-  }
-}
 
 // W-56 — a action devolve o erro em vez de lançar: antes o `throw` sumia no
 // startTransition do cliente e o botão só parava de girar, sem aviso nenhum.
@@ -82,37 +68,45 @@ export async function completeOnboarding(
   // o dashboard vazio mostra um empty-state proeminente com CTA de conexão, em
   // vez de nascer eternamente vazio sem caminho de saída (churn de 1ª sessão).
 
-  // Atualizar social_accounts com as preferências do usuário (se existir conta conectada)
+  // Atualizar social_accounts com as preferências do usuário (se existir conta
+  // conectada); sem conta, guardar em user.onboarding_prefs (W-64).
   // W-56 — falha de banco vira mensagem saneada (detalhe só no log/Sentry).
   // O redirect fica FORA do try: ele lança NEXT_REDIRECT de propósito.
   try {
+    // F1 (M-108) — deriva os dias da agenda da escolha de frequência e grava
+    // scheduleDays (fonte de verdade consumida pelo cron), em vez de gravar
+    // 'frequencia' (coluna morta que nenhum motor lia).
+    const prefs: OnboardingPrefs = {
+      nicho: data.nicho,
+      tom: data.tom,
+      idioma: data.idioma,
+      scheduleDays: scheduleDaysFromFrequencia(data.frequencia ?? 3),
+    };
+
     const existingSocialAccounts = await db
-      .select()
+      .select({ id: socialAccounts.id })
       .from(socialAccounts)
       .where(eq(socialAccounts.userId, userId));
 
     if (existingSocialAccounts.length > 0) {
-      // F1 (M-108) — deriva os dias da agenda da escolha de frequência e grava
-      // scheduleDays (fonte de verdade consumida pelo cron), em vez de gravar
-      // 'frequencia' (coluna morta que nenhum motor lia). LIMITAÇÃO CONHECIDA:
-      // este update só roda quando já existe conta conectada — persistência por
-      // usuário (sem conta) é projeto à parte (migration).
-      const scheduleDays = scheduleDaysFromFrequencia(data.frequencia ?? 3);
       await db
         .update(socialAccounts)
-        .set({
-          nicho: data.nicho,
-          tom: data.tom,
-          idioma: data.idioma,
-          scheduleDays: scheduleDays === null ? null : JSON.stringify(scheduleDays),
-        })
+        .set(accountValuesFromPrefs(prefs))
         .where(eq(socialAccounts.userId, userId));
     }
 
+    // W-64 — antes, sem conta conectada as escolhas se perdiam (a conta ligada
+    // depois nascia sem nicho/tom). Agora ficam pendentes no usuário e os
+    // callbacks OAuth aplicam-nas no INSERT da conta nova (requer 0022). Com
+    // conta já aplicada acima, a coluna é limpa para não reaplicar prefs velhas.
     // Única fonte de verdade — o banco.
     await db
       .update(users)
-      .set({ onboardingCompleted: true })
+      .set({
+        onboardingCompleted: true,
+        onboardingPrefs:
+          existingSocialAccounts.length > 0 ? null : serializeOnboardingPrefs(prefs),
+      })
       .where(eq(users.id, userId));
 
     // M-65: força o refresh do cache de sessão (cookieCache de 5 min do Better

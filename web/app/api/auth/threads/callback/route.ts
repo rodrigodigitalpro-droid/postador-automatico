@@ -9,6 +9,10 @@ import { encryptToken } from '@/lib/token-crypto';
 import { getOrCreateSubscription } from '@/lib/stripe';
 import { canAddAccount, toPlan } from '@/lib/plans';
 import { isOnboardingCompleted, oauthReturnPath } from '@/lib/oauth-return';
+import {
+  clearPendingOnboardingPrefs,
+  pendingOnboardingAccountValues,
+} from '@/lib/pending-onboarding-prefs';
 
 // Callback do OAuth do THREADS (v4.2 — M-26): valida state (CSRF), troca o
 // code por token curto → token de LONGA duração (60 dias, renovável), busca
@@ -151,6 +155,9 @@ export async function GET(request: NextRequest) {
         return NextResponse.redirect(new URL('/billing?upgrade=accounts', request.url));
       }
 
+      // W-64 — prefs do onboarding gravadas sem conta (user.onboarding_prefs)
+      // entram no INSERT da conta nova; a coluna é limpa logo depois.
+      const prefs = await pendingOnboardingAccountValues(userId);
       await db.insert(socialAccounts).values({
         id: randomUUID(),
         userId,
@@ -160,7 +167,9 @@ export async function GET(request: NextRequest) {
         accessToken: encrypted,
         tokenExpiresAt,
         isActive: true,
+        ...prefs.values,
       });
+      if (prefs.pending) await clearPendingOnboardingPrefs(userId);
     }
 
     return redirectTo(request, completed, 'connected');
