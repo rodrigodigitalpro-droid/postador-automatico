@@ -17,6 +17,7 @@ import {
 } from '@/components/ui/form';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { authClient } from '@/lib/auth-client';
+import { socialSignInErrorMessage } from '@/lib/social-sign-in';
 import { LEGAL_ROUTES } from '@/lib/legal';
 // W-55 — schema em lib/ para o teste travar o aceite obrigatório dos termos.
 import { registerSchema, type RegisterValues } from '@/lib/register-schema';
@@ -85,10 +86,17 @@ export default function RegisterPage() {
     try {
       setIsGoogleLoading(true);
       setError(null);
-      await authClient.signIn.social({
+      const result = await authClient.signIn.social({
         provider: 'google',
         callbackURL: '/dashboard',
       });
+      // W-68 — o Better Auth devolve { error } em vez de lançar; sem isso o
+      // botão ficava carregando para sempre.
+      const googleError = socialSignInErrorMessage(result);
+      if (googleError) {
+        setError(googleError);
+        setIsGoogleLoading(false);
+      }
     } catch {
       setError('Não foi possível autenticar com o Google. Tente novamente.');
       setIsGoogleLoading(false);

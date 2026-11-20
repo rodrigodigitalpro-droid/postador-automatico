@@ -19,6 +19,7 @@ import {
 } from '@/components/ui/form';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { authClient } from '@/lib/auth-client';
+import { socialSignInErrorMessage } from '@/lib/social-sign-in';
 import { safePath } from '@/lib/safe-redirect';
 
 const loginSchema = z.object({
@@ -69,10 +70,17 @@ function LoginForm() {
     try {
       setIsGoogleLoading(true);
       setError(null);
-      await authClient.signIn.social({
+      const result = await authClient.signIn.social({
         provider: 'google',
         callbackURL: safePath(searchParams.get('redirect')),
       });
+      // W-68 — o Better Auth devolve { error } em vez de lançar; sem isso o
+      // botão ficava carregando para sempre.
+      const googleError = socialSignInErrorMessage(result);
+      if (googleError) {
+        setError(googleError);
+        setIsGoogleLoading(false);
+      }
     } catch {
       setError('Não foi possível autenticar com o Google. Tente novamente.');
       setIsGoogleLoading(false);
