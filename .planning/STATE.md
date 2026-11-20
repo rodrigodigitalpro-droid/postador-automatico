@@ -1,16 +1,16 @@
 ---
 gsd_state_version: 1.0
 milestone: melhorias-m217-w67
-milestone_name: — Branch de melhorias M-217…M-232 + W-45…W-67 (só recursos gratuitos)
+milestone_name: — Branch de melhorias M-217…M-238 + W-45…W-68 (só recursos gratuitos)
 status: Código pronto e commitado na branch melhorias/m217-w67 — NÃO deployado (nem motor, nem web); migração 0022 NÃO aplicada no banco
 stopped_at: Itens M-217…M-232 (motor) e W-45…W-61, W-63…W-67 (web) commitados um a um em melhorias/m217-w67; testes verdes (motor 145 arquivos / 2134 testes + 2 skipped; web 27 arquivos / 196 testes). Pendente com o dono: migração 0022, push (Vercel) e npm run deploy (motor).
-last_updated: "2026-11-19T22:30:00.000Z"
+last_updated: "2026-11-20T00:30:00.000Z"
 last_activity: 2026-11-19
 progress:
   total_phases: 1
   completed_phases: 0
-  total_plans: 38
-  completed_plans: 38
+  total_plans: 45
+  completed_plans: 45
   percent: 100
 ---
 
@@ -41,12 +41,16 @@ Motor: M-217 publicação incerta fail-closed · M-218 retry de tema genérico n
        M-226 prompts sem contradição · M-227 CTA de pergunta fechada + 1º comentário · M-228 bandit de CTA
        M-229 migração 0022 + insights por conta · M-230 janelas adaptativas V2 · M-231 recomendações no relatório
        M-232 .env.example completo + teste de contrato
+       M-233 teto de 5 hashtags · M-234 1ª linha ≤ 125 · M-235 legenda PT-BR queimada no tweet-reel
+       M-236 gancho curto + área segura do overlay · M-237 card final com pergunta + emenda do replay
+       M-238 ponte Agent-Reach → radar (task ingest-external-candidates)
 Web:   W-45 alertas só admin · W-46 paywall da estratégia + radar do dono · W-47 /engajar no matcher · W-48 presign com cota
        W-49 checkout sem duplicar assinatura · W-50 erros sem mensagem crua · W-51 headers de segurança
        W-52 e-mail de auth com alerta · W-53 exclusão de conta completa (LGPD) · W-54 SEO · W-55 páginas legais (rascunho)
        W-56 onboarding · W-57 base de UX · W-58 funil no /admin · W-59 sessão em cache · W-60 auto-refresh adaptativo
        W-61 períodos no /insights · W-63 rate limit em banco (0022) · W-64 prefs do onboarding (0022)
        W-65 teto diário da estratégia (0022) · W-66 CI do web com testes + ESLint · W-67 remove driver Neon + docs Supabase
+       W-68 erro do login com Google não trava o botão
 ```
 
 ---
@@ -67,6 +71,7 @@ Web:   W-45 alertas só admin · W-46 paywall da estratégia + radar do dono · 
 | Next.js 15 para dashboard | Frontend + API unificados, deploy Vercel simples |
 | Better Auth em vez de Clerk | Sem custo por usuário, open source |
 | Supabase Postgres (free) + Drizzle ORM | Substituiu o Neon após a cota estourar (M-177); schema canônico em `web/db/schema.ts`, espelho em `src/db/schema.ts` |
+| Tweet-reel SEM narração/voz/TTS (decisão do dono, 2026-11-19) | É o formato que mais performa (alcance mediano ~145 vs ~5 da imagem); melhorias só por texto na tela (M-235 legenda, M-236 gancho, M-237 card final) |
 | Mudança de comportamento arriscada atrás de flag com default seguro | Flags lidas por `envFlag`/`envInt`/`envEnum` (`src/config/env.ts`); inventário por NOME em `.env.example` (teste de contrato M-232) |
 
 ### Architectural Constraints
@@ -101,6 +106,19 @@ Web:   W-45 alertas só admin · W-46 paywall da estratégia + radar do dono · 
    - `INSIGHTS_REEL_METRICS` — default on; pôr off se a Graph não devolver views/ig_reels_avg_watch_time (M-229)
    - `ADAPTIVE_WINDOWS_V2` — off/shadow/on, default shadow (M-230)
    - `STRATEGY_DAILY_LIMIT` — default 5, na Vercel (W-65)
+   - `MAX_HASHTAGS` — default 5 (M-233); só definir se quiser outro teto
+   - `FIRST_LINE_GUARD` — default on (M-234); medir pela linha de log `[tweet-reel-copy] M-234 primeira linha:`
+   - `TWEET_REEL_SUBTITLES` — default off (M-235; +1 chamada Gemini por reel, modelo `GEMINI_TRANSCRIBE_MODEL`)
+   - `TWEET_REEL_HOOK_MAX_WORDS` — default 8; 0 volta ao gancho antigo de 15–25 palavras (M-236; afeta também o print do X e a 1ª linha da legenda)
+   - `TWEET_REEL_END_CARD` — default off (M-237; o card só aparece se a legenda fechar com pergunta fechada, ou seja, com `CTA_COMMENT_MODE` ou `CTA_BANDIT=on`)
+   - `AGENT_REACH_INGEST_ENABLED` — default on (kill-switch da task); `AGENT_REACH_WINDOW_HOURS` — default 48 (M-238)
+7. **(g)** **Tweet-reel (sem narração, decisão do dono):** ver as amostras e, se aprovar, ligar no Trigger.dev:
+   - Legenda M-235 → `TWEET_REEL_SUBTITLES=on`. Amostras: `C:\Users\RODRIG~1\AppData\Local\Temp\claude\6e588d63bb0d7d2d\6eb828d2-0567-413e-9cad-a35beb9d72a8\scratchpad\amostra-tweet-reel-legenda.mp4` e `...\scratchpad\amostra-tweet-reel-legenda-meio.png`.
+   - Card final M-237 → `TWEET_REEL_END_CARD=on`. Amostras: `...\scratchpad\m237\sample.mp4`, `...\scratchpad\m237\f_card.png`, `...\scratchpad\m237\strip.png`.
+   - Overlay M-236 (já no default): `...\scratchpad\m236-curto.png` e `...\scratchpad\m236-puro.png`. (O scratchpad é temporário: copiar as amostras para fora se quiser guardá-las.)
+8. **(h)** **Ponte Agent-Reach (M-238):** exige o deploy do motor (a task `ingest-external-candidates` é nova) e o PC ligado. Confirmar de qual ambiente é a `TRIGGER_SECRET_KEY` do `.env` da raiz; testar uma vez com `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\agent-reach-bridge.ps1 --send --limit 2` e conferir a linha em `radar_runs` (trigger `agent-reach-x`); depois decidir se registra no Agendador de Tarefas os dois `schtasks` (09:00 e 18:00) documentados no topo de `scripts/agent-reach-bridge.ps1`.
+9. **(i)** **Refazer o login do Instagram no Agent-Reach** — está bloqueado por senha; só o dono pode entrar.
+10. **(j)** Lane web: aplicar em `web/lib/caption-preview.ts` o mesmo teto de 5 hashtags do M-233 (a prévia "Ver como vai sair" ainda pode mostrar mais tags que o publicado). Validar o W-68 no preview da Vercel.
 
 **Observação de ambiente:** `web/` tem um `.git` aninhado e obsoleto; todo git (status/diff/commit) deve ser feito pela raiz do repositório.
 

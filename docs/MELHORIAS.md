@@ -487,6 +487,12 @@ Stories diários · Cross-post para Facebook (mesma API) · Persistência do onb
 | M-230 | Janelas adaptativas V2 (alcance normalizado por formato, buckets de 2h, 1 vaga de exploração) — flag `ADAPTIVE_WINDOWS_V2` (off/shadow/on, default shadow) | M | M | P2 | — | CODADO 2026-11-19, aguardando deploy |
 | M-231 | Relatório semanal ganha até 3 recomendações por regra, sem LLM (rede quebrada, formato fraco, tipo de CTA, faixa de horário) | M | P | P2 | — | CODADO 2026-11-19, aguardando deploy |
 | M-232 | `.env.example` do motor completo (~182 vars por NOME) + teste de contrato que barra env lida no motor sem documentação | M | P | P2 | — | CODADO 2026-11-19, aguardando deploy |
+| M-233 | Teto de hashtags 8→5 na legenda final publicada (`capHashtags`/`capHashtagBlock` em `buildFullCaption`, assinatura preservada e contada; vale para posts já gravados) — env `MAX_HASHTAGS` (default 5) | M | P | P1 | — | CODADO 2026-11-19, aguardando deploy |
+| M-234 | 1ª linha da legenda ≤ 125 caracteres: regra nos prompts + `repairFirstLine` sem LLM no tweet-reel (quebra em fim de frase, nunca corta palavra) — flag `FIRST_LINE_GUARD` (default on) | M | P | P1 | — | CODADO 2026-11-19, aguardando deploy |
+| M-235 | Legenda PT-BR queimada (drawtext) da fala do clipe do X no tweet-reel, transcrita/traduzida pelo Gemini, na área segura — sem narração — flag `TWEET_REEL_SUBTITLES` (default off; +1 chamada Gemini/reel) | A | M | P1 | — | CODADO 2026-11-19, aguardando deploy |
+| M-236 | Gancho curto na frase do overlay (variante `alt` no mesmo JSON, sem truncar) + overlay do tweet-reel dentro da área segura (y 230–1440, x ≤ 850) — flag `TWEET_REEL_HOOK_MAX_WORDS` (default 8; 0 = antigo 15–25) | A | M | P1 | — | CODADO 2026-11-19, aguardando deploy |
+| M-237 | Card final do tweet-reel: a pergunta fechada da legenda nos últimos ~2 s e some nos 0,3 s finais para emendar o replay (só texto, duração igual) — flag `TWEET_REEL_END_CARD` (default off) | M | M | P2 | — | CODADO 2026-11-19, aguardando deploy |
+| M-238 | Ponte Agent-Reach → radar: `scripts/agent-reach-bridge.mjs`/`.ps1` no PC do dono busca vídeos no X inteiro e dispara a task nova `ingest-external-candidates` (não é schedule; mesmos pisos/juiz do radar) — `AGENT_REACH_INGEST_ENABLED` (default on), `AGENT_REACH_WINDOW_HOURS` (default 48); requer deploy do motor e PC ligado | M | M | P2 | — | CODADO 2026-11-19, aguardando deploy |
 
 ### §4.2 Web (W-xx)
 
@@ -549,6 +555,7 @@ Stories diários · Cross-post para Facebook (mesma API) · Persistência do onb
 | W-65 | Teto diário de `generateStrategy` com reserva atômica — `STRATEGY_DAILY_LIMIT` (default 5); requer 0022 | M | P | P1 | — | CODADO 2026-11-19, aguardando deploy |
 | W-66 | CI do web roda vitest + ESLint de verdade; drift check do schema cobre `uuid` | M | P | P2 | — | CODADO 2026-11-19, aguardando deploy |
 | W-67 | Remove `@neondatabase/serverless`; `DEPLOY.md`, `SCHEMA-SYNC.md` e `.env.example` alinhados ao Supabase + teste de inventário de env | M | P | P2 | — | CODADO 2026-11-19, aguardando deploy |
+| W-68 | Login/cadastro com Google: erro devolvido por `signIn.social` (sem `data.url`) para o loading e mostra mensagem amigável (`socialSignInErrorMessage`) | M | P | P1 | — | CODADO 2026-11-19, aguardando deploy |
 
 ### §4.3 Infra / Operação (I-xx)
 
