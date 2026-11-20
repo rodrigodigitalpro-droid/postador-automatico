@@ -27,6 +27,7 @@ import path from "path";
 import os from "os";
 import { captionFontClause } from "./video-builder.js";
 import { buildSubtitleDrawtext, type SubtitleCue } from "./tweet-reel-subtitles.js";
+import { buildEndCardDrawtext } from "./tweet-reel-end-card.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -145,6 +146,11 @@ export interface BuildTweetReelParams {
    * Ausente/vazio = reel sem legenda, idêntico ao de antes.
    */
   subtitles?: SubtitleCue[] | null;
+  /**
+   * M-237 — pergunta FECHADA do card final (endCardQuestionFromCaption, só com
+   * TWEET_REEL_END_CARD on). Ausente/null = reel idêntico ao de antes.
+   */
+  endCardQuestion?: string | null;
 }
 
 /**
@@ -189,10 +195,15 @@ export function buildTweetReelArgs(opts: {
   hasEmbeddedAudio: boolean;
   maxSeconds: number;
   subtitlesFilter?: string | null;
+  /** M-237 — drawtext do card final; vazio/ausente = comando de antes. */
+  endCardFilter?: string | null;
 }): string[] {
   const { videoPath, audioPath, overlayPath, out, hasEmbeddedAudio, maxSeconds } =
     opts;
-  const sub = opts.subtitlesFilter ? `,${opts.subtitlesFilter}` : "";
+  // M-237 — o card final entra depois da legenda (por cima dela, se cruzarem).
+  const sub =
+    (opts.subtitlesFilter ? `,${opts.subtitlesFilter}` : "") +
+    (opts.endCardFilter ? `,${opts.endCardFilter}` : "");
   // Fonte do áudio: faixa DASH separada (reddit) se fornecida; senão o áudio
   // embutido no próprio clipe; senão nada (reel mudo — nunca quebra).
   const separateAudio = !!audioPath && audioPath.length > 0;
@@ -311,7 +322,8 @@ export function buildTweetReelArgs(opts: {
 export async function buildTweetReel(
   params: BuildTweetReelParams
 ): Promise<TweetReelResult> {
-  const { videoPath, audioPath, overlayPng, jobId, subtitles } = params;
+  const { videoPath, audioPath, overlayPng, jobId, subtitles, endCardQuestion } =
+    params;
   const MAX_SECONDS = maxSeconds();
   const MIN_SECONDS = minSeconds();
   const sourceSeconds = await probeDurationSeconds(videoPath);
@@ -350,6 +362,14 @@ export async function buildTweetReel(
       subtitles && subtitles.length > 0
         ? buildSubtitleDrawtext(subtitles, captionFontClause())
         : "";
+    // M-237 — card final com a pergunta da legenda. A duração do reel é a do
+    // fonte limitada ao teto; probe null → sem card (sem medida não há como
+    // ancorar os últimos 2 s). Duração do reel inalterada (+0 s).
+    const reelSeconds =
+      sourceSeconds === null ? null : Math.min(sourceSeconds, MAX_SECONDS);
+    const endCardFilter = endCardQuestion
+      ? buildEndCardDrawtext(endCardQuestion, reelSeconds, captionFontClause())
+      : "";
     const args = buildTweetReelArgs({
       videoPath,
       audioPath,
@@ -358,6 +378,7 @@ export async function buildTweetReel(
       hasEmbeddedAudio,
       maxSeconds: MAX_SECONDS,
       subtitlesFilter,
+      endCardFilter,
     });
 
     await execFileAsync(ffmpegBin(), args, { maxBuffer: 256 * 1024 * 1024 });

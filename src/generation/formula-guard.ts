@@ -202,6 +202,24 @@ export function classifyCta(caption: string): CtaKind {
   return "none";
 }
 
+/**
+ * PURA — M-237: o texto EXATO da CTA fechada da legenda (a frase final da
+ * última linha do autor), para o card final do tweet-reel repetir a MESMA
+ * pergunta na tela. null quando o fecho não é pergunta/comando fechado —
+ * pergunta aberta, salvar, seguir ou post sem CTA (cota M-201): sem pergunta
+ * fácil na legenda, a tela também não pergunta.
+ */
+export function extractClosedCtaText(caption: string): string | null {
+  if (classifyCta(caption) !== "closed_question") return null;
+  const ultima = ultimaLinhaDoAutor(caption);
+  const frases = ultima.split(/(?<=[.!?])\s+/).filter((f) => f.trim());
+  const final = (frases[frases.length - 1] ?? ultima).trim();
+  // Comando sem "?" ('Quer o prompt? Comenta "EU QUERO".') — a frase final
+  // sozinha ("Comenta "EU QUERO".") perde o contexto; vale a linha inteira.
+  const texto = final.includes("?") ? final : ultima.trim();
+  return texto.length > 0 ? texto : null;
+}
+
 /** Normaliza para comparar fórmula (não conteúdo): minúsculas, sem acento. */
 function chaveDeForma(s: string): string {
   return (s || "")

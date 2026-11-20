@@ -64,6 +64,10 @@ import {
 } from "../src/media/story-variant.js";
 import { formatHashtags, fallbackHashtags } from "../src/orchestration/publication-row.js";
 import { composeTweetReelCaption } from "../src/media/tweet-reel-caption.js";
+import {
+  endCardQuestionFromCaption,
+  tweetReelEndCardEnabled,
+} from "../src/media/tweet-reel-end-card.js";
 import { generateTweetReelCopy } from "../src/generation/tweet-reel-copy.js";
 import { shouldOmitCta } from "../src/generation/formula-guard.js";
 import {
@@ -437,6 +441,77 @@ export const assembleTweetReel = task({
         );
       }
 
+      // ── Legenda do post ───────────────────────────────────────────────────
+      // M-237 — gerada ANTES da montagem: o card final do vídeo repete a
+      // pergunta FECHADA desta legenda (a tela nunca pergunta outra coisa).
+      // Nada nela depende do MP4; só a ordem mudou.
+      // M-129 — LEGENDA ESPECÍFICA DA NOTÍCIA: o texto do tweet (candidate.title)
+      // É a notícia — 1 chamada Gemini gera copy própria (gancho + o que
+      // aconteceu + CTA de engajamento) + hashtags do assunto. generateTweetReelCopy
+      // NUNCA lança: qualquer falha/quota/slop → null → fallback EXATO pra
+      // legenda determinística de hoje (a montagem jamais trava pela copy). O
+      // CRÉDITO da fonte NUNCA vem da IA — o composeTweetReelCaption appenda o
+      // bloco determinístico (buildSourceCreditBlock) nos DOIS caminhos.
+      // M-201 — legendas recentes da conta alimentam o anti-fórmula: o bloco
+      // <anti_formula> lista as aberturas e as perguntas finais já usadas, e a
+      // cota de 1-em-3 sem CTA (medida nos 42 posts manuais do dono, M-186) é
+      // decidida a partir delas. Falha graciosa: erro no loader → [] → a copy
+      // sai exatamente como saía antes.
+      let recentCaptions: string[] = [];
+      try {
+        recentCaptions = [
+          ...(await loadRecentCaptionsForAccount(socialAccountId)),
+        ];
+      } catch (err) {
+        console.warn(
+          `[assemble-tweet-reel] M-201: legendas recentes indisponíveis (segue sem anti-fórmula): ${
+            err instanceof Error ? err.message : String(err)
+          }`
+        );
+      }
+      // M-228 — bandit de Thompson por tipo de CTA. Só roda quando a cota
+      // M-201 NÃO manda omitir a CTA. 'shadow' (default) só loga a escolha;
+      // 'on' passa a diretiva do braço como ctaDirective. Falha graciosa:
+      // loader devolve null → segue sem bandit (copy de antes).
+      let ctaDirective: string | undefined;
+      const banditMode = ctaBanditMode();
+      if (banditMode !== "off" && !shouldOmitCta(recentCaptions)) {
+        const stats = await loadCtaArmStats(socialAccountId);
+        if (stats) {
+          const escolha = chooseCtaArmForAccount(stats, socialAccountId);
+          console.info(
+            `[assemble-tweet-reel] M-228 cta-bandit mode=${banditMode} arm=${escolha.arm} reason=${escolha.reason} ${formatCtaArmStats(stats)}`
+          );
+          if (banditMode === "on") ctaDirective = ctaDirectiveForArm(escolha.arm);
+        }
+      }
+      const generatedCopy = await generateTweetReelCopy({
+        tweetText: candidate.title ?? "",
+        phrase,
+        author: candidate.author,
+        niche,
+        recentCaptions,
+        ctaDirective,
+      });
+      const caption = composeTweetReelCaption(generatedCopy, {
+        phrase,
+        author: candidate.author,
+        sourcePlatform: candidate.sourcePlatform,
+        sourceUrl: candidate.sourceUrl,
+      });
+
+      // M-237 — card final com pergunta fácil + emenda do replay. Flag
+      // TWEET_REEL_END_CARD (default off). Sem CTA fechada na legenda
+      // (aberta, salvar ou cota M-201 sem CTA) → null → reel de antes.
+      const endCardQuestion = tweetReelEndCardEnabled()
+        ? endCardQuestionFromCaption(caption)
+        : null;
+      if (endCardQuestion) {
+        console.log(
+          `[assemble-tweet-reel] M-237: card final com a pergunta "${endCardQuestion}"`
+        );
+      }
+
       // ── Monta o reel letterboxed ──────────────────────────────────────────
       const reelResult = await buildTweetReel({
         videoPath,
@@ -444,6 +519,7 @@ export const assembleTweetReel = task({
         overlayPng,
         jobId: candidateId,
         subtitles,
+        endCardQuestion,
       });
       const mp4 = reelResult.buffer;
       // M-164 — corte NUNCA mais é surpresa no ar (caso real: final da copa
@@ -548,60 +624,6 @@ export const assembleTweetReel = task({
       }
 
       // ── Publicação na fila (default 'pending' — revisão humana) ───────────
-      // M-129 — LEGENDA ESPECÍFICA DA NOTÍCIA: o texto do tweet (candidate.title)
-      // É a notícia — 1 chamada Gemini gera copy própria (gancho + o que
-      // aconteceu + CTA de engajamento) + hashtags do assunto. generateTweetReelCopy
-      // NUNCA lança: qualquer falha/quota/slop → null → fallback EXATO pra
-      // legenda determinística de hoje (a montagem jamais trava pela copy). O
-      // CRÉDITO da fonte NUNCA vem da IA — o composeTweetReelCaption appenda o
-      // bloco determinístico (buildSourceCreditBlock) nos DOIS caminhos.
-      // M-201 — legendas recentes da conta alimentam o anti-fórmula: o bloco
-      // <anti_formula> lista as aberturas e as perguntas finais já usadas, e a
-      // cota de 1-em-3 sem CTA (medida nos 42 posts manuais do dono, M-186) é
-      // decidida a partir delas. Falha graciosa: erro no loader → [] → a copy
-      // sai exatamente como saía antes.
-      let recentCaptions: string[] = [];
-      try {
-        recentCaptions = [
-          ...(await loadRecentCaptionsForAccount(socialAccountId)),
-        ];
-      } catch (err) {
-        console.warn(
-          `[assemble-tweet-reel] M-201: legendas recentes indisponíveis (segue sem anti-fórmula): ${
-            err instanceof Error ? err.message : String(err)
-          }`
-        );
-      }
-      // M-228 — bandit de Thompson por tipo de CTA. Só roda quando a cota
-      // M-201 NÃO manda omitir a CTA. 'shadow' (default) só loga a escolha;
-      // 'on' passa a diretiva do braço como ctaDirective. Falha graciosa:
-      // loader devolve null → segue sem bandit (copy de antes).
-      let ctaDirective: string | undefined;
-      const banditMode = ctaBanditMode();
-      if (banditMode !== "off" && !shouldOmitCta(recentCaptions)) {
-        const stats = await loadCtaArmStats(socialAccountId);
-        if (stats) {
-          const escolha = chooseCtaArmForAccount(stats, socialAccountId);
-          console.info(
-            `[assemble-tweet-reel] M-228 cta-bandit mode=${banditMode} arm=${escolha.arm} reason=${escolha.reason} ${formatCtaArmStats(stats)}`
-          );
-          if (banditMode === "on") ctaDirective = ctaDirectiveForArm(escolha.arm);
-        }
-      }
-      const generatedCopy = await generateTweetReelCopy({
-        tweetText: candidate.title ?? "",
-        phrase,
-        author: candidate.author,
-        niche,
-        recentCaptions,
-        ctaDirective,
-      });
-      const caption = composeTweetReelCaption(generatedCopy, {
-        phrase,
-        author: candidate.author,
-        sourcePlatform: candidate.sourcePlatform,
-        sourceUrl: candidate.sourceUrl,
-      });
       // Hashtags: as GERADAS (específicas da notícia, já sanitizadas — denylist
       // + teto de 5 no tweet-reel-copy, M-233) quando a copy veio E sobrou tag após a
       // limpeza; senão o fallback do nicho.
