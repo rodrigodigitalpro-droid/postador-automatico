@@ -1,7 +1,7 @@
 // trigger/collect-insights.ts
 import { schedules, logger } from "@trigger.dev/sdk";
 import { randomUUID } from "node:crypto";
-import { and, eq, gte, inArray, isNotNull, isNull, desc } from "drizzle-orm";
+import { and, eq, gte, inArray, isNotNull, desc } from "drizzle-orm";
 import { db } from "../src/db/client.js";
 import {
   publications,
@@ -24,8 +24,16 @@ import {
   ThreadsInsightsScopeError,
 } from "../src/intelligence/threads-insights.js";
 import { decryptToken } from "../src/crypto/token-crypto.js";
+import { selectInsightsBatchPerAccount } from "../src/intelligence/insights-selection.js";
+import { envFlag } from "../src/config/env.js";
 
 const BATCH_LIMIT = 40;
+/**
+ * M-229 — cota POR CONTA do lote de métricas (IG por conta social; Threads
+ * por dono). Posts das últimas 72h entram sempre, além da cota.
+ */
+const PER_ACCOUNT_LIMIT = 20;
+const RECENT_HOURS = 72;
 /** Janela de coleta: posts publicados nos últimos N dias (engajamento ainda cresce). */
 const COLLECT_WINDOW_DAYS = 30;
 
@@ -36,10 +44,13 @@ const COLLECT_WINDOW_DAYS = 30;
  *
  * INSTAGRAM: publicações status='published' COM platformMediaId, publicadas nos
  * últimos 30 dias → atualiza reach/likes/comments/saves/shares + engagementRate
- * + permalink (M-110).
+ * + permalink (M-110). M-229: lote POR CONTA (72h sempre + rodízio pela coleta
+ * mais antiga), contas carregadas uma vez, e em reel views + tempo médio
+ * assistido (flag INSIGHTS_REEL_METRICS, default ON; requer a migração 0022).
  * THREADS (M-110): alvos 'threads' publicados com media id em publication_targets
- * cujo post-pai ainda não tem métricas → mapeia views/likes/replies/reposts+
- * quotes pras MESMAS colunas + permalink. Mesma janela/limite do IG.
+ * → mapeia views/likes/replies/reposts+quotes para publication_targets (M-229,
+ * por rede, inclusive multi-rede) e, em post Threads-ONLY, também para
+ * publications + permalink. Mesma janela/seleção por conta do IG.
  * Erros são isolados POR ITEM (uma falha não derruba o lote). O token é lido do
  * banco (cifrado em repouso) e NUNCA é logado.
  *
@@ -54,8 +65,26 @@ export const collectInsightsTask = schedules.task({
       Date.now() - COLLECT_WINDOW_DAYS * 24 * 60 * 60 * 1000
     );
 
-    const rows = await db
-      .select()
+    // M-229 — flag das métricas de reel (views + tempo médio assistido).
+    // Default ON; só tem efeito com a migration 0022 aplicada (colunas
+    // publications.views / avg_watch_ms).
+    const reelMetricsOn = envFlag("INSIGHTS_REEL_METRICS", true);
+
+    // M-229 — candidatos da janela INTEIRA (só colunas leves) e seleção POR
+    // CONTA em memória: antes eram os 40 posts globais mais recentes, e a
+    // conta que mais publicava monopolizava o lote.
+    const candidates = await db
+      .select({
+        id: publications.id,
+        socialAccountId: publications.socialAccountId,
+        platformMediaId: publications.platformMediaId,
+        format: publications.format,
+        permalink: publications.permalink,
+        views: publications.views,
+        avgWatchMs: publications.avgWatchMs,
+        publishedAt: publications.publishedAt,
+        metricsCollectedAt: publications.metricsCollectedAt,
+      })
       .from(publications)
       .where(
         and(
@@ -64,21 +93,38 @@ export const collectInsightsTask = schedules.task({
           gte(publications.publishedAt, cutoff)
         )
       )
-      .orderBy(desc(publications.publishedAt))
-      .limit(BATCH_LIMIT);
+      .orderBy(desc(publications.publishedAt));
 
-    logger.info("collect-insights: lote selecionado", { count: rows.length });
+    const rows = selectInsightsBatchPerAccount(
+      candidates.map((c) => ({ ...c, groupKey: c.socialAccountId })),
+      { now: new Date(), recentHours: RECENT_HOURS, perAccountLimit: PER_ACCOUNT_LIMIT }
+    );
+
+    logger.info("collect-insights: lote selecionado", {
+      count: rows.length,
+      candidates: candidates.length,
+    });
+
+    // M-229 — contas carregadas UMA vez (antes: 1 SELECT por post, N+1).
+    const accountIds = [...new Set(rows.map((r) => r.socialAccountId))];
+    const accountById = new Map(
+      (accountIds.length > 0
+        ? await db
+            .select()
+            .from(socialAccounts)
+            .where(inArray(socialAccounts.id, accountIds))
+        : []
+      ).map((a) => [a.id, a])
+    );
+    // Token decifrado uma vez por conta.
+    const tokenByAccount = new Map<string, string>();
 
     let collected = 0;
     let failed = 0;
 
     for (const pub of rows) {
       try {
-        const [account] = await db
-          .select()
-          .from(socialAccounts)
-          .where(eq(socialAccounts.id, pub.socialAccountId))
-          .limit(1);
+        const account = accountById.get(pub.socialAccountId);
 
         if (!account) {
           throw new Error(`conta social ${pub.socialAccountId} não encontrada`);
@@ -89,8 +135,15 @@ export const collectInsightsTask = schedules.task({
           continue;
         }
 
-        const token = decryptToken(account.accessToken);
-        const metrics = await fetchMediaInsights(pub.platformMediaId!, token);
+        let token = tokenByAccount.get(account.id);
+        if (token === undefined) {
+          token = decryptToken(account.accessToken);
+          tokenByAccount.set(account.id, token);
+        }
+        const isReel = pub.format === "reel";
+        const metrics = await fetchMediaInsights(pub.platformMediaId!, token, {
+          reelMetrics: reelMetricsOn && isReel,
+        });
         const engagementRate = computeEngagementRate(metrics);
 
         await db
@@ -108,6 +161,14 @@ export const collectInsightsTask = schedules.task({
             // M-110 #permalink — link real do post no IG, coletado de graça no
             // mesmo GET de campos. Só sobrescreve se veio (?? mantém o anterior).
             permalink: metrics.permalink ?? pub.permalink,
+            // M-229 — métricas de reel: só com a flag ON e se é reel; a 3ª
+            // chamada falhando (null) mantém o valor anterior.
+            ...(reelMetricsOn && isReel
+              ? {
+                  views: metrics.views ?? pub.views,
+                  avgWatchMs: metrics.avgWatchMs ?? pub.avgWatchMs,
+                }
+              : {}),
             metricsCollectedAt: new Date(),
           })
           .where(eq(publications.id, pub.id));
@@ -116,6 +177,7 @@ export const collectInsightsTask = schedules.task({
         logger.info("collect-insights: métricas coletadas", {
           publicationId: pub.id,
           reach: metrics.reach,
+          views: metrics.views ?? null,
           engagementRate,
         });
       } catch (error) {
@@ -142,12 +204,18 @@ export const collectInsightsTask = schedules.task({
     let threadsFailed = 0;
     let threadsScopeDenied = 0;
     try {
-      const threadsRows = await db
+      const threadsCandidates = await db
         .select({
+          targetId: publicationTargets.id,
           publicationId: publicationTargets.publicationId,
           threadsMediaId: publicationTargets.platformMediaId,
           userId: publications.userId,
           permalink: publications.permalink,
+          // M-229 — com âncora do IG = post multi-rede: as colunas de
+          // publications ficam com o IG; o Threads grava só no próprio alvo.
+          igMediaId: publications.platformMediaId,
+          publishedAt: publications.publishedAt,
+          metricsCollectedAt: publications.metricsCollectedAt,
         })
         .from(publicationTargets)
         .innerJoin(
@@ -159,23 +227,29 @@ export const collectInsightsTask = schedules.task({
             eq(publicationTargets.platform, "threads"),
             eq(publicationTargets.status, "published"),
             isNotNull(publicationTargets.platformMediaId),
-            // M-110 (fix de review) — SÓ posts Threads-ONLY (sem âncora do IG):
-            // num post multi-rede o loop do IG coleta e carimba primeiro, e as
-            // colunas de métrica são um conjunto só — Threads escreveria por
-            // cima (ou nunca rodaria, com o filtro antigo por metricsCollectedAt,
-            // perdendo as métricas do Threads PRA SEMPRE). Multi-rede → métricas
-            // do IG mandam (documentado; por-rede exigiria colunas próprias).
-            // E SEM filtro de "já coletado": igual ao IG, re-coleta a cada run
-            // na janela de 30d — engajamento cresce nas primeiras 48h.
-            isNull(publications.platformMediaId),
+            // M-110 (fix de review) → M-229: antes só posts Threads-ONLY entravam
+            // (num multi-rede as colunas de publications são do IG e o Threads
+            // escreveria por cima), e as métricas do Threads de post multi-rede
+            // eram perdidas. Agora TODOS entram: as métricas do Threads vão para
+            // publication_targets (colunas por rede, migração 0022) e só o
+            // Threads-ONLY também escreve em publications. SEM filtro de "já
+            // coletado": re-coleta na janela de 30d (rodízio por dono abaixo).
             gte(publications.publishedAt, cutoff)
           )
         )
-        .orderBy(desc(publications.publishedAt))
-        .limit(BATCH_LIMIT);
+        .orderBy(desc(publications.publishedAt));
+
+      // M-229 — mesma seleção por conta do IG, agrupada pelo DONO (o token do
+      // Threads é por usuário). Em multi-rede o metricsCollectedAt do post é o
+      // carimbo do IG — proxy aceitável de "coletado há quanto tempo".
+      const threadsRows = selectInsightsBatchPerAccount(
+        threadsCandidates.map((c) => ({ ...c, groupKey: c.userId })),
+        { now: new Date(), recentHours: RECENT_HOURS, perAccountLimit: PER_ACCOUNT_LIMIT }
+      );
 
       logger.info("collect-insights: lote Threads selecionado", {
         count: threadsRows.length,
+        candidates: threadsCandidates.length,
       });
 
       // Cache do token da conta Threads por usuário (evita decifrar/consultar a
@@ -213,22 +287,38 @@ export const collectInsightsTask = schedules.task({
           const metrics = await fetchThreadsMetrics(t.threadsMediaId!, token);
           const engagementRate = computeEngagementRate(metrics);
 
+          // M-229 — métricas POR REDE no alvo do Threads (sempre, inclusive
+          // em post multi-rede, onde antes eram descartadas).
           await db
-            .update(publications)
+            .update(publicationTargets)
             .set({
               reach: metrics.reach,
               likes: metrics.likes,
               comments: metrics.comments,
-              // Threads não tem "saves"; shares = reposts+quotes (ver
-              // threads-insights). saves fica null (não sobrescreve com 0 falso).
-              saves: metrics.saves,
               shares: metrics.shares,
-              engagementRate,
-              // M-110 #permalink — link do post no Threads (mesmo GET de campos).
-              permalink: metrics.permalink ?? t.permalink,
-              metricsCollectedAt: new Date(),
             })
-            .where(eq(publications.id, t.publicationId));
+            .where(eq(publicationTargets.id, t.targetId));
+
+          // Threads-ONLY: o post-pai também recebe (colunas de publications).
+          // Multi-rede: publications fica com o IG (não sobrescreve).
+          if (t.igMediaId === null) {
+            await db
+              .update(publications)
+              .set({
+                reach: metrics.reach,
+                likes: metrics.likes,
+                comments: metrics.comments,
+                // Threads não tem "saves"; shares = reposts+quotes (ver
+                // threads-insights). saves fica null (não sobrescreve com 0 falso).
+                saves: metrics.saves,
+                shares: metrics.shares,
+                engagementRate,
+                // M-110 #permalink — link do post no Threads (mesmo GET de campos).
+                permalink: metrics.permalink ?? t.permalink,
+                metricsCollectedAt: new Date(),
+              })
+              .where(eq(publications.id, t.publicationId));
+          }
 
           threadsCollected++;
           logger.info("collect-insights: métricas do Threads coletadas", {

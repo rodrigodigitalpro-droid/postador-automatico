@@ -33,6 +33,8 @@ export const users = pgTable(
     onboardingCompleted: boolean("onboarding_completed")
       .default(false)
       .notNull(),
+    // W-62 — preferências do onboarding (espelha web/db). Migração 0022.
+    onboardingPrefs: text("onboarding_prefs"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at")
       .defaultNow()
@@ -69,7 +71,11 @@ export const subscriptions = pgTable(
       .$onUpdate(() => new Date())
       .notNull(),
   },
-  (t) => [uniqueIndex("subscriptions_user_id_idx").on(t.userId)]
+  (t) => [
+    uniqueIndex("subscriptions_user_id_idx").on(t.userId),
+    // W-62 — lookup do webhook do Stripe (espelha web/db). Migração 0022.
+    index("subscriptions_stripe_subscription_id_idx").on(t.stripeSubscriptionId),
+  ]
 );
 
 export const socialAccounts = pgTable(
@@ -201,6 +207,10 @@ export const publications = pgTable(
     shares: integer("shares"),
     engagementRate: real("engagement_rate"),
     metricsCollectedAt: timestamp("metrics_collected_at"),
+    // M-229 — métricas de REEL (views + tempo médio assistido em ms), escritas
+    // pelo collect-insights quando INSIGHTS_REEL_METRICS está ON. Migração 0022.
+    views: integer("views"),
+    avgWatchMs: integer("avg_watch_ms"),
     // M-110 #permalink — LINK REAL do post na rede de origem (espelha web/db).
     // Escrito pelo collect-insights (IG e Threads devolvem no GET de campos, sem
     // custo extra). O histórico usa este link em vez de montar a URL do
@@ -235,6 +245,13 @@ export const publications = pgTable(
     // AUD-F5 — query quente do publish-approved (status='approved' AND
     // (scheduled_for IS NULL OR scheduled_for <= now)). Migração 0008.
     index("publications_status_scheduled_idx").on(t.status, t.scheduledFor),
+    // W-62 — histórico/insights por usuário (espelha web/db). Migração 0022.
+    index("publications_user_created_idx").on(t.userId, t.createdAt.desc()),
+    index("publications_user_status_published_idx").on(
+      t.userId,
+      t.status,
+      t.publishedAt
+    ),
   ]
 );
 
@@ -252,6 +269,9 @@ export const brandStrategies = pgTable(
     strategy: text("strategy"),
     // 'draft' | 'active'
     status: text("status").notNull().default("draft"),
+    // W-62 — teto de gerações de estratégia por janela (espelha web/db).
+    genCount: integer("gen_count").default(0).notNull(),
+    genWindowStart: timestamp("gen_window_start", { withTimezone: true }),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at")
       .defaultNow()
@@ -310,6 +330,12 @@ export const publicationTargets = pgTable(
     platformMediaId: text("platform_media_id"),
     failureReason: text("failure_reason"),
     publishedAt: timestamp("published_at"),
+    // M-229 — métricas POR REDE (o Threads grava aqui também em post
+    // multi-rede). Migração 0022.
+    reach: integer("reach"),
+    likes: integer("likes"),
+    comments: integer("comments"),
+    shares: integer("shares"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },
   (t) => [

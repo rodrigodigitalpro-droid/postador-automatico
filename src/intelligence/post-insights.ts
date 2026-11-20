@@ -58,7 +58,15 @@ export interface PostMetrics {
   // histórico usa este link em vez de MONTAR a URL a partir do platformMediaId
   // (id numérico ≠ shortcode do IG → 404). null quando a rede não devolveu.
   permalink: string | null;
+  // M-229 — métricas de REEL (3ª chamada, só com opts.reelMetrics): views e
+  // tempo médio assistido em ms (ig_reels_avg_watch_time). Opcionais: o
+  // Threads e mídias não-reel não as preenchem (ausente/null = indisponível).
+  views?: number | null;
+  avgWatchMs?: number | null;
 }
+
+/** M-229 — métricas pedidas na 3ª chamada (só reel). */
+const REEL_INSIGHT_METRICS = ["views", "ig_reels_avg_watch_time"];
 
 /** Métricas pedidas a /insights (as sempre-disponíveis vêm dos campos da mídia). */
 const INSIGHT_METRICS = ["reach", "saved", "shares", "total_interactions"];
@@ -92,6 +100,20 @@ export function parseInsightsResponse(
     reach: readMetric(raw, "reach"),
     saves: readMetric(raw, "saved"),
     shares: readMetric(raw, "shares"),
+  };
+}
+
+/**
+ * M-229 — parse PURO da resposta de /insights de REEL → views e tempo médio
+ * assistido (ms, arredondado: a Meta pode devolver fração).
+ */
+export function parseReelInsightsResponse(
+  raw: MetaInsightsResponse
+): { views: number | null; avgWatchMs: number | null } {
+  const avg = readMetric(raw, "ig_reels_avg_watch_time");
+  return {
+    views: readMetric(raw, "views"),
+    avgWatchMs: avg === null ? null : Math.round(avg),
   };
 }
 
@@ -134,10 +156,17 @@ export function computeEngagementRate(m: PostMetrics): number | null {
  * Busca e normaliza as métricas de uma mídia publicada.
  * Faz duas chamadas tolerantes a falha (campos + insights) e mescla.
  * Lança apenas se AMBAS falharem (sinal de token/permissão inválidos).
+ *
+ * M-229 — com `opts.reelMetrics`, faz uma 3ª chamada SEPARADA a /insights
+ * pedindo views + ig_reels_avg_watch_time. Separada porque uma métrica
+ * inválida derruba a chamada inteira: se a Meta recusar (versão/tipo de
+ * mídia), só views/avgWatchMs ficam null — reach/likes/etc. seguem intactos.
+ * A 3ª chamada não conta para o "ambas falharam".
  */
 export async function fetchMediaInsights(
   mediaId: string,
-  accessToken: string
+  accessToken: string,
+  opts: { reelMetrics?: boolean } = {}
 ): Promise<PostMetrics> {
   const metrics: PostMetrics = {
     reach: null,
@@ -196,6 +225,27 @@ export async function fetchMediaInsights(
 
   if (!fieldsOk && !insightsOk) {
     throw new Error(`post-insights: falha ao buscar métricas da mídia ${mediaId}`);
+  }
+
+  // 3) M-229 — métricas de REEL (views, tempo médio assistido). Tolerante:
+  // qualquer falha deixa só estes dois campos null.
+  if (opts.reelMetrics) {
+    metrics.views = null;
+    metrics.avgWatchMs = null;
+    try {
+      const reelUrl =
+        `${META_API_BASE}/${mediaId}/insights` +
+        `?metric=${REEL_INSIGHT_METRICS.join(",")}&access_token=${accessToken}`;
+      const res = await fetch(reelUrl, { signal: AbortSignal.timeout(15_000) });
+      if (res.ok) {
+        const data = (await res.json()) as MetaInsightsResponse;
+        const parsed = parseReelInsightsResponse(data);
+        metrics.views = parsed.views;
+        metrics.avgWatchMs = parsed.avgWatchMs;
+      }
+    } catch {
+      // ignora — métricas de reel são bônus, não derrubam a coleta
+    }
   }
 
   return metrics;

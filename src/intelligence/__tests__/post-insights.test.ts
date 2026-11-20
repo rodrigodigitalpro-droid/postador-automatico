@@ -1,8 +1,10 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import {
   parseInsightsResponse,
   parseMediaFields,
   computeEngagementRate,
+  parseReelInsightsResponse,
+  fetchMediaInsights,
   type PostMetrics,
 } from "../post-insights.js";
 
@@ -91,5 +93,93 @@ describe("computeEngagementRate", () => {
   it("trata métricas parcialmente conhecidas como zero nas interações", () => {
     const rate = computeEngagementRate(m({ reach: 100, likes: 10 }));
     expect(rate).toBeCloseTo(0.1, 5);
+  });
+});
+
+// ── M-229 — métricas de REEL (views + tempo médio assistido) ──
+describe("parseReelInsightsResponse (M-229)", () => {
+  it("extrai views e ig_reels_avg_watch_time (ms arredondado)", () => {
+    const parsed = parseReelInsightsResponse({
+      data: [
+        { name: "views", values: [{ value: 5400 }] },
+        { name: "ig_reels_avg_watch_time", values: [{ value: 8123.6 }] },
+      ],
+    });
+    expect(parsed.views).toBe(5400);
+    expect(parsed.avgWatchMs).toBe(8124);
+  });
+
+  it("retorna null quando as métricas não vieram", () => {
+    const parsed = parseReelInsightsResponse({});
+    expect(parsed.views).toBeNull();
+    expect(parsed.avgWatchMs).toBeNull();
+  });
+});
+
+describe("fetchMediaInsights — 3ª chamada de reel (M-229)", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function jsonRes(body: unknown, ok = true): Response {
+    return { ok, json: async () => body } as unknown as Response;
+  }
+
+  /** fetch falso: campos e /insights base respondem; reel conforme `reel`. */
+  function stubFetch(reel: "ok" | "http-error" | "throw") {
+    const fn = vi.fn(async (url: string) => {
+      if (url.includes("ig_reels_avg_watch_time")) {
+        if (reel === "throw") throw new Error("timeout");
+        if (reel === "http-error") return jsonRes({ error: { message: "x" } }, false);
+        return jsonRes({
+          data: [
+            { name: "views", values: [{ value: 900 }] },
+            { name: "ig_reels_avg_watch_time", values: [{ value: 4200 }] },
+          ],
+        });
+      }
+      if (url.includes("/insights")) {
+        return jsonRes({
+          data: [
+            { name: "reach", values: [{ value: 700 }] },
+            { name: "saved", values: [{ value: 7 }] },
+            { name: "shares", values: [{ value: 3 }] },
+          ],
+        });
+      }
+      return jsonRes({ like_count: 50, comments_count: 4, permalink: "https://ig/p/X/" });
+    });
+    vi.stubGlobal("fetch", fn);
+    return fn;
+  }
+
+  it("grava views/avgWatchMs quando a chamada de reel responde", async () => {
+    stubFetch("ok");
+    const m = await fetchMediaInsights("123", "tok", { reelMetrics: true });
+    expect(m.views).toBe(900);
+    expect(m.avgWatchMs).toBe(4200);
+    expect(m.reach).toBe(700);
+    expect(m.likes).toBe(50);
+  });
+
+  it.each(["http-error", "throw"] as const)(
+    "chamada de reel falhando (%s) não derruba as demais métricas",
+    async (mode) => {
+      stubFetch(mode);
+      const m = await fetchMediaInsights("123", "tok", { reelMetrics: true });
+      expect(m.views).toBeNull();
+      expect(m.avgWatchMs).toBeNull();
+      expect(m.reach).toBe(700);
+      expect(m.saves).toBe(7);
+      expect(m.likes).toBe(50);
+      expect(m.permalink).toBe("https://ig/p/X/");
+    }
+  );
+
+  it("sem reelMetrics não faz a 3ª chamada", async () => {
+    const fn = stubFetch("ok");
+    const m = await fetchMediaInsights("123", "tok");
+    expect(fn).toHaveBeenCalledTimes(2);
+    expect(m.views).toBeUndefined();
   });
 });

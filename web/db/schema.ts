@@ -6,6 +6,7 @@ import {
   boolean,
   timestamp,
   uuid,
+  bigint,
   index,
   uniqueIndex,
 } from 'drizzle-orm/pg-core';
@@ -26,6 +27,8 @@ export const users = pgTable(
     image: text('image'),
     // Adicionado na Fase 8 — espelha additionalFields.onboardingCompleted do Better Auth
     onboardingCompleted: boolean('onboarding_completed').default(false).notNull(),
+    // W-62 — preferências do onboarding (JSON em texto). Migração 0022.
+    onboardingPrefs: text('onboarding_prefs'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at')
       .defaultNow()
@@ -83,14 +86,34 @@ export const accounts = pgTable(
   (t) => [index('account_user_id_idx').on(t.userId)],
 );
 
-export const verifications = pgTable('verification', {
-  id: text('id').primaryKey(),
-  identifier: text('identifier').notNull(),
-  value: text('value').notNull(),
-  expiresAt: timestamp('expires_at').notNull(),
-  createdAt: timestamp('created_at').defaultNow(),
-  updatedAt: timestamp('updated_at').$onUpdate(() => new Date()),
-});
+export const verifications = pgTable(
+  'verification',
+  {
+    id: text('id').primaryKey(),
+    identifier: text('identifier').notNull(),
+    value: text('value').notNull(),
+    expiresAt: timestamp('expires_at').notNull(),
+    createdAt: timestamp('created_at').defaultNow(),
+    updatedAt: timestamp('updated_at').$onUpdate(() => new Date()),
+  },
+  // W-62 — o Better Auth busca a verificação por identifier. Migração 0022.
+  (t) => [index('verification_identifier_idx').on(t.identifier)],
+);
+
+// W-62 — RATE LIMIT do Better Auth com storage "database" (model "rateLimit"
+// do better-auth 1.6.x: key único, count, lastRequest em epoch ms/bigint).
+// Sobrevive entre instâncias serverless, ao contrário do storage em memória.
+// Web-only: o motor não lê esta tabela (sem espelho em src/db/schema.ts).
+export const rateLimits = pgTable(
+  'rate_limit',
+  {
+    id: text('id').primaryKey(),
+    key: text('key').notNull(),
+    count: integer('count').notNull(),
+    lastRequest: bigint('last_request', { mode: 'number' }).notNull(),
+  },
+  (t) => [uniqueIndex('rate_limit_key_idx').on(t.key)],
+);
 
 // ============================================================
 // TABELAS DE DOMÍNIO (social_accounts, publications)
@@ -256,6 +279,12 @@ export const publications = pgTable(
     // engagementRate = (likes+comments+saves+shares) / max(reach,1).
     engagementRate: real('engagement_rate'),
     metricsCollectedAt: timestamp('metrics_collected_at'),
+    // ── M-229 — métricas de REEL (3ª chamada tolerante do collect-insights,
+    // flag INSIGHTS_REEL_METRICS): views e tempo médio assistido em ms
+    // (ig_reels_avg_watch_time). null = não é reel ou a Meta não devolveu.
+    // Migração 0022.
+    views: integer('views'),
+    avgWatchMs: integer('avg_watch_ms'),
     // ── M-110 #permalink — LINK REAL do post na rede de origem ──
     // Coletado junto das métricas (collect-insights): IG e Threads devolvem o
     // permalink no MESMO GET de campos da mídia (sem chamada extra). O histórico
@@ -302,6 +331,14 @@ export const publications = pgTable(
     // AUD-F5 — query quente do publish-approved no motor (status='approved' AND
     // (scheduled_for IS NULL OR scheduled_for <= now)). Migração 0008.
     index('publications_status_scheduled_idx').on(t.status, t.scheduledFor),
+    // W-62 — histórico por usuário (ORDER BY created_at DESC) e insights por
+    // usuário/status/janela de publicação. Migração 0022.
+    index('publications_user_created_idx').on(t.userId, t.createdAt.desc()),
+    index('publications_user_status_published_idx').on(
+      t.userId,
+      t.status,
+      t.publishedAt,
+    ),
   ],
 );
 
@@ -324,6 +361,12 @@ export const publicationTargets = pgTable(
     platformMediaId: text('platform_media_id'),
     failureReason: text('failure_reason'),
     publishedAt: timestamp('published_at'),
+    // M-229 — métricas POR REDE (ex.: Threads num post multi-rede, cujas
+    // colunas de publications ficam com o IG). null = não coletado. Migração 0022.
+    reach: integer('reach'),
+    likes: integer('likes'),
+    comments: integer('comments'),
+    shares: integer('shares'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
   (t) => [
@@ -534,7 +577,11 @@ export const subscriptions = pgTable(
       .$onUpdate(() => new Date())
       .notNull(),
   },
-  (t) => [uniqueIndex('subscriptions_user_id_idx').on(t.userId)],
+  (t) => [
+    uniqueIndex('subscriptions_user_id_idx').on(t.userId),
+    // W-62 — o webhook do Stripe localiza a assinatura por este id. Migração 0022.
+    index('subscriptions_stripe_subscription_id_idx').on(t.stripeSubscriptionId),
+  ],
 );
 
 // ============================================================
@@ -578,6 +625,10 @@ export const brandStrategies = pgTable(
     strategy: text('strategy'),
     // 'draft' | 'active'
     status: text('status').notNull().default('draft'),
+    // W-62 — teto de gerações de estratégia por janela (custo de IA):
+    // gerações feitas na janela corrente e o início dela. Migração 0022.
+    genCount: integer('gen_count').default(0).notNull(),
+    genWindowStart: timestamp('gen_window_start', { withTimezone: true }),
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at')
       .defaultNow()
