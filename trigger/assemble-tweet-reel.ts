@@ -51,6 +51,10 @@ import {
 import { uploadToR2 } from "../src/r2-client.js";
 import { makeR2Key } from "../src/media/r2-keys.js";
 import { extractCoverFromVideo } from "../src/media/video-cover.js";
+import {
+  countHookWords,
+  tweetReelHookMaxWords,
+} from "../src/generation/tweet-reel-hook.js";
 // M-204 — o Story recusa vídeo acima de 60s; o reel vai a 15min. Quando o
 // reel passa do teto, geramos aqui uma variante cortada com a CTA queimada.
 import {
@@ -397,6 +401,15 @@ export const assembleTweetReel = task({
       }
 
       // ── Overlay do tweet (card + frase) ───────────────────────────────────
+      // M-236 — a frase é o gancho do frame 1; frase editada à mão no painel
+      // pode passar do teto. Só AVISA (nunca corta a frase do humano).
+      const hookMax = tweetReelHookMaxWords();
+      const hookWords = countHookWords(phrase);
+      if (hookMax > 0 && hookWords > hookMax) {
+        console.warn(
+          `[assemble-tweet-reel] M-236: frase do overlay com ${hookWords} palavras (teto ${hookMax}) — gancho menos legível no 1º segundo`
+        );
+      }
       const overlayPng = await renderTweetOverlay({
         authorName,
         instagramHandle,

@@ -111,6 +111,35 @@ png1, _ = render(themes[0], 1, 6, seed_text)
 png2, _ = render(themes[0], 1, 6, seed_text)
 check(png1 is not None and png1 == png2, "render é determinístico (2 execuções → bytes idênticos)")
 
+
+# ── M-236 — overlay do tweet-reel: TODA a tinta dentro da área segura do Reels
+# (nada acima de y=230 nem abaixo de y=1440; 230 px livres à direita). Mede o
+# bounding box do canal ALPHA (o PNG é transparente fora do texto/avatar/chip).
+def _ink_bbox(args):
+    img = g.render_tweet_overlay(args, 1080, 1920, g.select_palette("inteligencia artificial"))
+    return img.getchannel("A").getbbox()
+
+
+_longa = ("Essa ferramenta de inteligência artificial gerou um comercial inteiro "
+          "em minutos e ninguém percebeu que nada daquilo foi filmado de verdade")
+for label, extra in [
+    ("card + gancho curto", {"phrase": "Isso foi 100% feito por IA", "tweet_card": True}),
+    ("card + frase longa", {"phrase": _longa, "tweet_card": True}),
+    ("frase pura", {"phrase": "Ninguém percebeu que era IA", "tweet_card": False}),
+    ("nome comprido", {"phrase": _longa, "tweet_card": True,
+                       "author_name": "Rodrigo Felix Inteligência Artificial Aplicada"}),
+]:
+    args = {"author_name": "Rodrigo Felix", "instagram_handle": "postador.ai",
+            "avatar_path": None, "show_read_caption": True}
+    args.update(extra)
+    bb = _ink_bbox(args)
+    check(bb is not None, f"overlay '{label}' tem tinta")
+    if bb is not None:
+        x0, y0, x1, y1 = bb
+        check(y0 >= g.TWEET_OVERLAY_SAFE_TOP and y1 <= g.TWEET_OVERLAY_SAFE_BOTTOM
+              and x1 <= 1080 - g.TWEET_OVERLAY_SAFE_RIGHT_FREE and x0 >= 0,
+              f"overlay '{label}' dentro da área segura (bbox={bb})")
+
 if failures:
     print(f"\n{len(failures)} FALHA(S)")
     sys.exit(1)

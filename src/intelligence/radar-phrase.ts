@@ -14,6 +14,11 @@ import { GoogleGenerativeAI } from "@google/generative-ai";
 import { withModelFallback } from "../generation/gemini-client.js";
 import { judgeGenerationConfig } from "../generation/model-fallback.js";
 import { judgeDownDefaultRelevant } from "./viral-radar.js";
+import {
+  hookPhrasePromptRule,
+  pickHookPhrase,
+  tweetReelHookMaxWords,
+} from "../generation/tweet-reel-hook.js";
 
 /** Subconjunto do candidato que o juiz/fraseador usa (título + contexto). */
 export interface PhraseCandidateInput {
@@ -41,6 +46,7 @@ export async function judgeAndPhraseBatch(
     throw new Error("GEMINI_API_KEY ausente — sem geração de frases");
   }
   const genAI = new GoogleGenerativeAI(apiKey);
+  const hookMaxWords = tweetReelHookMaxWords();
 
   // Lista numerada com título + contexto mínimo (plataforma + autor). NUNCA
   // passamos "fatos" além do título — a frase não pode alegar nada sobre o vídeo.
@@ -113,8 +119,10 @@ export async function judgeAndPhraseBatch(
     "(nesse caso ela é a melhor recontextualização POSSÍVEL caso o dono " +
     "discorde da sua avaliação e queira postar mesmo assim; escreva com o " +
     "MESMO capricho, nunca vazia, nunca um pedido de desculpas). " +
-    "Escreva UMA frase em português do Brasil, de 15 a 25 " +
-    "palavras, que RECONTEXTUALIZA o vídeo pro nicho: a tradução/leitura da " +
+    // M-236 — tamanho da frase pela flag TWEET_REEL_HOOK_MAX_WORDS (default
+    // 8): ela é o gancho na tela do tweet-reel; 0 volta ao texto de 15–25.
+    hookPhrasePromptRule(hookMaxWords) +
+    "a tradução/leitura da " +
     "piada, um reframe motivacional sobre IA, OU a ponte 'feito por IA' do " +
     "critério (e). " +
     "REGRA DURA: NUNCA invente um fato além do que o título diz. " +
@@ -133,7 +141,9 @@ export async function judgeAndPhraseBatch(
     "— julgue pelos MESMOS critérios acima (anúncio/notícia quente de IA vale " +
     "como o critério (d)). " +
     "Responda APENAS JSON válido, sem markdown, EXATAMENTE: " +
-    '{"items":[{"i":<número>,"relevant":<true|false>,"phrase":"<frase pt-BR SEMPRE preenchida>","note":"<motivo curto quando relevant=false; vazio quando true>"}]}';
+    (hookMaxWords > 0
+      ? '{"items":[{"i":<número>,"relevant":<true|false>,"phrase":"<frase pt-BR SEMPRE preenchida>","alt":"<variante ainda mais curta>","note":"<motivo curto quando relevant=false; vazio quando true>"}]}'
+      : '{"items":[{"i":<número>,"relevant":<true|false>,"phrase":"<frase pt-BR SEMPRE preenchida>","note":"<motivo curto quando relevant=false; vazio quando true>"}]}');
 
   const prompt = `Vídeos:\n${list}`;
 
@@ -161,6 +171,7 @@ export async function judgeAndPhraseBatch(
       i?: number;
       relevant?: boolean;
       phrase?: string;
+      alt?: string;
       note?: string;
     }>;
   };
@@ -183,7 +194,16 @@ export async function judgeAndPhraseBatch(
   for (const p of parsed.items ?? []) {
     const idx = Number(p.i) - 1; // itens são 1-based no prompt
     if (!Number.isInteger(idx) || idx < 0 || idx >= candidates.length) continue;
-    const phrase = typeof p.phrase === "string" ? p.phrase.trim() : "";
+    // M-236 — escolhe o gancho entre a frase e a variante curta (`alt`):
+    // a 1ª que cabe no teto; nenhuma cabe → a mais curta + aviso. NUNCA
+    // trunca (cortar no meio quebra o sentido da frase).
+    const hook = pickHookPhrase([p.phrase, p.alt], hookMaxWords);
+    if (!hook.withinLimit && hook.phrase) {
+      console.warn(
+        `[radar-phrase] M-236: frase do item ${idx + 1} com ${hook.words} palavras (teto ${hookMaxWords}) — mantida sem cortar`
+      );
+    }
+    const phrase = hook.phrase ?? "";
     // M-159 — cap na FONTE (única): o prompt pede 1 frase, mas modelo
     // desobediente pode despejar um parágrafo — 280 chars protege o card
     // (precedente do failReason: slice no assemble-tweet-reel).

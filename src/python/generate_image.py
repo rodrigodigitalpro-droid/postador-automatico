@@ -2232,6 +2232,12 @@ def _image_headline(text: str, max_chars: int = 130) -> str:
 # tinta (card + frase); a metade de baixo fica transparente pro vídeo aparecer.
 # "Leia a legenda" pequeno em cinza fica ACIMA do rodapé (opcional).
 # ---------------------------------------------------------------------------
+# M-236 — área segura do Reels (base 1080x1920; escala com a largura).
+TWEET_OVERLAY_SAFE_TOP = 230
+TWEET_OVERLAY_SAFE_BOTTOM = 1440
+TWEET_OVERLAY_SAFE_RIGHT_FREE = 230
+
+
 def render_tweet_overlay(args: dict, width: int, height: int, palette: dict) -> Image.Image:
     """PNG RGBA TRANSPARENTE 1080x1920 com o card de tweet + a frase por cima do
     clipe. Reusa os helpers da casa (make_avatar/load_inter/load_light_font).
@@ -2240,7 +2246,7 @@ def render_tweet_overlay(args: dict, width: int, height: int, palette: dict) -> 
       author_name       (str)      nome de exibição do autor (nossa conta)
       instagram_handle   (str)     @handle (sem selo de verificado)
       avatar_path        (str|null) foto de perfil; ausente → monograma
-      phrase             (str)      frase PT-BR recontextualizada (~15-25 palavras)
+      phrase             (str)      frase-gancho PT-BR (M-236: alvo ≤ 8 palavras)
       show_read_caption  (bool)     desenha "Leia a legenda" discreto na base
       tweet_card         (bool)     True = card de tweet (default); False = frase
                                     pura estilo modocaverna (sem avatar/nome)
@@ -2269,12 +2275,18 @@ def render_tweet_overlay(args: dict, width: int, height: int, palette: dict) -> 
     muted = (150, 160, 172)          # cinza do @handle (estilo tweet dark)
     shadow = (0, 0, 0, 170)
 
+    # M-236 — TODO texto dentro da ÁREA SEGURA do Reels 1080x1920 (a mesma
+    # régua da legenda M-235 em tweet-reel-subtitles.ts): nada acima de y=230
+    # nem abaixo de y=1440, e 230 px livres à direita (coluna de botões do IG
+    # cobre o que passar disso). A folga do contorno (stroke) sai da largura
+    # útil pra borda real da tinta não cruzar o limite.
+    stroke_w = max(1, int(2 * s))
     margin = int(72 * s)
     inner_x0 = margin
-    inner_x1 = width - margin
+    inner_x1 = width - int(TWEET_OVERLAY_SAFE_RIGHT_FREE * s) - stroke_w
     inner_w = inner_x1 - inner_x0
 
-    y = int(220 * s)  # começa no terço superior (abaixo da safe-zone do topo do IG)
+    y = int(TWEET_OVERLAY_SAFE_TOP * s)  # topo da área segura do IG
 
     if tweet_card:
         # ── Cabeçalho do card: avatar circular + nome bold + @handle cinza ──────
@@ -2313,7 +2325,13 @@ def render_tweet_overlay(args: dict, width: int, height: int, palette: dict) -> 
     # letterboxed começa no builder (M-111: card+frase no terço superior, clipe
     # abaixo). Sem esse teto a frase de 4 linhas encostava no vídeo.
     phrase_top_limit = int(height * 0.40)   # onde o clipe começa (builder)
-    phrase_area_h = max(int(height * 0.14), phrase_top_limit - y)
+    # M-236 — o "Leia a legenda" saiu do rodapé (y≈1730, fora da área segura e
+    # embaixo da legenda M-235, ancorada em y=1440) e passou a fechar a faixa
+    # de texto do topo: a frase cede a altura do chip.
+    rc_font = load_light_font(int(30 * s)) if show_read_caption else None
+    rc_pad_x, rc_pad_y = int(26 * s), int(14 * s)
+    rc_block_h = (line_metrics(rc_font) + 2 * rc_pad_y + int(18 * s)) if rc_font else 0
+    phrase_area_h = max(int(height * 0.14), phrase_top_limit - y - rc_block_h)
     base = int(66 * s) if tweet_card else int(76 * s)
     phrase_font, phrase_lines, lh = fit_text(
         phrase, inner_w, phrase_area_h, base, loader=lambda sz: load_inter(sz, 700)
@@ -2327,17 +2345,20 @@ def render_tweet_overlay(args: dict, width: int, height: int, palette: dict) -> 
         else:
             lx = inner_x0
         draw.text((lx, ly), line, font=phrase_font, fill=white,
-                  stroke_width=max(1, int(2 * s)), stroke_fill=shadow, anchor="la")
+                  stroke_width=stroke_w, stroke_fill=shadow, anchor="la")
 
-    # ── "Leia a legenda" discreto ACIMA do rodapé (só se a legenda tem contexto) ─
-    if show_read_caption:
-        rc_font = load_light_font(int(30 * s))
+    # ── "Leia a legenda" discreto logo ABAIXO da frase (só se a legenda tem
+    # contexto). M-236: antes ficava em height-190 (fora da área segura).
+    if rc_font is not None:
         rc_txt = "Leia a legenda"
         rc_w = draw.textlength(rc_txt, font=rc_font)
-        rc_x = (width - rc_w) / 2
-        rc_y = height - int(190 * s)  # acima da zona do rodapé/CTA do IG
+        # centrado na largura útil (dentro da área segura, nunca sob os botões)
+        rc_x = inner_x0 + (inner_w - rc_w) / 2
+        phrase_bottom = y + len(phrase_lines) * lh
+        rc_y = min(phrase_bottom + int(18 * s) + rc_pad_y,
+                   phrase_top_limit - line_metrics(rc_font) - rc_pad_y)
         # chip translúcido pra ancorar sobre o vídeo sem competir com a imagem
-        pad_x, pad_y = int(26 * s), int(14 * s)
+        pad_x, pad_y = rc_pad_x, rc_pad_y
         draw.rounded_rectangle(
             [rc_x - pad_x, rc_y - pad_y, rc_x + rc_w + pad_x, rc_y + line_metrics(rc_font) + pad_y - int(6 * s)],
             radius=int(24 * s), fill=(0, 0, 0, 130),
