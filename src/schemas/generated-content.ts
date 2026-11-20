@@ -6,10 +6,11 @@ import { z } from "zod";
  * - carousel:    has `slides` (string[]), no `script`
  * Downstream tasks (Phase 3) can narrow with switch(content.format) for full type safety.
  *
- * hashtags min(3): o prompt pede 3-6 específicas (M-125 — antes pedia 15-25 e
+ * hashtags min(3): o prompt pede 3-5 específicas (M-125 — antes pedia 15-25 e
  * um post real saiu com ~20 genéricas). min(5) rejeitaria uma saída legítima de
  * 3-4 tags e derrubaria a geração inteira. max(30) fica: excesso NÃO derruba —
- * o teto duro de 8 é aplicado depois, deterministicamente (sanitizeHashtags).
+ * o teto duro (M-233: 5, regra do Instagram) é aplicado depois,
+ * deterministicamente (sanitizeHashtags e buildFullCaption).
  */
 export const GeneratedContentSchema = z.discriminatedUnion("format", [
   z.object({

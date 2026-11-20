@@ -359,7 +359,7 @@ M-186 — EMOJI: use NO MÁXIMO 1 emoji por post, e SOMENTE quando for funcional
 </caption_rules>
 
 <hashtag_rules>
-Generate 3–6 hashtags — a tight, SPECIFIC set, NEVER a wall of tags (M-125, real published failure: a post shipped with ~20 generic hashtags and read as spam; the system hard-caps at 8 and deletes generic ones anyway, so a wall only wastes your best slots). Rules:
+Generate 3–5 hashtags — a tight, SPECIFIC set, NEVER a wall of tags (M-125, real published failure: a post shipped with ~20 generic hashtags and read as spam). M-233 — Instagram accepts AT MOST 5 hashtags per post (since Dec/2025): the system hard-caps at 5 — the identity hashtag, when required, COUNTS as one of the 5 — and deletes generic ones anyway, so extra tags only waste your best slots. Rules:
 - ALL hashtags must be directly relevant to the ${client.nicho} niche — each one must answer "would someone browsing this tag want THIS post?"
 - No generic tags like #motivation, #success, #love, #inspiration, #lifestyle, #mindset, #fyp, #viral
 - Order them MOST SPECIFIC FIRST (micro-niche → medium → at most ONE large tag): if the list ever gets trimmed, the specific ones must survive
@@ -438,7 +438,7 @@ You will receive a draft post as JSON. Critique it silently against these criter
 <constraints>
 - Keep the SAME format as the draft (and, for a carousel, the SAME style — if it is a "fio"/thread of tweet-style slides, keep it that way; if it is short phrase slides, keep those).
 - ALL content MUST remain entirely in ${language}.
-- Keep hashtags relevant and niche-specific (no generic tags); 3–6 of them, most specific first — never a wall of tags (M-125).
+- Keep hashtags relevant and niche-specific (no generic tags); 3–5 of them (M-233: Instagram caps at 5 per post), most specific first — never a wall of tags (M-125).
 - Return ONLY the improved JSON in the exact same structure as the draft. No commentary.
 - M-226 — if the draft already clears every criterion above, you MAY return it UNCHANGED: change only what makes it measurably better — never rewrite for the sake of rewriting (a gratuitous rewrite can break what was already strong).
 - If a brand_strategy / post_assignment is provided below, the rewrite MUST stay coherent with the brand voice, ICP, positioning and the post's pillar/funnel-stage/intent.

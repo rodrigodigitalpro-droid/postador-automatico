@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
   countEmojis,
   detectHardSlopInText,
@@ -7,6 +7,8 @@ import {
   fixHookAnglicisms,
   hasHardSlop,
   HASHTAG_CAP,
+  MAX_HASHTAGS_INSTAGRAM,
+  capHashtagBlock,
   sanitizeHashtags,
   stripGenericHashtags,
 } from "../anti-slop-guard.js";
@@ -211,11 +213,11 @@ describe("stripGenericHashtags (M-70)", () => {
   });
 });
 
-describe("M-125 — teto duro de hashtags (cap de 8 após a limpeza)", () => {
+describe("M-125/M-233 — teto duro de hashtags (cap de 5 após a limpeza)", () => {
   // Tags claramente de nicho (nenhuma na denylist de genéricas).
   const niche = (i: number) => `#promptengineering${i}`;
 
-  it("sanitizeHashtags corta no teto de 8 mantendo as PRIMEIRAS (mais específicas, por contrato do prompt)", () => {
+  it("sanitizeHashtags corta no teto de 5 mantendo as PRIMEIRAS (mais específicas, por contrato do prompt)", () => {
     const twelve = Array.from({ length: 12 }, (_, i) => niche(i + 1));
     const r = sanitizeHashtags(twelve);
     expect(r.hashtags).toEqual(twelve.slice(0, HASHTAG_CAP));
@@ -227,9 +229,9 @@ describe("M-125 — teto duro de hashtags (cap de 8 após a limpeza)", () => {
     const specifics = Array.from({ length: 9 }, (_, i) => niche(i + 1));
     const r = sanitizeHashtags(["#fyp", "#viral", ...specifics]);
     expect(r.removedGeneric).toEqual(["#fyp", "#viral"]);
-    // 9 específicas sobram → 8 publicam, a 9ª vai pro overflow (não some mudo).
-    expect(r.hashtags).toEqual(specifics.slice(0, 8));
-    expect(r.overflow).toEqual([specifics[8]]);
+    // 9 específicas sobram → 5 publicam, da 6ª em diante vai pro overflow (não some mudo).
+    expect(r.hashtags).toEqual(specifics.slice(0, 5));
+    expect(r.overflow).toEqual(specifics.slice(5));
   });
 
   it("lista dentro do teto passa intacta (overflow vazio)", () => {
@@ -241,7 +243,7 @@ describe("M-125 — teto duro de hashtags (cap de 8 após a limpeza)", () => {
     });
   });
 
-  it("caso real (~20 tags publicadas): evaluateGeneratedContent entrega no máx 8 e reporta o corte", () => {
+  it("caso real (~20 tags publicadas): evaluateGeneratedContent entrega no máx 5 e reporta o corte", () => {
     const twenty = Array.from({ length: 20 }, (_, i) => niche(i + 1));
     const report = evaluateGeneratedContent({
       format: "image" as const,
@@ -255,6 +257,85 @@ describe("M-125 — teto duro de hashtags (cap de 8 após a limpeza)", () => {
     // Parede de tag ESPECÍFICA não é slop de conteúdo: o cap resolve sozinho,
     // sem mandar o post pra revisão humana por causa disso.
     expect(hasHardSlop(report)).toBe(false);
+  });
+});
+
+describe("M-233 — teto de 5 hashtags do Instagram (assinatura conta)", () => {
+  const niche = (i: number) => `#promptengineering${i}`;
+  const nine = Array.from({ length: 9 }, (_, i) => niche(i + 1));
+  const envOrig = {
+    sig: process.env.SIGNATURE_HASHTAG,
+    max: process.env.MAX_HASHTAGS,
+  };
+  beforeEach(() => {
+    delete process.env.SIGNATURE_HASHTAG;
+    delete process.env.MAX_HASHTAGS;
+  });
+  afterEach(() => {
+    for (const [k, v] of [
+      ["SIGNATURE_HASHTAG", envOrig.sig],
+      ["MAX_HASHTAGS", envOrig.max],
+    ] as const) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  });
+
+  it("o teto padrão é 5 (regra do Instagram desde dez/2025)", () => {
+    expect(MAX_HASHTAGS_INSTAGRAM).toBe(5);
+    expect(HASHTAG_CAP).toBe(5);
+    expect(sanitizeHashtags(nine).hashtags).toEqual(nine.slice(0, 5));
+  });
+
+  it("9 tags + assinatura (no fim) → exatamente 5, assinatura incluída", () => {
+    process.env.SIGNATURE_HASHTAG = "#iadescomplicada";
+    const r = sanitizeHashtags([...nine, "#iadescomplicada"]);
+    expect(r.hashtags).toHaveLength(5);
+    expect(r.hashtags).toEqual([...nine.slice(0, 4), "#iadescomplicada"]);
+    expect(r.overflow).toEqual(nine.slice(4));
+  });
+
+  it("assinatura comparada sem '#', caixa e acento; duplicata não gasta vaga", () => {
+    process.env.SIGNATURE_HASHTAG = "#IADescomplicada";
+    const r = sanitizeHashtags(["iadescomplicada", ...nine, "#iadescomplicada"]);
+    expect(r.hashtags).toEqual([...nine.slice(0, 4), "iadescomplicada"]);
+  });
+
+  it("assinatura configurada mas ausente da lista → não é injetada", () => {
+    process.env.SIGNATURE_HASHTAG = "#iadescomplicada";
+    expect(sanitizeHashtags(nine).hashtags).toEqual(nine.slice(0, 5));
+  });
+
+  it("env MAX_HASHTAGS é respeitada (e valor inválido cai no default 5)", () => {
+    process.env.MAX_HASHTAGS = "3";
+    process.env.SIGNATURE_HASHTAG = "#iadescomplicada";
+    expect(sanitizeHashtags([...nine, "#iadescomplicada"]).hashtags).toEqual([
+      ...nine.slice(0, 2),
+      "#iadescomplicada",
+    ]);
+    process.env.MAX_HASHTAGS = "abc";
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect(sanitizeHashtags(nine).hashtags).toHaveLength(5);
+    warn.mockRestore();
+  });
+
+  it("capHashtagBlock: legenda final com 9 tags + assinatura → 5 com a assinatura", () => {
+    process.env.SIGNATURE_HASHTAG = "#iadescomplicada";
+    const block = [...nine, "#iadescomplicada"].join(" ");
+    const out = capHashtagBlock("Legenda sem tag.", block).split(" ");
+    expect(out).toHaveLength(5);
+    expect(out).toContain("#iadescomplicada");
+  });
+
+  it("capHashtagBlock: hashtags do CORPO consomem vagas do bloco", () => {
+    const out = capHashtagBlock("Testei o #sora e o #veo hoje.", nine.join(" "));
+    expect(out.split(" ")).toEqual(nine.slice(0, 3));
+    // Corpo já no teto → bloco some.
+    expect(capHashtagBlock("#a #b #c #d #e", nine.join(" "))).toBe("");
+    // '#' solto ou colado em palavra/URL não conta como hashtag.
+    expect(
+      capHashtagBlock("Nota 10 # e site.com/x#y", nine.join(" ")).split(" ")
+    ).toHaveLength(5);
   });
 });
 

@@ -10,6 +10,8 @@
  * O token NUNCA é logado.
  */
 
+import { capHashtagBlock } from "../generation/anti-slop-guard.js";
+
 // AUD-F2 — janela de "claim em voo". Um claim (status='publishing') mais NOVO
 // que STALE_CLAIM_MS pode pertencer a um run VIVO (o cron dá até maxDuration=480s
 // por run; um disparo manual pode rodar concorrente). Só recuperamos como órfão
@@ -90,14 +92,18 @@ export interface PublishablePublication {
 /**
  * Monta a caption final no MESMO padrão de publish-task.ts:
  * caption + "\n\n" + hashtags (quando há hashtags). hashtags já vem como string
- * única do banco (formato do seed); usada como está.
+ * única do banco (formato do seed).
+ *
+ * M-233 — o bloco passa pelo teto do Instagram (5 por post, env MAX_HASHTAGS)
+ * contando as hashtags do corpo e preservando a assinatura: é a legenda FINAL,
+ * então linhas antigas no banco (gravadas com o teto de 8) também respeitam.
  */
 export function buildFullCaption(
   caption: string | null,
   hashtags: string | null
 ): string {
   const base = caption ?? "";
-  const tags = (hashtags ?? "").trim();
+  const tags = capHashtagBlock(base, (hashtags ?? "").trim());
   return base + (tags ? "\n\n" + tags : "");
 }
 

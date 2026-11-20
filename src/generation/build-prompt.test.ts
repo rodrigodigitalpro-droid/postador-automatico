@@ -112,9 +112,9 @@ describe("M-125 — completude, CTA única e hashtags enxutas", () => {
     expect(prompt).toContain("that question IS the CTA");
   });
 
-  it("hashtag_rules pede 3–6 específicas, nunca parede (o 15–25 antigo saiu)", () => {
+  it("hashtag_rules pede 3–5 específicas (M-233), nunca parede (o 15–25 antigo saiu)", () => {
     const prompt = buildSystemPrompt(baseConfig);
-    expect(prompt).toContain("Generate 3–6 hashtags");
+    expect(prompt).toContain("Generate 3–5 hashtags");
     expect(prompt).toContain("MOST SPECIFIC FIRST");
     expect(prompt).not.toContain("15–25");
     // âncora antiga preservada (denylist de genéricas segue valendo)
@@ -347,6 +347,16 @@ describe("M-186 — padrões do criador (42 posts manuais analisados)", () => {
     expect(prompt).toContain("ALVO DE TAMANHO DE LEGENDA POR FORMATO");
     expect(prompt).toContain("200-400 caracteres");
     expect(prompt).toContain("500-1800 caracteres");
+  });
+
+  it("M-233: prompts de geração e refino não pedem mais que 5 hashtags", () => {
+    for (const prompt of [
+      buildSystemPrompt(baseConfig),
+      buildRefineSystemPrompt(baseConfig),
+    ]) {
+      expect(prompt).toContain("3–5");
+      expect(prompt).not.toMatch(/3[–-][6-9] (hashtags|of them)|hard-caps at [6-9]/);
+    }
   });
 
   it("injeta hashtag de identidade quando SIGNATURE_HASHTAG está configurada", () => {

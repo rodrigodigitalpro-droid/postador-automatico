@@ -509,7 +509,7 @@ export const enqueueThreadsTextTask = schedules.task({
           }
         }
 
-        // M-125 — aplica as hashtags saneadas (genéricas fora + teto de 8) na
+        // M-125 — aplica as hashtags saneadas (genéricas fora + teto, M-233: 5) na
         // linha publicada. O report sempre as calculou, mas era só consultivo:
         // a linha gravava as tags CRUAS da IA. Texto do Threads raramente tem
         // hashtag, mas quando tem, a mesma política vale.

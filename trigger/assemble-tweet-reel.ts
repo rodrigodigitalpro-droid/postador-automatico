@@ -563,7 +563,7 @@ export const assembleTweetReel = task({
         sourceUrl: candidate.sourceUrl,
       });
       // Hashtags: as GERADAS (específicas da notícia, já sanitizadas — denylist
-      // + teto de 8 no tweet-reel-copy) quando a copy veio E sobrou tag após a
+      // + teto de 5 no tweet-reel-copy, M-233) quando a copy veio E sobrou tag após a
       // limpeza; senão o fallback do nicho.
       // M-215 — o fallback antigo apagava o acento ("#intelignciaartificial",
       // 11 posts) e trazia "viral"/"reels" — tags da denylist do próprio motor

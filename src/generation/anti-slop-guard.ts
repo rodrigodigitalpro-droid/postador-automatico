@@ -18,6 +18,7 @@
 // isso a checagem pode ser agressiva: na dúvida, segura.
 
 import { detectCtaViolationsInText, type CtaViolation } from "./quality-gate.js";
+import { envInt } from "../config/env.js";
 import type { GeneratedContent } from "../schemas/generated-content.js";
 
 export interface AntiSlopReport {
@@ -27,11 +28,11 @@ export interface AntiSlopReport {
   softViolations: string[];
   /** Promessas de CTA desonesta encontradas (subconjunto de hard). */
   ctaViolations: CtaViolation[];
-  /** Hashtags prontas p/ publicar: sem genéricas E dentro do teto de 8 (M-125). */
+  /** Hashtags prontas p/ publicar: sem genéricas E dentro do teto (M-125/M-233). */
   cleanedHashtags: string[];
   /** Hashtags genéricas removidas. */
   removedHashtags: string[];
-  /** M-125 — hashtags específicas cortadas pelo teto (da 9ª em diante). */
+  /** M-125 — hashtags específicas cortadas pelo teto (M-233: da 6ª em diante). */
   overflowHashtags: string[];
 }
 
@@ -283,36 +284,108 @@ export function stripGenericHashtags(tags: string[]): {
 
 // M-125 — TETO DURO de hashtags. Caso real publicado: ~20 hashtags genéricas
 // (parede de tags = cara de spam, zero descoberta, zero seguidores). Defesa
-// dupla: o prompt agora pede 3-6 específicas (<hashtag_rules>), e este cap
-// determinístico garante que NUNCA mais de 8 chegam à publicação, mesmo quando
-// o modelo desobedece. 8 (não 6) dá folga pro modelo variar sem cortar post
-// bom; acima disso é parede.
-export const HASHTAG_CAP = 8;
+// dupla: o prompt pede 3-5 específicas (<hashtag_rules>), e este cap
+// determinístico garante o teto na publicação, mesmo quando o modelo desobedece.
+//
+// M-233 — o Instagram passou a aceitar no MÁXIMO 5 hashtags por post/Reel
+// (anúncio de Adam Mosseri, rollout desde dez/2025). O teto antigo de 8 virou
+// 5, sobrescrevível por env MAX_HASHTAGS (default 5). A hashtag de assinatura
+// (SIGNATURE_HASHTAG), quando presente na lista, OCUPA 1 das vagas e nunca é
+// cortada — as demais são cortadas mantendo a ordem de relevância.
+export const MAX_HASHTAGS_INSTAGRAM = 5;
+
+/** @deprecated M-233 — use getMaxHashtags() (respeita MAX_HASHTAGS). */
+export const HASHTAG_CAP = MAX_HASHTAGS_INSTAGRAM;
+
+/** M-233 — teto efetivo de hashtags por post (env MAX_HASHTAGS, default 5). */
+export function getMaxHashtags(): number {
+  return envInt("MAX_HASHTAGS", MAX_HASHTAGS_INSTAGRAM, { min: 1 });
+}
+
+/** Normaliza uma hashtag p/ comparação: sem '#', minúscula, sem acentos. */
+function normalizeHashtag(tag: string): string {
+  return tag
+    .replace(/^#/, "")
+    .trim()
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "");
+}
+
+/**
+ * M-233 — aplica o teto `max` preservando a hashtag de assinatura: se ela está
+ * na lista, ocupa 1 das vagas (vai pro fim, onde a assinatura costuma ficar) e
+ * as demais entram na ordem original até completar. Não INJETA a assinatura
+ * quando ela não veio. PURA (assinatura passada explicitamente).
+ */
+export function capHashtags(
+  tags: string[],
+  max: number,
+  signature: string
+): { kept: string[]; overflow: string[] } {
+  const limit = Math.max(0, Math.floor(max));
+  const sig = normalizeHashtag(signature);
+  const sigIdx = sig ? tags.findIndex((t) => normalizeHashtag(t) === sig) : -1;
+  if (sigIdx === -1 || limit === 0) {
+    return { kept: tags.slice(0, limit), overflow: tags.slice(limit) };
+  }
+  const sigTag = tags[sigIdx];
+  // Duplicatas da assinatura também saem (não gastam vaga).
+  const others = tags.filter((t) => normalizeHashtag(t) !== sig);
+  return {
+    kept: [...others.slice(0, limit - 1), sigTag],
+    overflow: others.slice(limit - 1),
+  };
+}
+
+/** M-233 — hashtag de assinatura da conta (env SIGNATURE_HASHTAG, M-186). */
+function signatureHashtag(): string {
+  return (process.env.SIGNATURE_HASHTAG ?? "").trim();
+}
 
 export interface HashtagSanitation {
-  /** Hashtags finais para publicar: sem genéricas e no máximo HASHTAG_CAP. */
+  /** Hashtags finais para publicar: sem genéricas e no máximo getMaxHashtags(). */
   hashtags: string[];
   /** Genéricas removidas pela denylist (#fyp/#viral/...). */
   removedGeneric: string[];
-  /** Específicas cortadas pelo teto (da 9ª em diante) — pro log de auditoria. */
+  /** Específicas cortadas pelo teto — pro log de auditoria. */
   overflow: string[];
 }
 
 /**
  * M-125 — sanitiza hashtags para PUBLICAÇÃO: remove as genéricas (denylist) e
- * aplica o teto duro de HASHTAG_CAP APÓS a limpeza, mantendo as primeiras (o
- * prompt manda a IA listar as mais específicas primeiro, então são elas que
- * sobrevivem). PURA. Ponto ÚNICO da política de hashtags — os enqueues aplicam
- * o resultado na linha publicada (antes o report era só consultivo e a parede
- * de tags crua da IA chegava ao feed).
+ * aplica o teto duro (M-233: getMaxHashtags(), default 5) APÓS a limpeza,
+ * mantendo as primeiras (o prompt manda a IA listar as mais específicas
+ * primeiro, então são elas que sobrevivem) e reservando vaga pra assinatura.
+ * Ponto ÚNICO da política de hashtags — os enqueues aplicam o resultado na
+ * linha publicada (antes o report era só consultivo e a parede de tags crua da
+ * IA chegava ao feed).
  */
 export function sanitizeHashtags(tags: string[]): HashtagSanitation {
   const { cleaned, removed } = stripGenericHashtags(tags);
-  return {
-    hashtags: cleaned.slice(0, HASHTAG_CAP),
-    removedGeneric: removed,
-    overflow: cleaned.slice(HASHTAG_CAP),
-  };
+  const { kept, overflow } = capHashtags(
+    cleaned,
+    getMaxHashtags(),
+    signatureHashtag()
+  );
+  return { hashtags: kept, removedGeneric: removed, overflow };
+}
+
+/** M-233 — hashtags escritas no CORPO da legenda (o Instagram conta todas). */
+const INLINE_HASHTAG_RE = /(^|[^\p{L}\p{N}_&])#[\p{L}\p{N}_]+/gu;
+
+/**
+ * M-233 — teto na legenda FINAL do Instagram: o bloco de hashtags (string
+ * única "#a #b", formato do banco) é cortado para que corpo + bloco somem no
+ * máximo getMaxHashtags(), com a assinatura preservada. O corpo nunca é
+ * reescrito — hashtags inline só consomem vagas do bloco. PURA exceto env.
+ */
+export function capHashtagBlock(caption: string, hashtags: string): string {
+  const tokens = hashtags.split(/\s+/).filter(Boolean);
+  if (tokens.length === 0) return "";
+  const inline = (caption.match(INLINE_HASHTAG_RE) ?? []).length;
+  const budget = Math.max(0, getMaxHashtags() - inline);
+  return capHashtags(tokens, budget, signatureHashtag()).kept.join(" ");
 }
 
 /**
@@ -384,7 +457,7 @@ export function evaluateAntiSlop(input: {
     softViolations.push("emoji-excessivo");
   }
 
-  // 4. Hashtags: limpa as genéricas + teto duro de 8 (M-125). O sinal soft usa
+  // 4. Hashtags: limpa as genéricas + teto duro (M-125; M-233: 5). O sinal soft usa
   // só a proporção de GENÉRICAS — excesso de tag específica não é slop de
   // conteúdo, é só parede (o cap resolve sozinho, sem mandar pra revisão).
   const { hashtags: cleaned, removedGeneric: removed, overflow } =

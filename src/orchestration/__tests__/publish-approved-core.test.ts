@@ -25,6 +25,25 @@ describe("buildFullCaption", () => {
     expect(buildFullCaption("Olá", null)).toBe("Olá");
     expect(buildFullCaption("Olá", "  ")).toBe("Olá");
   });
+
+  it("M-233: legenda final com 9 tags + assinatura → exatamente 5, assinatura inclusa", () => {
+    const orig = process.env.SIGNATURE_HASHTAG;
+    const origMax = process.env.MAX_HASHTAGS;
+    process.env.SIGNATURE_HASHTAG = "#iadescomplicada";
+    delete process.env.MAX_HASHTAGS;
+    try {
+      const tags = Array.from({ length: 9 }, (_, i) => `#tag${i + 1}`);
+      const full = buildFullCaption("Olá", [...tags, "#iadescomplicada"].join(" "));
+      expect(full).toBe("Olá\n\n#tag1 #tag2 #tag3 #tag4 #iadescomplicada");
+      process.env.MAX_HASHTAGS = "2";
+      expect(buildFullCaption("Olá", tags.join(" "))).toBe("Olá\n\n#tag1 #tag2");
+    } finally {
+      if (orig === undefined) delete process.env.SIGNATURE_HASHTAG;
+      else process.env.SIGNATURE_HASHTAG = orig;
+      if (origMax === undefined) delete process.env.MAX_HASHTAGS;
+      else process.env.MAX_HASHTAGS = origMax;
+    }
+  });
 });
 
 describe("isStaleClaim (AUD-F2 — recuperação por idade)", () => {

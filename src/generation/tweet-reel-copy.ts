@@ -35,7 +35,7 @@
 //   • o CRÉDITO da fonte NUNCA vem da IA — o motor appenda deterministicamente
 //     (composeTweetReelCaption em src/media/tweet-reel-caption.ts), por isso o
 //     prompt PROÍBE a IA de escrever crédito/URL;
-//   • hashtags passam por sanitizeHashtags (denylist de genéricas + teto de 8).
+//   • hashtags passam por sanitizeHashtags (denylist de genéricas + teto de 5, M-233).
 //
 // FALHA GRACIOSA SEMPRE: qualquer erro (sem chave, quota persistente, JSON fora
 // do contrato, slop) → null → o caller cai na legenda determinística de hoje.
@@ -95,7 +95,7 @@ const IG_CAPTION_LIMIT = 2200;
 export interface TweetReelCopy {
   /** Legenda curta (2-4 linhas) específica da notícia — SEM crédito/URL. */
   caption: string;
-  /** Hashtags específicas do assunto, já sanitizadas (sem genéricas, ≤8). */
+  /** Hashtags específicas do assunto, já sanitizadas (sem genéricas, ≤5 — M-233). */
   hashtags: string[];
 }
 
@@ -129,7 +129,7 @@ const TWEET_REEL_COPY_SYSTEM =
   "guia/PDF/material, escrever qualquer URL ou domínio. NÃO escreva o crédito " +
   "da fonte ('via @autor', 'fonte original') — o sistema adiciona o crédito " +
   "depois, sozinho. Sem markdown (nada de ** ou *), sem hashtag dentro da " +
-  "caption. Em 'hashtags', liste de 3 a 6 hashtags ESPECÍFICAS do assunto da " +
+  "caption. Em 'hashtags', liste de 3 a 5 hashtags (M-233: o Instagram aceita no máximo 5 por post) ESPECÍFICAS do assunto da " +
   "notícia (ferramenta/empresa/evento nomeados), minúsculas, sem '#', as mais " +
   "específicas primeiro. NUNCA genéricas (fyp, viral, reels, ia sozinha). " +
   "Responda APENAS JSON válido, sem markdown, EXATAMENTE: " +
@@ -234,7 +234,7 @@ ${formulaBlock}`
  *   • violação DURA de slop na caption (CTA desonesta — link-na-bio/DM/oferta,
  *     URL inventada, clichê de IA, hedging temporal) via detectHardSlopInText;
  * Hashtags são toleradas ausentes ([] — a caption é o núcleo) e SEMPRE passam
- * por sanitizeHashtags (genéricas fora + teto de 8).
+ * por sanitizeHashtags (genéricas fora + teto de 5, M-233).
  *
  * M-188 — quando sourceList é fornecida, valida deterministicamente que os
  * nomes citados na caption EXISTEM na fonte (normalização de caixa/acento).

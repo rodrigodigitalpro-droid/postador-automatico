@@ -119,7 +119,7 @@ describe("parseTweetReelCopy (puro)", () => {
     ).toBeNull();
   });
 
-  it("hashtags: genéricas caem (denylist) e o teto de 8 é aplicado", () => {
+  it("hashtags: genéricas caem (denylist) e o teto de 5 é aplicado (M-233)", () => {
     const many = [
       "viral", // genérica → fora
       "fyp", // genérica → fora
@@ -131,7 +131,7 @@ describe("parseTweetReelCopy (puro)", () => {
       "texttovideo",
       "ferramentasdeia",
       "noticiasdeia",
-      "tecnologiabr", // 9ª específica → cortada pelo teto
+      "tecnologiabr", // da 6ª específica em diante → cortadas pelo teto
     ];
     const copy = parseTweetReelCopy(
       JSON.stringify({
@@ -143,6 +143,12 @@ describe("parseTweetReelCopy (puro)", () => {
     expect(copy!.hashtags).not.toContain("viral");
     expect(copy!.hashtags).not.toContain("fyp");
     expect(copy!.hashtags[0]).toBe("sora");
+  });
+
+  it("M-233: o system instruction não pede mais que 5 hashtags", () => {
+    const sys = buildTweetReelSystemInstruction(input());
+    expect(sys).toContain("de 3 a 5 hashtags");
+    expect(sys).not.toMatch(/de 3 a [6-9] hashtags|até [6-9] hashtags/);
   });
 
   it("hashtags ausentes/não-array são toleradas ([] — a caption é o núcleo)", () => {
