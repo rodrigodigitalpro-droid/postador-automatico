@@ -1,5 +1,5 @@
 # CI mínimo (I-01 em docs/MELHORIAS.md)
-# Todo push/PR valida: testes + typecheck do motor, lint + build do web.
+# Todo push/PR valida: testes + typecheck do motor, lint + testes + build do web.
 # Deploys continuam manuais (motor: npm run deploy; web: push → Vercel).
 name: CI
 
@@ -36,7 +36,7 @@ jobs:
       - run: npm run test:render
 
   web:
-    name: Web (lint + build)
+    name: Web (lint + testes + build)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -66,4 +66,6 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - run: npm ci
       - run: npm run lint
+      # W-66 — testes da lógica pura do painel (web/lib/**/*.test.ts).
+      - run: npm test
       - run: npm run build

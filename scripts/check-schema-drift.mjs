@@ -26,7 +26,8 @@ const MIRROR = join(ROOT, 'src', 'db', 'schema.ts');
 // Builders de COLUNA do drizzle-orm/pg-core usados no projeto. index() e
 // uniqueIndex() NÃO estão aqui de propósito: seus literais são nomes de ÍNDICE,
 // não de coluna, e não devem entrar na comparação.
-const COLUMN_BUILDERS = ['text', 'integer', 'real', 'boolean', 'timestamp'];
+// W-66 — uuid incluído: colunas uuid (ids de tabelas novas) ficavam fora da checagem.
+const COLUMN_BUILDERS = ['text', 'integer', 'real', 'boolean', 'timestamp', 'uuid'];
 
 /**
  * Extrai um mapa { tabelaSql: Set<colunaSql> } de um arquivo de schema Drizzle.

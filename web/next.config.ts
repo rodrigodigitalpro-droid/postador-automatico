@@ -6,6 +6,9 @@ import { SECURITY_HEADERS } from './lib/security-headers';
 const nextConfig: NextConfig = {
   // Silenciar warning de múltiplos lockfiles (subprojeto independente em monorepo)
   outputFileTracingRoot: path.join(__dirname, '../'),
+  // W-66 — lint roda no CI (npm run lint), não no build da Vercel: um warning
+  // novo nunca deve derrubar deploy.
+  eslint: { ignoreDuringBuilds: true },
   // W-51 — headers de segurança em todas as rotas (ver lib/security-headers.ts).
   async headers() {
     return [{ source: '/(.*)', headers: SECURITY_HEADERS }];
