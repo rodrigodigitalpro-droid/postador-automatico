@@ -1,8 +1,9 @@
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { db } from "@/lib/db";
-import { users, sessions, accounts, verifications, systemAlerts } from "@/db/schema";
+import { users, sessions, accounts, verifications, rateLimits, systemAlerts } from "@/db/schema";
 import { googleProviderFromEnv, sendAuthEmail, type InsertAlert } from "@/lib/auth-email";
+import { authRateLimit } from "@/lib/auth-rate-limit";
 
 // W-52 — Resend é lazy (lib/auth-email.ts): faltar RESEND_API_KEY não derruba
 // mais o import; a falha de envio vira Sentry + linha em system_alerts.
@@ -12,8 +13,17 @@ export const auth = betterAuth({
   baseURL: process.env.NEXT_PUBLIC_APP_URL ?? "http://localhost:3000",
   database: drizzleAdapter(db, {
     provider: "pg",
-    schema: { user: users, session: sessions, account: accounts, verification: verifications },
+    // W-63 — rateLimit mapeia a tabela rate_limit (migration 0022).
+    schema: {
+      user: users,
+      session: sessions,
+      account: accounts,
+      verification: verifications,
+      rateLimit: rateLimits,
+    },
   }),
+  // W-63 — rate limit em banco (requer migration 0022 aplicada).
+  rateLimit: authRateLimit,
   emailAndPassword: {
     enabled: true,
     requireEmailVerification: process.env.NODE_ENV === "production",
