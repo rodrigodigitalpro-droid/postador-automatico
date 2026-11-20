@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { auth } from '@/lib/auth';
 import { db } from '@/lib/db';
 import { brandStrategies } from '@/db/schema';
-import { eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 // W-50 — catch devolvem só mensagem escrita para o usuário (nunca err.message cru).
 import { toUserMessage } from '@/lib/action-error';
 import { getUserAccess, PAYWALL_MESSAGE } from '@/lib/access';
@@ -17,6 +17,7 @@ import {
   strategySchema,
   type Briefing,
 } from '@/lib/strategy-synth';
+import { STRATEGY_LIMIT_MESSAGE, parseStrategyDailyLimit } from '@/lib/strategy-gen-limit';
 
 // ============================================================
 // HELPERS
@@ -110,7 +111,45 @@ export async function generateStrategy(): Promise<GenerateStrategyResult> {
       return { success: false, error: 'O briefing salvo está corrompido. Refaça o briefing.' };
     }
 
-    const strategy = await synthesizeStrategy(briefing);
+    // W-65 — TETO DIÁRIO (custo de IA). Reserva atômica de 1 geração ANTES da
+    // chamada ao Gemini: o WHERE só casa se a janela (1 dia) está nula/vencida
+    // ou se ainda cabe; concorrentes são serializados pelo Postgres, então N
+    // cliques simultâneos não furam o teto. Sem linha retornada = limite
+    // atingido. A linha existe (o briefing acima veio dela), dispensa upsert.
+    // Mesma regra de nextGenState em lib/strategy-gen-limit.ts. Requer 0022.
+    const limit = parseStrategyDailyLimit(process.env.STRATEGY_DAILY_LIMIT);
+    const windowExpired = sql`(${brandStrategies.genWindowStart} IS NULL OR ${brandStrategies.genWindowStart} < now() - interval '1 day')`;
+    const reserved = await db
+      .update(brandStrategies)
+      .set({
+        genCount: sql`CASE WHEN ${windowExpired} THEN 1 ELSE ${brandStrategies.genCount} + 1 END`,
+        genWindowStart: sql`CASE WHEN ${windowExpired} THEN now() ELSE ${brandStrategies.genWindowStart} END`,
+      })
+      .where(
+        and(
+          eq(brandStrategies.userId, userId),
+          sql`(${windowExpired} OR ${brandStrategies.genCount} < ${limit})`,
+        ),
+      )
+      .returning({ genCount: brandStrategies.genCount });
+
+    if (reserved.length === 0) {
+      return { success: false, error: STRATEGY_LIMIT_MESSAGE };
+    }
+
+    let strategy: Awaited<ReturnType<typeof synthesizeStrategy>>;
+    try {
+      strategy = await synthesizeStrategy(briefing);
+    } catch (err) {
+      // W-65 — a IA falhou: devolve a unidade reservada (não cobra tentativa
+      // que não gerou nada). Falha na devolução não mascara o erro original.
+      await db
+        .update(brandStrategies)
+        .set({ genCount: sql`GREATEST(${brandStrategies.genCount} - 1, 0)` })
+        .where(eq(brandStrategies.userId, userId))
+        .catch(() => undefined);
+      throw err;
+    }
 
     await db
       .update(brandStrategies)
