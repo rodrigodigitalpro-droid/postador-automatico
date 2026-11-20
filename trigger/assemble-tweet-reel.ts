@@ -39,7 +39,15 @@ import {
   fetchInstagramProfile,
   downloadAvatarToTemp,
 } from "../src/publish/instagram-profile.js";
-import { buildTweetReel } from "../src/media/tweet-reel-builder.js";
+import {
+  buildTweetReel,
+  maxSeconds as tweetReelMaxSeconds,
+} from "../src/media/tweet-reel-builder.js";
+// M-235 — legenda PT-BR queimada da fala do clipe (flag TWEET_REEL_SUBTITLES).
+import {
+  prepareTweetReelSubtitles,
+  tweetReelSubtitlesEnabled,
+} from "../src/media/tweet-reel-subtitles.js";
 import { uploadToR2 } from "../src/r2-client.js";
 import { makeR2Key } from "../src/media/r2-keys.js";
 import { extractCoverFromVideo } from "../src/media/video-cover.js";
@@ -398,12 +406,31 @@ export const assembleTweetReel = task({
         showReadCaption: true, // a legenda sempre traz crédito/contexto extra
       });
 
+      // ── M-235 — legenda PT-BR do que é FALADO no clipe (sem narração) ─────
+      // Flag TWEET_REEL_SUBTITLES (default off). 1 chamada Gemini por reel
+      // (log `gemini-quota`). NUNCA lança: sem fala/quota/JSON ruim → null e o
+      // reel sai sem legenda, exatamente como antes.
+      const subtitles = tweetReelSubtitlesEnabled()
+        ? await prepareTweetReelSubtitles({
+            videoPath,
+            audioPath: audioPath ?? null,
+            maxSeconds: tweetReelMaxSeconds(),
+            jobId: candidateId,
+          })
+        : null;
+      if (subtitles) {
+        console.log(
+          `[assemble-tweet-reel] M-235: legenda PT-BR com ${subtitles.length} telas`
+        );
+      }
+
       // ── Monta o reel letterboxed ──────────────────────────────────────────
       const reelResult = await buildTweetReel({
         videoPath,
         audioPath: audioPath ?? null,
         overlayPng,
         jobId: candidateId,
+        subtitles,
       });
       const mp4 = reelResult.buffer;
       // M-164 — corte NUNCA mais é surpresa no ar (caso real: final da copa

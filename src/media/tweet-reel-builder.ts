@@ -25,6 +25,8 @@ import { promisify } from "util";
 import fs from "fs/promises";
 import path from "path";
 import os from "os";
+import { captionFontClause } from "./video-builder.js";
+import { buildSubtitleDrawtext, type SubtitleCue } from "./tweet-reel-subtitles.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -38,7 +40,7 @@ const H = 1920;
  * restritiva; IG aceita mais), configurável por env, e o corte — quando
  * inevitável — vira AVISO no card antes da aprovação, nunca surpresa no ar.
  */
-function maxSeconds(): number {
+export function maxSeconds(): number {
   const raw = Number(process.env.TWEET_REEL_MAX_SECONDS);
   return Number.isFinite(raw) && raw >= 15 ? Math.floor(raw) : 300;
 }
@@ -138,6 +140,11 @@ export interface BuildTweetReelParams {
   overlayPng: Buffer;
   /** Id do job (nome do dir temp). */
   jobId: string;
+  /**
+   * M-235 — telas de legenda PT-BR da fala (prepareTweetReelSubtitles).
+   * Ausente/vazio = reel sem legenda, idêntico ao de antes.
+   */
+  subtitles?: SubtitleCue[] | null;
 }
 
 /**
@@ -168,13 +175,143 @@ async function hasAudioStream(filePath: string): Promise<boolean> {
 }
 
 /**
+ * PURA (M-235) — argumentos do ffmpeg da montagem, separados do I/O pra serem
+ * testáveis. `subtitlesFilter` vazio/ausente produz EXATAMENTE o comando de
+ * antes do M-235 (flag TWEET_REEL_SUBTITLES off = byte a byte o mesmo reel);
+ * presente, os drawtext da legenda entram DEPOIS do overlay do card (por cima
+ * do vídeo, nunca por baixo do PNG).
+ */
+export function buildTweetReelArgs(opts: {
+  videoPath: string;
+  audioPath?: string | null;
+  overlayPath: string;
+  out: string;
+  hasEmbeddedAudio: boolean;
+  maxSeconds: number;
+  subtitlesFilter?: string | null;
+}): string[] {
+  const { videoPath, audioPath, overlayPath, out, hasEmbeddedAudio, maxSeconds } =
+    opts;
+  const sub = opts.subtitlesFilter ? `,${opts.subtitlesFilter}` : "";
+  // Fonte do áudio: faixa DASH separada (reddit) se fornecida; senão o áudio
+  // embutido no próprio clipe; senão nada (reel mudo — nunca quebra).
+  const separateAudio = !!audioPath && audioPath.length > 0;
+  const hasAnyAudio = separateAudio || hasEmbeddedAudio;
+
+  // ── Cadeia de vídeo ────────────────────────────────────────────────────
+  // 1) canvas PRETO 1080x1920 (color source, com a MESMA duração do clipe);
+  // 2) o clipe escalado à LARGURA TOTAL (scale=1080:-2 mantém proporção, -2 =
+  //    múltiplo de 2 exigido pelo yuv420p) e sobreposto CENTRALIZADO na
+  //    vertical (letterbox — barras pretas em cima/baixo);
+  // 3) o overlay PNG transparente por cima de tudo (card + frase).
+  // setpts do vídeo fica INTACTO (não acelera/atrasa o clipe).
+  const args: string[] = [
+    "-y",
+    // input 0: canvas preto (loopa; -shortest corta na menor entrada real)
+    "-f",
+    "lavfi",
+    "-i",
+    `color=c=black:s=${W}x${H}:r=30`,
+    // input 1: o clipe (vídeo + talvez áudio embutido)
+    "-i",
+    videoPath,
+    // input 2: overlay PNG
+    "-i",
+    overlayPath,
+  ];
+  // input 3 (opcional): faixa de áudio DASH separada
+  if (separateAudio) {
+    args.push("-i", audioPath!);
+  }
+
+  // filter_complex:
+  //   [1:v] escala p/ largura total (altura par) → [clip]
+  //   [0:v][clip] overlay letterboxed na METADE DE BAIXO → [bg]
+  //   [bg][2:v] overlay do PNG (card+frase) por cima → [v]
+  //
+  // POSIÇÃO do clipe (régua dos 2 exemplos): o card+frase ocupam o terço
+  // superior; o clipe entra ABAIXO disso, centralizado no espaço restante. Por
+  // isso o clipe é centralizado na região [TOP_RESERVED, H] — nunca sobe pro
+  // texto (queixa clássica: a frase encostando no vídeo). `H` e `h` são as
+  // alturas do CANVAS e do clipe já escalado (expressões do ffmpeg overlay);
+  // TOP_RESERVED reserva o terço superior pro overlay.
+  const TOP_RESERVED = Math.round(H * 0.4); // ~768px — fim do terço do texto
+  // M-180 — o clipe entra INTEIRO na área disponível (contain), nunca cortado.
+  // Caso real 23/07: demo VERTICAL do Omni Flash (fonte 9:16) escalado só pela
+  // largura virava 1080x1920 ancorado em y=768 → os 768px finais (a metade
+  // comparativa + caixa de prompt) saíam do canvas. force_original_aspect_ratio
+  // =decrease limita pela largura OU pela altura disponível (o que apertar
+  // primeiro); horizontal 16:9 fica idêntico ao comportamento antigo (1080x608).
+  const AVAIL_H = H - TOP_RESERVED; // ~1152px — altura útil abaixo do texto
+  // y = TOP_RESERVED + metade do espaço livre abaixo dele, com piso em
+  // TOP_RESERVED (defesa: clipe nunca invade o texto). x centraliza clipe
+  // vertical (barras laterais pretas — o canvas já é preto).
+  const yExpr = `max(${TOP_RESERVED}\\,${TOP_RESERVED}+(${AVAIL_H}-h)/2)`;
+  const vfilter =
+    `[1:v]scale=${W}:${AVAIL_H}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos[clip];` +
+    `[0:v][clip]overlay=x='(${W}-w)/2':y='${yExpr}':shortest=1[bg];` +
+    `[bg][2:v]overlay=x=0:y=0${sub}[v]`;
+
+  if (hasAnyAudio) {
+    // loudnorm no áudio (-14 LUFS/-1 dBTP): sai no MESMO volume competitivo do
+    // Reels e sobrevive à recompressão do IG. A faixa vem do input DASH
+    // separado (3:a) OU do áudio embutido no clipe (1:a).
+    const aIn = separateAudio ? "[3:a]" : "[1:a]";
+    const filter = `${vfilter};${aIn}loudnorm=I=-14:TP=-1:LRA=11[aout]`;
+    args.push(
+      "-filter_complex",
+      filter,
+      "-map",
+      "[v]",
+      "-map",
+      "[aout]",
+      "-c:a",
+      "aac",
+      "-b:a",
+      "192k"
+    );
+  } else {
+    // Sem áudio nenhum: reel MUDO (nunca quebra por falta de faixa).
+    args.push("-filter_complex", vfilter, "-map", "[v]");
+  }
+
+  args.push(
+    "-c:v",
+    "libx264",
+    "-preset",
+    "veryfast",
+    "-pix_fmt",
+    "yuv420p",
+    "-r",
+    "30",
+    // M-196 — CAUSA RAIZ do "nenhum dos vídeos abre na prévia" (03/08/2026).
+    // Sem faststart o `moov` atom (índice do MP4) fica no FIM do arquivo: o
+    // ffprobe local lê tudo e não reclama — foi por isso que o arquivo
+    // pareceu íntegro — mas o <video> do navegador, que faz streaming
+    // progressivo por HTTP, precisa do moov ANTES dos frames pra começar a
+    // tocar. Este era o ÚNICO builder do projeto sem a flag (video-builder e
+    // music-mixer já a tinham). Custo: reescrita do índice no fim do encode,
+    // milissegundos.
+    "-movflags",
+    "+faststart",
+    // corte LIMPO no teto de duração (protege o maxDuration da task)
+    "-t",
+    String(maxSeconds),
+    // -shortest: o canvas preto (lavfi) é infinito → termina junto do clipe
+    "-shortest",
+    out
+  );
+  return args;
+}
+
+/**
  * Monta o reel modo tweet e devolve o MP4 + metadados de corte (M-164).
  * LANÇA em qualquer falha.
  */
 export async function buildTweetReel(
   params: BuildTweetReelParams
 ): Promise<TweetReelResult> {
-  const { videoPath, audioPath, overlayPng, jobId } = params;
+  const { videoPath, audioPath, overlayPng, jobId, subtitles } = params;
   const MAX_SECONDS = maxSeconds();
   const MIN_SECONDS = minSeconds();
   const sourceSeconds = await probeDurationSeconds(videoPath);
@@ -208,111 +345,20 @@ export async function buildTweetReel(
     const hasEmbeddedAudio = separateAudio
       ? false
       : await hasAudioStream(videoPath);
-    const hasAnyAudio = separateAudio || hasEmbeddedAudio;
-
-    // ── Cadeia de vídeo ────────────────────────────────────────────────────
-    // 1) canvas PRETO 1080x1920 (color source, com a MESMA duração do clipe);
-    // 2) o clipe escalado à LARGURA TOTAL (scale=1080:-2 mantém proporção, -2 =
-    //    múltiplo de 2 exigido pelo yuv420p) e sobreposto CENTRALIZADO na
-    //    vertical (letterbox — barras pretas em cima/baixo);
-    // 3) o overlay PNG transparente por cima de tudo (card + frase).
-    // setpts do vídeo fica INTACTO (não acelera/atrasa o clipe).
-    const args: string[] = [
-      "-y",
-      // input 0: canvas preto (loopa; -shortest corta na menor entrada real)
-      "-f",
-      "lavfi",
-      "-i",
-      `color=c=black:s=${W}x${H}:r=30`,
-      // input 1: o clipe (vídeo + talvez áudio embutido)
-      "-i",
+    // M-235 — legenda PT-BR da fala (só quando o caller mandou telas).
+    const subtitlesFilter =
+      subtitles && subtitles.length > 0
+        ? buildSubtitleDrawtext(subtitles, captionFontClause())
+        : "";
+    const args = buildTweetReelArgs({
       videoPath,
-      // input 2: overlay PNG
-      "-i",
+      audioPath,
       overlayPath,
-    ];
-    // input 3 (opcional): faixa de áudio DASH separada
-    if (separateAudio) {
-      args.push("-i", audioPath!);
-    }
-
-    // filter_complex:
-    //   [1:v] escala p/ largura total (altura par) → [clip]
-    //   [0:v][clip] overlay letterboxed na METADE DE BAIXO → [bg]
-    //   [bg][2:v] overlay do PNG (card+frase) por cima → [v]
-    //
-    // POSIÇÃO do clipe (régua dos 2 exemplos): o card+frase ocupam o terço
-    // superior; o clipe entra ABAIXO disso, centralizado no espaço restante. Por
-    // isso o clipe é centralizado na região [TOP_RESERVED, H] — nunca sobe pro
-    // texto (queixa clássica: a frase encostando no vídeo). `H` e `h` são as
-    // alturas do CANVAS e do clipe já escalado (expressões do ffmpeg overlay);
-    // TOP_RESERVED reserva o terço superior pro overlay.
-    const TOP_RESERVED = Math.round(H * 0.4); // ~768px — fim do terço do texto
-    // M-180 — o clipe entra INTEIRO na área disponível (contain), nunca cortado.
-    // Caso real 23/07: demo VERTICAL do Omni Flash (fonte 9:16) escalado só pela
-    // largura virava 1080x1920 ancorado em y=768 → os 768px finais (a metade
-    // comparativa + caixa de prompt) saíam do canvas. force_original_aspect_ratio
-    // =decrease limita pela largura OU pela altura disponível (o que apertar
-    // primeiro); horizontal 16:9 fica idêntico ao comportamento antigo (1080x608).
-    const AVAIL_H = H - TOP_RESERVED; // ~1152px — altura útil abaixo do texto
-    // y = TOP_RESERVED + metade do espaço livre abaixo dele, com piso em
-    // TOP_RESERVED (defesa: clipe nunca invade o texto). x centraliza clipe
-    // vertical (barras laterais pretas — o canvas já é preto).
-    const yExpr = `max(${TOP_RESERVED}\\,${TOP_RESERVED}+(${AVAIL_H}-h)/2)`;
-    const vfilter =
-      `[1:v]scale=${W}:${AVAIL_H}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos[clip];` +
-      `[0:v][clip]overlay=x='(${W}-w)/2':y='${yExpr}':shortest=1[bg];` +
-      `[bg][2:v]overlay=x=0:y=0[v]`;
-
-    if (hasAnyAudio) {
-      // loudnorm no áudio (-14 LUFS/-1 dBTP): sai no MESMO volume competitivo do
-      // Reels e sobrevive à recompressão do IG. A faixa vem do input DASH
-      // separado (3:a) OU do áudio embutido no clipe (1:a).
-      const aIn = separateAudio ? "[3:a]" : "[1:a]";
-      const filter = `${vfilter};${aIn}loudnorm=I=-14:TP=-1:LRA=11[aout]`;
-      args.push(
-        "-filter_complex",
-        filter,
-        "-map",
-        "[v]",
-        "-map",
-        "[aout]",
-        "-c:a",
-        "aac",
-        "-b:a",
-        "192k"
-      );
-    } else {
-      // Sem áudio nenhum: reel MUDO (nunca quebra por falta de faixa).
-      args.push("-filter_complex", vfilter, "-map", "[v]");
-    }
-
-    args.push(
-      "-c:v",
-      "libx264",
-      "-preset",
-      "veryfast",
-      "-pix_fmt",
-      "yuv420p",
-      "-r",
-      "30",
-      // M-196 — CAUSA RAIZ do "nenhum dos vídeos abre na prévia" (03/08/2026).
-      // Sem faststart o `moov` atom (índice do MP4) fica no FIM do arquivo: o
-      // ffprobe local lê tudo e não reclama — foi por isso que o arquivo
-      // pareceu íntegro — mas o <video> do navegador, que faz streaming
-      // progressivo por HTTP, precisa do moov ANTES dos frames pra começar a
-      // tocar. Este era o ÚNICO builder do projeto sem a flag (video-builder e
-      // music-mixer já a tinham). Custo: reescrita do índice no fim do encode,
-      // milissegundos.
-      "-movflags",
-      "+faststart",
-      // corte LIMPO no teto de duração (protege o maxDuration da task)
-      "-t",
-      String(MAX_SECONDS),
-      // -shortest: o canvas preto (lavfi) é infinito → termina junto do clipe
-      "-shortest",
-      out
-    );
+      out,
+      hasEmbeddedAudio,
+      maxSeconds: MAX_SECONDS,
+      subtitlesFilter,
+    });
 
     await execFileAsync(ffmpegBin(), args, { maxBuffer: 256 * 1024 * 1024 });
 

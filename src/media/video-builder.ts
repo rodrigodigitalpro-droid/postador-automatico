@@ -667,7 +667,8 @@ const WORDS_PER_CHUNK = 3;
  * O caminho e escapado para o filtergraph: barras invertidas viram "/" e ":" vira "\:"
  * (espacos sao preservados pois o filtro inteiro vai como UM argumento via .videoFilters()).
  */
-function captionFontClause(): string {
+// M-235 — exportada: a legenda do tweet-reel reusa a MESMA fonte/escape do caminho.
+export function captionFontClause(): string {
   const fontPath =
     process.env.CAPTION_FONT_FILE ||
     path.join(process.cwd(), "src", "python", "fonts", "Inter-Bold.ttf");
