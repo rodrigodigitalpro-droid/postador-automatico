@@ -53,6 +53,12 @@ import {
   shouldOmitCta,
   CLOSED_QUESTION_CTA_DIRECTIVE,
 } from "./formula-guard.js";
+// M-234 — primeira linha que prende sozinha (≤ 125 caracteres antes do "mais").
+import {
+  FIRST_LINE_PROMPT_RULE,
+  firstLineGuardEnabled,
+  firstLineIssue,
+} from "./first-line-guard.js";
 import { stripMarkdown } from "../orchestration/publication-row.js";
 import {
   detectSourceList,
@@ -198,8 +204,9 @@ export function resolveTweetReelCtaDirective(
 }
 
 /**
- * System instruction completo (PURA salvo a leitura da flag M-227; exportada
- * p/ teste). Sem flag e sem ctaDirective é byte a byte o de antes.
+ * System instruction completo (PURA salvo a leitura das flags M-227/M-234;
+ * exportada p/ teste). Sem CTA_COMMENT_MODE, sem ctaDirective e com
+ * FIRST_LINE_GUARD=off é byte a byte o de antes.
  */
 export function buildTweetReelSystemInstruction(
   input: TweetReelCopyInput,
@@ -219,6 +226,9 @@ export function buildTweetReelSystemInstruction(
 
 ${formulaBlock}`
     : baseSystem;
+  // M-234 — regra da primeira linha (o reparo determinístico fica no
+  // composeTweetReelCaption). FIRST_LINE_GUARD=off = system de antes.
+  if (firstLineGuardEnabled()) system = `${system}\n\n${FIRST_LINE_PROMPT_RULE}`;
   // M-227 — por último: a diretiva de CTA prevalece sobre a regra "pergunta OU
   // salvar" do system base.
   const diretiva = resolveTweetReelCtaDirective(input);
@@ -461,6 +471,16 @@ export async function generateTweetReelCopy(
           .map((v) => v.detalhe)
           .join("; ")}`
       );
+    }
+    // M-234 — mede a 1ª linha (log; o estouro de tamanho é reparado depois,
+    // no composeTweetReelCaption — os outros problemas só são medidos).
+    if (firstLineGuardEnabled()) {
+      const problema = firstLineIssue(copy.caption);
+      if (problema) {
+        console.warn(
+          `[tweet-reel-copy] M-234 primeira linha: ${problema.kind} (${problema.length} chars)`
+        );
+      }
     }
     // M-227 — mede o tipo de fecho que saiu (é o que mostra se a diretiva pega).
     if (ctaCommentModeEnabled()) {

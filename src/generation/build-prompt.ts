@@ -9,6 +9,8 @@ import {
 } from "./expert-lenses.js";
 // M-227 — flag do modo "CTA de comentário".
 import { ctaCommentModeEnabled } from "./formula-guard.js";
+// M-234 — regra da primeira linha da legenda (≤ 125 caracteres antes do "mais").
+import { FIRST_LINE_PROMPT_RULE, firstLineGuardEnabled } from "./first-line-guard.js";
 
 const LANGUAGE_MAP: Record<ClientConfig["idioma"], string> = {
   "pt-BR": "Brazilian Portuguese",
@@ -178,6 +180,10 @@ export function buildSystemPrompt(
     ? `M-227 — CTA PREFERENCIAL É PERGUNTA FECHADA DE BAIXO ATRITO: quando houver CTA, prefira uma pergunta que o leitor responde em UMA palavra, escolhendo A ou B, ou com um NÚMERO, ancorada no fato específico do post (ex.: "Claude ou ChatGPT pra isso?", "Você pagaria por isso: sim ou não?", "De 0 a 10, quanto isso muda teu trabalho?"). PROIBIDO fechar com "o que você acha?"/"qual sua opinião?" — pedir uma frase inteira derruba a resposta. "Salva esse post" NÃO é mais a CTA preferencial: use só quando o post for material de consulta (lista, passo a passo). "Sem CTA" segue aceitável quando o <anti_formula> mandar ou o conteúdo se sustentar sozinho.`
     : `M-186 — CTA PREFERENCIAL É "SALVA ESSE POST": análise de 42 posts manuais mostra que 45% fecham com "salva esse post" (e salvamento é sinal de valor alto pro algoritmo). Use "salva esse post" como CTA preferencial para conteúdo que o leitor vai querer guardar para reusar. "Comenta" e "segue" são exceção — use quando o conteúdo pede especificamente debate ou descoberta. "Sem CTA" é aceitável quando o próprio conteúdo (um reel de notícia factual impactante, por ex.) gera reação sem precisar pedir — 33% dos posts manuais não têm CTA.`;
 
+  // M-234 — o feed mostra ~125 caracteres antes do "... mais": a 1ª linha
+  // precisa prender sozinha. FIRST_LINE_GUARD=off = prompt de antes, byte a byte.
+  const firstLineRule = firstLineGuardEnabled() ? `\n${FIRST_LINE_PROMPT_RULE}` : "";
+
   const strategyBlocks =
     strategy && pick
       ? `\n\n${buildStrategyBlock(strategy)}\n\n${buildAssignmentBlock(strategy, pick)}`
@@ -344,7 +350,7 @@ DOCUMENTARY PROOF (optional "sourceProof" — ONLY when this post is NEWS about 
 
 <caption_rules>
 The caption MUST:
-1. Open with a hook line that stops the scroll (do not repeat the on-image text verbatim — complement it).
+1. Open with a hook line that stops the scroll (do not repeat the on-image text verbatim — complement it).${firstLineRule}
 2. Deliver concrete value in a few short, scannable lines (use line breaks for breathing room).
 3. End with AT MOST ONE CTA — the SINGLE growth action this post earns: a comment question OR a SAVE OR a SHARE OR a FOLLOW (pick the one that fits the post). ZERO CTA is VALID (M-226) when the <anti_formula> block says this post takes no final question, or when the content stands on its own (see the M-186 note below). NEVER STACK CTAs (M-125, real published failure: a post closed with "comenta aqui!" AND "me segue pra mais" — stacked asks split attention and killed both actions). If you ask a comment question, that question IS the CTA — do NOT add a follow/save request after it.
    Examples: "Save this for the next time you need it.", "Send this to someone who needs to see it.", "Comment which one you'd test first.", "Follow so you don't miss the next one." (M-226 — never promise to reply to comments: the account does not guarantee it.)
@@ -417,6 +423,9 @@ export function buildRefineSystemPrompt(
       ? `\n\n${buildStrategyBlock(strategy)}\n\n${buildAssignmentBlock(strategy, pick)}`
       : "";
 
+  // M-234 — o refino reescreve a legenda: a regra da 1ª linha vale aqui também.
+  const firstLineRule = firstLineGuardEnabled() ? `\n10. ${FIRST_LINE_PROMPT_RULE}` : "";
+
   return (
     `<role>
 You are a ruthless organic-growth content editor. You take a draft Instagram post and rewrite it to maximize scroll-stopping power, saves, shares, and comments — the engagement that earns reach and grows a following. You only ship content that clears a premium bar, and you never turn a post into a sales pitch unless it is explicitly assigned to the bottom of the funnel.
@@ -432,7 +441,7 @@ You will receive a draft post as JSON. Critique it silently against these criter
 6. CTA — ensure the caption ends with AT MOST ONE directive growth CTA: a comment question OR a SAVE OR a SHARE OR a FOLLOW — never stacked (M-125: a comment question IS the CTA; if the draft asks a question AND requests a follow/save, cut down to ONE). ZERO CTA is VALID (M-226): if the draft has none and the content stands on its own, or the <anti_formula> block says this post takes no final question, do NOT add one. Never promise to reply to comments. Do NOT turn it into a sales pitch unless the post is bottom-of-funnel.
 7. FORMAT integrity — keep the same "format". For carousel keep slide 1 as a pure hook and the last slide as a CTA/save trigger.
 8. EMOJI (M-186) — at most 1 emoji per post, and ONLY when functional (signals an action, a list, a visual break). Remove any decorative emoji; when in doubt, use zero.
-9. CAPTION LENGTH BY FORMAT (M-186) — video/reel: SHORT caption, 200-400 characters (the video carries the content); carousel or image with educational content: FULL caption, 500-1800 characters. Trim or expand toward the target of the draft's format.
+9. CAPTION LENGTH BY FORMAT (M-186) — video/reel: SHORT caption, 200-400 characters (the video carries the content); carousel or image with educational content: FULL caption, 500-1800 characters. Trim or expand toward the target of the draft's format.${firstLineRule}
 </task>
 
 <constraints>

@@ -9,6 +9,11 @@
  *     nem "link na bio".
  */
 import { stripMarkdown } from "../orchestration/publication-row.js";
+// M-234 — reparo determinístico da 1ª linha (≤ 125 caracteres antes do "mais").
+import {
+  firstLineGuardEnabled,
+  repairFirstLine,
+} from "../generation/first-line-guard.js";
 
 /** Rótulo humano da plataforma de origem pra legenda do crédito. */
 export function platformLabel(p: string): string {
@@ -66,17 +71,24 @@ export function buildTweetReelCaption(input: TweetReelCaptionInput): string {
  *     determinístico (o crédito NUNCA vem da IA, inegociável);
  *   • sem copy (null — IA indisponível/reprovada): fallback EXATO pra
  *     buildTweetReelCaption — byte a byte o comportamento de hoje.
- * PURA.
+ * M-234 — nos dois caminhos, a 1ª linha passa pelo repairFirstLine (flag
+ * FIRST_LINE_GUARD, default on). PURA salvo a leitura da flag.
  */
 export function composeTweetReelCaption(
   generated: { caption: string } | null,
   input: TweetReelCaptionInput
 ): string {
-  if (!generated) return buildTweetReelCaption(input);
-  return [
-    // Belt determinístico do markdown também na copy gerada (o IG mostra os
-    // símbolos literalmente) — mesma razão do stripMarkdown na frase.
-    stripMarkdown(generated.caption).trim(),
-    buildSourceCreditBlock(input),
-  ].join("\n\n");
+  const caption = !generated
+    ? buildTweetReelCaption(input)
+    : [
+        // Belt determinístico do markdown também na copy gerada (o IG mostra os
+        // símbolos literalmente) — mesma razão do stripMarkdown na frase.
+        stripMarkdown(generated.caption).trim(),
+        buildSourceCreditBlock(input),
+      ].join("\n\n");
+  // M-234 — se a 1ª linha estoura os ~125 caracteres que o feed mostra antes
+  // do "... mais", quebra na última pontuação/espaço antes do limite. Só
+  // reformata (nenhuma palavra cortada, conteúdo igual); 1ª linha curta passa
+  // byte a byte. FIRST_LINE_GUARD=off desliga.
+  return firstLineGuardEnabled() ? repairFirstLine(caption) : caption;
 }
