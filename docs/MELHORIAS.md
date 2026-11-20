@@ -4,7 +4,7 @@
 
 # MELHORIAS — Postador Automático
 
-> **Última atualização:** 2026-06-23 — M-62 (reforma do reel: planejador de conteúdo + b-roll com UI real, mata o genérico) + M-61 (anti-repetição de TÓPICO: conteúdo autoral/diverso) + M-60 (posts de texto puro nativos no Threads, gated F-21) + M-59 (imagem REAL da ferramenta nos slides: logo.dev/F-20 + screenshot Microlink/F-22) + M-57 (numeração do carrossel "dramatic": fim do "1.1") + M-58 (carrossel NATIVO no Threads + princípio de adaptação por plataforma) + fix contraste do @handle; antes: W-43 Painel Status da Automação + W-44 Feed de Atividade + M-56 E-mail ao publicar (transparência); antes: M-53 v3 (loop por emenda gramatical + flowPrompt fiel + prefixo fala exata PT-BR sem legenda); antes: M-55 (remoção de marca d'água do Flow, gated off) + M-54 SFX on; antes: W-41, W-40, W-39, M-50, W-38, M-49, M-48, M-47, W-36, M-46, W-35, W-34, M-44, M-45, W-33, W-32, W-31, W-30, W-29, M-43, W-28, W-27, M-42, I-03, M-41, W-22..W-26
+> **Última atualização:** 2026-11-19 — branch `melhorias/m217-w67`: M-217…M-232 + W-45…W-67 codados, aguardando deploy (ver §4.1/§4.2). Antes: 2026-06-23 — M-62 (reforma do reel: planejador de conteúdo + b-roll com UI real, mata o genérico) + M-61 (anti-repetição de TÓPICO: conteúdo autoral/diverso) + M-60 (posts de texto puro nativos no Threads, gated F-21) + M-59 (imagem REAL da ferramenta nos slides: logo.dev/F-20 + screenshot Microlink/F-22) + M-57 (numeração do carrossel "dramatic": fim do "1.1") + M-58 (carrossel NATIVO no Threads + princípio de adaptação por plataforma) + fix contraste do @handle; antes: W-43 Painel Status da Automação + W-44 Feed de Atividade + M-56 E-mail ao publicar (transparência); antes: M-53 v3 (loop por emenda gramatical + flowPrompt fiel + prefixo fala exata PT-BR sem legenda); antes: M-55 (remoção de marca d'água do Flow, gated off) + M-54 SFX on; antes: W-41, W-40, W-39, M-50, W-38, M-49, M-48, M-47, W-36, M-46, W-35, W-34, M-44, M-45, W-33, W-32, W-31, W-30, W-29, M-43, W-28, W-27, M-42, I-03, M-41, W-22..W-26
 > **Fontes:** 3 varreduras de código em paralelo (motor, web, infra/ops) + 3 auditorias da mesma janela de trabalho (segurança, confiabilidade, arquitetura), consolidadas e triadas (~96 achados → catálogo ativo abaixo).
 > **Escopo:** este é o **backlog estratégico** do projeto. A execução detalhada de cada item vira fase no fluxo GSD (`.planning/ROADMAP.md`). Este documento diz *o quê* e *em que ordem*; o GSD diz *como*.
 > **Manutenção:** ver §8 antes de editar.
@@ -467,6 +467,27 @@ Stories diários · Cross-post para Facebook (mesma API) · Persistência do onb
 | M-19 | Corrigir erros de typecheck pré-existentes nos arquivos de teste (tipagem de mocks) | B | P | P3 | — | pendente |
 | M-20 | Estabilizar o teste de TTS sensível a ambiente (timeout em rede lenta) | B | P | P3 | — | pendente |
 
+**Branch `melhorias/m217-w67` — codado 2026-11-19, aguardando deploy (não deployado)**
+
+| ID | Item | Imp. | Esf. | Prio. | Ciclo | Status |
+|----|------|------|------|-------|-------|--------|
+| M-217 | Publicação incerta (timeout/abort/não-JSON/5xx sem código no `media_publish`) vira `UncertainPublishError`: resolvedor consulta o mesmo container e recupera o media id; senão alvo `failed` + alerta, sem retry cego (fail-closed, sem flag) | A | M | P0 | — | CODADO 2026-11-19, aguardando deploy |
+| M-218 | Tema genérico checado no rascunho dentro de `generateContent` (1 refação com o mesmo prompt) — flag `GENERIC_THEME_DRAFT_RETRY` (default on) | M | P | P1 | — | CODADO 2026-11-19, aguardando deploy |
+| M-219 | Timeout de 15s nos fetch do comment-replier + `withModelFallback` nas respostas a comentários e no `refineContent` | M | P | P1 | — | CODADO 2026-11-19, aguardando deploy |
+| M-220 | Checagem pré-geração: formato sem material vira slot `vazio` em vez de gastar geração — flag `PREGEN_PRODUCIBLE_CHECK` (default on) | A | M | P1 | — | CODADO 2026-11-19, aguardando deploy |
+| M-221 | Saída cedo do otimizador quando o rascunho é limpo e tem nota alta (economiza 1 refine + 1 score) — flag `CONTENT_OPTIMIZE_SKIP_AT` (default desligado; sugerido 80) | M | P | P2 | — | CODADO 2026-11-19, aguardando deploy |
+| M-222 | Cota Gemini: lê RetryInfo/QuotaFailure, disjuntor de cota diária e espera pelo `retryDelay` — flags `QUOTA_WAIT_CHECKPOINT` (default off) e `QUOTA_WAIT_CHECKPOINT_EXCLUDE` (default video-task,assemble-tweet-reel,carousel-task) | A | M | P1 | — | CODADO 2026-11-19, aguardando deploy |
+| M-223 | `thinkingBudget: 0` em juízes e respostas (quality-gate, replier, draft-writer, radar-phrase, caption-rewrite) — flag `GEMINI_JUDGE_THINKING` (default vazio = atual; "0" liga) | M | P | P2 | — | CODADO 2026-11-19, aguardando deploy |
+| M-224 | Schedules 10→9: reply-comments roda dentro do comment-dm (a cada 2h), publish-approved pula fila vazia, pré-filtro por `comments_count`, resposta pronta sem LLM — flags `REPLY_COMMENTS_FAST` (off), `COMMENT_REPLY_CANNED` (off), `COMMENTS_COUNT_PREFILTER` (on) | A | M | P1 | — | CODADO 2026-11-19, aguardando deploy |
+| M-225 | `JSON_INSTRUCTION` escopada por formato + `responseSchema` por formato — flags `JSON_INSTRUCTION_SCOPED` (off) e `JSON_RESPONSE_SCHEMA` (off; só com a anterior) | M | M | P2 | — | CODADO 2026-11-19, aguardando deploy |
+| M-226 | Contradições dos prompts de geração, reescrita e quality-gate resolvidas (número como fato × listicle, thread legado, 0–1 CTA, exemplo PT-BR no quality_bar) | A | P | P1 | — | CODADO 2026-11-19, aguardando deploy |
+| M-227 | CTA de pergunta fechada (`classifyCta`) no tweet-reel + primeiro comentário automático pela Meta direta — flags `CTA_COMMENT_MODE` (off) e `FIRST_COMMENT` (off) | A | M | P1 | — | CODADO 2026-11-19, aguardando deploy |
+| M-228 | Bandit Thompson do tipo de CTA no tweet-reel (recompensa = comentário de terceiro em 48h, piso de 15% por braço) — flag `CTA_BANDIT` (default shadow) | M | M | P2 | — | CODADO 2026-11-19, aguardando deploy |
+| M-229 | Migração 0022 (métricas de reel, métricas por alvo, índices, `rate_limit`, `onboarding_prefs`, `gen_count`) + collect-insights por conta (cota 20, ≤72h sempre) com views/tempo médio de reel e Threads em multi-rede — flag `INSIGHTS_REEL_METRICS` (default on); requer 0022 | A | M | P1 | — | CODADO 2026-11-19, aguardando deploy |
+| M-230 | Janelas adaptativas V2 (alcance normalizado por formato, buckets de 2h, 1 vaga de exploração) — flag `ADAPTIVE_WINDOWS_V2` (off/shadow/on, default shadow) | M | M | P2 | — | CODADO 2026-11-19, aguardando deploy |
+| M-231 | Relatório semanal ganha até 3 recomendações por regra, sem LLM (rede quebrada, formato fraco, tipo de CTA, faixa de horário) | M | P | P2 | — | CODADO 2026-11-19, aguardando deploy |
+| M-232 | `.env.example` do motor completo (~182 vars por NOME) + teste de contrato que barra env lida no motor sem documentação | M | P | P2 | — | CODADO 2026-11-19, aguardando deploy |
+
 ### §4.2 Web (W-xx)
 
 **Páginas e fluxos ausentes**
@@ -501,6 +522,33 @@ Stories diários · Cross-post para Facebook (mesma API) · Persistência do onb
 | W-17 | Smoke tests E2E nas 3 rotas críticas (login, onboarding, billing) — hoje o web não tem nenhum teste | M | M | P2 | — | pendente |
 | W-18 | Validação zod nos parâmetros das rotas de API que ainda validam manualmente | B | P | P3 | — | pendente |
 | W-19 | Polimentos de carona do web: debounce no briefing; dividir componente de estratégia (~500 linhas); `aria-describedby` em formulários; centralizar badges de status (executar ao tocar nos arquivos) | B | M | P3 | — | pendente |
+
+**Branch `melhorias/m217-w67` — codado 2026-11-19, aguardando deploy (não deployado)**
+
+| ID | Item | Imp. | Esf. | Prio. | Ciclo | Status |
+|----|------|------|------|-------|-------|--------|
+| W-45 | Alertas operacionais (`user_id` nulo) só para admin (`ADMIN_EMAILS`, fail-closed) e campo `error` redigido para não-admin | A | P | P0 | — | CODADO 2026-11-19, aguardando deploy |
+| W-46 | `generateStrategy` atrás do paywall + radar restrito ao dono (`VIRAL_RADAR_USER_ID`, fail-closed) | A | P | P0 | — | CODADO 2026-11-19, aguardando deploy |
+| W-47 | `/engajar` no matcher do middleware (`x-pathname` forjado furava a suspensão) + teste de espelho das rotas protegidas | A | P | P0 | — | CODADO 2026-11-19, aguardando deploy |
+| W-48 | Presign de upload de vídeo no R2 exige conta ativa, paywall e cota mensal | A | P | P1 | — | CODADO 2026-11-19, aguardando deploy |
+| W-49 | Checkout recusa assinatura duplicada; status do checkout respeita `payment_status`; locale pt-BR e cupons | A | P | P1 | — | CODADO 2026-11-19, aguardando deploy |
+| W-50 | Server actions sem `err.message` cru na tela (`UserFacingError` + `toUserMessage` + Sentry) | M | M | P1 | — | CODADO 2026-11-19, aguardando deploy |
+| W-51 | Headers de segurança (X-Frame-Options, nosniff, Referrer-Policy, Permissions-Policy, CSP mínima `frame-ancestors`) | M | P | P1 | — | CODADO 2026-11-19, aguardando deploy |
+| W-52 | Auth não quebra sem `RESEND_API_KEY`/Google; falha de e-mail de verificação/reset vira alerta (`system_alerts` + Sentry) | A | P | P0 | — | CODADO 2026-11-19, aguardando deploy |
+| W-53 | Exclusão de conta completa: tabelas sem FK + objetos do R2 (`uploads/`, `avatars/`, mídias) — LGPD | A | M | P0 | — | CODADO 2026-11-19, aguardando deploy |
+| W-54 | SEO da LP: `metadataBase`, OG/Twitter, robots, sitemap, JSON-LD e canonical | M | P | P2 | — | CODADO 2026-11-19, aguardando deploy |
+| W-55 | Páginas `/privacidade` e `/termos` (RASCUNHO, noindex, placeholders) + aceite obrigatório no cadastro | A | M | P0 | — | CODADO 2026-11-19, aguardando deploy |
+| W-56 | Onboarding: erros com toast, passo "Conectar suas redes" e retorno dos OAuth ao wizard | M | M | P1 | — | CODADO 2026-11-19, aguardando deploy |
+| W-57 | Base de UX: loading/error/not-found do painel, pinch-zoom liberado (WCAG 1.4.4), campos ≥16px no iOS, lazy em miniaturas | M | P | P2 | — | CODADO 2026-11-19, aguardando deploy |
+| W-58 | Funil de conversão no `/admin` (cadastro → verificado → onboarding → conta → publicado → assinante), só agregados | M | P | P2 | — | CODADO 2026-11-19, aguardando deploy |
+| W-59 | Sessão e assinatura lidas uma vez por request no painel (`cache()` do React) | M | P | P2 | — | CODADO 2026-11-19, aguardando deploy |
+| W-60 | Auto-refresh adaptativo (15s com item em trânsito, 120s parado, pausa com aba oculta ou 10 min ociosa) | M | P | P2 | — | CODADO 2026-11-19, aguardando deploy |
+| W-61 | `/insights` com período 7/30/90/tudo e variação contra o período anterior | M | P | P2 | — | CODADO 2026-11-19, aguardando deploy |
+| W-63 | Rate limit do Better Auth em banco com regras por rota (login, cadastro, reset, verificação); requer 0022 | A | P | P1 | — | CODADO 2026-11-19, aguardando deploy |
+| W-64 | Preferências do onboarding persistem sem conta conectada (`user.onboarding_prefs`) e entram na 1ª conta conectada; requer 0022 | M | P | P1 | — | CODADO 2026-11-19, aguardando deploy |
+| W-65 | Teto diário de `generateStrategy` com reserva atômica — `STRATEGY_DAILY_LIMIT` (default 5); requer 0022 | M | P | P1 | — | CODADO 2026-11-19, aguardando deploy |
+| W-66 | CI do web roda vitest + ESLint de verdade; drift check do schema cobre `uuid` | M | P | P2 | — | CODADO 2026-11-19, aguardando deploy |
+| W-67 | Remove `@neondatabase/serverless`; `DEPLOY.md`, `SCHEMA-SYNC.md` e `.env.example` alinhados ao Supabase + teste de inventário de env | M | P | P2 | — | CODADO 2026-11-19, aguardando deploy |
 
 ### §4.3 Infra / Operação (I-xx)
 
@@ -563,6 +611,14 @@ Apostas:
 | Clone local (lipsync/avatar open-source na máquina do fundador) | Descartado por evidência de hardware: GPU do PC do fundador (GeForce 710M, 2013) não roda os modelos; nuvem do motor não tem GPU. Rotas de identidade: M-35 (API paga), M-36/M-38 (zero custo) |
 | Anexar o ÁUDIO "em alta" das plataformas ao post via API | **Revisto jun/2026 (pesquisa + verificação adversarial).** A Meta lançou a Instagram Audio API (01/06/2026): dá pra anexar áudio a **Reels** na criação (`audio_configuration`/`audio_id` + `GET /ig_audio`) — mas só um **catálogo autorizado** (Meta Sound Collection royalty-free + áudio original), **não os hits virais**, e **só Reels** (imagem/carrossel seguem sem API; TikTok idem — `auto_add_music` só deixa a própria TikTok escolher). Descoberta de trending não tem API limpa (Creative Center sem API; `instagram-private-api` = violação de ToS + risco de ban — proibido). **NÃO adotado:** nossos reels são narração-first com mixagem fechada (voz + M-41 com ducking + SFX) — áudio nativo por cima = lama sonora; áudio em alta só serve em reel SEM narração. **M-41** continua sendo a versão honesta e automatizável ("estilo em alta" royalty-free, por baixo da voz). O áudio viral real (reel sem voz + finalização manual no app) virou aposta em §5 |
 | Busca de música na API do Pixabay (`media_type=music`) | O endpoint nunca existiu — a API oficial cobre só imagens e vídeos (bug latente: a busca falhava em silêncio e os reels saíam SEM música). Substituída pela biblioteca de trilhas no R2 (M-41 + F-16) |
+| Dedup semântico de temas por embeddings | Descartado 2026-11-19: gasta a mesma cota Gemini que já dá 429; chave exata + sobreposição resolvem o incidente documentado |
+| Migração completa para `@google/genai` | Descartado 2026-11-19: o M-223 entrega o ganho (`thinkingBudget`) sem reescrever 13 arquivos |
+| Bandit de FORMATO | Descartado 2026-11-19: só reel é produzível no piloto; o bandit ficou no tipo de CTA (M-228) |
+| Lote de respostas a comentários (várias por chamada de LLM) | Descartado 2026-11-19: o volume de comentários não justifica |
+| Fundir o watchdog no cron de publicação | Descartado 2026-11-19: o vigia morreria junto com o vigiado |
+| `next/image` para mídia do R2 | Descartado 2026-11-19: estoura a cota de otimização de imagem do plano Hobby da Vercel |
+| CSP completa com `script-src` agora | Adiado 2026-11-19: risco de quebrar Next/Sentry/Stripe; W-51 entrega a CSP mínima (`frame-ancestors`) |
+| Analytics de terceiros no web | Descartado 2026-11-19: JS extra + banner LGPD; o funil sai do próprio banco (W-58) |
 
 ## §7. Histórico de Concluídos (append-only)
 
@@ -705,3 +761,4 @@ Apostas:
 | 2026-06-12 | BILL-04: ciclo de receita fechado no código — Stripe Customer Portal (autogerenciar/trocar/cancelar) via createBillingPortalSession + botão "Gerenciar assinatura" no /billing (só quem tem stripeCustomerId); aviso no /billing?upgrade=connect (gate de conexão). Restante do Stripe é config do fundador (produtos/preços + STRIPE_SECRET_KEY/WEBHOOK_SECRET/PRICE_* + registrar webhook) |
 | 2026-06-21 | Pacote de transparência deployado: W-43 (Painel Status da Automação — selo honesto LIGADA/pausada + horários reais de pico do nicho + próxima/última publicação + redes), W-44 (Feed de Atividade no dashboard — publicou/agendou/falhou), M-56 (e-mail ao dono quando publica — reusa cliente Resend, gated por RESEND_API_KEY, degrada gracioso). F-2 reescrita para deixar claro que a chave vai no MOTOR (Trigger.dev). Automação que trabalha sozinha precisa reportar — transparência = confiança |
 | 2026-07-23 | M-179 follow-up (a) fechado: gate Python do render tipográfico automatizado — `npm run test:render` no package.json, hook `predeploy` (bloqueia `npm run deploy` em regressão) e passo no job motor do ci.yml (setup-python + Pillow); CLAUDE.md do repo atualizado (deploy SEMPRE via `npm run deploy`). Novo M-180 (P3): tornar test-thread-card.py portátil/assertivo e absorvê-lo no gate |
+| 2026-11-19 | Branch `melhorias/m217-w67` (não deployada): M-217…M-232 e W-45…W-67 (W-62 só como schema dentro da 0022) entram no §4 como CODADO, aguardando deploy (migração 0022 antes); 8 descartes novos no §6 |

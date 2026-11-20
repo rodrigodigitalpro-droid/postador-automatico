@@ -1,16 +1,16 @@
 ---
 gsd_state_version: 1.0
-milestone: v2.0
-milestone_name: — SaaS Dashboard
-status: Fases 10–13 COMPLETAS — código v2.0 completo, falta deploy manual na Vercel
-stopped_at: Fases 10 (Calendário), 11 (Billing/Stripe), 12 (Histórico/Notificações) e 13 (Landing/Deploy) implementadas e comitadas. Build de produção verde (13 rotas), 154 testes do motor passando, smoke test runtime OK (DB Neon conectado, rotas protegidas, webhook/cron exigem secret). Pendente: configurar Stripe (conta + 3 prices + webhook), domínio/env vars na Vercel e deploy — ver web/DEPLOY.md.
-last_updated: "2026-05-30T21:10:00.000Z"
-last_activity: 2026-05-30
+milestone: melhorias-m217-w67
+milestone_name: — Branch de melhorias M-217…M-232 + W-45…W-67 (só recursos gratuitos)
+status: Código pronto e commitado na branch melhorias/m217-w67 — NÃO deployado (nem motor, nem web); migração 0022 NÃO aplicada no banco
+stopped_at: Itens M-217…M-232 (motor) e W-45…W-61, W-63…W-67 (web) commitados um a um em melhorias/m217-w67; testes verdes (motor 145 arquivos / 2134 testes + 2 skipped; web 27 arquivos / 196 testes). Pendente com o dono: migração 0022, push (Vercel) e npm run deploy (motor).
+last_updated: "2026-11-19T22:30:00.000Z"
+last_activity: 2026-11-19
 progress:
-  total_phases: 7
-  completed_phases: 7
-  total_plans: 6
-  completed_plans: 6
+  total_phases: 1
+  completed_phases: 0
+  total_plans: 38
+  completed_plans: 38
   percent: 100
 ---
 
@@ -18,79 +18,90 @@ progress:
 
 ## Project Reference
 
-**Milestone:** v2.0 — SaaS Dashboard
-**Core value:** Qualquer pessoa, sem conhecimento técnico, consegue usar o motor de publicação automática através de um dashboard web com login, conexão de contas e agendamento visual.
-**Current focus:** Phase 09 — Fila de Conteúdo
+**Produto:** SaaS de automação de conteúdo para Instagram/Threads/YouTube/TikTok (motor Trigger.dev na raiz + painel Next.js 15 em `web/`).
+**Core value:** Qualquer pessoa, sem conhecimento técnico, publica conteúdo de qualidade no automático através do painel web.
+**Backlog estratégico:** `docs/MELHORIAS.md` (§4.1/§4.2 têm as linhas desta branch com status "CODADO 2026-11-19, aguardando deploy").
+**Current focus:** entregar a branch `melhorias/m217-w67` em produção com segurança (migração 0022 antes de qualquer deploy).
 
 ---
 
 ## Current Position
 
-Phase: 07 (Fundação Web) — COMPLETA ✓
-Plan: 2 of 2 — COMPLETO
-**Milestone v1.0:** ARQUIVADO → `.planning/milestones/v1.0-ROADMAP.md`
-**Milestone v2.0:** EM PROGRESSO
+- **Branch:** `melhorias/m217-w67` (base `master`), não enviada (sem push) e não deployada.
+- **Banco:** Postgres no **Supabase** (free), via pooler na porta 6543 com `prepare: false` — o Neon foi abandonado na migração de emergência M-177 (23/07/2026). Migrações SQL manuais em `web/drizzle/`, aplicadas por `web/scripts/apply-migrations.mjs` (idempotente, tabela `_migrations_applied`). A última é `0022_m229_w62_metricas_indices.sql`, **ainda não aplicada**.
+- **Trigger.dev:** plano free; com o M-224 o `reply-comments` deixa de ser schedule (10 → 9 de 10 usados) — só vale após o deploy.
+- **Testes (2026-11-19, nesta branch):** motor `npm test` = 145 arquivos / 2134 testes passando (+2 skipped); web `../node_modules/.bin/vitest run --config vitest.config.ts` = 27 arquivos / 196 testes passando.
+
+**Itens da branch (detalhe no ledger dos commits e em `docs/MELHORIAS.md`):**
 
 ```
-[Fase 07] [x] Fundação web (Next.js 15, Neon Postgres, Drizzle)
-[Fase 08] [x] Autenticação + Onboarding
-[Fase 09] [x] Fila de Conteúdo + Aprovação
-[Fase 10] [x] Calendário Visual (drag-and-drop + 3 modos + limites)
-[Fase 11] [x] Billing (Stripe: trial, checkout, gating, webhook)
-[Fase 12] [x] Histórico + Notificações (email via Resend + cron)
-[Fase 13] [x] Landing Page + preparação de Deploy Vercel
+Motor: M-217 publicação incerta fail-closed · M-218 retry de tema genérico no rascunho · M-219 timeouts + fallback de modelo
+       M-220 checagem pré-geração · M-221 saída cedo do otimizador · M-222 cota Gemini (disjuntor diário/retryDelay)
+       M-223 thinkingBudget 0 em juízes · M-224 schedules 10→9 + pré-filtro de comentários · M-225 JSON por formato
+       M-226 prompts sem contradição · M-227 CTA de pergunta fechada + 1º comentário · M-228 bandit de CTA
+       M-229 migração 0022 + insights por conta · M-230 janelas adaptativas V2 · M-231 recomendações no relatório
+       M-232 .env.example completo + teste de contrato
+Web:   W-45 alertas só admin · W-46 paywall da estratégia + radar do dono · W-47 /engajar no matcher · W-48 presign com cota
+       W-49 checkout sem duplicar assinatura · W-50 erros sem mensagem crua · W-51 headers de segurança
+       W-52 e-mail de auth com alerta · W-53 exclusão de conta completa (LGPD) · W-54 SEO · W-55 páginas legais (rascunho)
+       W-56 onboarding · W-57 base de UX · W-58 funil no /admin · W-59 sessão em cache · W-60 auto-refresh adaptativo
+       W-61 períodos no /insights · W-63 rate limit em banco (0022) · W-64 prefs do onboarding (0022)
+       W-65 teto diário da estratégia (0022) · W-66 CI do web com testes + ESLint · W-67 remove driver Neon + docs Supabase
 ```
-
-**Last activity:** 2026-05-30
-
----
-
-## Performance Metrics (v1.0 — SHIPPED)
-
-- Phases complete: 7/7 (incluindo 4.5)
-- Requirements covered: 23/23
-- Plans complete: 12/12
-- Tests: 154 passando, 0 falhas
 
 ---
 
 ## Accumulated Context
 
-### Key Decisions (herdadas do v1.0)
+### Key Decisions
 
 | Decision | Rationale |
 |----------|-----------|
 | Edge TTS instead of ElevenLabs | ElevenLabs free tier proíbe uso comercial — Edge TTS é gratuito sem restrições |
-| Gemini 2.0 Flash Lite replaces Claude 3.5 Haiku | Anthropic API key unavailable — Gemini free tier sufficient for MVP content generation |
+| Gemini (free tier) para geração e juízes | Custo zero; a cota (429) é o gargalo — M-219/M-222/M-223 atacam isso |
 | Pillow (Python) for image/carousel | Custo zero, previsível; DALL-E/Midjourney = custo alto e imprevisível |
-| Direct Meta API calls (no SDK) | Wrapper npm abandonado há 2 anos; REST direto é mais confiável |
+| Direct Meta API calls (no SDK) | Wrapper npm abandonado há 2 anos; REST direto é mais confiável. Versão única em `src/publish/meta-api-version.ts` |
 | AWS SDK v3 for R2 | R2 é S3-compatible; egress gratuito é crítico pois Meta API busca vídeo da URL |
-| FFmpeg via Trigger.dev build extension | Trigger.dev inclui FFmpeg na imagem de deploy automaticamente |
 | accessTokenEnvVar pattern: schema armazena nome da env var, nunca o token | Segurança FUND-04 — Information Disclosure prevention |
 | Meta Insights period=day (nunca period=hour) | API não suporta granularidade horária — limitação confirmada |
 | Next.js 15 para dashboard | Frontend + API unificados, deploy Vercel simples |
 | Better Auth em vez de Clerk | Sem custo por usuário, open source |
-| Neon Postgres + Drizzle ORM | Gratuito para começar, escala bem, TypeScript nativo |
-
-### Planos de Preços (v2.0)
-
-| Plano | Mensal | Anual | Contas | Formatos |
-|-------|--------|-------|--------|---------|
-| Starter | R$ 97 | R$ 77/mês | 1–2 | Imagens |
-| Pro | R$ 197 | R$ 157/mês | 3–5 | Imagens + Carrosséis |
-| Agência | R$ 397 | R$ 317/mês | 10–15 | Imagens + Carrosséis + Reels |
-| Trial | 7 dias grátis sem cartão | — | recursos Starter |
+| Supabase Postgres (free) + Drizzle ORM | Substituiu o Neon após a cota estourar (M-177); schema canônico em `web/db/schema.ts`, espelho em `src/db/schema.ts` |
+| Mudança de comportamento arriscada atrás de flag com default seguro | Flags lidas por `envFlag`/`envInt`/`envEnum` (`src/config/env.ts`); inventário por NOME em `.env.example` (teste de contrato M-232) |
 
 ### Architectural Constraints
 
-- Motor backend (Trigger.dev) permanece inalterado — dashboard chama tasks via Trigger.dev SDK
-- Banco de dados necessário agora: usuários, planos, histórico de publicações, tokens OAuth
-- Deploy inicial: local para validação → Vercel (frontend) + Railway (se necessário) para produção
-- Trigger.dev free tier: 10 schedules — migrar para plano pago ao escalar
+- Motor (Trigger.dev SDK 4.4.3) e painel (Vercel) deployam separados: `npm run deploy` na raiz (roda o gate de render Python antes) e push para a Vercel.
+- Trigger.dev free tier: 10 schedules — após o deploy desta branch ficam 9 usados.
+- Objetivo do dono: otimizar resultados usando SOMENTE recursos gratuitos.
 
 ---
 
 ## Session Continuity
 
-**Stopped at:** Fase 09 planejada — UI-SPEC aprovada + 2 planos criados (Schema/Actions wave 1, UI wave 2)
-**Next action:** `/gsd-execute-phase 09` — Executar fila de conteúdo
+**Stopped at:** branch `melhorias/m217-w67` com todos os itens commitados e testes verdes; nada foi enviado nem deployado e a migração 0022 não foi aplicada.
+
+**Próximos passos do dono (em ordem):**
+
+1. **(a)** Confirmar se M-202…M-216 (branch anterior) já foram deployados no motor, e **reconectar o Threads** no painel — o token vencia em 21/09/2026.
+2. **(b)** **Verificar o domínio no Resend.** Sem isso o cadastro por e-mail (verificação/reset) e todos os alertas por e-mail não chegam (W-52 passa a registrar a falha em `system_alerts`, mas não entrega o e-mail).
+3. **(c)** **Aplicar a migração 0022 no Supabase ANTES de qualquer deploy** (motor ou web): de dentro de `web/`, `node scripts/apply-migrations.mjs` com `DATABASE_URL`, e conferir `+ 0022_m229_w62_metricas_indices.sql aplicada`. Sem ela quebram os SELECTs de `publications`/`publication_targets`/`user`/`brand_strategies`, o rate limit (W-63), as prefs do onboarding (W-64) e o teto da estratégia (W-65).
+4. **(d)** Revisar juridicamente `/privacidade` e `/termos` (W-55) e preencher `[RAZÃO SOCIAL]`, `[CNPJ]`, `[ENDEREÇO]`, `[E-MAIL DO ENCARREGADO]`, `[FORO]` em `web/lib/legal.ts`; depois remover a faixa RASCUNHO/noindex e incluir as rotas no sitemap. Conferir também `ADMIN_EMAILS`, `VIRAL_RADAR_USER_ID` e `NEXT_PUBLIC_APP_URL` na Vercel (fail-closed sem elas).
+5. **(e)** Push da branch (deploy do web na Vercel) e `npm run deploy` na raiz (motor). Nunca `npx trigger.dev deploy` direto.
+6. **(f)** Após 1–2 semanas de logs, decidir as flags (env do Trigger.dev, salvo indicação):
+   - `GENERIC_THEME_DRAFT_RETRY` — default on (M-218)
+   - `PREGEN_PRODUCIBLE_CHECK` — default on (M-220)
+   - `CONTENT_OPTIMIZE_SKIP_AT` — default desligado (vazio); sugerido 80 (M-221)
+   - `QUOTA_WAIT_CHECKPOINT` — default off; `QUOTA_WAIT_CHECKPOINT_EXCLUDE` — default video-task,assemble-tweet-reel,carousel-task (M-222)
+   - `GEMINI_JUDGE_THINKING` — default vazio (comportamento atual); "0" liga (M-223)
+   - `REPLY_COMMENTS_FAST` — default off; `COMMENT_REPLY_CANNED` — default off; `COMMENTS_COUNT_PREFILTER` — default on (M-224)
+   - `JSON_INSTRUCTION_SCOPED` — default off; `JSON_RESPONSE_SCHEMA` — default off, só com a anterior (M-225)
+   - `CTA_COMMENT_MODE` — default off; `FIRST_COMMENT` — default off (M-227)
+   - `CTA_BANDIT` — off/shadow/on, default shadow (M-228)
+   - `INSIGHTS_REEL_METRICS` — default on; pôr off se a Graph não devolver views/ig_reels_avg_watch_time (M-229)
+   - `ADAPTIVE_WINDOWS_V2` — off/shadow/on, default shadow (M-230)
+   - `STRATEGY_DAILY_LIMIT` — default 5, na Vercel (W-65)
+
+**Observação de ambiente:** `web/` tem um `.git` aninhado e obsoleto; todo git (status/diff/commit) deve ser feito pela raiz do repositório.
+
+**Next action:** dono executa os passos (a)–(e) acima; depois disso, nova sessão lê `docs/MELHORIAS.md` §4 e move para o §7 os itens confirmados em produção.
