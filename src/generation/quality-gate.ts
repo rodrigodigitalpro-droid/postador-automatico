@@ -22,7 +22,7 @@ import {
 } from "./expert-lenses.js";
 // M-227 — flag do modo "CTA de comentário" lida direto do env.ts (NÃO de
 // formula-guard: formula-guard → anti-slop-guard → quality-gate faria ciclo).
-import { envFlag } from "../config/env.js";
+import { ctaCommentModeEnabled } from "./formula-guard.js";
 
 /** Veredito do gate. */
 export interface QualityVerdict {
@@ -101,7 +101,7 @@ export function buildQualityGatePrompt(
   // como CTA preferencial e passa a premiar pergunta FECHADA de baixo atrito
   // (pergunta aberta "o que você acha?" pontua menos). Flag desligada = frase
   // M-186 de sempre, byte a byte.
-  const ctaPreferenceRule = envFlag("CTA_COMMENT_MODE", false)
+  const ctaPreferenceRule = ctaCommentModeEnabled()
     ? `A CTA PREFERENCIAL é uma PERGUNTA FECHADA de baixo atrito (M-227: comentário é o sinal mais fraco do perfil) — o leitor responde em UMA palavra, escolhendo A ou B, ou com um número, ancorada no fato do post; pergunta aberta que pede opinião ("o que você acha?", "qual sua opinião?") pontua MENOS que uma fechada, e "salva esse post" NÃO é mais a CTA preferencial (só pontua cheio em material de consulta). `
     : `A CTA PREFERENCIAL é "salva esse post" (M-186: 45% dos posts de alta performance usam esta CTA; salvamento = sinal de valor alto pro algoritmo). `;
   const ctaCriterion = isThreadsText

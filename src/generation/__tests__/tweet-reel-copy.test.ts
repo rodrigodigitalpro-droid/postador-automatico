@@ -338,7 +338,10 @@ describe("M-188 — generateTweetReelCopy com o caso real (11 repos)", () => {
     process.env.GEMINI_API_KEY = "test-key";
     vi.spyOn(console, "warn").mockImplementation(() => {});
     vi.spyOn(console, "info").mockImplementation(() => {});
+    // Caminho antigo (sem diretiva M-227): CTA_COMMENT_MODE é default on desde 2026-11-22.
+    process.env.CTA_COMMENT_MODE = "off";
   });
+  afterEach(() => { delete process.env.CTA_COMMENT_MODE; });
   afterEach(() => {
     delete process.env.GEMINI_API_KEY;
     vi.restoreAllMocks();
@@ -487,15 +490,20 @@ describe("M-227 — ctaDirective no tweet-reel", () => {
     delete process.env.CTA_COMMENT_MODE;
   });
 
-  it("sem flag: system idêntico (nenhuma diretiva)", () => {
+  it("flag off: system idêntico (nenhuma diretiva)", () => {
+    process.env.CTA_COMMENT_MODE = "off";
     const base = buildTweetReelSystemInstruction(input());
     expect(base).not.toContain("M-227");
     expect(resolveTweetReelCtaDirective(input())).toBeNull();
-    process.env.CTA_COMMENT_MODE = "off";
-    expect(buildTweetReelSystemInstruction(input())).toBe(base);
+  });
+
+  it("default ON: sem env, a diretiva de pergunta fechada entra", () => {
+    delete process.env.CTA_COMMENT_MODE;
+    expect(resolveTweetReelCtaDirective(input())).toBe(CLOSED_QUESTION_CTA_DIRECTIVE);
   });
 
   it("com flag: inclui a pergunta fechada e proíbe 'o que você acha?'", () => {
+    process.env.CTA_COMMENT_MODE = "off";
     const base = buildTweetReelSystemInstruction(input());
     process.env.CTA_COMMENT_MODE = "on";
     const sys = buildTweetReelSystemInstruction(input());

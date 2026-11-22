@@ -101,7 +101,7 @@ Web:   W-45 alertas só admin · W-46 paywall da estratégia + radar do dono · 
    - `GEMINI_JUDGE_THINKING` — default vazio (comportamento atual); "0" liga (M-223)
    - `REPLY_COMMENTS_FAST` — default off; `COMMENT_REPLY_CANNED` — default off; `COMMENTS_COUNT_PREFILTER` — default on (M-224)
    - `JSON_INSTRUCTION_SCOPED` — default off; `JSON_RESPONSE_SCHEMA` — default off, só com a anterior (M-225)
-   - `CTA_COMMENT_MODE` — default off; `FIRST_COMMENT` — default off (M-227)
+   - `CTA_COMMENT_MODE` — default on desde 2026-11-22 (decisão do dono); `FIRST_COMMENT` — default off (M-227)
    - `CTA_BANDIT` — off/shadow/on, default shadow (M-228)
    - `INSIGHTS_REEL_METRICS` — default on; pôr off se a Graph não devolver views/ig_reels_avg_watch_time (M-229)
    - `ADAPTIVE_WINDOWS_V2` — off/shadow/on, default shadow (M-230)

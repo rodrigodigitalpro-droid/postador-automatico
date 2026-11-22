@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import {
   buildSystemPrompt,
   buildUserPrompt,
@@ -303,6 +303,10 @@ describe("buildSystemPrompt — condicionado pela estratégia (Fase 1B)", () => 
 });
 
 describe("M-186 — padrões do criador (42 posts manuais analisados)", () => {
+  // Estes testes cobrem o caminho antigo (M-186): CTA_COMMENT_MODE ficou default on em 2026-11-22.
+  beforeEach(() => { process.env.CTA_COMMENT_MODE = "off"; });
+  afterEach(() => { delete process.env.CTA_COMMENT_MODE; });
+
   it("proíbe abertura com número/listicle (0 de 42 posts manuais abrem assim)", () => {
     const prompt = buildSystemPrompt(baseConfig);
     // M-226 — o título antigo proibia NÚMERO (contradizia "número como fato").

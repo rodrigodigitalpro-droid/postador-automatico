@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import {
   parseQualityVerdict,
   buildQualityGatePrompt,
@@ -395,6 +395,10 @@ describe("M-226 — critério (a) do TESTE DO HOOK: número como fato, não list
 });
 
 describe("M-186 — rubrica de CTA no quality-gate", () => {
+  // Estes testes cobrem o caminho antigo (M-186): CTA_COMMENT_MODE ficou default on em 2026-11-22.
+  beforeEach(() => { process.env.CTA_COMMENT_MODE = "off"; });
+  afterEach(() => { delete process.env.CTA_COMMENT_MODE; });
+
   it("o critério 5 (Instagram) aceita ausência de CTA quando conteúdo é auto-suficiente", () => {
     const p = buildQualityGatePrompt(
       {

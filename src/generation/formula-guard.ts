@@ -110,10 +110,11 @@ export type CtaKind =
 /**
  * M-227 — liga o modo "CTA de comentário": pergunta fechada vira a diretiva
  * padrão do tweet-reel e "salva esse post" deixa de ser a CTA preferencial no
- * prompt de geração e no juiz. Default OFF (comportamento de antes, byte a byte).
+ * prompt de geração e no juiz. Default ON desde 2026-11-22 (decisão do dono, para o
+ * card final do M-237 aparecer); CTA_COMMENT_MODE=off volta ao de antes, byte a byte.
  */
 export function ctaCommentModeEnabled(): boolean {
-  return envFlag("CTA_COMMENT_MODE", false);
+  return envFlag("CTA_COMMENT_MODE", true);
 }
 
 /**
