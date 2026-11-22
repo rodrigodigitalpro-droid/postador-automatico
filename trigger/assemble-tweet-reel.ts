@@ -424,7 +424,7 @@ export const assembleTweetReel = task({
       });
 
       // ── M-235 — legenda PT-BR do que é FALADO no clipe (sem narração) ─────
-      // Flag TWEET_REEL_SUBTITLES (default off). 1 chamada Gemini por reel
+      // Flag TWEET_REEL_SUBTITLES (default on). 1 chamada Gemini por reel
       // (log `gemini-quota`). NUNCA lança: sem fala/quota/JSON ruim → null e o
       // reel sai sem legenda, exatamente como antes.
       const subtitles = tweetReelSubtitlesEnabled()
@@ -501,7 +501,7 @@ export const assembleTweetReel = task({
       });
 
       // M-237 — card final com pergunta fácil + emenda do replay. Flag
-      // TWEET_REEL_END_CARD (default off). Sem CTA fechada na legenda
+      // TWEET_REEL_END_CARD (default on). Sem CTA fechada na legenda
       // (aberta, salvar ou cota M-201 sem CTA) → null → reel de antes.
       const endCardQuestion = tweetReelEndCardEnabled()
         ? endCardQuestionFromCaption(caption)

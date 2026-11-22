@@ -199,11 +199,11 @@ describe("M-235 — escape no filtro do ffmpeg", () => {
 });
 
 describe("M-235 — flag TWEET_REEL_SUBTITLES", () => {
-  it("default OFF", () => {
+  it("default ON (aprovado pelo dono); off desliga", () => {
     delete process.env.TWEET_REEL_SUBTITLES;
-    expect(tweetReelSubtitlesEnabled()).toBe(false);
-    process.env.TWEET_REEL_SUBTITLES = "on";
     expect(tweetReelSubtitlesEnabled()).toBe(true);
+    process.env.TWEET_REEL_SUBTITLES = "off";
+    expect(tweetReelSubtitlesEnabled()).toBe(false);
   });
 
   const base = {

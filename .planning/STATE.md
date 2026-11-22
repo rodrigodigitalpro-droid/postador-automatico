@@ -108,9 +108,9 @@ Web:   W-45 alertas só admin · W-46 paywall da estratégia + radar do dono · 
    - `STRATEGY_DAILY_LIMIT` — default 5, na Vercel (W-65)
    - `MAX_HASHTAGS` — default 5 (M-233); só definir se quiser outro teto
    - `FIRST_LINE_GUARD` — default on (M-234); medir pela linha de log `[tweet-reel-copy] M-234 primeira linha:`
-   - `TWEET_REEL_SUBTITLES` — default off (M-235; +1 chamada Gemini por reel, modelo `GEMINI_TRANSCRIBE_MODEL`)
+   - `TWEET_REEL_SUBTITLES` — default on desde 2026-11-22, amostra aprovada pelo dono (M-235; +1 chamada Gemini por reel, modelo `GEMINI_TRANSCRIBE_MODEL`)
    - `TWEET_REEL_HOOK_MAX_WORDS` — default 8; 0 volta ao gancho antigo de 15–25 palavras (M-236; afeta também o print do X e a 1ª linha da legenda)
-   - `TWEET_REEL_END_CARD` — default off (M-237; o card só aparece se a legenda fechar com pergunta fechada, ou seja, com `CTA_COMMENT_MODE` ou `CTA_BANDIT=on`)
+   - `TWEET_REEL_END_CARD` — default on desde 2026-11-22, amostra aprovada pelo dono (M-237; o card só aparece se a legenda fechar com pergunta fechada, ou seja, com `CTA_COMMENT_MODE` ou `CTA_BANDIT=on`)
    - `AGENT_REACH_INGEST_ENABLED` — default on (kill-switch da task); `AGENT_REACH_WINDOW_HOURS` — default 48 (M-238)
 7. **(g)** **Tweet-reel (sem narração, decisão do dono):** ver as amostras e, se aprovar, ligar no Trigger.dev:
    - Legenda M-235 → `TWEET_REEL_SUBTITLES=on`. Amostras: `C:\Users\RODRIG~1\AppData\Local\Temp\claude\6e588d63bb0d7d2d\6eb828d2-0567-413e-9cad-a35beb9d72a8\scratchpad\amostra-tweet-reel-legenda.mp4` e `...\scratchpad\amostra-tweet-reel-legenda-meio.png`.

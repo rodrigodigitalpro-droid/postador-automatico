@@ -15,7 +15,7 @@
  *   • prepareTweetReelSubtitles — extrai o áudio, chama o Gemini, devolve as
  *     telas. NUNCA lança: sem legenda o reel sai exatamente como antes.
  *
- * Flag TWEET_REEL_SUBTITLES (default OFF — o dono liga depois de ver amostra).
+ * Flag TWEET_REEL_SUBTITLES (default ON desde 2026-11-22, amostra aprovada pelo dono; =off desliga).
  */
 import { execFile } from "child_process";
 import { promisify } from "util";
@@ -30,9 +30,9 @@ import {
 
 const execFileAsync = promisify(execFile);
 
-/** M-235 — liga a legenda do áudio no tweet-reel. Default OFF. */
+/** M-235 — liga a legenda do áudio no tweet-reel. Default ON (dono aprovou a amostra em 2026-11-22). */
 export function tweetReelSubtitlesEnabled(): boolean {
-  return envFlag("TWEET_REEL_SUBTITLES", false);
+  return envFlag("TWEET_REEL_SUBTITLES", true);
 }
 
 /** Uma "tela" de legenda: até 2 linhas visíveis entre start e end (segundos). */

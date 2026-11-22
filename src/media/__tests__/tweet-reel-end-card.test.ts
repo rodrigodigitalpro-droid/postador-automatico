@@ -31,13 +31,13 @@ function legenda(fecho: string): string {
 }
 
 describe("M-237 — flag TWEET_REEL_END_CARD", () => {
-  it("default OFF", () => {
+  it("default ON (aprovado pelo dono)", () => {
     delete process.env.TWEET_REEL_END_CARD;
-    expect(tweetReelEndCardEnabled()).toBe(false);
-  });
-  it("liga com on", () => {
-    process.env.TWEET_REEL_END_CARD = "on";
     expect(tweetReelEndCardEnabled()).toBe(true);
+  });
+  it("desliga com off", () => {
+    process.env.TWEET_REEL_END_CARD = "off";
+    expect(tweetReelEndCardEnabled()).toBe(false);
   });
 });
 

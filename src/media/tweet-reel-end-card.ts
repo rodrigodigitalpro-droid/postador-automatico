@@ -20,7 +20,7 @@
  * segura do Reels (mesmas réguas da legenda do M-235), entre o card do topo e
  * a faixa da legenda.
  *
- * Flag TWEET_REEL_END_CARD (default OFF — o dono liga depois de ver amostra).
+ * Flag TWEET_REEL_END_CARD (default ON desde 2026-11-22, amostra aprovada pelo dono; =off desliga).
  */
 import { envFlag } from "../config/env.js";
 import { extractClosedCtaText } from "../generation/formula-guard.js";
@@ -34,9 +34,9 @@ import {
   wrapSubtitleLines,
 } from "./tweet-reel-subtitles.js";
 
-/** M-237 — liga o card final com pergunta no tweet-reel. Default OFF. */
+/** M-237 — liga o card final com pergunta no tweet-reel. Default ON (dono aprovou a amostra em 2026-11-22). */
 export function tweetReelEndCardEnabled(): boolean {
-  return envFlag("TWEET_REEL_END_CARD", false);
+  return envFlag("TWEET_REEL_END_CARD", true);
 }
 
 /** Quanto tempo a pergunta fica na tela (s). */
