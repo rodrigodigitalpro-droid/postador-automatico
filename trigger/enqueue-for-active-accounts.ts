@@ -51,6 +51,10 @@ import {
   // antes de escolher o candidato do radar (trava determinística, sem IA).
   loadRecentCaptionsForAccount,
 } from "../src/intelligence/radar-autopilot.js";
+import {
+  xTrendsOnlyFor,
+  xTrendsSkipLine,
+} from "../src/orchestration/x-trends-only.js";
 import { enqueueContentTask } from "./enqueue-content.js";
 import { assembleTweetReel } from "./assemble-tweet-reel.js";
 import { assembleTweetPrint } from "./assemble-tweet-print.js";
@@ -347,7 +351,13 @@ export const enqueueForActiveAccountsRunTask = task({
         // existe, e com RADAR_AUTOPILOT ligado (default) todo formato passava —
         // o filtro ficava inócuo. Foi assim que 31/07 virou um dia sem post:
         // o rodízio sorteou formato sem candidato e o M-187 devolveu 'none'.
-        const radarSupply = await loadRadarSupply(account.userId);
+        // M-239 — conta do dono sob X_TRENDS_ONLY: só tweet-reel do X de IA.
+        // Calculado UMA vez por conta; contas de clientes → false (nada muda).
+        const xOnly = xTrendsOnlyFor(account.userId);
+        const radarSupply = await loadRadarSupply(
+          account.userId,
+          xOnly ? { xTrendsOnly: true } : undefined
+        );
         const producibleFormats = producibleFromAllowed(allowedFormats, radarSupply);
         if (producibleFormats.length < allowedFormats.length) {
           logger.info(
@@ -563,7 +573,8 @@ export const enqueueForActiveAccountsRunTask = task({
             xTextComFrase: radarSupply.xTextComFrase,
             printsUsed: radarPrintsUsed,
             allowed: allowedFormats,
-            tweetPrintLane: tweetPrintLaneEnabled(),
+            // M-239 — o print nunca é lane do dono sob X_TRENDS_ONLY.
+            tweetPrintLane: tweetPrintLaneEnabled() && !xOnly,
           });
           const querVideo = material === "video";
           const querPrint = material === "image";
@@ -607,6 +618,7 @@ export const enqueueForActiveAccountsRunTask = task({
               registraAssunto: (t) => {
                 if (t) assuntosDesteRun.push(t);
               },
+              xTrendsOnly: xOnly,
             });
             if (usedRadar) {
               radarReelsUsed++;
@@ -619,6 +631,27 @@ export const enqueueForActiveAccountsRunTask = task({
               });
               continue;
             }
+          }
+
+          // M-239 — X_TRENDS_ONLY (conta do dono): se o slot não virou
+          // tweet-reel do X acima, NENHUMA outra lane roda — nem tweet-print,
+          // nem carrossel do radar, nem geração do zero (reel animado b-roll,
+          // imagem, carrossel). Corte ANTES de qualquer chamada de IA. Doutrina
+          // M-187: slot vazio > post fora do pedido. Clientes não passam aqui.
+          if (xOnly) {
+            const lane = `slot ${forceFormat ?? "(sem formato)"} sem tweet-reel do X (geração/print/carrossel)`;
+            logger.info(xTrendsSkipLine(lane), {
+              socialAccountId: account.id,
+              scheduledFor: scheduledFor.toISOString(),
+              forceFormat,
+            });
+            slotRecords.push({
+              scheduledFor,
+              formatPicked: forceFormat,
+              laneUsed: "vazio",
+              emptyReason: "X_TRENDS_ONLY: sem tweet-reel do X de IA (M-239)",
+            });
+            continue;
           }
 
           // M-167 — RADAR-FIRST NO SLOT DE IMAGEM: post de TEXTO do X colado/
@@ -1019,13 +1052,16 @@ async function tryRadarAutopilotSlot(input: {
   /** M-193 — a lane registra aqui o assunto servido, pra o próximo slot do
    *  MESMO run não escolher candidato sobre a mesma notícia. */
   registraAssunto?: (titulo: string) => void;
+  /** M-239 — conta do dono sob X_TRENDS_ONLY: só candidato X + vídeo + IA. */
+  xTrendsOnly?: boolean;
 }): Promise<boolean> {
   try {
     const candidate = await fetchAutoRadarCandidate(
       input.userId,
       input.recentCaptions,
       input.slotIndex,
-      input.socialAccountId
+      input.socialAccountId,
+      input.xTrendsOnly ? { xTrendsOnly: true } : undefined
     );
     if (!candidate) {
       logger.info("radar-autopilot: sem candidato utilizável — reel animado", {

@@ -50,6 +50,11 @@ import { fetchBskyDiscoveryCandidates } from "../src/intelligence/bluesky-discov
 import { fetchMastodonTrendCandidates } from "../src/intelligence/mastodon-discovery.js";
 import { fetchHnAlgoliaCandidates } from "../src/intelligence/hn-algolia-discovery.js";
 import { envFlag } from "../src/config/env.js";
+import {
+  isXTrendCandidate,
+  xTrendsOnlyFor,
+  xTrendsSkipLine,
+} from "../src/orchestration/x-trends-only.js";
 // M-182b — a pauta de comentários não tem cron próprio (teto de 10 schedules
 // do plano); é disparada no fim deste run. Ver o comentário no passo 6.
 import { mountCommentAgendaTask } from "./mount-comment-agenda.js";
@@ -155,14 +160,27 @@ export const discoverViralClipsRunTask = task({
       };
     }
 
+    // M-239 — X_TRENDS_ONLY: o dono só publica tweet-reel do X de IA, então
+    // as fontes não-X nem são buscadas (economiza quota do YouTube e o juiz
+    // Gemini) e não ocupam o teto por run (MAX_NEW_PER_RUN) nem o cap de 'new'
+    // vivos (NEW_CANDIDATES_CAP), que expiraria candidatos X bons.
+    const xOnly = xTrendsOnlyFor(userId);
+    if (xOnly) {
+      logger.info(
+        xTrendsSkipLine("descoberta reddit/youtube/bluesky/mastodon/hn")
+      );
+    }
+
     // ── 1. FETCH das fontes (falha isolada por fonte, já tratada dentro) ──
     const subreddits = parseCsvEnv(
       process.env.VIRAL_SUBREDDITS,
       DEFAULT_SUBREDDITS
     );
-    const reddit = await fetchRedditViralVideos(subreddits, REDDIT_MIN_SCORE);
+    const reddit = xOnly
+      ? []
+      : await fetchRedditViralVideos(subreddits, REDDIT_MIN_SCORE);
 
-    const youtube = await fetchYouTubeFromDono(userId, seedOffset);
+    const youtube = xOnly ? [] : await fetchYouTubeFromDono(userId, seedOffset);
 
     // M-168 — watchlist do X (default LIGADA; VIRAL_X_WATCHLIST_ENABLED=0
     // desliga, VIRAL_X_WATCHLIST sobrepõe as contas via CSV).
@@ -185,13 +203,13 @@ export const discoverViralClipsRunTask = task({
     //   • Hacker News (Algolia) — busca por tema; SEM vídeo, vira card/texto.
     // Cada uma tem kill-switch próprio e falha isolada: fonte que cai vira log
     // e a varredura segue com as outras (padrão do x-watchlist).
-    const bluesky = envFlag("BLUESKY_DISCOVERY_ENABLED", true)
+    const bluesky = !xOnly && envFlag("BLUESKY_DISCOVERY_ENABLED", true)
       ? await fetchBskyDiscoveryCandidates()
       : [];
-    const mastodon = envFlag("MASTODON_DISCOVERY_ENABLED", true)
+    const mastodon = !xOnly && envFlag("MASTODON_DISCOVERY_ENABLED", true)
       ? await fetchMastodonTrendCandidates({})
       : [];
-    const hn = envFlag("HN_DISCOVERY_ENABLED", true)
+    const hn = !xOnly && envFlag("HN_DISCOVERY_ENABLED", true)
       ? await fetchHnAlgoliaCandidates()
       : [];
 
@@ -204,7 +222,7 @@ export const discoverViralClipsRunTask = task({
     // NÃO é hierarquia de qualidade: desde o M-194 quem escolhe o vencedor é o
     // score de relevância (engajamento normalizado × frescor), e a ordem aqui
     // só decide quem é cortado pelo teto de inserções por run.
-    const found: RadarCandidate[] = [
+    const allFound: RadarCandidate[] = [
       ...reddit,
       ...xWatchlist,
       ...youtube,
@@ -212,6 +230,16 @@ export const discoverViralClipsRunTask = task({
       ...mastodon,
       ...hn,
     ];
+    // M-239 — sob X_TRENDS_ONLY só entra vídeo do X sobre IA (mesma régua do
+    // picker do autopilot); 'x-text' e X sem sinal de IA não gastam juiz.
+    const found: RadarCandidate[] = xOnly
+      ? allFound.filter((c) => isXTrendCandidate(c))
+      : allFound;
+    if (xOnly && found.length < allFound.length) {
+      logger.info(xTrendsSkipLine("candidatos x-text / X sem tema IA"), {
+        descartados: allFound.length - found.length,
+      });
+    }
     logger.info("discover-viral-clips: fontes coletadas", {
       redditFound: reddit.length,
       youtubeFound: youtube.length,

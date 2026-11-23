@@ -2,7 +2,21 @@
 // M-205 — `task` alem de `schedules`: o ciclo virou task NORMAL (disparavel
 // pelo "Publicar agora") e o cron ficou como casca que a invoca.
 import { schedules, task, logger } from "@trigger.dev/sdk";
-import { and, eq, ne, or, isNull, lte, gte, inArray } from "drizzle-orm";
+import {
+  and,
+  eq,
+  ne,
+  or,
+  not,
+  isNull,
+  lte,
+  lt,
+  gte,
+  inArray,
+  notExists,
+  sql,
+  type SQL,
+} from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 import { db } from "../src/db/client.js";
 import {
@@ -11,7 +25,12 @@ import {
   publicationTargets,
   subscriptions,
   users,
+  viralCandidates,
 } from "../src/db/schema.js";
+import {
+  xTrendsHoldSince,
+  xTrendsSkipLine,
+} from "../src/orchestration/x-trends-only.js";
 import { hasActiveAccess } from "../src/billing/access.js";
 import {
   getMetaErrorCode,
@@ -69,6 +88,46 @@ import {
 } from "../src/publish/duplicate-guard.js";
 
 const BATCH_LIMIT = 20;
+
+/**
+ * M-239 — X_TRENDS_ONLY: SEGURA (não publica, não apaga) o que já estava
+ * aprovado na fila do dono ANTES da virada e não é tweet-reel do X.
+ *
+ * Linha segurada = dono (VIRAL_RADAR_USER_ID) E criada antes de
+ * X_TRENDS_ONLY_SINCE E sem candidato 'x' ligado (viral_candidates.
+ * used_publication_id). Ela continua 'approved' e simplesmente não entra na
+ * seleção — volta a sair sozinha se a flag for desligada ou o SINCE removido.
+ * O que é criado DEPOIS do SINCE e não é X só pode ser manual (as lanes
+ * automáticas não-X do dono foram cortadas a montante), então publica normal.
+ * Sem SINCE definido → undefined (nada segurado; and() ignora undefined).
+ * Espelho puro e testado: shouldHoldForXTrendsOnly (x-trends-only.ts).
+ */
+function xTrendsHoldExclusion(): SQL | undefined {
+  const hold = xTrendsHoldSince();
+  if (!hold) return undefined;
+  logger.info(
+    xTrendsSkipLine(
+      `fila aprovada não-X do dono criada antes de ${hold.since.toISOString()} (segurada, não apagada)`
+    )
+  );
+  return not(
+    and(
+      eq(publications.userId, hold.ownerId),
+      lt(publications.createdAt, hold.since),
+      notExists(
+        db
+          .select({ one: sql`1` })
+          .from(viralCandidates)
+          .where(
+            and(
+              eq(viralCandidates.usedPublicationId, publications.id),
+              eq(viralCandidates.sourcePlatform, "x")
+            )
+          )
+      )
+    )!
+  );
+}
 
 /** Junta os textos dos slides (JSON) p/ a checagem anti-slop de publicação. */
 function joinSlidesText(raw: string | null): string {
@@ -302,6 +361,8 @@ export const publishApprovedRunTask = task({
     }
 
     // ── Passo 1: RESERVA atômica do lote ('approved' → 'publishing') ──
+    // M-239 — exclusão da fila não-X do dono sob X_TRENDS_ONLY (ver helper).
+    const xTrendsHold = xTrendsHoldExclusion();
     const claimed = await db
       .update(publications)
       // AUD-F2 — carimba QUANDO a linha foi reservada. O Passo 0 usa este
@@ -326,7 +387,8 @@ export const publishApprovedRunTask = task({
                   or(
                     isNull(publications.scheduledFor),
                     lte(publications.scheduledFor, now)
-                  )
+                  ),
+                  xTrendsHold
                 )
               )
               .limit(BATCH_LIMIT)
@@ -1435,7 +1497,9 @@ export const publishApprovedTask = schedules.task({
               or(
                 isNull(publications.scheduledFor),
                 lte(publications.scheduledFor, now)
-              )
+              ),
+              // M-239 — fila segurada do dono não acorda o ciclo à toa.
+              xTrendsHoldExclusion()
             )
           )
         )

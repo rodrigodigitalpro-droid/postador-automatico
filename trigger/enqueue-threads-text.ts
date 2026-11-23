@@ -39,6 +39,10 @@ import {
   THREADS_DUE_SLACK_MS,
 } from "../src/orchestration/threads-text-cadence.js";
 import { isScheduledDay } from "../src/scheduling/schedule-plan.js";
+import {
+  xTrendsOnlyFor,
+  xTrendsSkipLine,
+} from "../src/orchestration/x-trends-only.js";
 
 /**
  * enqueue-threads-text — Opção 2: posts de TEXTO PURO nativos do Threads.
@@ -165,6 +169,16 @@ export const enqueueThreadsTextTask = schedules.task({
         }
         if (!entitled.has(account.userId)) {
           skipped++;
+          continue;
+        }
+        // M-239 — X_TRENDS_ONLY: a conta do dono não gera Threads texto
+        // automático (o tweet-reel do X continua indo ao Threads pelo fan-out
+        // do publish-approved — é o mesmo post). Corte antes da chamada de IA.
+        if (xTrendsOnlyFor(account.userId)) {
+          skipped++;
+          logger.info(xTrendsSkipLine("threads-texto"), {
+            socialAccountId: account.id,
+          });
           continue;
         }
         if (!hasThreads.has(account.userId)) {

@@ -69,6 +69,7 @@ import {
   type PerformanceSignal,
 } from "./performance-signal.js";
 import { envFlag } from "../config/env.js";
+import { isXTrendCandidate } from "../orchestration/x-trends-only.js";
 // M-192 — o filtro de produzibilidade do rodízio precisa saber se há MATERIAL,
 // não só se a lane existe. Ver loadRadarSupply no fim deste módulo.
 import type { RadarSupply } from "../generation/format-rotation.js";
@@ -463,8 +464,16 @@ export function pickAutoRadarCandidate<
    * deu certo e o repertório congelaria — foi o risco que a revisão
    * adversarial levantou, e é real: o vocabulário se forma de ~27 posts.
    */
-  performanceSignal?: PerformanceSignal | null
+  performanceSignal?: PerformanceSignal | null,
+  /**
+   * M-239 — `xTrendsOnly`: conta do dono com X_TRENDS_ONLY ligada. Só entra
+   * candidato que passa isXTrendCandidate (fonte 'x' + vídeo + tema de IA) e a
+   * cota de massa M-190 fica desligada (massa sem sinal de IA é o oposto do
+   * pedido). Ausente/false → ranking idêntico ao anterior.
+   */
+  options?: { xTrendsOnly?: boolean }
 ): PickAutoRadarResult<T> {
+  const xTrendsOnly = options?.xTrendsOnly === true;
   // Slot de exploração ignora o desempenho passado de propósito.
   const sinal = isSlotDeExploracao(slotIndex) ? null : performanceSignal ?? null;
   // Primeiro, aplica a trava M-185: monta a lista de candidatos elegíveis SEM
@@ -487,6 +496,8 @@ export function pickAutoRadarCandidate<
     // O download funciona: 3 candidatos do YouTube já viraram post em 23/07,
     // sem falha — mas pelo caminho MANUAL, porque o automático os barrava aqui.
     if (!isDownloadableSource(c)) continue;
+    // M-239 — conta do dono sob X_TRENDS_ONLY: só vídeo do X sobre IA.
+    if (xTrendsOnly && !isXTrendCandidate(c)) continue;
     // M-181 — juiz reprovou (judgeNote gravada) → fora da lane AUTOMÁTICA.
     if (c.judgeNote) continue;
     // M-197 — IDENTIDADE EXATA: mesmo vídeo ou mesmo post citado que algo já
@@ -587,7 +598,9 @@ export function pickAutoRadarCandidate<
   }
 
   // M-190 — kill-switch: cota desligada → algoritmo original.
-  const massQuotaEnabled = envFlag("RADAR_MASS_QUOTA_ENABLED", true);
+  // M-239 — sob X_TRENDS_ONLY a cota de massa não se aplica (tema IA sempre).
+  const massQuotaEnabled =
+    !xTrendsOnly && envFlag("RADAR_MASS_QUOTA_ENABLED", true);
   if (!massQuotaEnabled) {
     return { candidate: bestOf(eligible), massTrack: "desligado" };
   }
@@ -991,7 +1004,9 @@ export async function fetchAutoRadarCandidateWithTrack(
    * Opcional para não quebrar callers/fixtures: ausente → sinal nulo e o
    * ranking é exatamente o do M-203.
    */
-  socialAccountId?: string
+  socialAccountId?: string,
+  /** M-239 — repassado ao picker (ver pickAutoRadarCandidate). */
+  options?: { xTrendsOnly?: boolean }
 ): Promise<PickAutoRadarResult<AutoRadarCandidate>> {
   const rows = await db
     .select({
@@ -1035,7 +1050,8 @@ export async function fetchAutoRadarCandidateWithTrack(
     slotIndex,
     undefined,
     usados,
-    perfSignal
+    perfSignal,
+    options
   );
 }
 
@@ -1062,13 +1078,16 @@ export async function fetchAutoRadarCandidate(
    * um número que EXISTE, em vez de um índice que ninguém propaga.
    */
   slotIndex: number = 0,
-  socialAccountId?: string
+  socialAccountId?: string,
+  /** M-239 — repassado ao picker (ver pickAutoRadarCandidate). */
+  options?: { xTrendsOnly?: boolean }
 ): Promise<AutoRadarCandidate | null> {
   const result = await fetchAutoRadarCandidateWithTrack(
     userId,
     recentCaptions,
     slotIndex,
-    socialAccountId
+    socialAccountId,
+    options
   );
   return result.candidate;
 }
@@ -1199,6 +1218,41 @@ export async function releaseRadarCandidate(
 }
 
 /**
+ * PURA — resume o suprimento dos candidatos vivos (juiz não reprovou).
+ * M-239 — com `xTrendsOnly`, `comVideo` usa a MESMA régua do picker
+ * (isXTrendCandidate) e `xTextComFrase` zera (o print não é lane do dono).
+ */
+export function summarizeRadarSupply(
+  vivos: ReadonlyArray<{
+    sourcePlatform: string;
+    videoUrl: string | null;
+    suggestedPhrase: string | null;
+    title?: string | null;
+    author?: string | null;
+  }>,
+  options?: { xTrendsOnly?: boolean }
+): RadarSupply {
+  if (options?.xTrendsOnly) {
+    return {
+      comVideo: vivos.filter(
+        (r) => isDownloadableSource(r) && isXTrendCandidate(r)
+      ).length,
+      xTextComFrase: 0,
+    };
+  }
+  return {
+    // M-198 — MESMA régua do picker (isDownloadableSource). Antes esta
+    // contagem exigia videoUrl preenchido enquanto o assemble sabia baixar
+    // do YouTube: o rodízio via "sem material" e nem sorteava reel, com 7
+    // candidatos bons parados no banco.
+    comVideo: vivos.filter((r) => isDownloadableSource(r)).length,
+    xTextComFrase: vivos.filter(
+      (r) => r.sourcePlatform === "x-text" && !!r.suggestedPhrase
+    ).length,
+  };
+}
+
+/**
  * M-192 — SUPRIMENTO do radar por conta, em UMA query.
  *
  * O incidente de 31/07/2026 (dia inteiro sem post) aconteceu porque o rodízio
@@ -1210,7 +1264,11 @@ export async function releaseRadarCandidate(
  * que reproduz o comportamento anterior — falha de telemetria/consulta não pode
  * encolher a agenda.
  */
-export async function loadRadarSupply(userId: string): Promise<RadarSupply> {
+export async function loadRadarSupply(
+  userId: string,
+  /** M-239 — conta do dono sob X_TRENDS_ONLY: conta só isXTrendCandidate. */
+  options?: { xTrendsOnly?: boolean }
+): Promise<RadarSupply> {
   try {
     const rows = await db
       .select({
@@ -1218,6 +1276,9 @@ export async function loadRadarSupply(userId: string): Promise<RadarSupply> {
         videoUrl: viralCandidates.videoUrl,
         suggestedPhrase: viralCandidates.suggestedPhrase,
         judgeNote: viralCandidates.judgeNote,
+        // M-239 — título/autor alimentam o sinal de tema IA (isXTrendCandidate).
+        title: viralCandidates.title,
+        author: viralCandidates.author,
         // M-194 — o frescor do scoreRadar SÓ funciona se a data vier no SELECT.
         // Sem esta linha todo candidato chega com ageHours=0 e o ranking por
         // atualidade vira decorativo (a lane do reel era um dos 3 furos).
@@ -1231,16 +1292,7 @@ export async function loadRadarSupply(userId: string): Promise<RadarSupply> {
     // Mesmas exigências das lanes: juiz não pode ter reprovado (M-181), o
     // tweet-reel precisa de vídeo baixável e o tweet-print de frase pronta.
     const vivos = rows.filter((r) => !r.judgeNote);
-    return {
-      // M-198 — MESMA régua do picker (isDownloadableSource). Antes esta
-      // contagem exigia videoUrl preenchido enquanto o assemble sabia baixar
-      // do YouTube: o rodízio via "sem material" e nem sorteava reel, com 7
-      // candidatos bons parados no banco.
-      comVideo: vivos.filter((r) => isDownloadableSource(r)).length,
-      xTextComFrase: vivos.filter(
-        (r) => r.sourcePlatform === "x-text" && !!r.suggestedPhrase
-      ).length,
-    };
+    return summarizeRadarSupply(vivos, options);
   } catch (err) {
     console.warn(
       `[radar-autopilot] M-192: falha ao ler suprimento — assumindo disponível (${err instanceof Error ? err.message : "erro"})`
