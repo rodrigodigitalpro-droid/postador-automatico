@@ -54,6 +54,9 @@ import {
   ALVO_POSTS_DIA,
   PISO_ESTOQUE_VIDEO,
 } from "../src/orchestration/daily-guard-core.js";
+// M-239 — régua única do X_TRENDS_ONLY para o estoque do dono.
+import { radarOwnerId, xTrendsOnlyFor } from "../src/orchestration/x-trends-only.js";
+import { loadRadarSupply } from "../src/intelligence/radar-autopilot.js";
 import { enqueueForActiveAccountsRunTask } from "./enqueue-for-active-accounts.js";
 import { discoverViralClipsRunTask } from "./discover-viral-clips.js";
 // M-207 — MESMO destinatário do watchdog (env ALERT_EMAIL ou o dono no banco).
@@ -93,6 +96,14 @@ export const dailyGuardRunTask = task({
       return r[0]?.n ?? 0;
     };
     const contarEstoqueVideo = async () => {
+      // M-239 (revisão) — sob X_TRENDS_ONLY o picker do dono só consome vídeo
+      // do X de IA; os 'new' de YouTube/Reddit/Bluesky que sobraram no banco
+      // inflavam este estoque e o radarSeco nunca disparava a varredura extra
+      // justo quando o X de IA zerou. Mede com a MESMA régua do picker.
+      const dono = radarOwnerId();
+      if (dono && xTrendsOnlyFor(dono)) {
+        return (await loadRadarSupply(dono, { xTrendsOnly: true })).comVideo;
+      }
       const r = await db
         .select({ n: raw<number>`count(*)::int` })
         .from(viralCandidates)

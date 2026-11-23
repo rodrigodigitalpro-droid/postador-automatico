@@ -25,6 +25,8 @@ import {
   xTrendsHoldSince,
   shouldHoldForXTrendsOnly,
   xTrendsSkipLine,
+  hasStrongAiSignal,
+  X_TRENDS_ONLY_SINCE_DEFAULT,
 } from "../x-trends-only.js";
 import {
   pickAutoRadarCandidate,
@@ -114,6 +116,37 @@ describe("M-239 — isXTrendCandidate (X + vídeo + tema IA)", () => {
     expect(isXTrendCandidate(cand({ videoUrl: null }))).toBe(false);
   });
 
+  it("revisão M-239: substring genérica não vira IA fora da watchlist", () => {
+    for (const title of [
+      "Tragedy at the stadium tonight",
+      "Rapid flood hits the capital",
+      "Heavyweight boxing knockout",
+      "Breaking report from the garage fire",
+      "Dragon festival parade",
+      "Weight loss secret nobody tells you",
+      "Fashion week runway moments",
+    ]) {
+      expect(isXTrendCandidate(cand({ title, author: "@randomuser" }))).toBe(false);
+    }
+  });
+
+  it("revisão M-239: nome próprio / termo de IA por palavra inteira passa", () => {
+    for (const title of [
+      "OpenAI just dropped a new model",
+      "Claude 4 writes a whole app",
+      "Qwen3.8-Max beats everyone",
+      "New AI video model is insane",
+      "Sora 2 demo",
+      "These chatbots are getting scary",
+      "Inteligência artificial recria filme",
+      "Fine-tuning on a laptop",
+    ]) {
+      expect(hasStrongAiSignal(title)).toBe(true);
+    }
+    expect(hasStrongAiSignal("he said it again in the rain")).toBe(false);
+    expect(hasStrongAiSignal("")).toBe(false);
+  });
+
   it("recusa vídeo do X sem tema de IA", () => {
     expect(
       isXTrendCandidate(
@@ -192,8 +225,15 @@ describe("M-239 — suprimento usa a MESMA régua do picker", () => {
 describe("M-239 — fila já aprovada do dono (segurar sem apagar)", () => {
   const since = new Date("2026-11-24T03:00:00Z");
 
-  it("sem X_TRENDS_ONLY_SINCE → nada é segurado", () => {
-    expect(xTrendsHoldSince(ENV_DONO)).toBeNull();
+  it("sem X_TRENDS_ONLY_SINCE → usa o instante padrão (segura sem passo extra)", () => {
+    const hold = xTrendsHoldSince(ENV_DONO);
+    expect(hold).toEqual({ ownerId: OWNER, since: new Date(X_TRENDS_ONLY_SINCE_DEFAULT) });
+    expect(Number.isNaN(new Date(X_TRENDS_ONLY_SINCE_DEFAULT).getTime())).toBe(false);
+    expect(xTrendsHoldSince({ ...ENV_DONO, X_TRENDS_ONLY_SINCE: "  " })).toEqual(hold);
+  });
+
+  it("sem dono definido → nada é segurado mesmo com o padrão", () => {
+    expect(xTrendsHoldSince({})).toBeNull();
   });
 
   it("SINCE inválido → nada é segurado", () => {
@@ -294,6 +334,12 @@ describe("M-239 — contrato estático dos cortes", () => {
       n += (readFileSync(join(dir, f), "utf8").match(/schedules\.task\(/g) ?? []).length;
     }
     expect(n).toBeLessThanOrEqual(9);
+  });
+
+  it("daily-guard: estoque do dono sob a flag usa a régua do picker", () => {
+    const src = ler("trigger/daily-guard.ts");
+    expect(src).toContain("if (dono && xTrendsOnlyFor(dono))");
+    expect(src).toContain("loadRadarSupply(dono, { xTrendsOnly: true })");
   });
 
   it(".env.example documenta só os nomes", () => {

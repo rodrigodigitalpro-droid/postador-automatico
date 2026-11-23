@@ -24,7 +24,10 @@
 // PURO: sem I/O. Só lê env (injetável nos testes).
 
 import { envFlag } from "../config/env.js";
-import { domainSignals } from "../intelligence/viral-radar.js";
+import {
+  TECHNICAL_DOMAIN_TERMS,
+  AI_CORE_WORD_TERMS,
+} from "../intelligence/viral-radar.js";
 import { DEFAULT_X_WATCHLIST } from "../intelligence/x-watchlist.js";
 
 /** Nome da env da flag (default ON). */
@@ -33,9 +36,21 @@ export const X_TRENDS_ONLY_ENV = "X_TRENDS_ONLY";
 /**
  * Nome da env com o INSTANTE (ISO 8601) em que a flag passou a valer. Usado
  * só pelo publish-approved para segurar o que JÁ estava na fila do dono antes
- * da virada (ver xTrendsHoldSince). Ausente/ inválida → nada é segurado.
+ * da virada (ver xTrendsHoldSince). Ausente → X_TRENDS_ONLY_SINCE_DEFAULT;
+ * inválida → nada é segurado (com aviso).
  */
 export const X_TRENDS_ONLY_SINCE_ENV = "X_TRENDS_ONLY_SINCE";
+
+/**
+ * Revisão do M-239 — instante PADRÃO da virada (a flag liga sozinha por
+ * padrão, então a fila também tem de ser segurada sem passo extra de deploy).
+ * É o instante do commit de ajuste do M-239: tudo que o código antigo deixou
+ * aprovado/agendado para o dono antes disso fica segurado. O que o código
+ * antigo ainda criar entre este instante e o deploy NÃO é segurado — por isso
+ * o runbook recomenda definir X_TRENDS_ONLY_SINCE com o instante do deploy
+ * (a env sempre vence este padrão).
+ */
+export const X_TRENDS_ONLY_SINCE_DEFAULT = "2026-11-23T19:30:00Z";
 
 /** A flag global está ligada? Default ON (pedido do dono). */
 export function xTrendsOnlyEnabled(): boolean {
@@ -82,9 +97,10 @@ const WATCHLIST_HANDLES = new Set(
  * suprimento (lição do M-192/M-198: duas cópias da mesma pergunta divergem).
  *   • fonte 'x' (watchlist, ponte Agent-Reach, link do X colado no painel);
  *   • com vídeo (videoUrl do twimg — 'x' sem vídeo não vira reel);
- *   • tema de IA pelos sinais que JÁ existem: domainSignals().techScore > 0
- *     (vocabulário M-203 sobre título + autor) OU autor da watchlist curada
- *     de contas de IA (um post do @OpenAI só com link/emoji ainda é IA).
+ *   • tema de IA: autor da watchlist curada de contas de IA (um post do
+ *     @OpenAI só com link/emoji ainda é IA) OU hasStrongAiSignal sobre título
+ *     + autor (vocabulário M-203 por palavra inteira, sem termos ambíguos —
+ *     revisão do M-239: substring aceitava "tragedy", "rapid", "heavyweight").
  * "Tendência" já vem da descoberta: janela 48h + pisos de views/likes + juiz.
  */
 export function isXTrendCandidate(c: {
@@ -97,7 +113,64 @@ export function isXTrendCandidate(c: {
   if (!c.videoUrl) return false;
   const handle = (c.author ?? "").trim().replace(/^@/, "").toLowerCase();
   if (handle && WATCHLIST_HANDLES.has(handle)) return true;
-  return domainSignals(c.title ?? null, c.author ?? null).techScore > 0;
+  return hasStrongAiSignal(`${c.title ?? ""} ${c.author ?? ""}`);
+}
+
+/**
+ * Termos do vocabulário M-203 que NÃO servem de prova de tema IA para fonte
+ * fora da watchlist: jargão genérico de software/finanças/esporte ou palavra
+ * comum com outro sentido. Revisão do M-239: por substring, "tragedy"/"dragon"
+ * casavam "rag", "rapid" casava "api", "heavyweight" casava "weight",
+ * "report" casava "repo" — quase todo vídeo do X em inglês virava "IA".
+ * Mesmo em palavra inteira, "weight loss", "token of", "repo man", "fashion
+ * runway", "llama" (o bicho), "mistral" (o vento), "prompt reply", "500 ml"
+ * continuam sendo outro assunto.
+ */
+const AMBIGUOUS_AI_TERMS = new Set<string>([
+  "api", "sdk", "rag", "repo", "weight", "token", "vector", "embedding",
+  "latency", "throughput", "inference", "parameter", "benchmark", "github",
+  "open source", "runway", "llama", "mistral", "luma", "pika", "veo",
+  "perplexity", "robotics", "drone tech", "ml", "prompt", "prompts",
+]);
+
+/** Prefixos de propósito (o vocabulário guarda a raiz): casam com sufixo. */
+const PREFIX_AI_TERMS = new Set<string>(["fine-tun"]);
+
+const escapeRe = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * Regex de palavra inteira para os termos fortes. Fronteira à esquerda: não
+ * letra/dígito. À direita: não letra (dígito pode: "qwen3", "claude4"). Termos
+ * técnicos aceitam plural em "s" ("chatbots", "deepfakes"); os curtos do
+ * AI_CORE_WORD_TERMS não (a lista já traz os plurais que valem, e
+ * "transformers" é o filme).
+ */
+const STRONG_AI_RES: RegExp[] = [
+  ...TECHNICAL_DOMAIN_TERMS.filter((t) => !AMBIGUOUS_AI_TERMS.has(t)).map(
+    (t) =>
+      PREFIX_AI_TERMS.has(t)
+        ? new RegExp(`(?:^|[^a-z0-9])${escapeRe(t)}`)
+        : new RegExp(`(?:^|[^a-z0-9])${escapeRe(t)}s?(?![a-z])`)
+  ),
+  ...AI_CORE_WORD_TERMS.filter((t) => !AMBIGUOUS_AI_TERMS.has(t)).map(
+    (t) => new RegExp(`(?:^|[^a-z0-9.])${escapeRe(t)}(?![a-z])`)
+  ),
+];
+
+/**
+ * PURA — o texto traz sinal INEQUÍVOCO de IA? Usa o vocabulário único do
+ * M-203 (viral-radar), mas por palavra inteira e sem os termos ambíguos.
+ * Diferente de domainSignals().techScore (que segue por substring porque lá
+ * o uso é ranking/classificação de massa, onde um falso positivo custa pouco):
+ * aqui a régua DECIDE o que a conta do dono publica.
+ */
+export function hasStrongAiSignal(text: string | null | undefined): boolean {
+  const hay = (text ?? "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[̀-ͯ]/g, "");
+  if (!hay.trim()) return false;
+  return STRONG_AI_RES.some((re) => re.test(hay));
 }
 
 /**
@@ -122,7 +195,9 @@ export function xTrendsSkipLine(lane: string): string {
  * desligada ou o instante removido).
  *
  * Retorna null (não segura nada) quando: flag off, sem dono definido, ou env
- * ausente/ inválida.
+ * inválida. Env ausente → usa X_TRENDS_ONLY_SINCE_DEFAULT (revisão do M-239:
+ * antes, ausente = nada segurado, e a configuração padrão deixava sair toda a
+ * fila não-X já aprovada do dono).
  */
 export function xTrendsHoldSince(
   env: Record<string, string | undefined> = process.env
@@ -130,8 +205,7 @@ export function xTrendsHoldSince(
   if (!xTrendsOnlyEnabled()) return null;
   const ownerId = radarOwnerId(env);
   if (!ownerId) return null;
-  const raw = env[X_TRENDS_ONLY_SINCE_ENV]?.trim();
-  if (!raw) return null;
+  const raw = env[X_TRENDS_ONLY_SINCE_ENV]?.trim() || X_TRENDS_ONLY_SINCE_DEFAULT;
   const since = new Date(raw);
   if (Number.isNaN(since.getTime())) {
     console.warn(
