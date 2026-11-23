@@ -44,6 +44,7 @@ Motor: M-217 publicação incerta fail-closed · M-218 retry de tema genérico n
        M-233 teto de 5 hashtags · M-234 1ª linha ≤ 125 · M-235 legenda PT-BR queimada no tweet-reel
        M-236 gancho curto + área segura do overlay · M-237 card final com pergunta + emenda do replay
        M-238 ponte Agent-Reach → radar (task ingest-external-candidates)
+       M-239 conta do dono só posta tweet-reel do X de tendência de IA (X_TRENDS_ONLY)
 Web:   W-45 alertas só admin · W-46 paywall da estratégia + radar do dono · W-47 /engajar no matcher · W-48 presign com cota
        W-49 checkout sem duplicar assinatura · W-50 erros sem mensagem crua · W-51 headers de segurança
        W-52 e-mail de auth com alerta · W-53 exclusão de conta completa (LGPD) · W-54 SEO · W-55 páginas legais (rascunho)
@@ -112,6 +113,7 @@ Web:   W-45 alertas só admin · W-46 paywall da estratégia + radar do dono · 
    - `TWEET_REEL_HOOK_MAX_WORDS` — default 8; 0 volta ao gancho antigo de 15–25 palavras (M-236; afeta também o print do X e a 1ª linha da legenda)
    - `TWEET_REEL_END_CARD` — default on desde 2026-11-22, amostra aprovada pelo dono (M-237; o card só aparece se a legenda fechar com pergunta fechada, ou seja, com `CTA_COMMENT_MODE` ou `CTA_BANDIT=on`)
    - `AGENT_REACH_INGEST_ENABLED` — default on (kill-switch da task); `AGENT_REACH_WINDOW_HOURS` — default 48 (M-238)
+   - `X_TRENDS_ONLY` — default on (M-239); vale SÓ para a conta do dono (`VIRAL_RADAR_USER_ID`; sem essa env não age); clientes do SaaS e posts manuais do painel não mudam; `off` volta ao comportamento antigo. `X_TRENDS_ONLY_SINCE` — default no código (2026-11-23T19:30:00Z); definir com o instante do deploy para segurar os aprovados não-X antigos do dono
 7. **(g)** **Tweet-reel (sem narração, decisão do dono):** ver as amostras e, se aprovar, ligar no Trigger.dev:
    - Legenda M-235 → `TWEET_REEL_SUBTITLES=on`. Amostras: `C:\Users\RODRIG~1\AppData\Local\Temp\claude\6e588d63bb0d7d2d\6eb828d2-0567-413e-9cad-a35beb9d72a8\scratchpad\amostra-tweet-reel-legenda.mp4` e `...\scratchpad\amostra-tweet-reel-legenda-meio.png`.
    - Card final M-237 → `TWEET_REEL_END_CARD=on`. Amostras: `...\scratchpad\m237\sample.mp4`, `...\scratchpad\m237\f_card.png`, `...\scratchpad\m237\strip.png`.
