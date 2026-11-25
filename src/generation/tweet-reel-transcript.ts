@@ -13,9 +13,25 @@
 // pt-BR natural. A resposta é validada com zod e normalizada por
 // parseSubtitleSegments (PURA).
 //
-// BEST-EFFORT SEMPRE: sem chave, quota, JSON fora do contrato, nenhuma fala
-// (música/silêncio) → null, e o reel sai SEM legenda, exatamente como antes.
-// Nunca lança.
+// M-240 — DOIS DEFEITOS MEDIDOS EM PRODUÇÃO (24/11/2026, reels do dia):
+//
+// 1. TEMPOS ESTICADOS. Pedindo start/end em SEGUNDOS decimais, o Gemini devolve
+//    a escala errada por um fator ~1,45: no reel da Embo a fala termina em
+//    80,5 s (referência: Whisper local) e a última legenda em 120,0 s; no da
+//    OpenAI, 161,1 s contra 241,4 s. A legenda começa certa e vai atrasando —
+//    no último terço ficava 30 s (Embo) e 61 s (OpenAI) ATRÁS da fala. Trocar o
+//    formato do áudio (MP3/WAV/OGG) não resolve. Pedindo MM:SS — o formato que
+//    a documentação do Gemini usa para áudio — o erro no último terço caiu para
+//    1,5 s e 0,2 s, pior caso 2,9 s, e a última legenda termina onde a fala
+//    termina. Por isso o prompt pede "MM:SS" e o parser converte.
+//
+// 2. FALHA VIRAVA PUBLICAÇÃO EM INGLÊS. Qualquer erro (cota, JSON ruim) virava
+//    null e o reel saía SEM legenda — o da OpenAI (2min46s de entrevistas em
+//    inglês) foi ao ar assim. Agora o resultado distingue "sem fala" (música,
+//    demo muda: segue sem legenda, correto) de "falhou" (a montagem NÃO publica
+//    — ver prepareTweetReelSubtitles e o assemble-tweet-reel).
+//
+// Nunca lança: todo erro vira { kind: "falhou", motivo }.
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { z } from "zod";
 import { withModelFallback } from "./model-fallback.js";
@@ -28,15 +44,45 @@ export interface SubtitleSegment {
 }
 
 /**
+ * M-240 — o que a transcrição concluiu sobre o clipe. A diferença entre
+ * "sem-fala" e "falhou" é a regra do produto: sem fala o reel sai sem legenda
+ * (não há o que traduzir); falhou, ele NÃO sai — vídeo com fala em inglês e
+ * sem legenda não se entende (queixa do fundador, 24/11/2026).
+ */
+export type TranscricaoResultado =
+  | { kind: "legendas"; segments: SubtitleSegment[] }
+  | { kind: "sem-fala" }
+  | { kind: "falhou"; motivo: string };
+
+/**
  * M-235 — teto da mídia inline. A requisição inline do Gemini aceita ~20MB;
- * o áudio enviado é FLAC mono 16kHz (≈ 0,5MB/min), então 15MB só estoura com
- * clipe muito acima do teto de duração — nesse caso, sem legenda.
+ * o áudio enviado é FLAC mono 16kHz (medido: ~2,2MB/min com trilha), então
+ * 15MB só estoura com clipe muito acima do teto de duração (300 s).
  */
 export const MAX_SUBTITLE_AUDIO_BYTES = 15 * 1024 * 1024;
 
+/**
+ * M-240 — PURA: converte o tempo devolvido pelo modelo em segundos.
+ * Aceita "MM:SS", "M:SS", "MM:SS.s" e "H:MM:SS" (o formato pedido) e número
+ * (compatibilidade com respostas antigas). Minutos/segundos fora de 0–59 ou
+ * texto qualquer → NaN (o segmento é descartado).
+ */
+export function parseTimestamp(v: unknown): number {
+  if (typeof v === "number") return Number.isFinite(v) && v >= 0 ? v : NaN;
+  if (typeof v !== "string") return NaN;
+  const m = v.trim().match(/^(?:(\d+):)?(\d{1,2}):(\d{1,2}(?:\.\d+)?)$/);
+  if (!m) return NaN;
+  const h = m[1] ? Number(m[1]) : 0;
+  const min = Number(m[2]);
+  const s = Number(m[3]);
+  if ((m[1] && min > 59) || s >= 60) return NaN;
+  return h * 3600 + min * 60 + s;
+}
+
+const TimeSchema = z.union([z.number(), z.string()]);
 const SegmentSchema = z.object({
-  start: z.number().finite().min(0),
-  end: z.number().finite().min(0),
+  start: TimeSchema,
+  end: TimeSchema,
   text: z.string(),
 });
 
@@ -48,6 +94,10 @@ const ResponseSchema = z.object({
  * Prompt da transcrição traduzida. As regras de forma (segmentos curtos,
  * 1–3 s) existem porque a legenda é queimada em até 2 linhas: segmento longo
  * vira parede de texto sobre o vídeo.
+ *
+ * M-240 — tempos em "MM:SS". NÃO voltar para segundos decimais: medido em
+ * 24/11/2026, segundos decimais esticam a escala ~1,45× (legenda 30–61 s
+ * atrasada no fim do vídeo); MM:SS acerta (pior caso 2,9 s).
  */
 export const TWEET_REEL_SUBTITLE_PROMPT =
   "Você legenda vídeos curtos para um público brasileiro que assiste SEM SOM. " +
@@ -57,11 +107,11 @@ export const TWEET_REEL_SUBTITLE_PROMPT =
   "transcreva e segmente. Regras: segmentos CURTOS, de 1 a 3 segundos cada, " +
   "com no máximo 80 caracteres; acompanhe o ritmo da fala; não invente nada " +
   "que não foi dito; não descreva música, ruídos nem sons ([música], [risos]); " +
-  "sem emojis, sem hashtags, sem markdown. Os campos start e end são números " +
-  "em SEGUNDOS (decimais) relativos ao início da mídia. Se NÃO houver fala " +
-  "(só música, silêncio ou ruído), responda {\"segments\":[]}. Responda APENAS " +
-  "JSON válido, exatamente neste formato: " +
-  '{"segments":[{"start":<segundos>,"end":<segundos>,"text":"<legenda>"}]}';
+  "sem emojis, sem hashtags, sem markdown. Os campos start e end são TEXTO no " +
+  'formato MM:SS (minutos:segundos, ex.: "01:07"), relativos ao início da ' +
+  "mídia. Se NÃO houver fala (só música, silêncio ou ruído), responda " +
+  '{"segments":[]}. Responda APENAS JSON válido, exatamente neste formato: ' +
+  '{"segments":[{"start":"MM:SS","end":"MM:SS","text":"<legenda>"}]}';
 
 /** Remove marcações de som/música que o modelo às vezes devolve apesar do prompt. */
 function cleanSegmentText(text: string): string {
@@ -73,14 +123,18 @@ function cleanSegmentText(text: string): string {
 }
 
 /**
- * PURA — valida e normaliza a resposta do Gemini.
+ * M-240 — PURA: classifica a resposta do modelo.
  *
- * Contrato: JSON fora do schema (zod) → null (sem legenda). Dentro do schema,
- * descarta segmentos sem texto ou com end ≤ start, ordena por start e corta
- * sobreposição (o fim de um não passa do início do próximo — duas legendas
- * empilhadas na tela). Nenhum segmento válido (sem fala) → null.
+ * JSON inválido ou fora do schema → "falhou" (não sabemos se havia fala).
+ * Dentro do schema: descarta segmentos sem texto, com tempo ilegível ou com
+ * end ≤ start, ordena por start e corta sobreposição (o fim de um não passa do
+ * início do próximo — duas legendas empilhadas na tela). Nenhum segmento
+ * válido → "sem-fala".
+ *
+ * Duas mudas podem empatar o tempo (MM:SS tem resolução de 1 s): um segmento
+ * com start === end ganha 1 s, limitado pelo início do próximo.
  */
-export function parseSubtitleSegments(raw: string): SubtitleSegment[] | null {
+export function classificaRespostaLegenda(raw: string): TranscricaoResultado {
   const cleaned = (raw ?? "")
     .trim()
     .replace(/^```(?:json)?\n?/, "")
@@ -89,43 +143,71 @@ export function parseSubtitleSegments(raw: string): SubtitleSegment[] | null {
   try {
     parsed = JSON.parse(cleaned);
   } catch {
-    return null;
+    return { kind: "falhou", motivo: "resposta não é JSON" };
   }
   const result = ResponseSchema.safeParse(parsed);
-  if (!result.success) return null;
+  if (!result.success) return { kind: "falhou", motivo: "JSON fora do contrato" };
 
   const segs = result.data.segments
-    .map((s) => ({ start: s.start, end: s.end, text: cleanSegmentText(s.text) }))
-    .filter((s) => s.text.length > 0 && s.end > s.start)
+    .map((s) => ({
+      start: parseTimestamp(s.start),
+      end: parseTimestamp(s.end),
+      text: cleanSegmentText(s.text),
+      // Empate só é "mesmo segundo" quando o tempo veio em MM:SS (resolução
+      // de 1 s). Em segundos decimais, duração zero é lixo — descartado.
+      resolucaoDeSegundo: typeof s.start === "string" && typeof s.end === "string",
+    }))
+    // Tempo INVERTIDO (fim antes do início) é lixo do modelo: descartado.
+    .filter(
+      (s) =>
+        s.text.length > 0 &&
+        Number.isFinite(s.start) &&
+        Number.isFinite(s.end) &&
+        s.end >= s.start
+    )
     .sort((a, b) => a.start - b.start);
 
-  for (let i = 0; i < segs.length - 1; i++) {
-    if (segs[i].end > segs[i + 1].start) segs[i].end = segs[i + 1].start;
+  for (let i = 0; i < segs.length; i++) {
+    const next = segs[i + 1];
+    // EMPATE (mesmo segundo — resolução do MM:SS): ganha 1 s, até o próximo.
+    if (segs[i].resolucaoDeSegundo && segs[i].end === segs[i].start) {
+      segs[i].end = next ? Math.min(segs[i].start + 1, next.start) : segs[i].start + 1;
+    }
+    if (next && segs[i].end > next.start) segs[i].end = next.start;
   }
-  const valid = segs.filter((s) => s.end > s.start);
-  return valid.length > 0 ? valid : null;
+  const valid = segs
+    .filter((s) => s.end > s.start)
+    .map(({ start, end, text }) => ({ start, end, text }));
+  return valid.length > 0 ? { kind: "legendas", segments: valid } : { kind: "sem-fala" };
 }
 
 /**
- * M-235 — transcreve + traduz a fala do clipe em UMA chamada Gemini.
- * NUNCA lança: qualquer falha → null (reel sem legenda, igual a antes).
+ * PURA — compatibilidade (M-235): segmentos válidos ou null (fora do
+ * contrato OU sem fala). Código novo usa classificaRespostaLegenda.
  */
-export async function transcribeTweetReelSubtitles(
+export function parseSubtitleSegments(raw: string): SubtitleSegment[] | null {
+  const r = classificaRespostaLegenda(raw);
+  return r.kind === "legendas" ? r.segments : null;
+}
+
+/**
+ * M-240 — transcreve + traduz a fala do clipe em UMA chamada Gemini.
+ * NUNCA lança: qualquer falha → { kind: "falhou", motivo }.
+ */
+export async function transcreverFalaDoClipe(
   audio: Buffer,
   mimeType: string
-): Promise<SubtitleSegment[] | null> {
+): Promise<TranscricaoResultado> {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
-    console.warn(
-      "[tweet-reel-transcript] M-235: GEMINI_API_KEY ausente — reel sai sem legenda"
-    );
-    return null;
+    return { kind: "falhou", motivo: "GEMINI_API_KEY ausente" };
   }
-  if (!audio || audio.length === 0 || audio.length > MAX_SUBTITLE_AUDIO_BYTES) {
-    console.warn(
-      `[tweet-reel-transcript] M-235: áudio fora do limite (${audio?.length ?? 0}b) — reel sai sem legenda`
-    );
-    return null;
+  if (!audio || audio.length === 0) {
+    // Sem áudio extraído não há fala a legendar.
+    return { kind: "sem-fala" };
+  }
+  if (audio.length > MAX_SUBTITLE_AUDIO_BYTES) {
+    return { kind: "falhou", motivo: `áudio acima do teto inline (${audio.length}b)` };
   }
 
   // Mesmo modelo (e override) da transcrição do talking-head (W-41).
@@ -152,19 +234,26 @@ export async function transcribeTweetReelSubtitles(
     console.log(
       `[tweet-reel-transcript] gemini-quota: legenda do tweet-reel (M-235) — 1 chamada (${usedModel})`
     );
-    const segments = parseSubtitleSegments(result.response.text());
-    if (!segments) {
-      console.info(
-        "[tweet-reel-transcript] M-235: sem fala ou resposta fora do contrato — reel sai sem legenda"
-      );
-    }
-    return segments;
+    return classificaRespostaLegenda(result.response.text());
   } catch (err) {
-    console.warn(
-      `[tweet-reel-transcript] M-235: transcrição falhou (${usedModel}) — reel sai sem legenda: ${
-        err instanceof Error ? err.message : String(err)
-      }`
-    );
-    return null;
+    return {
+      kind: "falhou",
+      motivo: `${usedModel}: ${err instanceof Error ? err.message : String(err)}`.slice(0, 300),
+    };
   }
+}
+
+/**
+ * Compatibilidade (M-235): segmentos ou null. Código novo usa
+ * transcreverFalaDoClipe, que diz POR QUE não há legenda.
+ */
+export async function transcribeTweetReelSubtitles(
+  audio: Buffer,
+  mimeType: string
+): Promise<SubtitleSegment[] | null> {
+  const r = await transcreverFalaDoClipe(audio, mimeType);
+  if (r.kind === "falhou") {
+    console.warn(`[tweet-reel-transcript] M-235: transcrição falhou — ${r.motivo}`);
+  }
+  return r.kind === "legendas" ? r.segments : null;
 }

@@ -46,6 +46,7 @@ import {
 // M-235 — legenda PT-BR queimada da fala do clipe (flag TWEET_REEL_SUBTITLES).
 import {
   prepareTweetReelSubtitles,
+  deveSegurarSemLegenda,
   tweetReelSubtitlesEnabled,
 } from "../src/media/tweet-reel-subtitles.js";
 import { uploadToR2 } from "../src/r2-client.js";
@@ -202,6 +203,12 @@ async function renderTweetOverlay(input: {
   }
   return Buffer.from(base64Data, "base64");
 }
+
+/**
+ * M-240 — a fala do clipe não pôde ser legendada (transcrição falhou 2×).
+ * Não é defeito do candidato: ele volta à fila em vez de virar 'failed'.
+ */
+class LegendaIndisponivelError extends Error {}
 
 export const assembleTweetReel = task({
   id: "assemble-tweet-reel",
@@ -425,9 +432,13 @@ export const assembleTweetReel = task({
 
       // ── M-235 — legenda PT-BR do que é FALADO no clipe (sem narração) ─────
       // Flag TWEET_REEL_SUBTITLES (default on). 1 chamada Gemini por reel
-      // (log `gemini-quota`). NUNCA lança: sem fala/quota/JSON ruim → null e o
-      // reel sai sem legenda, exatamente como antes.
-      const subtitles = tweetReelSubtitlesEnabled()
+      // (log `gemini-quota`), 2 se a 1ª falhar.
+      // M-240 — "sem fala" segue sem legenda; "falhou" NÃO publica: o reel
+      // da OpenAI de 24/11 (2min46s de entrevistas em inglês) foi ao ar sem
+      // legenda porque a falha virava null. O candidato volta à fila e a
+      // guarda diária (M-213) repõe o slot. TWEET_REEL_SUBTITLES_REQUIRED=off
+      // volta ao comportamento antigo.
+      const legenda = tweetReelSubtitlesEnabled()
         ? await prepareTweetReelSubtitles({
             videoPath,
             audioPath: audioPath ?? null,
@@ -435,10 +446,18 @@ export const assembleTweetReel = task({
             jobId: candidateId,
           })
         : null;
+      if (legenda && deveSegurarSemLegenda(legenda)) {
+        throw new LegendaIndisponivelError(
+          legenda.kind === "falhou" ? legenda.motivo : "legenda indisponível"
+        );
+      }
+      const subtitles = legenda?.kind === "legendas" ? legenda.cues : null;
       if (subtitles) {
         console.log(
           `[assemble-tweet-reel] M-235: legenda PT-BR com ${subtitles.length} telas`
         );
+      } else if (legenda?.kind === "sem-fala") {
+        console.log("[assemble-tweet-reel] M-240: clipe sem fala — sem legenda (correto)");
       }
 
       // ── Legenda do post ───────────────────────────────────────────────────
@@ -747,6 +766,25 @@ export const assembleTweetReel = task({
       );
       return { ok: true as const, publicationId, mediaUrl };
     } catch (e) {
+      // M-240 — legenda indisponível NÃO queima o candidato (o vídeo pode ser
+      // bom; a falha foi do Gemini): volta a 'new' para outra tentativa.
+      if (e instanceof LegendaIndisponivelError) {
+        console.warn(
+          `[assemble-tweet-reel] M-240: candidato ${candidateId} devolvido à fila — fala sem legenda não publica (${e.message})`
+        );
+        await db
+          .update(viralCandidates)
+          .set({ status: "new" })
+          .where(and(eq(viralCandidates.id, candidateId), eq(viralCandidates.userId, userId)))
+          .catch((err) =>
+            console.error(
+              `[assemble-tweet-reel] M-240: não consegui devolver o candidato: ${
+                err instanceof Error ? err.message : String(err)
+              }`
+            )
+          );
+        return { ok: false as const, reason: `legenda indisponível: ${e.message}` };
+      }
       // Qualquer falha do pipeline → candidato 'failed' com motivo claro.
       await markFailed(e instanceof Error ? e.message : String(e));
       return {

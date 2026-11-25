@@ -12,8 +12,14 @@
  *     os botões do Instagram), sempre abaixo do card/frase do topo;
  *   • buildSubtitleDrawtext — filtros drawtext do ffmpeg (o MESMO mecanismo e a
  *     MESMA fonte Inter-Bold das legendas do video-builder), com escape próprio;
- *   • prepareTweetReelSubtitles — extrai o áudio, chama o Gemini, devolve as
- *     telas. NUNCA lança: sem legenda o reel sai exatamente como antes.
+ *   • prepareTweetReelSubtitles — extrai o áudio, chama o Gemini, devolve o
+ *     VEREDITO (telas / sem fala / falhou). NUNCA lança.
+ *
+ * M-240 — "falhou" não é mais "sai sem legenda": vídeo com fala em inglês e
+ * sem legenda não se entende (queixa do fundador, 24/11/2026; o reel da OpenAI
+ * de 2min46s foi ao ar assim). Uma 2ª tentativa após uma pausa (a cota por
+ * minuto do Gemini é disputada pelos 3 reels montados juntos às 06:02) e, se
+ * ainda falhar, o assemble-tweet-reel devolve o candidato à fila sem publicar.
  *
  * Flag TWEET_REEL_SUBTITLES (default ON desde 2026-11-22, amostra aprovada pelo dono; =off desliga).
  */
@@ -24,8 +30,9 @@ import path from "path";
 import os from "os";
 import { envFlag } from "../config/env.js";
 import {
-  transcribeTweetReelSubtitles,
+  transcreverFalaDoClipe,
   type SubtitleSegment,
+  type TranscricaoResultado,
 } from "../generation/tweet-reel-transcript.js";
 
 const execFileAsync = promisify(execFile);
@@ -33,6 +40,33 @@ const execFileAsync = promisify(execFile);
 /** M-235 — liga a legenda do áudio no tweet-reel. Default ON (dono aprovou a amostra em 2026-11-22). */
 export function tweetReelSubtitlesEnabled(): boolean {
   return envFlag("TWEET_REEL_SUBTITLES", true);
+}
+
+/**
+ * M-240 — legenda OBRIGATÓRIA quando há fala: se a transcrição falhar, o reel
+ * não é publicado (o candidato volta à fila). Default ON; =off volta ao
+ * comportamento do M-235 (falha → reel sem legenda).
+ */
+export function tweetReelSubtitlesRequired(): boolean {
+  return envFlag("TWEET_REEL_SUBTITLES_REQUIRED", true);
+}
+
+/** M-240 — veredito da legenda para a montagem. */
+export type LegendaVeredito =
+  | { kind: "legendas"; cues: SubtitleCue[] }
+  | { kind: "sem-fala" }
+  | { kind: "falhou"; motivo: string };
+
+/**
+ * M-240 — PURA: a montagem deve ser SEGURADA (não publicar)? Só quando a
+ * legenda é obrigatória e a transcrição falhou. "Sem fala" (música, demo muda)
+ * segue sem legenda — não há o que traduzir.
+ */
+export function deveSegurarSemLegenda(
+  veredito: LegendaVeredito,
+  obrigatoria: boolean = tweetReelSubtitlesRequired()
+): boolean {
+  return obrigatoria && veredito.kind === "falhou";
 }
 
 /** Uma "tela" de legenda: até 2 linhas visíveis entre start e end (segundos). */
@@ -305,34 +339,50 @@ export async function extractTranscriptionAudio(params: {
   }
 }
 
+/** Pausa padrão antes da 2ª tentativa: passa a janela de cota por minuto do Gemini. */
+export const SUBTITLE_RETRY_DELAY_MS = 20_000;
+
 /**
- * M-235 — ponta a ponta: áudio → Gemini (1 chamada) → telas de legenda.
- * NUNCA lança; null = reel sem legenda (comportamento anterior).
+ * M-235/M-240 — ponta a ponta: áudio → Gemini → telas de legenda.
+ * NUNCA lança. Tenta 2 vezes (pausa entre elas) antes de concluir "falhou".
+ * `transcrever` e `dormir` são injetáveis para teste.
  */
 export async function prepareTweetReelSubtitles(params: {
   videoPath: string;
   audioPath?: string | null;
   maxSeconds: number;
   jobId: string;
-}): Promise<SubtitleCue[] | null> {
+  transcrever?: (audio: Buffer, mime: string) => Promise<TranscricaoResultado>;
+  dormir?: (ms: number) => Promise<void>;
+  extrair?: typeof extractTranscriptionAudio;
+}): Promise<LegendaVeredito> {
+  const transcrever = params.transcrever ?? transcreverFalaDoClipe;
+  const dormir = params.dormir ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const extrair = params.extrair ?? extractTranscriptionAudio;
   try {
-    const audio = await extractTranscriptionAudio(params);
+    const audio = await extrair(params);
     if (!audio) {
       console.info(
-        "[tweet-reel-subtitles] M-235: clipe sem áudio extraível — reel sai sem legenda"
+        "[tweet-reel-subtitles] M-235: clipe sem áudio extraível — sem fala, sem legenda"
       );
-      return null;
+      return { kind: "sem-fala" };
     }
-    const segments = await transcribeTweetReelSubtitles(audio, "audio/flac");
-    if (!segments) return null;
-    const cues = segmentsToCues(segments, params.maxSeconds);
-    return cues.length > 0 ? cues : null;
+    let r = await transcrever(audio, "audio/flac");
+    if (r.kind === "falhou") {
+      console.warn(
+        `[tweet-reel-subtitles] M-240: 1ª tentativa de legenda falhou (${r.motivo}) — tentando de novo`
+      );
+      await dormir(SUBTITLE_RETRY_DELAY_MS);
+      r = await transcrever(audio, "audio/flac");
+    }
+    if (r.kind === "falhou") return r;
+    if (r.kind === "sem-fala") return r;
+    const cues = segmentsToCues(r.segments, params.maxSeconds);
+    return cues.length > 0 ? { kind: "legendas", cues } : { kind: "sem-fala" };
   } catch (err) {
-    console.warn(
-      `[tweet-reel-subtitles] M-235: legenda indisponível — ${
-        err instanceof Error ? err.message : String(err)
-      }`
-    );
-    return null;
+    return {
+      kind: "falhou",
+      motivo: `legenda indisponível — ${err instanceof Error ? err.message : String(err)}`,
+    };
   }
 }
