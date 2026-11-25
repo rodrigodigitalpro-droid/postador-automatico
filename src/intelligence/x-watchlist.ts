@@ -54,6 +54,17 @@ export const DEFAULT_X_WATCHLIST = [
   "heyBarsee",
   "altryne",
   "AngryTomtweets",
+  // M-243 — contas adicionadas por OFERTA MEDIDA (25/11/2026, timeline pública
+  // do fxtwitter, pisos do radar, regra do X_TRENDS_ONLY): vídeos de IA acima do
+  // piso por dia — GeminiApp 1,36 · perplexity_ai 0,39 · claudeai 0,20 ·
+  // Deevid_AI 0,10. Escolhidas por VOLUME de material, não por "qualidade do
+  // autor": a mesma medição mostrou que o autor não prevê o alcance do nosso
+  // post (Kruskal-Wallis p=0,48; fora da amostra −0,77). O gargalo do slot de
+  // reel é oferta (~1,2 vídeo novo/dia em novembro).
+  "GeminiApp",
+  "perplexity_ai",
+  "claudeai",
+  "Deevid_AI",
 ];
 
 /** Janela de frescor: post mais velho que isso não é "estourando agora". */
@@ -263,6 +274,79 @@ export interface FetchXAgendaCandidatesOptions {
 }
 
 /**
+ * M-242 — pausa entre contas e espera antes da 2ª tentativa (ms).
+ *
+ * MEDIDO (25/11/2026): a API pública do fxtwitter responde 404 a chamadas em
+ * RAJADA. Como o radar fazia (14 contas em sequência, sem pausa, desistindo no
+ * 1º erro) perdia 6 de 14 contas por run — @GoogleDeepMind, @xai,
+ * @kimmonismus… — e entregava 12 candidatos / 5 vídeos de IA. Com 2,5 s entre
+ * contas e 1 retentativa: 12 de 14 contas, 25 candidatos / 7 vídeos de IA.
+ */
+export const X_FETCH_PACE_MS_DEFAULT = 2_500;
+export const X_FETCH_RETRY_DELAY_MS_DEFAULT = 6_000;
+
+export interface FxTimelineFetch {
+  handle: string;
+  /** JSON da timeline quando a conta foi lida; null quando falhou nas 2 tentativas. */
+  json: unknown | null;
+  tentativas: number;
+  erro: string | null;
+}
+
+/**
+ * M-242 — lê as timelines das contas UMA DE CADA VEZ, com pausa entre elas e
+ * 1 retentativa por conta. Nunca lança. `sleep` e `fetchFn` injetáveis (teste).
+ * Custo: a pausa é relógio, não CPU — ~2,5 s × contas no run diário do radar.
+ */
+export async function fetchFxTimelinesPaced(
+  handles: readonly string[],
+  opts: {
+    paceMs?: number;
+    retryDelayMs?: number;
+    sleep?: (ms: number) => Promise<void>;
+    fetchFn?: typeof fetch;
+  } = {}
+): Promise<FxTimelineFetch[]> {
+  const pace = opts.paceMs ?? envInt("VIRAL_X_PACE_MS", X_FETCH_PACE_MS_DEFAULT);
+  const retryDelay =
+    opts.retryDelayMs ?? envInt("VIRAL_X_RETRY_DELAY_MS", X_FETCH_RETRY_DELAY_MS_DEFAULT);
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const fetchFn = opts.fetchFn ?? fetch;
+  const out: FxTimelineFetch[] = [];
+  let primeira = true;
+  for (const raw of handles) {
+    const handle = raw.trim().replace(/^@/, "");
+    if (!handle) continue;
+    if (!primeira && pace > 0) await sleep(pace);
+    primeira = false;
+    const r: FxTimelineFetch = { handle, json: null, tentativas: 0, erro: null };
+    for (let t = 1; t <= 2; t++) {
+      r.tentativas = t;
+      try {
+        const res = await fetchFn(
+          `https://api.fxtwitter.com/2/profile/${encodeURIComponent(handle)}/statuses`,
+          {
+            headers: { "User-Agent": FX_USER_AGENT },
+            signal: AbortSignal.timeout(15_000),
+          }
+        );
+        if (res.ok) {
+          r.json = await res.json();
+          r.erro = null;
+          break;
+        }
+        r.erro = `respondeu ${res.status}`;
+      } catch (err) {
+        r.erro = `falhou (${err instanceof Error ? err.message : String(err)})`;
+      }
+      if (t < 2 && retryDelay > 0) await sleep(retryDelay);
+    }
+    out.push(r);
+  }
+  return out;
+}
+
+/**
  * M-182 — Busca posts do X para a pauta de comentários com pisos próprios.
  * Reutiliza mapFxTimeline (mesma infra do fxtwitter do radar) mas com pisos
  * mais baixos via opts, evitando alterar a assinatura do radar (M-168).
@@ -288,35 +372,15 @@ export async function fetchXAgendaCandidates(
 
   const all: RadarCandidate[] = [];
   let failures = 0;
-
-  for (const raw of handles) {
-    const handle = raw.trim().replace(/^@/, "");
-    if (!handle) continue;
-    try {
-      const res = await fetch(
-        `https://api.fxtwitter.com/2/profile/${encodeURIComponent(handle)}/statuses`,
-        {
-          headers: { "User-Agent": FX_USER_AGENT },
-          signal: AbortSignal.timeout(15_000),
-        }
-      );
-      if (!res.ok) {
-        failures++;
-        console.warn(
-          `[x-watchlist] M-182: @${handle} respondeu ${res.status} — pulando`
-        );
-        continue;
-      }
-      const json = await res.json();
-      all.push(...mapFxTimeline(json, handle, mapOpts));
-    } catch (err) {
+  // M-242 — leitura compassada (pausa + 1 retentativa): em rajada o fxtwitter
+  // devolvia 404 a quase metade das contas.
+  for (const r of await fetchFxTimelinesPaced(handles)) {
+    if (!r.json) {
       failures++;
-      console.warn(
-        `[x-watchlist] M-182: @${handle} falhou (${
-          err instanceof Error ? err.message : String(err)
-        }) — pulando`
-      );
+      console.warn(`[x-watchlist] M-182: @${r.handle} ${r.erro} (${r.tentativas} tentativas) — pulando`);
+      continue;
     }
+    all.push(...mapFxTimeline(r.json, r.handle, mapOpts));
   }
 
   if (handles.length > 0 && failures >= handles.length) {
@@ -341,35 +405,19 @@ export async function fetchXWatchlistCandidates(
 ): Promise<RadarCandidate[]> {
   const all: RadarCandidate[] = [];
   let failures = 0;
-  for (const raw of handles) {
-    const handle = raw.trim().replace(/^@/, "");
-    if (!handle) continue;
-    try {
-      const res = await fetch(
-        `https://api.fxtwitter.com/2/profile/${encodeURIComponent(handle)}/statuses`,
-        {
-          headers: { "User-Agent": FX_USER_AGENT },
-          signal: AbortSignal.timeout(15_000),
-        }
-      );
-      if (!res.ok) {
-        failures++;
-        console.warn(
-          `[x-watchlist] @${handle} respondeu ${res.status} — pulando`
-        );
-        continue;
-      }
-      const json = await res.json();
-      all.push(...mapFxTimeline(json, handle, { nowMs }));
-    } catch (err) {
+  // M-242 — leitura compassada (pausa + 1 retentativa). Sem pausa, o radar
+  // perdia 6 de 14 contas por run (medido em 25/11/2026).
+  for (const r of await fetchFxTimelinesPaced(handles)) {
+    if (!r.json) {
       failures++;
-      console.warn(
-        `[x-watchlist] @${handle} falhou (${
-          err instanceof Error ? err.message : String(err)
-        }) — pulando`
-      );
+      console.warn(`[x-watchlist] @${r.handle} ${r.erro} (${r.tentativas} tentativas) — pulando`);
+      continue;
     }
+    all.push(...mapFxTimeline(r.json, r.handle, { nowMs }));
   }
+  console.log(
+    `[x-watchlist] M-242: ${handles.length - failures}/${handles.length} contas lidas, ${all.length} candidatos`
+  );
   if (handles.length > 0 && failures >= handles.length) {
     // Diagnóstico honesto (doutrina "o card nunca mente"): todas as contas
     // falhando = o fxtwitter provavelmente quebrou/rotacionou (fragilidade

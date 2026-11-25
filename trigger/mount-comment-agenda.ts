@@ -117,6 +117,10 @@ const PROFILE_DISCOVERY_WINDOW_DAYS = 7;
 // schedules e ele já estava cheio. Disparada no fim do discover-viral-clips.
 export const mountCommentAgendaTask = task({
   id: "mount-comment-agenda",
+  // M-242 — a leitura do X ficou compassada (2,5 s entre contas + retentativa):
+  // ~+75 s por run. Sem teto próprio a task herdava 300 s e já rodava com
+  // mediana de 163 s (auditoria de 14/09) — estouraria.
+  maxDuration: 600,
   run: async () => {
     // ── Kill-switch (COMMENT_AGENDA=0 desliga completamente) ──
     if (!envFlag("COMMENT_AGENDA", true)) {
