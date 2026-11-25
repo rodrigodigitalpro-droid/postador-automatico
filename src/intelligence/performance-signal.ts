@@ -134,3 +134,26 @@ export function performanceBoost(
 export function isSlotDeExploracao(slotIndex: number): boolean {
   return slotIndex === 0;
 }
+
+/** M-241 — env que religa o 4º fator do ranking (on|1|true). Default: OFF. */
+export const RADAR_PERF_SIGNAL_ENV = "RADAR_PERF_SIGNAL";
+
+/**
+ * M-241 — o sinal de desempenho do M-208 entra no ranking?
+ *
+ * DESLIGADO POR PADRÃO, por medição (25/11/2026, 195 reels publicados):
+ * construído com a 1ª metade dos posts (até 08/09), o vocabulário dos
+ * vencedores NÃO previu a 2ª metade — Spearman(bônus, alcance) = 0,01, e os
+ * reels que ganharam o bônus tiveram alcance mediano MENOR (114, n=55) que os
+ * que não ganharam (131, n=43). Na mesma medição, nem o autor da fonte
+ * (Kruskal-Wallis p=0,48; fora da amostra −0,77) nem o tipo de conteúdo
+ * separaram vencedores de forma estável: com ~3 posts/dia, o alcance de cada
+ * post desta conta é dominado por ruído e pelo período. Um reforço aprendido
+ * de poucos exemplos persegue esse ruído — foi o que este fator fez por três
+ * meses. Religar só com nova medição fora da amostra que mostre efeito.
+ */
+export function radarPerfSignalEnabled(
+  env: Record<string, string | undefined> = process.env
+): boolean {
+  return /^(on|1|true)$/i.test((env[RADAR_PERF_SIGNAL_ENV] ?? "").trim());
+}

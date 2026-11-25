@@ -66,6 +66,7 @@ import {
   performanceBoost,
   buildPerformanceSignal,
   isSlotDeExploracao,
+  radarPerfSignalEnabled,
   type PerformanceSignal,
 } from "./performance-signal.js";
 import { envFlag } from "../config/env.js";
@@ -1041,9 +1042,13 @@ export async function fetchAutoRadarCandidateWithTrack(
   // existiria no código e nunca chegaria — o defeito exato do M-199 (guard
   // declarado sem o dado que o alimenta). O picker zera o sinal no slot de
   // exploração, então a cota continua valendo.
-  const perfSignal = socialAccountId
-    ? await loadPerformanceSignal(socialAccountId)
-    : null;
+  // M-241 — DESLIGADO por padrão: fora da amostra o sinal não previu nada
+  // (Spearman 0,01; posts com bônus tiveram alcance MENOR). Ver
+  // radarPerfSignalEnabled. RADAR_PERF_SIGNAL=on religa.
+  const perfSignal =
+    socialAccountId && radarPerfSignalEnabled()
+      ? await loadPerformanceSignal(socialAccountId)
+      : null;
   return pickAutoRadarCandidate(
     rows,
     recentCaptions,
