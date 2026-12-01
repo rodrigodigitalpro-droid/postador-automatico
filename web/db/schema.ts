@@ -1081,3 +1081,32 @@ export const radarRuns = pgTable(
 
 export type RadarRun = typeof radarRuns.$inferSelect;
 export type NewRadarRun = typeof radarRuns.$inferInsert;
+
+// ============================================================
+// M-244 — CRESCIMENTO DIA A DIA (account_metrics_daily).
+// Insights da CONTA na Graph API por dia BRT (alcance, views, contas que
+// interagiram…), recoletados enquanto a Meta consolida (até 48 h).
+// Seguidores por dia continuam em follower_snapshots.
+// Espelhado em src/db/schema.ts (motor) — manter em sincronia.
+// ============================================================
+export const accountMetricsDaily = pgTable(
+  'account_metrics_daily',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    socialAccountId: text('social_account_id').notNull(),
+    /** Dia BRT, 'YYYY-MM-DD'. */
+    day: text('day').notNull(),
+    reach: integer('reach'),
+    views: integer('views'),
+    accountsEngaged: integer('accounts_engaged'),
+    totalInteractions: integer('total_interactions'),
+    likes: integer('likes'),
+    comments: integer('comments'),
+    shares: integer('shares'),
+    saves: integer('saves'),
+    collectedAt: timestamp('collected_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [uniqueIndex('account_metrics_daily_account_day_idx').on(t.socialAccountId, t.day)],
+);
+
+export type AccountMetricsDaily = typeof accountMetricsDaily.$inferSelect;

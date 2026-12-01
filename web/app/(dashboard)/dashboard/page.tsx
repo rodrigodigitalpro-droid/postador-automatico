@@ -66,7 +66,18 @@ export default async function DashboardPage({
           : eq(systemAlerts.userId, userId),
       )
       .orderBy(desc(systemAlerts.createdAt))
-      .limit(10),
+      .limit(10)
+      // M-244 — o card de alertas NUNCA derruba o dashboard. Caso real
+      // (24/11/2026): o deploy entrou sem a migration 0021, a tabela não
+      // existia e esta consulta, dentro do Promise.all, levava a página
+      // inteira para a tela de erro. Sem a tabela, o card só fica vazio.
+      .catch((err: unknown) => {
+        console.error(
+          '[dashboard] alertas indisponíveis — card vazio:',
+          err instanceof Error ? err.message : String(err),
+        );
+        return [];
+      }),
     // Buscar contas sociais do usuário
     db
       .select()
