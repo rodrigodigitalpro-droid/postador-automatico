@@ -12,6 +12,14 @@
 //
 // Os logs mantêm o prefixo "[gemini-client] gemini-quota:" BYTE A BYTE — o
 // watchdog/dashboard grepa a tag `gemini-quota` (não renomear).
+//
+// Fase 14 (2a) — além da cota (429), o módulo tolera SOBRECARGA do Gemini (503
+// "This model is currently overloaded", 5xx, conexão caída), mas só para quem
+// pede com `{ overload: true }` no 4º parâmetro do withModelFallback: o caminho
+// do radar (legenda queimada e legenda do post do tweet-reel, juiz da
+// descoberta). Sem a opção — toda a geração de clientes — nada muda: erro que
+// não é de cota continua propagando na hora. Os logs de sobrecarga usam a tag
+// `gemini-overload`; a `gemini-quota` segue só para cota.
 
 // gemini-2.5-flash: salto grande de qualidade de copy sobre o flash-lite,
 // mantendo custo baixo / free tier. Override via env para experimentação.
@@ -141,9 +149,86 @@ function markExhaustedToday(model: string): void {
   exhaustedToday.set(model, dayKey());
 }
 
-/** M-222 — só para testes: zera o disjuntor do processo. */
+/**
+ * M-222 — só para testes: zera os disjuntores do processo (cota diária e, desde
+ * a fase 14, o disjuntor curto de sobrecarga).
+ */
 export function resetQuotaCircuit(): void {
   exhaustedToday.clear();
+  overloadedUntil.clear();
+}
+
+/**
+ * Fase 14 (2a) — erro de SOBRECARGA/indisponibilidade passageira do Gemini (não
+ * é cota). Medido em produção (24/11 a 01/12/2026): em 6 de 13 montagens a
+ * legenda do post caiu no fallback determinístico porque o gemini-2.5-flash
+ * respondeu "[503 Service Unavailable] This model is currently overloaded", e
+ * 1 reel saiu sem legenda queimada pelo mesmo erro — só o 429 tinha espera e
+ * modelo reserva.
+ *
+ * Lê por duck typing (sem importar o SDK — o módulo-folha segue sem imports):
+ * o GoogleGenerativeAIFetchError traz `status` numérico (500/502/503/504);
+ * conexão caída vira GoogleGenerativeAIError com "fetch failed" na mensagem e
+ * sem status. Erro de cota nunca conta como sobrecarga: o 429 tem escada
+ * própria, que lê o retryDelay.
+ */
+export function isOverloadError(err: unknown): boolean {
+  if (isQuotaError(err)) return false;
+  const status = (err as { status?: unknown } | null | undefined)?.status;
+  if (status === 500 || status === 502 || status === 503 || status === 504) {
+    return true;
+  }
+  const msg = err instanceof Error ? err.message : String(err);
+  return /UNAVAILABLE|overloaded|fetch failed|ECONNRESET/i.test(msg);
+}
+
+/**
+ * Fase 14 (2a) — interruptor da tolerância a sobrecarga: GEMINI_OVERLOAD_RETRY
+ * (default on). "off"/"0"/"false" devolve o comportamento antigo mesmo para
+ * quem passa `{ overload: true }`. Lida a cada chamada (não no load) para os
+ * testes alternarem, e por process.env direto: este módulo-folha não importa
+ * nada (nem src/config/env.ts).
+ */
+function overloadRetryEnabled(): boolean {
+  const raw = (process.env.GEMINI_OVERLOAD_RETRY ?? "").trim().toLowerCase();
+  return raw !== "off" && raw !== "0" && raw !== "false";
+}
+
+// Fase 14 (2a) — esperas da escada de sobrecarga. A capacidade é POR MODELO,
+// então a 1ª troca (primário → reserva) é na hora; as esperas só entram quando
+// os dois recusaram. Somam 60 s e nunca se empilham sobre os 75 s da cota: a
+// espera total de uma chamada continua dentro do teto antigo (45 s + 75 s), que
+// é o que os maxDuration das tasks já consideram (ex.: enrich-radar-candidate).
+const OVERLOAD_FIRST_WAIT_MS = 15_000;
+const OVERLOAD_SECOND_WAIT_MS = 45_000;
+
+// Fase 14 (2a) — DISJUNTOR CURTO de sobrecarga, em memória por processo: modelo
+// que recusou por sobrecarga fica marcado por 2 min. Enquanto a marca do
+// primário vale e a reserva está livre, a próxima chamada tolerante do mesmo
+// processo começa direto na reserva, sem gastar a 1ª tentativa no modelo que
+// acabou de recusar (a montagem de um reel faz 2 a 3 chamadas em sequência:
+// legenda queimada, legenda do post, conferência visual). Sucesso no modelo
+// apaga a marca.
+//
+// Diferente do disjuntor de cota diária (M-222), este só DESVIA, nunca derruba:
+// com os dois modelos marcados a escada roda inteira, porque sobrecarga costuma
+// passar em segundos e uma chamada negada sem tentar vira reel segurado ou
+// legenda genérica. Só quem passa `{ overload: true }` marca e consulta — a
+// geração de clientes nunca muda de modelo por causa de um 503 visto pelo radar.
+const OVERLOAD_CIRCUIT_MS = 120_000;
+const overloadedUntil = new Map<string, number>();
+
+function isOverloadedNow(model: string): boolean {
+  return (overloadedUntil.get(model) ?? 0) > Date.now();
+}
+
+/** Fase 14 (2a) — rótulo curto do erro para os logs (nunca a mensagem inteira). */
+function errorLabel(err: unknown): string {
+  const status = (err as { status?: unknown } | null | undefined)?.status;
+  if (typeof status === "number") return `HTTP ${status}`;
+  if (isQuotaError(err)) return "cota";
+  const msg = err instanceof Error ? err.message : String(err);
+  return /fetch failed|ECONNRESET/i.test(msg) ? "conexão caída" : "sem status HTTP";
 }
 
 // M-222 — quem ESPERA o backoff. Default: setTimeout (o processo fica vivo e o
@@ -206,6 +291,17 @@ export async function withQuotaBackoff<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
+/** Fase 14 (2a) — opções do withModelFallback (4º parâmetro, opcional). */
+export interface ModelFallbackOptions {
+  /**
+   * Tolera sobrecarga do Gemini (503/5xx/conexão caída) com troca de modelo na
+   * hora e duas esperas curtas. Só o caminho do radar liga (legenda queimada e
+   * legenda do post do tweet-reel, juiz da descoberta, conferência visual do
+   * clipe): a geração de clientes segue propagando o erro na hora.
+   */
+  overload?: boolean;
+}
+
 /**
  * Resiliência de quota do FREE TIER para os caminhos de CONTEÚDO (geração visual
  * e texto do Threads) E para os juízes (quality-gate M-136, visual-qa, copy do
@@ -227,13 +323,26 @@ export async function withQuotaBackoff<T>(fn: () => Promise<T>): Promise<T> {
  * M-222: o 429 é LIDO (readQuotaInfo) — cota diária pula as esperas e marca o
  * disjuntor do processo; por-minuto espera o retryDelay pedido (teto 45s/75s).
  * As esperas passam pelo sleeper registrável (setQuotaSleeper).
+ *
+ * Fase 14 (2a): com `{ overload: true }` (só o caminho do radar passa) a
+ * SOBRECARGA também é tolerada — ver continueAfterOverload. Sem a opção, ou com
+ * GEMINI_OVERLOAD_RETRY=off, nenhum ramo novo roda: erro que não é de cota
+ * continua propagando na hora, como sempre.
  */
 export async function withModelFallback<T>(
   runWithModel: (modelName: string) => Promise<T>,
   primaryModel: string = GEMINI_PRIMARY_MODEL,
-  fallbackModel: string = GEMINI_FALLBACK_MODEL
+  fallbackModel: string = GEMINI_FALLBACK_MODEL,
+  options?: ModelFallbackOptions
 ): Promise<T> {
   const hasFallback = !!fallbackModel && fallbackModel !== primaryModel;
+  // Fase 14 (2a) — desligada, `run` É o runWithModel recebido e os disjuntores
+  // de sobrecarga não são lidos nem escritos.
+  const overload = options?.overload === true && overloadRetryEnabled();
+  const run = overload ? trackOverload(runWithModel) : runWithModel;
+  // Fase 14 (2a) — true quando o disjuntor curto desviou esta chamada para a
+  // reserva (o primário foi pulado, não tentado).
+  let divertedByOverload = false;
 
   // M-222 — disjuntor: o primário já esgotou a cota DIÁRIA neste processo → vai
   // direto ao fallback (sem chamada perdida nem espera). Sem fallback, tenta o
@@ -242,11 +351,30 @@ export async function withModelFallback<T>(
     console.warn(
       `[gemini-client] gemini-quota: ${primaryModel} com cota diária esgotada (disjuntor) — direto para ${fallbackModel}`
     );
+  } else if (
+    overload &&
+    hasFallback &&
+    isOverloadedNow(primaryModel) &&
+    !isOverloadedNow(fallbackModel) &&
+    !isExhaustedToday(fallbackModel)
+  ) {
+    // Fase 14 (2a) — disjuntor curto: o primário recusou por sobrecarga há
+    // menos de 2 min e a reserva está livre → começa por ela. Com a reserva
+    // também marcada (ou sem cota hoje) não há desvio: tenta o primário.
+    divertedByOverload = true;
+    console.warn(
+      `[gemini-client] gemini-overload: ${primaryModel} recusou por sobrecarga há menos de 2 min (disjuntor) — direto para ${fallbackModel}`
+    );
   } else {
     try {
-      return await runWithModel(primaryModel);
+      return await run(primaryModel);
     } catch (err) {
-      if (!isQuotaError(err)) throw err;
+      if (!isQuotaError(err)) {
+        if (overload && isOverloadError(err)) {
+          return continueAfterOverload(run, primaryModel, fallbackModel, primaryModel, err);
+        }
+        throw err;
+      }
       const info = readQuotaInfo(err);
       if (info.daily) {
         // M-222 — cota DIÁRIA: esperar não adianta; marca o disjuntor e pula
@@ -263,9 +391,14 @@ export async function withModelFallback<T>(
         );
         await quotaSleep(ms);
         try {
-          return await runWithModel(primaryModel);
+          return await run(primaryModel);
         } catch (err2) {
-          if (!isQuotaError(err2)) throw err2;
+          if (!isQuotaError(err2)) {
+            if (overload && isOverloadError(err2)) {
+              return continueAfterOverload(run, primaryModel, fallbackModel, primaryModel, err2);
+            }
+            throw err2;
+          }
           if (readQuotaInfo(err2).daily) markExhaustedToday(primaryModel);
           if (!hasFallback) throw err2;
           console.warn(
@@ -284,9 +417,21 @@ export async function withModelFallback<T>(
     );
   }
   try {
-    return await runWithModel(fallbackModel);
+    return await run(fallbackModel);
   } catch (err3) {
-    if (!isQuotaError(err3)) throw err3;
+    if (!isQuotaError(err3)) {
+      if (overload && isOverloadError(err3)) {
+        return continueAfterOverload(run, primaryModel, fallbackModel, fallbackModel, err3);
+      }
+      throw err3;
+    }
+    if (divertedByOverload) {
+      // Fase 14 (2a) — o desvio do disjuntor não pode piorar a chamada: o
+      // primário foi pulado, não tentado. Com cota na reserva ele ganha a vez
+      // depois dos 15 s, em vez de a chamada esperar (ou morrer) só na reserva.
+      if (readQuotaInfo(err3).daily) markExhaustedToday(fallbackModel);
+      return continueAfterOverload(run, primaryModel, fallbackModel, fallbackModel, err3);
+    }
     if (readQuotaInfo(err3).daily) {
       // M-222 — cota diária do fallback: a última cartada de 75s não resolveria.
       markExhaustedToday(fallbackModel);
@@ -302,6 +447,109 @@ export async function withModelFallback<T>(
       `[gemini-client] gemini-quota: 429 TAMBÉM no fallback ${fallbackModel} — última tentativa em ${ms / 1000}s`
     );
     await quotaSleep(ms);
-    return runWithModel(fallbackModel);
+    // Última tentativa: terminal também com `overload` (sobrecarga AQUI não
+    // abre a escada de 15 s/45 s — a chamada já esperou o teto da cota).
+    return run(fallbackModel);
   }
+}
+
+/**
+ * Fase 14 (2a) — embrulha a chamada para manter o disjuntor curto em dia:
+ * sobrecarga marca o modelo por 2 min, sucesso apaga a marca. Só existe no
+ * caminho tolerante.
+ */
+function trackOverload<T>(
+  runWithModel: (modelName: string) => Promise<T>
+): (modelName: string) => Promise<T> {
+  return async (model) => {
+    try {
+      const result = await runWithModel(model);
+      overloadedUntil.delete(model);
+      return result;
+    } catch (err) {
+      if (isOverloadError(err)) {
+        overloadedUntil.set(model, Date.now() + OVERLOAD_CIRCUIT_MS);
+      }
+      throw err;
+    }
+  };
+}
+
+/**
+ * Fase 14 (2a) — segue a chamada depois que `failedModel` recusou por
+ * SOBRECARGA. A escada, contada a partir do primário:
+ *
+ *   primário 503 → reserva NA HORA (capacidade é por modelo) → reserva 503 →
+ *   espera 15 s → primário → espera 45 s → reserva → lança o último erro.
+ *
+ * Quando quem recusou foi a RESERVA (o primário estava sem cota ou no
+ * disjuntor), a troca imediata já aconteceu: entra direto na espera de 15 s.
+ * É também por aqui que segue a chamada DESVIADA pelo disjuntor curto quando a
+ * reserva devolve 429: o primário foi pulado sem ser tentado e precisa ter a
+ * vez antes de a chamada desistir.
+ *
+ * Regras que valem em todo degrau:
+ *   • modelo sem cota HOJE (disjuntor M-222) ou reserva não configurada → o
+ *     degrau usa o outro modelo; sem nenhum dos dois, desiste sem esperar;
+ *   • a troca imediata nunca repete o modelo que acabou de recusar;
+ *   • 429 no meio da escada conta como degrau perdido (cota diária marca o
+ *     disjuntor M-222) — as esperas de 15 s/45 s fazem as vezes do backoff de
+ *     cota, sem somar os 45 s/75 s por cima;
+ *   • qualquer outro erro propaga na hora.
+ * As esperas passam pelo mesmo sleeper das esperas de cota (setQuotaSleeper).
+ */
+async function continueAfterOverload<T>(
+  run: (modelName: string) => Promise<T>,
+  primaryModel: string,
+  fallbackModel: string,
+  failedModel: string,
+  firstError: unknown
+): Promise<T> {
+  const usable = (model: string) => !!model && !isExhaustedToday(model);
+  const other = (model: string) =>
+    model === primaryModel ? fallbackModel : primaryModel;
+  const steps =
+    failedModel === primaryModel
+      ? [
+          { waitMs: 0, model: fallbackModel },
+          { waitMs: OVERLOAD_FIRST_WAIT_MS, model: primaryModel },
+          { waitMs: OVERLOAD_SECOND_WAIT_MS, model: fallbackModel },
+        ]
+      : [
+          { waitMs: OVERLOAD_FIRST_WAIT_MS, model: primaryModel },
+          { waitMs: OVERLOAD_SECOND_WAIT_MS, model: fallbackModel },
+        ];
+
+  let lastError = firstError;
+  let lastModel = failedModel;
+  for (const step of steps) {
+    const model = usable(step.model) ? step.model : other(step.model);
+    if (!usable(model)) break;
+    if (step.waitMs === 0) {
+      if (model === lastModel) continue;
+      console.warn(
+        `[gemini-client] gemini-overload: ${lastModel} indisponível (${errorLabel(lastError)}) — tentando ${model} na hora`
+      );
+    } else {
+      console.warn(
+        `[gemini-client] gemini-overload: ${lastModel} indisponível (${errorLabel(lastError)}) — aguardando ${step.waitMs / 1000}s e tentando ${model}`
+      );
+      await quotaSleep(step.waitMs);
+    }
+    try {
+      return await run(model);
+    } catch (err) {
+      if (isQuotaError(err)) {
+        if (readQuotaInfo(err).daily) markExhaustedToday(model);
+      } else if (!isOverloadError(err)) {
+        throw err;
+      }
+      lastError = err;
+      lastModel = model;
+    }
+  }
+  console.warn(
+    `[gemini-client] gemini-overload: sem modelo disponível (${errorLabel(lastError)} no ${lastModel}) — desistindo`
+  );
+  throw lastError;
 }

@@ -215,6 +215,11 @@ export async function transcreverFalaDoClipe(
   let usedModel = primary;
   try {
     const genAI = new GoogleGenerativeAI(apiKey);
+    // Fase 14 (2a) — o último argumento liga a tolerância a sobrecarga: o 503
+    // "model is currently overloaded" deixava o reel sem legenda queimada
+    // (medido de 24/11 a 01/12/2026). Agora troca de modelo na hora e, se os
+    // dois recusarem, espera 15 s e 45 s antes de desistir. O `undefined`
+    // mantém a reserva padrão (GEMINI_FALLBACK_MODEL).
     const result = await withModelFallback((modelName) => {
       usedModel = modelName;
       return genAI
@@ -229,7 +234,7 @@ export async function transcreverFalaDoClipe(
           { text: TWEET_REEL_SUBTITLE_PROMPT },
           { inlineData: { mimeType, data: audio.toString("base64") } },
         ]);
-    }, primary);
+    }, primary, undefined, { overload: true });
     // Tag `gemini-quota` (grep do watchdog/dashboard): custo por reel visível.
     console.log(
       `[tweet-reel-transcript] gemini-quota: legenda do tweet-reel (M-235) — 1 chamada (${usedModel})`

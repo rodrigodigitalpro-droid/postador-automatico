@@ -158,7 +158,13 @@ export async function judgeAndPhraseBatch(
           ...judgeGenerationConfig(), // M-223 — classificação sem thinking (flag)
         },
       })
-      .generateContent(prompt)
+      .generateContent(prompt),
+    undefined, // modelo primário padrão (GEMINI_MODEL)
+    undefined, // reserva padrão (GEMINI_FALLBACK_MODEL)
+    // Fase 14 (2a) — o juiz do radar tolera 503/sobrecarga do Gemini: reserva
+    // na hora e, se os dois modelos recusarem, espera 15 s e 45 s antes de
+    // lançar (antes só o 429 tinha espera e modelo reserva).
+    { overload: true }
   );
 
   const raw = result.response
