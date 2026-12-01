@@ -21,6 +21,14 @@
  * minuto do Gemini é disputada pelos 3 reels montados juntos às 06:02) e, se
  * ainda falhar, o assemble-tweet-reel devolve o candidato à fila sem publicar.
  *
+ * Fase 14 (2b) — quem dizia se o clipe tinha fala era só o Gemini. Agora um
+ * detector LOCAL (Silero VAD, src/python/detect_speech.py) mede a fala no
+ * próprio áudio e a matriz do speech-check.ts decide: fala medida + "sem fala"
+ * do Gemini → refaz com os trechos e, persistindo, "falhou"; faixa de áudio
+ * que não extrai → "falhou" (antes virava "sem fala"); música medida + Gemini
+ * fora do ar → segue sem legenda (antes ficava segurado). Detector indisponível
+ * ou flag TWEET_REEL_SPEECH_CHECK=off → exatamente o M-240.
+ *
  * Flag TWEET_REEL_SUBTITLES (default ON desde 2026-11-22, amostra aprovada pelo dono; =off desliga).
  */
 import { execFile } from "child_process";
@@ -32,8 +40,20 @@ import { envFlag } from "../config/env.js";
 import {
   transcreverFalaDoClipe,
   type SubtitleSegment,
+  type TranscricaoOpcoes,
   type TranscricaoResultado,
 } from "../generation/tweet-reel-transcript.js";
+import { probeMedia } from "./media-probe.js";
+import {
+  classifySpeech,
+  decideSubtitleVerdict,
+  formatSpeechMeasure,
+  parseSpeechDetectorOutput,
+  resolveAudioExtraction,
+  speechIntervalsForPrompt,
+  type SpeechClass,
+  type SpeechMeasure,
+} from "./speech-check.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -51,11 +71,46 @@ export function tweetReelSubtitlesRequired(): boolean {
   return envFlag("TWEET_REEL_SUBTITLES_REQUIRED", true);
 }
 
-/** M-240 — veredito da legenda para a montagem. */
-export type LegendaVeredito =
+/**
+ * Fase 14 (2b) — o detector de fala LOCAL confere a legenda. Default ON; =off
+ * devolve exatamente o comportamento do M-240 (só o Gemini diz se há fala; o
+ * ffmpeg da extração é o de antes e nem sonda nem detector são chamados).
+ */
+export function tweetReelSpeechCheckEnabled(): boolean {
+  return envFlag("TWEET_REEL_SPEECH_CHECK", true);
+}
+
+/** Fase 14 (2b) — o que o detector de fala local concluiu sobre o clipe. */
+export interface LegendaFala {
+  classe: Exclude<SpeechClass, "indeterminado">;
+  /** A medida do detector; null quando o clipe não tem faixa de áudio. */
+  medida: SpeechMeasure | null;
+}
+
+/**
+ * Fase 14 (2b) — por que a legenda falhou, quando NÃO foi a transcrição:
+ *   • "extracao"         — a faixa de áudio existe e o ffmpeg não a extraiu;
+ *   • "fala-sem-legenda" — o detector mediu fala e o Gemini insistiu em "sem fala".
+ * Ausente = a transcrição falhou (API, cota, resposta fora do contrato), como
+ * no M-240.
+ */
+export type LegendaFalhaCausa = "extracao" | "fala-sem-legenda";
+
+/**
+ * M-240 — veredito da legenda para a montagem.
+ *
+ * Fase 14 (2b) — `fala` só aparece quando o detector local chegou a uma
+ * conclusão (flag TWEET_REEL_SPEECH_CHECK ligada e medida disponível); ausente =
+ * indeterminado. É dele que a conferência visual e a abertura no resultado
+ * (itens 2c e 3c) tiram "tem fala?" e os trechos de fala. Todo "falhou" é uma
+ * falha de legenda do candidato (contador legend_failures do item 1c, a
+ * integrar).
+ */
+export type LegendaVeredito = (
   | { kind: "legendas"; cues: SubtitleCue[] }
   | { kind: "sem-fala" }
-  | { kind: "falhou"; motivo: string };
+  | { kind: "falhou"; motivo: string; causa?: LegendaFalhaCausa }
+) & { fala?: LegendaFala };
 
 /**
  * M-240 — PURA: a montagem deve ser SEGURADA (não publicar)? Só quando a
@@ -297,92 +352,363 @@ export function buildSubtitleDrawtext(
 }
 
 /**
+ * PURA (fase 14, 2b) — argumentos do ffmpeg da extração, separados do I/O para
+ * serem testáveis. Sem `pcmPath` é EXATAMENTE o comando de antes (uma saída
+ * FLAC). Com `pcmPath`, o MESMO ffmpeg grava uma 2ª saída em PCM cru (s16le,
+ * mono, 16 kHz) para o detector de fala — uma decodificação só, duas saídas, e
+ * o mesmo corte no teto do reel (o detector mede o que o Gemini ouve).
+ */
+export function buildTranscriptionAudioArgs(opts: {
+  src: string;
+  maxSeconds: number;
+  flacPath: string;
+  pcmPath?: string | null;
+}): string[] {
+  const args = [
+    "-y",
+    "-i",
+    opts.src,
+    "-vn",
+    "-ac",
+    "1",
+    "-ar",
+    "16000",
+    "-t",
+    String(opts.maxSeconds),
+    "-c:a",
+    "flac",
+    opts.flacPath,
+  ];
+  if (opts.pcmPath) {
+    args.push(
+      "-vn",
+      "-ac",
+      "1",
+      "-ar",
+      "16000",
+      "-t",
+      String(opts.maxSeconds),
+      "-c:a",
+      "pcm_s16le",
+      "-f",
+      "s16le",
+      opts.pcmPath
+    );
+  }
+  return args;
+}
+
+/**
  * Extrai o áudio do clipe (faixa DASH separada, se houver) em FLAC mono 16kHz
  * — o formato mais leve que o Gemini aceita sem perda, e o encoder FLAC vem em
  * qualquer build do ffmpeg. Corta no teto de duração do reel. null em falha
  * (sem faixa de áudio, ffmpeg ausente) — nunca lança.
+ *
+ * Fase 14 (2b) — `pcmPath` (opcional) pede a 2ª saída em PCM para o detector
+ * de fala. O arquivo é de quem chamou (que o apaga); em falha ele não fica
+ * para trás. Sem `pcmPath`, nada muda.
  */
 export async function extractTranscriptionAudio(params: {
   videoPath: string;
   audioPath?: string | null;
   maxSeconds: number;
   jobId: string;
+  pcmPath?: string | null;
 }): Promise<Buffer | null> {
   const src = params.audioPath || params.videoPath;
   const out = path.join(os.tmpdir(), `tweetreel-sub-${params.jobId}.flac`);
   try {
     await execFileAsync(
       process.env.FFMPEG_PATH || "ffmpeg",
-      [
-        "-y",
-        "-i",
+      buildTranscriptionAudioArgs({
         src,
-        "-vn",
-        "-ac",
-        "1",
-        "-ar",
-        "16000",
-        "-t",
-        String(params.maxSeconds),
-        "-c:a",
-        "flac",
-        out,
-      ],
+        maxSeconds: params.maxSeconds,
+        flacPath: out,
+        pcmPath: params.pcmPath,
+      }),
       { maxBuffer: 64 * 1024 * 1024 }
     );
     const buf = await fs.readFile(out);
     return buf.length > 0 ? buf : null;
   } catch {
+    if (params.pcmPath) await fs.rm(params.pcmPath, { force: true }).catch(() => {});
     return null;
   } finally {
     await fs.rm(out, { force: true }).catch(() => {});
   }
 }
 
+/** Fase 14 (2b) — script do detector, relativo à raiz do projeto (como os outros scripts Python). */
+const DETECT_SPEECH_SCRIPT = "./src/python/detect_speech.py";
+
+/**
+ * Fase 14 (2b) — teto do detector. Medido (processo Python inteiro): 1,5 a
+ * 2,9 s para 83 s de áudio e 3,6 s para 300 s, o teto do reel. 45 s cobrem com
+ * folga uma máquina bem mais lenta; passou disso, o detector é dado como
+ * indisponível e a legenda segue a regra do M-240.
+ */
+export const SPEECH_DETECT_TIMEOUT_MS = 45_000;
+
+/** Fase 14 (2b) — quem roda o processo do detector (binário + argumentos → stdout). */
+export type RodarDetector = (bin: string, args: string[]) => Promise<{ stdout: string }>;
+
+/** O processo de verdade: Python com teto de tempo e de saída. */
+const rodarProcessoDoDetector: RodarDetector = (bin, args) =>
+  execFileAsync(bin, args, {
+    timeout: SPEECH_DETECT_TIMEOUT_MS,
+    maxBuffer: 8 * 1024 * 1024,
+    windowsHide: true,
+  });
+
+/**
+ * Fase 14 (2b) — roda o detector de fala local (Silero VAD) sobre o PCM
+ * extraído. NUNCA lança: PCM ausente ou vazio, Python ou onnxruntime
+ * indisponíveis, tempo esgotado ou saída fora do contrato → null
+ * ("indeterminado": a legenda segue a regra do M-240), com o motivo no log.
+ *
+ * execFile direto, e não o python.runScript dos vizinhos: o runScript do SDK só
+ * funciona dentro de uma task (fora dela o span do tracer é um objeto vazio e
+ * o setAttribute lança), e assim o MESMO código roda na task e no harness
+ * local. O binário é o que o SDK usa — PYTHON_BIN_PATH, que a pythonExtension
+ * define no container. `rodar` é injetável para teste.
+ */
+export async function detectSpeech(
+  pcmPath: string,
+  rodar: RodarDetector = rodarProcessoDoDetector
+): Promise<SpeechMeasure | null> {
+  try {
+    const { size } = await fs.stat(pcmPath);
+    if (size === 0) throw new Error("PCM vazio");
+    const { stdout } = await rodar(process.env.PYTHON_BIN_PATH || "python", [
+      DETECT_SPEECH_SCRIPT,
+      JSON.stringify({ pcm_path: pcmPath }),
+    ]);
+    const saida = parseSpeechDetectorOutput(stdout);
+    if (!saida.ok) throw new Error(saida.erro);
+    return saida.medida;
+  } catch (err) {
+    console.warn(
+      `[tweet-reel-subtitles] fase 14 (2b): detector de fala indisponível — a legenda segue a regra do M-240 (${(err instanceof
+      Error
+        ? err.message
+        : String(err)
+      ).slice(0, 300)})`
+    );
+    return null;
+  }
+}
+
 /** Pausa padrão antes da 2ª tentativa: passa a janela de cota por minuto do Gemini. */
 export const SUBTITLE_RETRY_DELAY_MS = 20_000;
+
+/** Uma tentativa de transcrição, já com as telas de legenda calculadas. */
+type RespostaDaLegenda =
+  | { kind: "legendas"; cues: SubtitleCue[] }
+  | { kind: "sem-fala" }
+  | { kind: "falhou"; motivo: string };
+
+/**
+ * Resposta do Gemini → resposta da legenda. Regra do M-240: segmentos que não
+ * viram nenhuma tela (tudo depois do corte do reel) contam como "sem fala".
+ */
+function paraResposta(r: TranscricaoResultado, maxSeconds: number): RespostaDaLegenda {
+  if (r.kind === "falhou") return { kind: "falhou", motivo: r.motivo };
+  if (r.kind === "sem-fala") return { kind: "sem-fala" };
+  const cues = segmentsToCues(r.segments, maxSeconds);
+  return cues.length > 0 ? { kind: "legendas", cues } : { kind: "sem-fala" };
+}
+
+/** Anexa ao veredito o que o detector concluiu (nada, se ele não concluiu). */
+function comFala(
+  veredito: LegendaVeredito,
+  classe: SpeechClass,
+  medida: SpeechMeasure | null
+): LegendaVeredito {
+  return classe === "indeterminado" ? veredito : { ...veredito, fala: { classe, medida } };
+}
+
+/** Roda o detector e cronometra. NUNCA rejeita (detector injetado pode lançar). */
+async function medirFala(
+  detectar: typeof detectSpeech,
+  pcmPath: string
+): Promise<{ medida: SpeechMeasure | null; ms: number }> {
+  const inicio = Date.now();
+  try {
+    return { medida: await detectar(pcmPath), ms: Date.now() - inicio };
+  } catch {
+    return { medida: null, ms: Date.now() - inicio };
+  }
+}
 
 /**
  * M-235/M-240 — ponta a ponta: áudio → Gemini → telas de legenda.
  * NUNCA lança. Tenta 2 vezes (pausa entre elas) antes de concluir "falhou".
- * `transcrever` e `dormir` são injetáveis para teste.
+ *
+ * Fase 14 (2b) — com a flag TWEET_REEL_SPEECH_CHECK ligada, o detector de fala
+ * local confere o que o Gemini diz; quem decide cada passo é a matriz PURA
+ * decideSubtitleVerdict (speech-check.ts). O detector roda EM PARALELO com a
+ * 1ª transcrição (ela acontece em qualquer classe), então não acrescenta tempo
+ * à montagem. Flag desligada, detector indisponível ou clipe "duvidoso" → a
+ * sequência de chamadas, pausas e avisos é a do M-240.
+ *
+ * `transcrever`, `dormir`, `extrair`, `sondar` e `detectar` são injetáveis para
+ * teste.
  */
 export async function prepareTweetReelSubtitles(params: {
   videoPath: string;
   audioPath?: string | null;
   maxSeconds: number;
   jobId: string;
-  transcrever?: (audio: Buffer, mime: string) => Promise<TranscricaoResultado>;
+  transcrever?: (
+    audio: Buffer,
+    mime: string,
+    opcoes?: TranscricaoOpcoes
+  ) => Promise<TranscricaoResultado>;
   dormir?: (ms: number) => Promise<void>;
   extrair?: typeof extractTranscriptionAudio;
+  sondar?: typeof probeMedia;
+  detectar?: typeof detectSpeech;
 }): Promise<LegendaVeredito> {
   const transcrever = params.transcrever ?? transcreverFalaDoClipe;
   const dormir = params.dormir ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const extrair = params.extrair ?? extractTranscriptionAudio;
+  const sondar = params.sondar ?? probeMedia;
+  const detectar = params.detectar ?? detectSpeech;
+  // Flag desligada → sem PCM: a extração é a de antes e nem a sonda nem o
+  // detector são chamados (comportamento do M-240, byte a byte).
+  const pcmPath = tweetReelSpeechCheckEnabled()
+    ? path.join(os.tmpdir(), `tweetreel-vad-${params.jobId}.pcm`)
+    : null;
+  let medindo: ReturnType<typeof medirFala> | null = null;
   try {
-    const audio = await extrair(params);
+    const audio = await extrair(pcmPath ? { ...params, pcmPath } : params);
     if (!audio) {
+      // "Não extraiu" tinha um significado só ("sem fala"). A sonda separa o
+      // clipe SEM faixa de áudio (nada a legendar) do clipe COM faixa que o
+      // ffmpeg não conseguiu ler — esse pode ter fala e não vai ao ar calado.
+      const faixa = pcmPath
+        ? await sondar(params.audioPath || params.videoPath).then(
+            (sonda) => sonda.audio,
+            () => "erro" as const
+          )
+        : null;
+      const passo = decideSubtitleVerdict({
+        extracao: resolveAudioExtraction(false, faixa),
+        classe: "indeterminado",
+        respostas: [],
+      });
+      if (passo.acao === "concluir" && passo.veredito === "falhou") {
+        return {
+          kind: "falhou",
+          causa: "extracao",
+          motivo:
+            "o clipe tem faixa de áudio, mas a extração falhou (ffmpeg) — não dá para saber se há fala",
+        };
+      }
       console.info(
         "[tweet-reel-subtitles] M-235: clipe sem áudio extraível — sem fala, sem legenda"
       );
-      return { kind: "sem-fala" };
-    }
-    let r = await transcrever(audio, "audio/flac");
-    if (r.kind === "falhou") {
-      console.warn(
-        `[tweet-reel-subtitles] M-240: 1ª tentativa de legenda falhou (${r.motivo}) — tentando de novo`
+      return comFala(
+        { kind: "sem-fala" },
+        classifySpeech({ audio: faixa ?? "erro", medida: null }),
+        null
       );
-      await dormir(SUBTITLE_RETRY_DELAY_MS);
-      r = await transcrever(audio, "audio/flac");
     }
-    if (r.kind === "falhou") return r;
-    if (r.kind === "sem-fala") return r;
-    const cues = segmentsToCues(r.segments, params.maxSeconds);
-    return cues.length > 0 ? { kind: "legendas", cues } : { kind: "sem-fala" };
+
+    medindo = pcmPath ? medirFala(detectar, pcmPath) : null;
+    let classe: SpeechClass = "indeterminado";
+    let medida: SpeechMeasure | null = null;
+    const respostas: RespostaDaLegenda[] = [];
+    for (;;) {
+      if (medindo && respostas.length === 1) {
+        // A 1ª transcrição voltou: agora a classe do detector entra na conta.
+        const medicao = await medindo;
+        medida = medicao.medida;
+        classe = classifySpeech({ audio: "sim", medida });
+        if (medida) {
+          console.info(
+            `[tweet-reel-subtitles] fase 14 (2b): detector de fala — ${classe}: ${formatSpeechMeasure(
+              medida
+            )} (medido em ${medicao.ms} ms)`
+          );
+        }
+      }
+      const ultima = respostas[respostas.length - 1];
+      const motivoDaUltima = ultima?.kind === "falhou" ? ultima.motivo : "";
+      const passo = decideSubtitleVerdict({
+        extracao: "ok",
+        classe,
+        respostas: respostas.map((r) => r.kind),
+      });
+
+      if (passo.acao === "concluir") {
+        if (passo.veredito === "legendas" && ultima?.kind === "legendas") {
+          return comFala({ kind: "legendas", cues: ultima.cues }, classe, medida);
+        }
+        if (passo.veredito === "sem-fala") {
+          if (passo.causa === "detector-sem-fala") {
+            console.warn(
+              `[tweet-reel-subtitles] fase 14 (2b): a transcrição falhou (${motivoDaUltima}), mas o detector local não ouviu fala — segue sem legenda`
+            );
+          }
+          return comFala({ kind: "sem-fala" }, classe, medida);
+        }
+        if (passo.causa === "fala-sem-legenda") {
+          return comFala(
+            {
+              kind: "falhou",
+              causa: "fala-sem-legenda",
+              motivo: `o detector de fala local mediu ${
+                medida ? formatSpeechMeasure(medida) : "fala"
+              } e a transcrição respondeu "sem fala" nas duas tentativas`,
+            },
+            classe,
+            medida
+          );
+        }
+        return comFala(
+          {
+            kind: "falhou",
+            motivo: ultima?.kind === "falhou" ? ultima.motivo : "legenda indisponível",
+          },
+          classe,
+          medida
+        );
+      }
+
+      if (passo.aposPausa) {
+        console.warn(
+          respostas.length === 1
+            ? `[tweet-reel-subtitles] M-240: 1ª tentativa de legenda falhou (${motivoDaUltima}) — tentando de novo`
+            : `[tweet-reel-subtitles] fase 14 (2b): a nova tentativa de legenda falhou (${motivoDaUltima}) — tentando de novo`
+        );
+        await dormir(SUBTITLE_RETRY_DELAY_MS);
+      }
+      let r: TranscricaoResultado;
+      if (passo.comTrechos) {
+        if (ultima?.kind === "sem-fala") {
+          console.warn(
+            '[tweet-reel-subtitles] fase 14 (2b): o detector mediu fala e a transcrição respondeu "sem fala" — refazendo com os trechos de fala no prompt'
+          );
+        }
+        r = await transcrever(audio, "audio/flac", {
+          trechosDeFala: speechIntervalsForPrompt(medida?.segments ?? []),
+        });
+      } else {
+        r = await transcrever(audio, "audio/flac");
+      }
+      respostas.push(paraResposta(r, params.maxSeconds));
+    }
   } catch (err) {
     return {
       kind: "falhou",
       motivo: `legenda indisponível — ${err instanceof Error ? err.message : String(err)}`,
     };
+  } finally {
+    if (pcmPath) {
+      // O PCM só some depois que o detector terminou de ler.
+      if (medindo) await medindo;
+      await fs.rm(pcmPath, { force: true }).catch(() => {});
+    }
   }
 }

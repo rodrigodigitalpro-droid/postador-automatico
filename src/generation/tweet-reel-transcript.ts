@@ -120,6 +120,57 @@ export const TWEET_REEL_SUBTITLE_PROMPT =
   '{"segments":[]}. Responda APENAS JSON válido, exatamente neste formato: ' +
   '{"segments":[{"start":"MM:SS","end":"MM:SS","text":"<legenda>"}]}';
 
+/**
+ * Fase 14 (2b) — trecho, em segundos, em que o detector de fala local
+ * (src/python/detect_speech.py) ouviu voz.
+ */
+export interface TrechoDeFala {
+  start: number;
+  end: number;
+}
+
+/** Fase 14 (2b) — opções da transcrição. Sem opções, a chamada é a do M-240. */
+export interface TranscricaoOpcoes {
+  /**
+   * Trechos em que o detector local mediu fala. Vão no prompt da NOVA
+   * tentativa, quando o modelo respondeu "sem fala" para um clipe em que o
+   * detector ouviu gente falando (ver decideSubtitleVerdict, em
+   * src/media/speech-check.ts). Ausente ou vazio = prompt de sempre.
+   */
+  trechosDeFala?: readonly TrechoDeFala[];
+}
+
+/** PURA — segundos → "MM:SS", o mesmo formato que o prompt pede de volta. */
+export function formatMmSs(seconds: number): string {
+  const total = Number.isFinite(seconds) && seconds > 0 ? Math.floor(seconds) : 0;
+  const mm = String(Math.floor(total / 60)).padStart(2, "0");
+  const ss = String(total % 60).padStart(2, "0");
+  return `${mm}:${ss}`;
+}
+
+/**
+ * PURA — prompt da legenda. Sem trechos é EXATAMENTE o
+ * TWEET_REEL_SUBTITLE_PROMPT (a 1ª chamada não muda). Com trechos, acrescenta o
+ * aviso de que um detector local mediu fala e onde — o modelo é chamado a ouvir
+ * de novo aqueles pontos antes de repetir "sem fala".
+ */
+export function buildSubtitlePrompt(trechos?: readonly TrechoDeFala[]): string {
+  const validos = (trechos ?? []).filter(
+    (t) => Number.isFinite(t.start) && Number.isFinite(t.end) && t.end > t.start
+  );
+  if (validos.length === 0) return TWEET_REEL_SUBTITLE_PROMPT;
+  const lista = validos
+    .map((t) => `${formatMmSs(t.start)}–${formatMmSs(t.end)}`)
+    .join(", ");
+  return (
+    TWEET_REEL_SUBTITLE_PROMPT +
+    " ATENÇÃO: um detector de voz local mediu FALA HUMANA nesta mídia, nos " +
+    `trechos (MM:SS) ${lista}. Ouça esses trechos de novo, com atenção, e ` +
+    'legende o que é dito neles. Só responda {"segments":[]} se, mesmo nesses ' +
+    "trechos, não houver nenhuma palavra falada."
+  );
+}
+
 /** Remove marcações de som/música que o modelo às vezes devolve apesar do prompt. */
 function cleanSegmentText(text: string): string {
   return text
@@ -216,12 +267,19 @@ export function parseSubtitleSegments(raw: string): SubtitleSegment[] | null {
  * alcançada por COTA (429 persistente, caminho que já existia) também. A
  * SINCRONIA das legendas da reserva segue sem medição — o M-240 mediu só o
  * gemini-2.5-flash; repetir aquela medição com a reserva antes de confiar nela.
- * A regra do "sem fala" pode sair quando o detector de fala local (item 2b)
- * disser se há fala sem depender do modelo.
+ *
+ * Fase 14 (2b) — o detector de fala local passou a medir a fala sem depender
+ * do modelo (src/media/speech-check.ts). A regra do "sem fala" da reserva
+ * continua aqui como rede para os clipes em que ele não decide ("duvidoso" ou
+ * indisponível); quando ele mede que NÃO há fala, o "falhou" desta função não
+ * segura mais o reel. `opcoes.trechosDeFala` é a nova tentativa pedida por ele:
+ * o prompt leva os trechos em que a fala foi medida (buildSubtitlePrompt). Sem
+ * opções, a requisição é byte a byte a de antes.
  */
 export async function transcreverFalaDoClipe(
   audio: Buffer,
-  mimeType: string
+  mimeType: string,
+  opcoes?: TranscricaoOpcoes
 ): Promise<TranscricaoResultado> {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
@@ -263,7 +321,7 @@ export async function transcreverFalaDoClipe(
             },
           })
           .generateContent([
-            { text: TWEET_REEL_SUBTITLE_PROMPT },
+            { text: buildSubtitlePrompt(opcoes?.trechosDeFala) },
             { inlineData: { mimeType, data: audio.toString("base64") } },
           ]);
       } catch (err) {
