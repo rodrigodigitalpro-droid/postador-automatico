@@ -33,8 +33,33 @@
 // download de 200 MB. Todo candidato leva os `sinais` da leitura (idade real,
 // velocidade, razão do autor, pré-nota — contas em radar-prescore.ts).
 // Quem chama com piso PRÓPRIO (pauta de comentários) lê como antes.
-import type { RadarCandidate } from "./viral-radar.js";
-import { envInt } from "../config/env.js";
+//
+// Fase 14 (1b) — LEITOR RESILIENTE E BANCO DE CONTAS. MEDIDO em produção em
+// 01/12/2026 (IP de datacenter do Trigger.dev, já com o M-242 no ar): com
+// pausa de 2,5 s e 1 retentativa no MESMO endpoint, 11 de 18 contas falharam
+// (404 ou 500) e a varredura levou 150 s para 4 candidatos. Repetir o mesmo
+// endpoint logo em seguida não resolve: /statuses e /media falham em momentos
+// diferentes, um serve de segunda tentativa do outro. Por isso a 2ª tentativa
+// vai ao OUTRO endpoint, cada requisição tem 8 s, a leitura tem orçamento de
+// tempo e o que sobra dele vira uma 2ª passada só nas contas que falharam
+// (fetchFxTimelinesPaced). A lista ganhou um BANCO de contas e a ordem de
+// leitura virou rodízio (planXWatchlistSweep); readXWatchlist devolve os
+// candidatos e a leitura conta a conta.
+// FALHA DE LEITURA NUNCA REBAIXA CONTA: 404 não quer dizer que a conta não
+// existe (o fxtwitter responde "User not found" para conta que existe). Quem
+// não foi lida volta em `leitura.pendentes`; devolvida em `pendentes` na
+// varredura seguinte, entra PRIMEIRO. O módulo não guarda estado entre
+// varreduras: quem carrega essa lista de uma para a outra é quem as agenda.
+//
+// O banco de dados só entra em loadHotXAuthors, com import LAZY (mesmo padrão
+// de media-usage.ts): o resto do módulo segue testável sem DATABASE_URL.
+import { and, eq, gte, inArray, ne } from "drizzle-orm";
+import {
+  rotateQueries,
+  rotationWindowIndex,
+  type RadarCandidate,
+} from "./viral-radar.js";
+import { envEnum, envInt } from "../config/env.js";
 import { calcularSinais, idadeEmHoras, projecao } from "./radar-prescore.js";
 
 /** User-Agent próprio (mesma régua do resolvedor manual do web). */
@@ -76,6 +101,30 @@ export const DEFAULT_X_WATCHLIST = [
   "perplexity_ai",
   "claudeai",
   "Deevid_AI",
+];
+
+/**
+ * Fase 14 (1b) — BANCO DE CONTAS: reservas que ampliam a oferta de vídeo e
+ * entram na varredura por cota (VIRAL_X_BANK_PER_SWEEP). Ficam SEPARADAS das
+ * sementes de propósito: estão em teste, fora da curadoria original.
+ *
+ * NÃO SÃO AUTOR CONFIÁVEL: isXTrendCandidate (x-trends-only.ts) segue
+ * confiando só em DEFAULT_X_WATCHLIST. O post de uma conta do banco só entra
+ * na fila do dono com sinal forte de IA no texto, como o de qualquer conta de
+ * fora. Promover uma conta = movê-la para DEFAULT_X_WATCHLIST.
+ *
+ * Essa prova de tema é do regime X_TRENDS_ONLY (default ligado). Com ele
+ * desligado, a varredura não pede sinal de IA a conta nenhuma — só o juiz
+ * filtra —, então desligue o banco junto (VIRAL_X_BANK_PER_SWEEP=0).
+ */
+export const X_WATCHLIST_BANCO = [
+  "_akhaliq",
+  "bilawalsidhu",
+  "TheHumanoidHub",
+  "LumaLabsAI",
+  "heyshrutimishra",
+  "UnitreeRobotics",
+  "aisearchio",
 ];
 
 /** Janela de frescor: post mais velho que isso não é "estourando agora". */
@@ -606,69 +655,319 @@ export interface FetchXAgendaCandidatesOptions {
  * 1º erro) perdia 6 de 14 contas por run — @GoogleDeepMind, @xai,
  * @kimmonismus… — e entregava 12 candidatos / 5 vídeos de IA. Com 2,5 s entre
  * contas e 1 retentativa: 12 de 14 contas, 25 candidatos / 7 vídeos de IA.
+ *
+ * Fase 14 (1b) — a pausa vale entre QUAISQUER duas requisições (a rajada é que
+ * derruba). A espera de 6 s só vale quando a 2ª tentativa repete o MESMO
+ * endpoint (VIRAL_X_READ_MODE=statuses ou media): no modo alternado ela vai ao
+ * outro endpoint depois da pausa normal — esperar mais no mesmo lugar não
+ * recuperava a conta.
  */
 export const X_FETCH_PACE_MS_DEFAULT = 2_500;
 export const X_FETCH_RETRY_DELAY_MS_DEFAULT = 6_000;
 
+/**
+ * Os dois endpoints de timeline do fxtwitter (/2/profile/{handle}/…), com o
+ * MESMO formato de resposta ({ code, results, cursor } — conferido em
+ * 01/12/2026): /statuses traz 18 a 22 posts (texto e mídia, com respostas e
+ * reposts); /media traz 9 a 13, só os que têm mídia.
+ */
+export type FxEndpoint = "statuses" | "media";
+
+/**
+ * Fase 14 (1b) — modos de leitura (env VIRAL_X_READ_MODE):
+ *   • "statuses" — só /statuses; a 2ª tentativa repete o endpoint depois de
+ *     VIRAL_X_RETRY_DELAY_MS. É a leitura do M-242 (o valor de rollback);
+ *   • "media"    — só /media, na mesma mecânica;
+ *   • "alternado" (default) — a 2ª tentativa vai ao OUTRO endpoint.
+ */
+export const X_READ_MODES = ["statuses", "media", "alternado"] as const;
+export type FxReadMode = (typeof X_READ_MODES)[number];
+export const X_READ_MODE_DEFAULT: FxReadMode = "alternado";
+
+/**
+ * Fase 14 (1b) — timeout de CADA requisição ao fxtwitter (era 15 s). MEDIDO em
+ * 01/12/2026: a falha típica chega em ~3 s (404 com corpo) e a leitura boa em
+ * 2 a 4 s. Com 15 s, 25 contas travadas nas duas tentativas somavam 960 s
+ * (25 × 36 s + 24 pausas) — mais que os 900 s de maxDuration da varredura.
+ * Não tem flag: vale em todos os modos.
+ */
+export const X_FETCH_TIMEOUT_MS = 8_000;
+
+/**
+ * Fase 14 (1b) — orçamento de tempo da leitura inteira (env
+ * VIRAL_X_SWEEP_BUDGET_MS). É teto DURO: uma tentativa só começa se couber
+ * inteira (espera + timeout) no que resta. O que sobra depois da 1ª passada
+ * paga a 2ª. Com 0 não há teto NEM 2ª passada — a leitura de antes.
+ */
+export const X_SWEEP_BUDGET_MS_DEFAULT = 300_000;
+
+/** Motivo gravado na conta que nem chegou a ser tentada: o orçamento acabou antes. */
+export const X_FETCH_NO_BUDGET_REASON = "sem tempo no orçamento da varredura";
+
 export interface FxTimelineFetch {
   handle: string;
-  /** JSON da timeline quando a conta foi lida; null quando falhou nas 2 tentativas. */
+  /** JSON da timeline quando a conta foi lida; null quando não foi. */
   json: unknown | null;
+  /** Requisições feitas para a conta, somando as duas passadas (0 = faltou tempo). */
   tentativas: number;
+  /** Motivo da última falha; null quando a conta foi lida. */
   erro: string | null;
+  /** Fase 14 (1b) — endpoint que entregou a página; null quando não foi lida. */
+  endpoint: FxEndpoint | null;
+  /** Passada em que a conta foi lida; null quando não foi lida. */
+  passada: 1 | 2 | null;
+  /** Requisições por endpoint nas duas passadas — a base da medição em produção. */
+  tentativasPorEndpoint: Record<FxEndpoint, number>;
+}
+
+/** Opções da leitura compassada. Tudo injetável: os testes não tocam a rede nem o relógio. */
+export interface FxPacedReadOptions {
+  paceMs?: number;
+  retryDelayMs?: number;
+  /** Timeout de cada requisição (default X_FETCH_TIMEOUT_MS). */
+  timeoutMs?: number;
+  /** Orçamento da leitura inteira; 0 = sem teto e sem 2ª passada (default: env VIRAL_X_SWEEP_BUDGET_MS). */
+  budgetMs?: number;
+  /** Default: env VIRAL_X_READ_MODE. */
+  modo?: FxReadMode;
+  sleep?: (ms: number) => Promise<void>;
+  fetchFn?: typeof fetch;
+  /** Relógio em ms (default Date.now) — é com ele que o orçamento é medido. */
+  agora?: () => number;
 }
 
 /**
- * M-242 — lê as timelines das contas UMA DE CADA VEZ, com pausa entre elas e
- * 1 retentativa por conta. Nunca lança. `sleep` e `fetchFn` injetáveis (teste).
- * Custo: a pausa é relógio, não CPU — ~2,5 s × contas no run diário do radar.
+ * Fase 14 (1b) — PURA. Os endpoints das (até) duas tentativas de uma conta
+ * numa passada. Nos modos de um endpoint só, é ele duas vezes. No alternado, a
+ * conta começa pelo endpoint que NÃO foi o último tentado nela:
+ *   • 1ª passada (nada tentado): /statuses e depois /media. /statuses vai na
+ *     frente porque é a página completa — texto e mídia, e mais posts do
+ *     autor para a razão do autor (radar-prescore);
+ *   • 2ª passada: a última tentativa da 1ª foi /media, então recomeça por
+ *     /statuses — o endpoint que está há mais tempo sem ser tentado.
+ */
+export function fxEndpointOrder(
+  modo: FxReadMode,
+  ultimoTentado: FxEndpoint | null
+): [FxEndpoint, FxEndpoint] {
+  if (modo !== "alternado") return [modo, modo];
+  const primeiro: FxEndpoint = ultimoTentado === "statuses" ? "media" : "statuses";
+  return [primeiro, primeiro === "statuses" ? "media" : "statuses"];
+}
+
+/**
+ * M-242 — lê as timelines das contas UMA DE CADA VEZ, com pausa entre as
+ * requisições e 2 tentativas por conta. Nunca lança. `sleep`, `fetchFn` e
+ * `agora` injetáveis (teste). Custo: a pausa é relógio, não CPU.
+ *
+ * Fase 14 (1b) — LEITOR RESILIENTE:
+ *   • a 2ª tentativa vai ao OUTRO endpoint (modo alternado), sem a espera de
+ *     6 s no mesmo;
+ *   • cada requisição tem 8 s (X_FETCH_TIMEOUT_MS);
+ *   • a leitura tem ORÇAMENTO de tempo. Quando ele acaba, as contas que
+ *     faltam ficam sem tentativa (X_FETCH_NO_BUDGET_REASON) — a ordem de
+ *     `handles` é a prioridade;
+ *   • 2ª PASSADA: com o que sobra do orçamento, relê SÓ as contas que
+ *     falharam, na mesma ordem, de novo com até 2 tentativas.
+ * Devolve uma linha por conta, na ordem de `handles`, dizendo por qual
+ * endpoint e em qual passada ela foi lida (summarizeFxReads faz a conta).
+ *
+ * Com VIRAL_X_READ_MODE=statuses e VIRAL_X_SWEEP_BUDGET_MS=0 a sequência de
+ * requisições e de esperas é a do M-242, uma a uma.
  */
 export async function fetchFxTimelinesPaced(
   handles: readonly string[],
-  opts: {
-    paceMs?: number;
-    retryDelayMs?: number;
-    sleep?: (ms: number) => Promise<void>;
-    fetchFn?: typeof fetch;
-  } = {}
+  opts: FxPacedReadOptions = {}
 ): Promise<FxTimelineFetch[]> {
   const pace = opts.paceMs ?? envInt("VIRAL_X_PACE_MS", X_FETCH_PACE_MS_DEFAULT);
   const retryDelay =
     opts.retryDelayMs ?? envInt("VIRAL_X_RETRY_DELAY_MS", X_FETCH_RETRY_DELAY_MS_DEFAULT);
+  const modo =
+    opts.modo ?? envEnum("VIRAL_X_READ_MODE", X_READ_MODES, X_READ_MODE_DEFAULT);
+  const orcamento =
+    opts.budgetMs ?? envInt("VIRAL_X_SWEEP_BUDGET_MS", X_SWEEP_BUDGET_MS_DEFAULT);
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const fetchFn = opts.fetchFn ?? fetch;
-  const out: FxTimelineFetch[] = [];
-  let primeira = true;
+  const agora = opts.agora ?? Date.now;
+
+  const comTeto = orcamento > 0;
+  const timeoutPedido =
+    opts.timeoutMs !== undefined && opts.timeoutMs > 0 ? opts.timeoutMs : X_FETCH_TIMEOUT_MS;
+  // Orçamento menor que o timeout: a requisição não pode durar mais que ele.
+  const timeoutMs = comTeto ? Math.min(timeoutPedido, orcamento) : timeoutPedido;
+  const inicio = agora();
+  /** Uma tentativa só começa se couber INTEIRA (espera + timeout) no que resta. */
+  const cabe = (esperaMs: number) =>
+    !comTeto || orcamento - (agora() - inicio) >= esperaMs + timeoutMs;
+
+  interface Conta {
+    r: FxTimelineFetch;
+    /** Último endpoint tentado nesta conta (decide por onde a 2ª passada começa). */
+    ultimo: FxEndpoint | null;
+  }
+  const contas: Conta[] = [];
   for (const raw of handles) {
     const handle = raw.trim().replace(/^@/, "");
     if (!handle) continue;
-    if (!primeira && pace > 0) await sleep(pace);
-    primeira = false;
-    const r: FxTimelineFetch = { handle, json: null, tentativas: 0, erro: null };
-    for (let t = 1; t <= 2; t++) {
-      r.tentativas = t;
-      try {
-        const res = await fetchFn(
-          `https://api.fxtwitter.com/2/profile/${encodeURIComponent(handle)}/statuses`,
-          {
-            headers: { "User-Agent": FX_USER_AGENT },
-            signal: AbortSignal.timeout(15_000),
-          }
-        );
-        if (res.ok) {
-          r.json = await res.json();
-          r.erro = null;
-          break;
-        }
-        r.erro = `respondeu ${res.status}`;
-      } catch (err) {
-        r.erro = `falhou (${err instanceof Error ? err.message : String(err)})`;
-      }
-      if (t < 2 && retryDelay > 0) await sleep(retryDelay);
-    }
-    out.push(r);
+    contas.push({
+      r: {
+        handle,
+        json: null,
+        tentativas: 0,
+        erro: null,
+        endpoint: null,
+        passada: null,
+        tentativasPorEndpoint: { statuses: 0, media: 0 },
+      },
+      ultimo: null,
+    });
   }
-  return out;
+
+  /** Já houve requisição? A pausa vem ENTRE requisições, não antes da primeira. */
+  let chamou = false;
+
+  const tentar = async (c: Conta, endpoint: FxEndpoint, passada: 1 | 2): Promise<boolean> => {
+    chamou = true;
+    c.ultimo = endpoint;
+    c.r.tentativas++;
+    c.r.tentativasPorEndpoint[endpoint]++;
+    try {
+      const res = await fetchFn(
+        `https://api.fxtwitter.com/2/profile/${encodeURIComponent(c.r.handle)}/${endpoint}`,
+        {
+          headers: { "User-Agent": FX_USER_AGENT },
+          signal: AbortSignal.timeout(timeoutMs),
+        }
+      );
+      if (res.ok) {
+        const json: unknown = await res.json();
+        if (json) {
+          c.r.json = json;
+          c.r.erro = null;
+          c.r.endpoint = endpoint;
+          c.r.passada = passada;
+          return true;
+        }
+        c.r.erro = "respondeu 200 sem corpo";
+      } else {
+        c.r.erro = `respondeu ${res.status}`;
+      }
+    } catch (err) {
+      c.r.erro = `falhou (${err instanceof Error ? err.message : String(err)})`;
+    }
+    return false;
+  };
+
+  /**
+   * Lê UMA conta numa passada, com até 2 tentativas. Devolve false quando nem
+   * a 1ª tentativa coube no orçamento — daí em diante nada mais cabe, e a
+   * passada para.
+   */
+  const lerConta = async (c: Conta, passada: 1 | 2): Promise<boolean> => {
+    const [primeiro, segundo] = fxEndpointOrder(modo, c.ultimo);
+    const pausa = chamou ? pace : 0;
+    if (!cabe(pausa)) return false;
+    if (pausa > 0) await sleep(pausa);
+    if (await tentar(c, primeiro, passada)) return true;
+    // Mesmo endpoint: a espera longa do M-242. Outro endpoint: só a pausa normal.
+    const espera = segundo === primeiro ? retryDelay : pace;
+    if (!cabe(espera)) return true;
+    if (espera > 0) await sleep(espera);
+    await tentar(c, segundo, passada);
+    return true;
+  };
+
+  for (const c of contas) {
+    if (!(await lerConta(c, 1))) break;
+  }
+  // 2ª passada: só as que falharam, e só enquanto houver orçamento. Sem
+  // orçamento definido (0) não há 2ª passada — é a leitura de antes.
+  if (comTeto) {
+    for (const c of contas) {
+      if (c.r.json !== null) continue;
+      if (!(await lerConta(c, 2))) break;
+    }
+  }
+
+  for (const c of contas) {
+    if (c.r.json === null && c.r.tentativas === 0) c.r.erro = X_FETCH_NO_BUDGET_REASON;
+  }
+  return contas.map((c) => c.r);
+}
+
+/** Acertos e tentativas de um endpoint numa leitura. */
+export interface FxEndpointStats {
+  /** Requisições feitas neste endpoint (as duas passadas). */
+  tentativas: number;
+  /** Contas lidas por ele na 1ª passada. */
+  lidasNa1a: number;
+  /** Contas recuperadas por ele na 2ª passada. */
+  recuperadasNa2a: number;
+}
+
+/** Resumo de uma leitura compassada — o que o log final e o chamador usam. */
+export interface FxReadSummary {
+  contas: number;
+  lidasNa1a: number;
+  recuperadasNa2a: number;
+  semLeitura: number;
+  /** Das sem leitura, quantas nem foram tentadas (o orçamento acabou antes). */
+  semTentativa: number;
+  porEndpoint: Record<FxEndpoint, FxEndpointStats>;
+}
+
+/**
+ * Fase 14 (1b) — PURA. Conta o que a leitura rendeu por passada e por
+ * endpoint. É o que deixa medir em produção qual endpoint acerta mais do IP
+ * de datacenter (do IP residencial a mesma leitura acerta bem mais).
+ */
+export function summarizeFxReads(leituras: readonly FxTimelineFetch[]): FxReadSummary {
+  const resumo: FxReadSummary = {
+    contas: leituras.length,
+    lidasNa1a: 0,
+    recuperadasNa2a: 0,
+    semLeitura: 0,
+    semTentativa: 0,
+    porEndpoint: {
+      statuses: { tentativas: 0, lidasNa1a: 0, recuperadasNa2a: 0 },
+      media: { tentativas: 0, lidasNa1a: 0, recuperadasNa2a: 0 },
+    },
+  };
+  for (const r of leituras) {
+    resumo.porEndpoint.statuses.tentativas += r.tentativasPorEndpoint.statuses;
+    resumo.porEndpoint.media.tentativas += r.tentativasPorEndpoint.media;
+    if (r.json && r.endpoint) {
+      if (r.passada === 2) {
+        resumo.recuperadasNa2a++;
+        resumo.porEndpoint[r.endpoint].recuperadasNa2a++;
+      } else {
+        resumo.lidasNa1a++;
+        resumo.porEndpoint[r.endpoint].lidasNa1a++;
+      }
+    } else {
+      resumo.semLeitura++;
+      if (r.tentativas === 0) resumo.semTentativa++;
+    }
+  }
+  return resumo;
+}
+
+/** PURA — o resumo numa linha de log (o "log final" da leitura). */
+export function formatFxReadSummary(resumo: FxReadSummary): string {
+  const { statuses, media } = resumo.porEndpoint;
+  const acertos = (e: FxEndpointStats) => e.lidasNa1a + e.recuperadasNa2a;
+  const semTentativa =
+    resumo.semTentativa > 0 ? ` (${resumo.semTentativa} sem tentativa: faltou tempo)` : "";
+  return (
+    `${resumo.lidasNa1a + resumo.recuperadasNa2a}/${resumo.contas} contas lidas — ` +
+    `lidas na 1ª passada: ${resumo.lidasNa1a} ` +
+    `(statuses ${statuses.lidasNa1a}, media ${media.lidasNa1a}); ` +
+    `recuperadas na 2ª: ${resumo.recuperadasNa2a} ` +
+    `(statuses ${statuses.recuperadasNa2a}, media ${media.recuperadasNa2a}); ` +
+    `sem leitura: ${resumo.semLeitura}${semTentativa}; ` +
+    `acertos por requisição: statuses ${acertos(statuses)}/${statuses.tentativas}, ` +
+    `media ${acertos(media)}/${media.tentativas}`
+  );
 }
 
 /**
@@ -703,6 +1002,10 @@ export async function fetchXAgendaCandidates(
   let failures = 0;
   // M-242 — leitura compassada (pausa + 1 retentativa): em rajada o fxtwitter
   // devolvia 404 a quase metade das contas.
+  // Fase 14 (1b) — a pauta usa o MESMO leitor resiliente do radar (outro
+  // endpoint na 2ª tentativa, orçamento, 2ª passada; flags VIRAL_X_READ_MODE e
+  // VIRAL_X_SWEEP_BUDGET_MS). O banco de contas e o rodízio NÃO valem aqui:
+  // a pauta lê exatamente os perfis que recebeu.
   for (const r of await fetchFxTimelinesPaced(handles)) {
     if (!r.json) {
       failures++;
@@ -722,32 +1025,363 @@ export async function fetchXAgendaCandidates(
   return all;
 }
 
+// ============================================================
+// Fase 14 (1b) — BANCO DE CONTAS E RODÍZIO
+// ============================================================
+
+/** Teto de contas lidas por varredura (env VIRAL_X_MAX_ACCOUNTS_PER_SWEEP; 0 = sem teto). */
+export const X_MAX_ACCOUNTS_PER_SWEEP_DEFAULT = 25;
+
+/** Contas do banco por varredura de rodízio (env VIRAL_X_BANK_PER_SWEEP; 0 = banco desligado). */
+export const X_BANK_PER_SWEEP_DEFAULT = 6;
+
+/** Janela das contas "quentes": autor com candidato inserido nos últimos N dias. */
+export const X_HOT_WINDOW_DAYS = 7;
+
 /**
- * Busca os posts recentes das contas da watchlist via fxtwitter. Falha POR
- * CONTA é isolada (loga e segue); TODAS as contas falhando no mesmo run gera
- * o log destacado de "fxtwitter possivelmente quebrado" — o sinal pra trocar
- * de infra, não um silêncio. Nunca lança.
+ * Por que a conta entrou na varredura:
+ *   • "pendente" — não foi lida na varredura anterior (entra PRIMEIRO);
+ *   • "quente"   — o autor rendeu candidato nos últimos 7 dias;
+ *   • "completa" — varredura completa: entra na ordem da lista;
+ *   • "rodizio"  — o resto, na ordem sorteada pela semente da varredura.
  */
-export async function fetchXWatchlistCandidates(
-  handles: string[],
-  nowMs: number = Date.now()
-): Promise<RadarCandidate[]> {
-  const all: RadarCandidate[] = [];
-  let failures = 0;
-  // M-242 — leitura compassada (pausa + 1 retentativa). Sem pausa, o radar
-  // perdia 6 de 14 contas por run (medido em 25/11/2026).
-  for (const r of await fetchFxTimelinesPaced(handles)) {
-    if (!r.json) {
-      failures++;
-      console.warn(`[x-watchlist] @${r.handle} ${r.erro} (${r.tentativas} tentativas) — pulando`);
-      continue;
-    }
-    all.push(...mapFxTimeline(r.json, r.handle, { nowMs }));
+export type XSweepMotivo = "pendente" | "quente" | "completa" | "rodizio";
+
+/** Uma conta no plano da varredura. */
+export interface XSweepConta {
+  /** Handle sem @, como está na lista. */
+  handle: string;
+  origem: "semente" | "banco";
+  motivo: XSweepMotivo;
+}
+
+export interface XSweepPlanInput {
+  /** Sementes (DEFAULT_X_WATCHLIST ou a env VIRAL_X_WATCHLIST). */
+  sementes: readonly string[];
+  /** Banco de contas. Conta que também é semente vale como semente. */
+  banco?: readonly string[];
+  /** 1ª varredura do dia: lê todas, na ordem da lista. */
+  completa: boolean;
+  /** Autores quentes (com ou sem @, sem diferenciar maiúsculas). */
+  quentes?: readonly string[];
+  /** Contas que ficaram sem leitura na varredura anterior. */
+  pendentes?: readonly string[];
+  /** Semente do rodízio (rotationWindowIndex). */
+  seed: number;
+  /** Teto de contas da varredura; 0 = sem teto. */
+  maxContas: number;
+  /** Cota do banco na varredura de rodízio; 0 = banco desligado. */
+  bancoPorVarredura: number;
+}
+
+export interface XSweepPlan {
+  /** Contas a ler, JÁ na ordem de leitura (a ordem é a prioridade). */
+  contas: XSweepConta[];
+  /** Contas da lista que ficaram fora desta varredura (cota do banco ou teto). */
+  fora: XSweepConta[];
+}
+
+/** Chave de comparação de um handle: sem @, sem espaços, minúsculas. */
+function chaveDaConta(handle: string): string {
+  return String(handle ?? "").trim().replace(/^@/, "").toLowerCase();
+}
+
+/** Handles distintos de uma lista (sem @), pulando os que já apareceram em `vistas`. */
+function contasDistintas(lista: readonly string[], vistas: Set<string>): string[] {
+  const out: string[] = [];
+  for (const raw of lista) {
+    const handle = String(raw ?? "").trim().replace(/^@/, "");
+    const chave = handle.toLowerCase();
+    if (!handle || vistas.has(chave)) continue;
+    vistas.add(chave);
+    out.push(handle);
   }
-  console.log(
-    `[x-watchlist] M-242: ${handles.length - failures}/${handles.length} contas lidas, ${all.length} candidatos`
+  return out;
+}
+
+/** Ordem de leitura por motivo: pendente, depois quente, depois o resto. */
+const PESO_DO_MOTIVO: Record<XSweepMotivo, number> = {
+  pendente: 0,
+  quente: 1,
+  completa: 2,
+  rodizio: 2,
+};
+
+/**
+ * Fase 14 (1b) — PURA. Decide QUAIS contas a varredura lê e EM QUE ORDEM.
+ *
+ *   • 1ª varredura do dia (`completa`): todas as sementes e o banco inteiro,
+ *     na ordem da lista.
+ *   • Demais: as QUENTES primeiro (o autor rendeu candidato nos últimos 7
+ *     dias) e depois o resto em RODÍZIO — sorteado pela semente, com o mesmo
+ *     sorteio das buscas do YouTube (rotateQueries). O banco entra até a cota
+ *     (`bancoPorVarredura`).
+ *   • Nas duas: quem ficou sem leitura na varredura anterior (`pendentes`)
+ *     vai PRIMEIRO. É o inverso de rebaixar — falha de leitura é problema do
+ *     fxtwitter, não da conta, e nada aqui tira uma conta da lista por isso.
+ *   • O teto (`maxContas`) corta o FIM da fila; sementes passam na frente do
+ *     banco. O que não coube sai em `fora`.
+ *
+ * A ORDEM IMPORTA mesmo quando todas cabem: a leitura tem orçamento de tempo
+ * (fetchFxTimelinesPaced) e, se ele acabar, quem fica sem tentativa é o fim
+ * da fila.
+ *
+ * `bancoPorVarredura` 0 desliga o banco em TODA varredura, e sem semente não
+ * há varredura (o banco só complementa). Com banco desligado, sem teto e
+ * `completa`, o plano é a lista de sementes na ordem em que veio — a leitura
+ * de antes.
+ */
+export function planXWatchlistSweep(input: XSweepPlanInput): XSweepPlan {
+  const vistas = new Set<string>();
+  const sementes = contasDistintas(input.sementes, vistas);
+  const bancoLigado = input.bancoPorVarredura > 0 && sementes.length > 0;
+  const banco = bancoLigado ? contasDistintas(input.banco ?? [], vistas) : [];
+  const pendentes = new Set((input.pendentes ?? []).map(chaveDaConta));
+  const quentes = new Set((input.quentes ?? []).map(chaveDaConta));
+
+  const motivoDe = (handle: string): XSweepMotivo => {
+    const chave = chaveDaConta(handle);
+    if (pendentes.has(chave)) return "pendente";
+    if (quentes.has(chave)) return "quente";
+    return input.completa ? "completa" : "rodizio";
+  };
+  const emOrdem = (lista: string[]) =>
+    input.completa ? lista : rotateQueries(lista, lista.length, input.seed);
+
+  // Sementes na frente do banco; dentro de cada motivo a ordem de base se
+  // mantém (Array.prototype.sort é estável).
+  const fila: XSweepConta[] = [
+    ...emOrdem(sementes).map((handle) => ({
+      handle,
+      origem: "semente" as const,
+      motivo: motivoDe(handle),
+    })),
+    ...emOrdem(banco).map((handle) => ({
+      handle,
+      origem: "banco" as const,
+      motivo: motivoDe(handle),
+    })),
+  ].sort((a, b) => PESO_DO_MOTIVO[a.motivo] - PESO_DO_MOTIVO[b.motivo]);
+
+  const cotaDoBanco = input.completa ? Infinity : input.bancoPorVarredura;
+  const teto = input.maxContas > 0 ? input.maxContas : Infinity;
+  const contas: XSweepConta[] = [];
+  const fora: XSweepConta[] = [];
+  let doBanco = 0;
+  for (const c of fila) {
+    const cabeNaCota = c.origem !== "banco" || doBanco < cotaDoBanco;
+    if (contas.length < teto && cabeNaCota) {
+      contas.push(c);
+      if (c.origem === "banco") doBanco++;
+    } else {
+      fora.push(c);
+    }
+  }
+  return { contas, fora };
+}
+
+/**
+ * Fase 14 (1b) — contas QUENTES do dono: autores (sem @) de candidato do X
+ * inserido nos últimos 7 dias, lidos de viral_candidates.
+ *
+ * Só conta candidato que NÃO foi dispensado. Hoje só é gravado em
+ * viral_candidates o que o juiz aprovou; quando a varredura passar a gravar
+ * também o reprovado (como 'dismissed', item 1d), o autor de post reprovado
+ * não pode virar "quente" — senão toda conta que posta vídeo seria quente e o
+ * rodízio não escolheria nada.
+ *
+ * Lê SÓ as linhas do `userId` informado (o dono do radar): candidato de
+ * outra conta nunca esquenta nada. Tabela existente, lida por coluna
+ * explícita; banco de dados fora do ar → lista vazia com aviso, e o rodízio
+ * segue sem as quentes. Import do db LAZY (padrão de media-usage.ts). Nunca
+ * lança.
+ */
+export async function loadHotXAuthors(
+  userId: string,
+  nowMs: number = Date.now()
+): Promise<string[]> {
+  try {
+    const { db } = await import("../db/client.js");
+    const { viralCandidates } = await import("../db/schema.js");
+    const desde = new Date(nowMs - X_HOT_WINDOW_DAYS * 86_400_000);
+    const rows = await db
+      .select({ author: viralCandidates.author })
+      .from(viralCandidates)
+      .where(
+        and(
+          eq(viralCandidates.userId, userId),
+          inArray(viralCandidates.sourcePlatform, ["x", "x-text"]),
+          ne(viralCandidates.status, "dismissed"),
+          gte(viralCandidates.discoveredAt, desde)
+        )
+      );
+    return contasDistintas(
+      rows.map((r) => r.author ?? ""),
+      new Set<string>()
+    );
+  } catch (err) {
+    console.warn(
+      "[x-watchlist] contas quentes: leitura de viral_candidates falhou — " +
+        `rodízio segue sem elas (${err instanceof Error ? err.message : String(err)})`
+    );
+    return [];
+  }
+}
+
+/** Opções da varredura da watchlist. As da leitura compassada passam direto. */
+export interface ReadXWatchlistOptions extends FxPacedReadOptions {
+  /** Sementes (default DEFAULT_X_WATCHLIST). */
+  sementes?: readonly string[];
+  /** Banco de contas (default X_WATCHLIST_BANCO). */
+  banco?: readonly string[];
+  /** Relógio da leitura: idade dos posts, janela das quentes e semente do rodízio. */
+  nowMs?: number;
+  /**
+   * É a 1ª varredura do dia? true (default) = lê todas. false = quentes +
+   * rodízio do resto. Quem sabe a resposta é quem agenda as varreduras.
+   */
+  completa?: boolean;
+  /**
+   * Dono do radar. Com ele, na varredura de rodízio, as contas quentes saem
+   * de viral_candidates (loadHotXAuthors). Sem ele, não há quentes.
+   */
+  userId?: string | null;
+  /** Contas quentes já resolvidas — dispensa a leitura do banco de dados. */
+  quentes?: readonly string[];
+  /** `leitura.pendentes` da varredura anterior: entram primeiro nesta. */
+  pendentes?: readonly string[];
+  /** Semente do rodízio (default: rotationWindowIndex do relógio da leitura). */
+  seed?: number;
+  /** Default: env VIRAL_X_MAX_ACCOUNTS_PER_SWEEP. */
+  maxContas?: number;
+  /** Default: env VIRAL_X_BANK_PER_SWEEP. */
+  bancoPorVarredura?: number;
+}
+
+/** A leitura de UMA conta numa varredura. */
+export interface XWatchlistContaLida extends XSweepConta {
+  lida: boolean;
+  /** Endpoint que entregou a página; null se não foi lida. */
+  endpoint: FxEndpoint | null;
+  /** Passada em que foi lida; null se não foi lida. */
+  passada: 1 | 2 | null;
+  tentativas: number;
+  /** Motivo da falha; null quando lida. */
+  erro: string | null;
+  /** Candidatos que a página rendeu. */
+  candidatos: number;
+}
+
+/** A leitura de uma varredura, conta a conta. */
+export interface XWatchlistLeitura {
+  /** Uma linha por conta planejada, na ordem em que foi lida. */
+  contas: XWatchlistContaLida[];
+  /**
+   * Planejadas e NÃO lidas (falharam nas duas passadas ou ficaram sem tempo).
+   * Devolva em `pendentes` na varredura seguinte: elas entram primeiro.
+   */
+  pendentes: string[];
+  /** Contas da lista que ficaram fora desta varredura (cota do banco ou teto). */
+  fora: string[];
+  resumo: FxReadSummary;
+  completa: boolean;
+  seed: number;
+  candidatos: number;
+  duracaoMs: number;
+}
+
+export interface XWatchlistRead {
+  candidatos: RadarCandidate[];
+  leitura: XWatchlistLeitura;
+}
+
+/**
+ * Fase 14 (1b) — A VARREDURA DA WATCHLIST: monta o plano (sementes + banco, em
+ * rodízio), lê as contas com o leitor resiliente e devolve os candidatos MAIS
+ * a leitura conta a conta. Falha POR CONTA é isolada; TODAS falhando gera o
+ * log destacado de "fxtwitter possivelmente quebrado". Nunca lança.
+ *
+ * O LOG FINAL diz quantas contas foram lidas na 1ª passada, quantas a 2ª
+ * recuperou e por qual endpoint — é a medição que faltava para saber qual
+ * endpoint acerta mais do datacenter.
+ *
+ * ESCOPO: só é alcançável pelas tasks do dono do radar (o contrato estático em
+ * x-watchlist.test.ts reprova qualquer outro caminho). Não recebe conta de
+ * cliente; `userId` serve só para ler as contas quentes do próprio dono.
+ *
+ * Com VIRAL_X_READ_MODE=statuses e VIRAL_X_SWEEP_BUDGET_MS,
+ * VIRAL_X_MAX_ACCOUNTS_PER_SWEEP e VIRAL_X_BANK_PER_SWEEP em 0, lê as sementes
+ * na ordem da lista, uma passada, como antes da Fase 14 (1b).
+ */
+export async function readXWatchlist(
+  opts: ReadXWatchlistOptions = {}
+): Promise<XWatchlistRead> {
+  const relogio = opts.agora ?? Date.now;
+  const inicio = relogio();
+  const nowMs = opts.nowMs ?? Date.now();
+  const completa = opts.completa ?? true;
+  const seed = opts.seed ?? rotationWindowIndex(new Date(nowMs));
+  // As quentes só mudam a ordem do rodízio: a varredura completa lê todas e
+  // nem consulta o banco de dados.
+  const quentes =
+    opts.quentes ??
+    (!completa && opts.userId ? await loadHotXAuthors(opts.userId, nowMs) : []);
+
+  const plano = planXWatchlistSweep({
+    sementes: opts.sementes ?? DEFAULT_X_WATCHLIST,
+    banco: opts.banco ?? X_WATCHLIST_BANCO,
+    completa,
+    quentes,
+    pendentes: opts.pendentes,
+    seed,
+    maxContas:
+      opts.maxContas ??
+      envInt("VIRAL_X_MAX_ACCOUNTS_PER_SWEEP", X_MAX_ACCOUNTS_PER_SWEEP_DEFAULT),
+    bancoPorVarredura:
+      opts.bancoPorVarredura ??
+      envInt("VIRAL_X_BANK_PER_SWEEP", X_BANK_PER_SWEEP_DEFAULT),
+  });
+
+  // Uma linha por conta do plano, na mesma ordem (o plano não tem handle vazio).
+  const lidas = await fetchFxTimelinesPaced(
+    plano.contas.map((c) => c.handle),
+    opts
   );
-  if (handles.length > 0 && failures >= handles.length) {
+
+  const candidatos: RadarCandidate[] = [];
+  const contas: XWatchlistContaLida[] = [];
+  plano.contas.forEach((conta, i) => {
+    const r = lidas[i];
+    const daConta = r?.json ? mapFxTimeline(r.json, r.handle, { nowMs }) : [];
+    candidatos.push(...daConta);
+    if (!r?.json) {
+      console.warn(
+        `[x-watchlist] @${conta.handle} ${r?.erro ?? "sem resposta"} ` +
+          `(${r?.tentativas ?? 0} tentativas) — sem leitura nesta varredura`
+      );
+    }
+    contas.push({
+      ...conta,
+      lida: Boolean(r?.json),
+      endpoint: r?.endpoint ?? null,
+      passada: r?.passada ?? null,
+      tentativas: r?.tentativas ?? 0,
+      erro: r?.json ? null : (r?.erro ?? "sem resposta"),
+      candidatos: daConta.length,
+    });
+  });
+
+  const resumo = summarizeFxReads(lidas);
+  const duracaoMs = Math.max(0, relogio() - inicio);
+  const doBanco = plano.contas.filter((c) => c.origem === "banco").length;
+  console.log(
+    `[x-watchlist] varredura ${completa ? "completa" : "de rodízio"} ` +
+      `(${plano.contas.length - doBanco} sementes + ${doBanco} do banco` +
+      `${plano.fora.length > 0 ? `, ${plano.fora.length} fora` : ""}): ` +
+      `${formatFxReadSummary(resumo)}; ${candidatos.length} candidatos ` +
+      `em ${Math.round(duracaoMs / 1000)} s`
+  );
+  if (contas.length > 0 && resumo.semLeitura >= contas.length) {
     // Diagnóstico honesto (doutrina "o card nunca mente"): todas as contas
     // falhando = o fxtwitter provavelmente quebrou/rotacionou (fragilidade
     // conhecida da infra não-oficial). A fonte volta sozinha quando o
@@ -758,5 +1392,33 @@ export async function fetchXWatchlistCandidates(
         "as outras fontes seguem."
     );
   }
-  return all;
+
+  return {
+    candidatos,
+    leitura: {
+      contas,
+      pendentes: contas.filter((c) => !c.lida).map((c) => c.handle),
+      fora: plano.fora.map((c) => c.handle),
+      resumo,
+      completa,
+      seed,
+      candidatos: candidatos.length,
+      duracaoMs,
+    },
+  };
+}
+
+/**
+ * Busca os posts recentes das contas da watchlist via fxtwitter. Nunca lança.
+ *
+ * Fase 14 (1b) — CASCA de readXWatchlist: `handles` são as sementes de uma
+ * varredura COMPLETA (o banco entra pela flag), e volta só a lista de
+ * candidatos. Quem precisa da leitura conta a conta, das contas quentes ou
+ * das pendentes chama readXWatchlist.
+ */
+export async function fetchXWatchlistCandidates(
+  handles: string[],
+  nowMs: number = Date.now()
+): Promise<RadarCandidate[]> {
+  return (await readXWatchlist({ sementes: handles, nowMs })).candidatos;
 }

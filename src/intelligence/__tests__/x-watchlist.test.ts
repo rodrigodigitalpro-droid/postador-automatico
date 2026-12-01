@@ -1231,6 +1231,9 @@ describe("Fase 14 (1a) — varredura do radar e ponte Agent-Reach leem com a ré
 
   it("fetchXWatchlistCandidates: vídeo de 6 mil views entra em 1080p e com sinais; GIF sai", async () => {
     vi.spyOn(console, "log").mockImplementation(() => {});
+    // Fase 14 (1b) — a varredura também lê o banco de contas; aqui interessa
+    // só a régua de vídeo na conta pedida (banco e rodízio: x-watchlist-ritmo-m242).
+    vi.stubEnv("VIRAL_X_BANK_PER_SWEEP", "0");
     const video = fxTweet({
       views: 6_000,
       likes: 40,

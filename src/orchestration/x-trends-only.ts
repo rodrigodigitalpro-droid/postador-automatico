@@ -85,10 +85,28 @@ export function xTrendsOnlyFor(
   return xTrendsOnlyEnabled() && isOwnerAccount(userId, env);
 }
 
-/** Handles da watchlist (minúsculos, sem @) — todas são contas de IA. */
-const WATCHLIST_HANDLES = new Set(
+/**
+ * Handles das SEMENTES da watchlist (minúsculos, sem @) — a curadoria em que
+ * o tema de IA é dado como certo.
+ *
+ * Fase 14 (1b) — o BANCO de contas (X_WATCHLIST_BANCO, em x-watchlist.ts) fica
+ * DE FORA de propósito: conta do banco é reserva em teste, não autor
+ * confiável. Promover uma conta = movê-la para DEFAULT_X_WATCHLIST; nunca
+ * somar o banco aqui.
+ */
+const TRUSTED_SEED_HANDLES = new Set(
   DEFAULT_X_WATCHLIST.map((h) => h.toLowerCase())
 );
+
+/**
+ * PURA — o autor é uma SEMENTE da watchlist (conta de IA curada)? É a única
+ * dispensa da prova de tema: para qualquer outro autor — conta do banco,
+ * achado da ponte Agent-Reach, link colado — vale o texto do post.
+ */
+export function isTrustedXAuthor(author: string | null | undefined): boolean {
+  const handle = (author ?? "").trim().replace(/^@/, "").toLowerCase();
+  return !!handle && TRUSTED_SEED_HANDLES.has(handle);
+}
 
 /**
  * PURA — o candidato é um VÍDEO DO X sobre IA?
@@ -97,11 +115,16 @@ const WATCHLIST_HANDLES = new Set(
  * suprimento (lição do M-192/M-198: duas cópias da mesma pergunta divergem).
  *   • fonte 'x' (watchlist, ponte Agent-Reach, link do X colado no painel);
  *   • com vídeo (videoUrl do twimg — 'x' sem vídeo não vira reel);
- *   • tema de IA: autor da watchlist curada de contas de IA (um post do
- *     @OpenAI só com link/emoji ainda é IA) OU hasStrongAiSignal sobre título
- *     + autor (vocabulário M-203 por palavra inteira, sem termos ambíguos —
- *     revisão do M-239: substring aceitava "tragedy", "rapid", "heavyweight").
+ *   • tema de IA: autor SEMENTE da watchlist curada de contas de IA (um post
+ *     do @OpenAI só com link/emoji ainda é IA) OU hasStrongAiSignal sobre
+ *     título + autor (vocabulário M-203 por palavra inteira, sem termos
+ *     ambíguos — revisão do M-239: substring aceitava "tragedy", "rapid",
+ *     "heavyweight").
  * "Tendência" já vem da descoberta: janela 48h + pisos de views/likes + juiz.
+ *
+ * Fase 14 (1b) — o post de uma conta do BANCO precisa do sinal forte de IA no
+ * texto, como o de qualquer conta de fora (isTrustedXAuthor só conhece as
+ * sementes).
  */
 export function isXTrendCandidate(c: {
   sourcePlatform?: string | null;
@@ -111,8 +134,7 @@ export function isXTrendCandidate(c: {
 }): boolean {
   if (c.sourcePlatform !== "x") return false;
   if (!c.videoUrl) return false;
-  const handle = (c.author ?? "").trim().replace(/^@/, "").toLowerCase();
-  if (handle && WATCHLIST_HANDLES.has(handle)) return true;
+  if (isTrustedXAuthor(c.author)) return true;
   return hasStrongAiSignal(`${c.title ?? ""} ${c.author ?? ""}`);
 }
 
