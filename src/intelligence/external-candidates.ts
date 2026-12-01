@@ -13,10 +13,12 @@
 // O QUE ESTE MÓDULO FAZ (puro + um fetch isolado): valida o payload (zod),
 // extrai o id do status de cada URL e RE-RESOLVE cada post pelo fxtwitter,
 // reaproveitando o mapFxTimeline da watchlist — mesmo shape de candidato,
-// mesmos pisos de viralização (VIRAL_X_MIN_VIEWS/LIKES), mesma janela de
-// frescor, mesma allowlist de CDN e mesmo teto de duração. O que a busca diz
-// sobre o post (texto, autor) NÃO é confiado: vale o que o fxtwitter devolve.
-// Post sem vídeo é DESCARTADO (a ponte existe para alimentar o tweet-reel).
+// mesma régua de viralização (desde a Fase 14, a do post COM vídeo:
+// VIRAL_X_VIDEO_*, com o descarte de GIF, vídeo curto e post sensível e a
+// variante de até 1080p), mesma janela de frescor, mesma allowlist de CDN e
+// mesmo teto de duração. O que a busca diz sobre o post (texto, autor) NÃO é
+// confiado: vale o que o fxtwitter devolve. Post sem vídeo é DESCARTADO (a
+// ponte existe para alimentar o tweet-reel).
 import { z } from "zod";
 import type { RadarCandidate } from "./viral-radar.js";
 import { mapFxTimeline, X_WATCHLIST_WINDOW_HOURS } from "./x-watchlist.js";

@@ -23,8 +23,19 @@
 // Gemini vivo, o candidato NÃO entra (fail-closed, doutrina M-111c), porque
 // conta oficial posta muita coisa não-postável (vagas, papers, threads
 // corporativos) e o piloto automático consome candidatos 'new' sozinho.
+//
+// Fase 14 (1a) — LEITURA RICA E RÉGUA PRÓPRIA DE VÍDEO. O vídeo é a
+// matéria-prima do tweet-reel, e a régua única de 50 mil views / 1 mil
+// curtidas deixava passar 1 vídeo a cada 48 h (medido em 01/12/2026 nas 18
+// contas). O post COM vídeo ganhou piso próprio (VIRAL_X_VIDEO_*), sai quando
+// não serve para reel (GIF, curto demais, marcado como sensível) e grava a
+// melhor variante de até 1080p — a principal chega a 4K e encosta no teto de
+// download de 200 MB. Todo candidato leva os `sinais` da leitura (idade real,
+// velocidade, razão do autor, pré-nota — contas em radar-prescore.ts).
+// Quem chama com piso PRÓPRIO (pauta de comentários) lê como antes.
 import type { RadarCandidate } from "./viral-radar.js";
 import { envInt } from "../config/env.js";
+import { calcularSinais, idadeEmHoras, projecao } from "./radar-prescore.js";
 
 /** User-Agent próprio (mesma régua do resolvedor manual do web). */
 const FX_USER_AGENT = "PostadorAutomatico/1.0 (radar de virais)";
@@ -76,7 +87,58 @@ export const X_WATCHLIST_MAX_VIDEO_SECONDS = 300;
 /** Texto mínimo pra um post SEM vídeo sustentar um tweet-print. */
 export const X_TEXT_MIN_CHARS = 50;
 
-/** Shape mínimo de um tweet da timeline do fxtwitter (só o que usamos). */
+/**
+ * Fase 14 (1a) — RÉGUA DO POST COM VÍDEO (defaults; as envs VIRAL_X_VIDEO_*
+ * sobrepõem). MEDIDO em 01/12/2026 (18 contas, vídeos originais de 5 a 300 s,
+ * janela de 48 h): com o piso de 50 mil views / 1 mil curtidas sobrava 1
+ * vídeo; com 10 mil / 200, 17; com 5 mil / 100, 23. O piso antigo era o
+ * gargalo do slot de reel — o juiz e a escolha (itens 1d/1e) é que separam o
+ * bom do mediano, não um corte cego na porta.
+ */
+export const X_VIDEO_MIN_VIEWS_DEFAULT = 5_000;
+export const X_VIDEO_MIN_LIKES_DEFAULT = 100;
+/** Vídeo mais curto que isso não sustenta um reel (e GIF chega com duração 0). */
+export const X_VIDEO_MIN_SECONDS_DEFAULT = 6;
+/** O "p" de 1080p: lado MENOR da maior variante que vai para video_url. */
+export const X_VIDEO_MAX_HEIGHT_DEFAULT = 1080;
+
+/**
+ * Variante de um vídeo em media.videos[].formats — formato REAL do fxtwitter
+ * (medido em 01/12/2026). A resolução NÃO vem em campo: só no caminho da URL
+ * (…/vid/avc1/1280x720/nome.mp4). O m3u8 (streaming) vem sem bitrate.
+ */
+export interface FxVideoFormat {
+  url?: string;
+  /** Bits por segundo NOMINAIS (teto do encoder; o arquivo real fica abaixo). */
+  bitrate?: number;
+  /** "mp4" | "m3u8". */
+  container?: string;
+  codec?: string;
+}
+
+/**
+ * Vídeo de um post. `url` é a MAIOR variante (chega a 3840x2160); GIF vem com
+ * `type: "gif"`, `duration: 0` e URL sem resolução (…/tweet_video/nome.mp4).
+ */
+export interface FxVideo {
+  url?: string;
+  thumbnail_url?: string;
+  duration?: number;
+  width?: number;
+  height?: number;
+  /** "video" | "gif". */
+  type?: string;
+  formats?: FxVideoFormat[];
+}
+
+/**
+ * Shape de um post do fxtwitter (o que usamos e o que a leitura mede). Vale
+ * para a timeline (/2/profile/{handle}/statuses e /media) e para o post por
+ * id. As duas gerações da API diferem em dois pontos, e ambos são aceitos:
+ *   • reposts: `reposts` na /2, `retweets` na antiga (/status/{id}, a que a
+ *     ponte Agent-Reach usa);
+ *   • replying_to: objeto na /2, @handle em texto na antiga.
+ */
 interface FxTimelineTweet {
   id?: string;
   url?: string;
@@ -84,10 +146,19 @@ interface FxTimelineTweet {
   created_timestamp?: number;
   views?: number | null;
   likes?: number;
-  replying_to?: string | null;
-  author?: { screen_name?: string; name?: string };
+  reposts?: number;
+  retweets?: number;
+  replies?: number;
+  quotes?: number;
+  bookmarks?: number;
+  lang?: string;
+  possibly_sensitive?: boolean;
+  replying_to?: string | { screen_name?: string; status?: string } | null;
+  /** Presente quando a conta lida REPOSTOU o post de outro autor. */
+  reposted_by?: { screen_name?: string; name?: string } | null;
+  author?: { screen_name?: string; name?: string; followers?: number };
   media?: {
-    videos?: Array<{ url?: string; thumbnail_url?: string; duration?: number }>;
+    videos?: FxVideo[];
     photos?: Array<{ url?: string }>;
   };
   quote?: FxTimelineTweet;
@@ -104,6 +175,195 @@ export interface MapFxTimelineOptions {
   windowHours?: number;
   minViews?: number;
   minLikes?: number;
+  /**
+   * Fase 14 (1a) — régua do post COM vídeo. Ausentes, valem as envs
+   * VIRAL_X_VIDEO_MIN_VIEWS / _MIN_LIKES / _MIN_SECONDS / _MAX_HEIGHT — MENOS
+   * quando o chamador traz piso próprio (minViews/minLikes): aí o vídeo herda
+   * esse piso e nenhuma regra nova se aplica (ver reguaDeVideo).
+   * `videoMinSeconds: 0` = sem duração mínima (GIF passa);
+   * `videoMaxHeight: 0` = grava a URL principal do fxtwitter, sem escolher.
+   */
+  videoMinViews?: number;
+  videoMinLikes?: number;
+  videoMinSeconds?: number;
+  videoMaxHeight?: number;
+}
+
+/** Régua resolvida do post com vídeo (uma vez por página lida). */
+interface ReguaDeVideo {
+  minViews: number;
+  minLikes: number;
+  /** 0 = sem duração mínima e sem descarte de GIF. */
+  minSeconds: number;
+  /** 0 = sem escolha de variante (URL principal). */
+  maxHeight: number;
+  /** Post que o X marcou como sensível sai? */
+  descartaSensivel: boolean;
+}
+
+/**
+ * Fase 14 (1a) — decide a régua do post com vídeo. DOIS LEITORES, de propósito:
+ *
+ *   • RADAR (ninguém passa piso — varredura da watchlist e ponte Agent-Reach):
+ *     o vídeo vai virar reel. Vale o piso próprio de vídeo e saem o GIF, o
+ *     vídeo curto demais e o post marcado como sensível; video_url recebe a
+ *     melhor variante até o teto de altura.
+ *   • PISO PRÓPRIO (pauta de comentários, que passa minViews/minLikes): o post
+ *     é ALVO DE COMENTÁRIO, não matéria-prima — um GIF ou um vídeo de 3 s
+ *     continua sendo um bom post para comentar, e o arquivo nunca é baixado.
+ *     O vídeo herda o piso do chamador e NADA mais muda: a leitura é a mesma
+ *     de antes da Fase 14.
+ *
+ * Uma opção `video*` explícita vence nos dois casos (testes e quem quiser a
+ * régua de reel junto com piso próprio). O descarte do post sensível não tem
+ * opção nem flag: vale sempre na régua do radar e nunca com piso próprio.
+ */
+function reguaDeVideo(
+  opts: MapFxTimelineOptions,
+  minViews: number,
+  minLikes: number
+): ReguaDeVideo {
+  const pisoProprio = opts.minViews !== undefined || opts.minLikes !== undefined;
+  return {
+    minViews:
+      opts.videoMinViews ??
+      (pisoProprio
+        ? minViews
+        : envInt("VIRAL_X_VIDEO_MIN_VIEWS", X_VIDEO_MIN_VIEWS_DEFAULT)),
+    minLikes:
+      opts.videoMinLikes ??
+      (pisoProprio
+        ? minLikes
+        : envInt("VIRAL_X_VIDEO_MIN_LIKES", X_VIDEO_MIN_LIKES_DEFAULT)),
+    minSeconds:
+      opts.videoMinSeconds ??
+      (pisoProprio
+        ? 0
+        : envInt("VIRAL_X_VIDEO_MIN_SECONDS", X_VIDEO_MIN_SECONDS_DEFAULT)),
+    maxHeight:
+      opts.videoMaxHeight ??
+      (pisoProprio
+        ? 0
+        : envInt("VIRAL_X_VIDEO_MAX_HEIGHT", X_VIDEO_MAX_HEIGHT_DEFAULT)),
+    descartaSensivel: !pisoProprio,
+  };
+}
+
+/** A URL é do CDN oficial do X? (mesma allowlist anti-SSRF do TWIMG_RE). */
+function isTwimgUrl(raw: string | null | undefined): boolean {
+  if (!raw) return false;
+  try {
+    return TWIMG_RE.test(new URL(raw).hostname);
+  } catch {
+    return false;
+  }
+}
+
+/** Resolução escrita no caminho da variante: …/vid/avc1/1280x720/nome.mp4. */
+const VARIANT_RESOLUTION_RE = /\/(\d{2,5})x(\d{2,5})\//;
+
+/**
+ * Fase 14 (1a) — PURA. Escolhe a variante MP4 que vai para video_url: a MELHOR
+ * cujo lado menor não passa de `maxHeight` (o "p" de 1080p — pelo lado menor
+ * para o vídeo em pé 1080x1920 contar como 1080p, não como "1920").
+ *
+ * POR QUÊ: o `url` principal do fxtwitter é a MAIOR variante. MEDIDO em
+ * 01/12/2026 (HEAD no CDN): um vídeo de 160 s em 3840x2160 tem 196 MB — no
+ * limite do teto de download de 200 MB do assemble-tweet-reel — e o mesmo
+ * vídeo em 1920x1080 tem 63 MB. O canvas do reel tem 1080 px de largura:
+ * acima de 1080p só há peso, não imagem. (O bitrate informado é o teto do
+ * encoder; os arquivos medidos ficaram entre 22% e 91% dele.)
+ *
+ * Só concorre variante MP4 do CDN oficial com a resolução legível na URL (o
+ * m3u8 e o que vier de outro host ficam de fora). Sem nenhuma variante assim
+ * (GIF, resposta antiga sem `formats`) ou com `maxHeight` 0, devolve a URL
+ * principal — o comportamento de antes. Se TODAS passam do teto, a menor.
+ */
+export function pickXVideoVariantUrl(
+  video: FxVideo | null | undefined,
+  maxHeight: number
+): string | null {
+  const principal = video?.url && isTwimgUrl(video.url) ? video.url : null;
+  if (!video || !(maxHeight > 0)) return principal;
+
+  const variantes: Array<{
+    url: string;
+    lado: number;
+    pixels: number;
+    bitrate: number;
+  }> = [];
+  const vistas = new Set<string>();
+  const concorre = (f: FxVideoFormat | null | undefined) => {
+    const url = f?.url;
+    if (!url || vistas.has(url) || !isTwimgUrl(url)) return;
+    const caminho = new URL(url).pathname;
+    const mp4 = f.container ? f.container === "mp4" : /\.mp4$/i.test(caminho);
+    const res = VARIANT_RESOLUTION_RE.exec(caminho);
+    if (!mp4 || !res) return;
+    const largura = Number(res[1]);
+    const altura = Number(res[2]);
+    vistas.add(url);
+    variantes.push({
+      url,
+      lado: Math.min(largura, altura),
+      pixels: largura * altura,
+      bitrate: Number.isFinite(f.bitrate) ? Number(f.bitrate) : 0,
+    });
+  };
+  for (const f of Array.isArray(video.formats) ? video.formats : []) concorre(f);
+  // A principal também concorre: `formats` pode vir incompleto.
+  concorre({ url: video.url });
+  if (variantes.length === 0) return principal;
+
+  // Melhor primeiro: lado menor, depois área, depois bitrate.
+  variantes.sort(
+    (a, b) => b.lado - a.lado || b.pixels - a.pixels || b.bitrate - a.bitrate
+  );
+  const dentroDoTeto = variantes.find((v) => v.lado <= maxHeight);
+  return (dentroDoTeto ?? variantes[variantes.length - 1]).url;
+}
+
+/** Contador do fxtwitter → número não negativo, ou null quando não veio. */
+function contagem(valor: unknown): number | null {
+  return typeof valor === "number" && Number.isFinite(valor) && valor >= 0
+    ? valor
+    : null;
+}
+
+/** Chave do autor REAL do post (repost credita o original), sem diferenciar maiúsculas. */
+function autorDoPost(t: FxTimelineTweet, handle: string): string {
+  return String(t.author?.screen_name ?? handle).toLowerCase();
+}
+
+/**
+ * Fase 14 (1a) — projeção de views (radar-prescore) de cada post ORIGINAL da
+ * página, por autor → por id. É a base da razão do autor: o post é comparado
+ * com os OUTROS posts do mesmo autor na mesma leitura. Fica de fora o que não
+ * serve de régua: resposta (conversa rende bem menos que post), post sem data
+ * e post sem views. O id como chave tira a duplicata do auto-repost (o mesmo
+ * post aparece duas vezes na página). A janela de frescor NÃO se aplica aqui:
+ * os posts antigos da página são justamente os maduros, a referência.
+ */
+function projecoesDaPagina(
+  results: FxTimelineTweet[],
+  handle: string,
+  nowMs: number
+): Map<string, Map<string, number>> {
+  const porAutor = new Map<string, Map<string, number>>();
+  for (const t of results) {
+    if (!t?.id || t.replying_to) continue;
+    const createdMs = (t.created_timestamp ?? 0) * 1000;
+    const views = Number.isFinite(t.views) ? Number(t.views) : 0;
+    if (!createdMs || views <= 0) continue;
+    const autor = autorDoPost(t, handle);
+    let doAutor = porAutor.get(autor);
+    if (!doAutor) {
+      doAutor = new Map<string, number>();
+      porAutor.set(autor, doAutor);
+    }
+    doAutor.set(t.id, projecao(views, idadeEmHoras(createdMs, nowMs)));
+  }
+  return porAutor;
 }
 
 /** Remove o link t.co pendurado no fim do texto (o fxtwitter costuma limpar,
@@ -122,6 +382,13 @@ export function stripTrailingTco(text: string): string {
  * texto que se sustenta → 'x-text'. Vídeo longo demais ou fora do CDN é
  * DESCARTADO (não degrada pra x-text — o post é sobre o vídeo).
  *
+ * Fase 14 (1a) — o vídeo é resolvido ANTES do piso, porque o piso depende
+ * dele: post COM vídeo usa a régua de vídeo (reguaDeVideo), post de texto
+ * segue em VIRAL_X_MIN_VIEWS / VIRAL_X_MIN_LIKES. Na régua do radar também
+ * saem o GIF, o vídeo curto demais e o post marcado como sensível (mesma
+ * doutrina: descarta, não degrada pra print), e video_url recebe a melhor
+ * variante até o teto de altura. Todo candidato sai com `sinais`.
+ *
  * Convenções ESPELHADAS do resolvedor manual (web/lib/x-video.ts): título =
  * texto (+ "[post citado]" no quote, cap 500), author = @screen_name do
  * autor REAL (repost credita o original), score = views.
@@ -139,6 +406,8 @@ export function mapFxTimeline(
     (opts.windowHours ?? X_WATCHLIST_WINDOW_HOURS) * 3_600_000;
   const minViews = opts.minViews ?? envInt("VIRAL_X_MIN_VIEWS", 50_000);
   const minLikes = opts.minLikes ?? envInt("VIRAL_X_MIN_LIKES", 1_000);
+  const regua = reguaDeVideo(opts, minViews, minLikes);
+  const projecoes = projecoesDaPagina(results, handle, opts.nowMs);
 
   const out: RadarCandidate[] = [];
   for (const t of results) {
@@ -151,7 +420,20 @@ export function mapFxTimeline(
 
     const views = Number.isFinite(t.views) ? Number(t.views) : 0;
     const likes = Number.isFinite(t.likes) ? Number(t.likes) : 0;
-    if (views < minViews && likes < minLikes) continue;
+
+    // Vídeo do próprio post ou do citado (mesmo fallback do resolvedor).
+    // Fase 14 (1a) — resolvido ANTES do piso: é ele que decide qual piso vale.
+    const videoProprio = t.media?.videos?.find((v) => Boolean(v?.url));
+    const videoCitado = videoProprio
+      ? undefined
+      : t.quote?.media?.videos?.find((v) => Boolean(v?.url));
+    const rawVideo = videoProprio ?? videoCitado;
+
+    if (rawVideo) {
+      if (views < regua.minViews && likes < regua.minLikes) continue;
+    } else if (views < minViews && likes < minLikes) {
+      continue;
+    }
 
     // Texto combinado com o citado (M-134 — o quote carrega o assunto).
     const outer = stripTrailingTco(t.text?.trim() ?? "");
@@ -174,20 +456,9 @@ export function mapFxTimeline(
     // O cap continua existindo como guarda contra payload absurdo.
     const title = combined ? combined.slice(0, 3000) : null;
 
-    // Vídeo do próprio post ou do citado (mesmo fallback do resolvedor).
-    const rawVideo =
-      t.media?.videos?.find((v) => Boolean(v.url)) ??
-      t.quote?.media?.videos?.find((v) => Boolean(v.url));
-    let videoUrl: string | null = null;
-    if (rawVideo?.url) {
-      try {
-        if (TWIMG_RE.test(new URL(rawVideo.url).hostname)) {
-          videoUrl = rawVideo.url;
-        }
-      } catch {
-        videoUrl = null;
-      }
-    }
+    // Só vídeo do CDN oficial (anti-SSRF).
+    const videoUrl =
+      rawVideo?.url && isTwimgUrl(rawVideo.url) ? rawVideo.url : null;
 
     // URL canônica do post: o campo url do fxtwitter aponta pro AUTOR REAL
     // (repost dedupa contra a mesma URL em qualquer conta da watchlist).
@@ -200,24 +471,59 @@ export function mapFxTimeline(
       ? `@${t.author.screen_name}`
       : `@${handle}`;
 
+    // Fase 14 (1a) — sinais da leitura. A razão do autor compara este post
+    // com os OUTROS posts originais do mesmo autor nesta página.
+    const duration = rawVideo?.duration;
+    const outrosDoAutor: number[] = [];
+    for (const [id, p] of projecoes.get(autorDoPost(t, handle)) ?? []) {
+      if (id !== t.id) outrosDoAutor.push(p);
+    }
+    const sinais = calcularSinais({
+      views,
+      likes,
+      reposts: contagem(t.reposts ?? t.retweets),
+      postadoEmMs: createdMs,
+      lidoEmMs: opts.nowMs,
+      duracaoS: videoUrl ? contagem(duration) : null,
+      seguidoresAutor: contagem(t.author?.followers),
+      projecoesDosOutros: outrosDoAutor,
+    });
+
     if (videoUrl) {
-      const duration = rawVideo?.duration;
       if (
         typeof duration === "number" &&
         duration > X_WATCHLIST_MAX_VIDEO_SECONDS
       ) {
         continue; // vídeo longo demais pra reel de recontexto
       }
+      // Fase 14 (1a) — o que não serve de matéria-prima pra reel (só na régua
+      // do radar; com piso próprio do chamador nada disto se aplica).
+      if (regua.minSeconds > 0) {
+        // GIF chega do fxtwitter como "vídeo" de duração 0: um laço mudo.
+        if (rawVideo?.type === "gif") continue;
+        if (typeof duration === "number" && duration < regua.minSeconds) {
+          continue; // curto demais pra sustentar um reel
+        }
+      }
+      if (
+        regua.descartaSensivel &&
+        (t.possibly_sensitive === true ||
+          (videoCitado !== undefined && t.quote?.possibly_sensitive === true))
+      ) {
+        continue; // o X marcou como sensível: não entra na fila automática
+      }
       out.push({
         sourcePlatform: "x",
         sourceUrl,
-        videoUrl,
+        // A principal chega a 4K; grava a melhor variante até o teto de altura.
+        videoUrl: pickXVideoVariantUrl(rawVideo, regua.maxHeight) ?? videoUrl,
         audioUrl: null,
         title,
         author,
         score: views,
         thumbnailUrl: rawVideo?.thumbnail_url ?? null,
         openDiscovery: true,
+        sinais,
       });
       continue;
     }
@@ -252,6 +558,7 @@ export function mapFxTimeline(
       score: views,
       thumbnailUrl: photoUrl,
       openDiscovery: true,
+      sinais,
     });
   }
   return out;
@@ -264,6 +571,10 @@ export function mapFxTimeline(
  * Envs COMMENT_AGENDA_X_MIN_VIEWS / COMMENT_AGENDA_X_MIN_LIKES sobrepõem;
  * defaults propositalmente abaixo do radar (15k views / 300 likes).
  * NÃO altera o comportamento de fetchXWatchlistCandidates (radar M-168).
+ *
+ * Fase 14 (1a) — o radar ganhou régua própria para o post COM vídeo (5 mil
+ * views / 100 curtidas, sem GIF, sem vídeo curto). A pauta NÃO a herda:
+ * segue em 15k / 300 para vídeo e texto, lendo como antes (reguaDeVideo).
  */
 export interface FetchXAgendaCandidatesOptions {
   handles: string[];
@@ -363,6 +674,10 @@ export async function fetchXAgendaCandidates(
     windowHours = 48,
   } = opts;
 
+  // Fase 14 (1a) — os dois pisos vão SEMPRE explícitos: é isso que mantém a
+  // pauta na leitura de antes (reguaDeVideo). Post com vídeo usa este mesmo
+  // piso, e GIF, vídeo curto ou marcado como sensível seguem sendo alvo de
+  // comentário — as regras de vídeo do radar não valem aqui.
   const mapOpts: MapFxTimelineOptions = {
     nowMs,
     minViews: Number.isFinite(minViews) && minViews >= 0 ? minViews : 15_000,

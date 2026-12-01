@@ -13,6 +13,7 @@
  * Créditos: a fonte (source_url/author) é preservada em cada candidato pra ser
  * creditada na legenda quando identificável.
  */
+import type { RadarSinais } from "./radar-prescore.js";
 
 /** User-Agent próprio — o Reddit bloqueia UAs genéricos/vazios com 429. */
 const REDDIT_USER_AGENT = "PostadorAutomatico/1.0";
@@ -299,6 +300,14 @@ export interface RadarCandidate {
    * colunas voláteis e o campo não acrescenta nada pra triagem humana.
    */
   audienceMagnet?: boolean;
+  /**
+   * Fase 14 (1a) — SINAIS medidos na leitura do post: idade real, views por
+   * hora, razão contra a mediana do próprio autor e a pré-nota que ordena a
+   * fila (contas em radar-prescore.ts). Preenchido pela leitura do X
+   * (x-watchlist.ts); as outras fontes não trazem. NÃO persiste em
+   * viral_candidates — só vive no lote em memória da varredura.
+   */
+  sinais?: RadarSinais;
 }
 
 // ============================================================
