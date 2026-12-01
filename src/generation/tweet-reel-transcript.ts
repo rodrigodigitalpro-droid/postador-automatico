@@ -31,10 +31,17 @@
 //    demo muda: segue sem legenda, correto) de "falhou" (a montagem NÃO publica
 //    — ver prepareTweetReelSubtitles e o assemble-tweet-reel).
 //
+// Fase 14 (2a) — o 503 "model is currently overloaded" do Gemini passou a ser
+// tolerado (modelo reserva na hora, depois esperas de 15 s e 45 s). A
+// transcrição de áudio só foi MEDIDA no modelo primário (as medições acima são
+// do gemini-2.5-flash); por isso, quando a reserva responde no lugar do
+// primário sobrecarregado, o "sem fala" dela NÃO libera o reel — ver
+// transcreverFalaDoClipe.
+//
 // Nunca lança: todo erro vira { kind: "falhou", motivo }.
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { z } from "zod";
-import { withModelFallback } from "./model-fallback.js";
+import { isOverloadError, withModelFallback } from "./model-fallback.js";
 
 /** Um trecho de fala já traduzido, em SEGUNDOS relativos ao início do clipe. */
 export interface SubtitleSegment {
@@ -193,6 +200,24 @@ export function parseSubtitleSegments(raw: string): SubtitleSegment[] | null {
 /**
  * M-240 — transcreve + traduz a fala do clipe em UMA chamada Gemini.
  * NUNCA lança: qualquer falha → { kind: "falhou", motivo }.
+ *
+ * Fase 14 (2a, revisão) — "sem fala" só vale vindo de quem foi medido. Com a
+ * tolerância a sobrecarga, o modelo reserva passa a responder na hora sempre
+ * que o primário devolve 503 (de 24/11 a 01/12/2026 o 503 apareceu em 6 de 13
+ * montagens), e a reserva nunca foi medida para áudio. Se ela disser "sem
+ * fala" para um clipe com fala em inglês, o reel iria ao ar sem legenda — o
+ * defeito que o M-240 fechou. Então: primário recusou por sobrecarga nesta
+ * chamada + resposta da reserva "sem fala" → "falhou" (antes do 2a esse mesmo
+ * 503 já dava "falhou"). A 2ª tentativa do prepareTweetReelSubtitles volta ao
+ * primário (`primaryFirst`): se ele confirmar "sem fala", o reel segue sem
+ * legenda; se não, fica segurado.
+ *
+ * Não muda: legendas vindas da reserva continuam valendo, e a reserva
+ * alcançada por COTA (429 persistente, caminho que já existia) também. A
+ * SINCRONIA das legendas da reserva segue sem medição — o M-240 mediu só o
+ * gemini-2.5-flash; repetir aquela medição com a reserva antes de confiar nela.
+ * A regra do "sem fala" pode sair quando o detector de fala local (item 2b)
+ * disser se há fala sem depender do modelo.
  */
 export async function transcreverFalaDoClipe(
   audio: Buffer,
@@ -213,33 +238,55 @@ export async function transcreverFalaDoClipe(
   // Mesmo modelo (e override) da transcrição do talking-head (W-41).
   const primary = process.env.GEMINI_TRANSCRIBE_MODEL ?? "gemini-2.5-flash";
   let usedModel = primary;
+  // Fase 14 (2a, revisão) — o primário recusou por sobrecarga NESTA chamada?
+  // É o que diz se a reserva respondeu no lugar dele por causa do 503 (caminho
+  // novo) ou por cota (caminho que já existia).
+  let primarioSobrecarregado = false;
   try {
     const genAI = new GoogleGenerativeAI(apiKey);
     // Fase 14 (2a) — o último argumento liga a tolerância a sobrecarga: o 503
     // "model is currently overloaded" deixava o reel sem legenda queimada
     // (medido de 24/11 a 01/12/2026). Agora troca de modelo na hora e, se os
     // dois recusarem, espera 15 s e 45 s antes de desistir. O `undefined`
-    // mantém a reserva padrão (GEMINI_FALLBACK_MODEL).
-    const result = await withModelFallback((modelName) => {
+    // mantém a reserva padrão (GEMINI_FALLBACK_MODEL). `primaryFirst`: o modelo
+    // medido sempre tem a 1ª tentativa — o disjuntor curto não desvia a
+    // transcrição para a reserva.
+    const result = await withModelFallback(async (modelName) => {
       usedModel = modelName;
-      return genAI
-        .getGenerativeModel({
-          model: modelName,
-          generationConfig: {
-            responseMimeType: "application/json",
-            temperature: 0, // transcrição/tradução fiel — sem criatividade
-          },
-        })
-        .generateContent([
-          { text: TWEET_REEL_SUBTITLE_PROMPT },
-          { inlineData: { mimeType, data: audio.toString("base64") } },
-        ]);
-    }, primary, undefined, { overload: true });
+      try {
+        return await genAI
+          .getGenerativeModel({
+            model: modelName,
+            generationConfig: {
+              responseMimeType: "application/json",
+              temperature: 0, // transcrição/tradução fiel — sem criatividade
+            },
+          })
+          .generateContent([
+            { text: TWEET_REEL_SUBTITLE_PROMPT },
+            { inlineData: { mimeType, data: audio.toString("base64") } },
+          ]);
+      } catch (err) {
+        if (modelName === primary && isOverloadError(err)) primarioSobrecarregado = true;
+        throw err;
+      }
+    }, primary, undefined, { overload: true, primaryFirst: true });
     // Tag `gemini-quota` (grep do watchdog/dashboard): custo por reel visível.
     console.log(
       `[tweet-reel-transcript] gemini-quota: legenda do tweet-reel (M-235) — 1 chamada (${usedModel})`
     );
-    return classificaRespostaLegenda(result.response.text());
+    const veredito = classificaRespostaLegenda(result.response.text());
+    if (veredito.kind === "sem-fala" && primarioSobrecarregado && usedModel !== primary) {
+      // "Sem fala" dito pela reserva no lugar do primário sobrecarregado: não
+      // libera o reel (ver o comentário da função).
+      return {
+        kind: "falhou",
+        motivo:
+          `${usedModel} respondeu "sem fala" no lugar do ${primary}, que recusou por sobrecarga — ` +
+          "a reserva não foi medida para áudio; veredito não confirmado",
+      };
+    }
+    return veredito;
   } catch (err) {
     return {
       kind: "falhou",

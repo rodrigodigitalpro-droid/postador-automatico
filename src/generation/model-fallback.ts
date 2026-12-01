@@ -215,6 +215,11 @@ const OVERLOAD_SECOND_WAIT_MS = 45_000;
 // passar em segundos e uma chamada negada sem tentar vira reel segurado ou
 // legenda genérica. Só quem passa `{ overload: true }` marca e consulta — a
 // geração de clientes nunca muda de modelo por causa de um 503 visto pelo radar.
+//
+// O desvio também não pode PIORAR a chamada: o primário foi pulado, não
+// tentado. Se a reserva falhar — por cota, ou por erro que não é sobrecarga nem
+// cota (modelo aposentado, nome errado) —, o primário ganha a vez antes de a
+// chamada desistir. E quem pede `primaryFirst` nunca é desviado.
 const OVERLOAD_CIRCUIT_MS = 120_000;
 const overloadedUntil = new Map<string, number>();
 
@@ -300,6 +305,19 @@ export interface ModelFallbackOptions {
    * clipe): a geração de clientes segue propagando o erro na hora.
    */
   overload?: boolean;
+  /**
+   * Fase 14 (2a, revisão) — com `overload`, o primário SEMPRE tem a 1ª
+   * tentativa: o disjuntor curto não desvia esta chamada para a reserva. Ela
+   * continua marcando o disjuntor para as outras, e a troca para a reserva
+   * segue na hora quando o primário recusa.
+   *
+   * Para o chamador que só mediu o primário — a legenda queimada do
+   * tweet-reel: a transcrição de áudio só foi medida no gemini-2.5-flash
+   * (M-240) e um "sem fala" dito pela reserva não libera o reel, então a 2ª
+   * tentativa precisa chegar ao primário. Custa uma chamada que falha rápido
+   * enquanto a sobrecarga durar. Sem `overload` não faz nada.
+   */
+  primaryFirst?: boolean;
 }
 
 /**
@@ -353,6 +371,7 @@ export async function withModelFallback<T>(
     );
   } else if (
     overload &&
+    options?.primaryFirst !== true &&
     hasFallback &&
     isOverloadedNow(primaryModel) &&
     !isOverloadedNow(fallbackModel) &&
@@ -360,7 +379,8 @@ export async function withModelFallback<T>(
   ) {
     // Fase 14 (2a) — disjuntor curto: o primário recusou por sobrecarga há
     // menos de 2 min e a reserva está livre → começa por ela. Com a reserva
-    // também marcada (ou sem cota hoje) não há desvio: tenta o primário.
+    // também marcada (ou sem cota hoje) não há desvio: tenta o primário. Quem
+    // pede `primaryFirst` também não é desviado.
     divertedByOverload = true;
     console.warn(
       `[gemini-client] gemini-overload: ${primaryModel} recusou por sobrecarga há menos de 2 min (disjuntor) — direto para ${fallbackModel}`
@@ -422,6 +442,21 @@ export async function withModelFallback<T>(
     if (!isQuotaError(err3)) {
       if (overload && isOverloadError(err3)) {
         return continueAfterOverload(run, primaryModel, fallbackModel, fallbackModel, err3);
+      }
+      if (divertedByOverload) {
+        // Fase 14 (2a, revisão) — a reserva falhou com erro que não é
+        // sobrecarga nem cota (modelo aposentado ou nome errado → 404; recurso
+        // que só o primário aceita → 400) numa chamada DESVIADA: o primário
+        // foi pulado, não tentado. Lançar aqui deixava toda chamada tolerante
+        // do processo falhando por até 2 min sem consultar o primário, que
+        // antes do disjuntor atendia. Repetir a reserva não muda um erro
+        // determinístico: a chamada recomeça SEM reserva (o "" abaixo) — o
+        // primário na hora e, se ele ainda recusar, as esperas de sempre nele
+        // mesmo. Sem reserva não há desvio, então isto não se repete.
+        console.warn(
+          `[gemini-client] gemini-overload: ${fallbackModel} falhou com erro que não é sobrecarga nem cota (${errorLabel(err3)}) — tentando ${primaryModel}, que o disjuntor tinha pulado`
+        );
+        return withModelFallback(runWithModel, primaryModel, "", options);
       }
       throw err3;
     }

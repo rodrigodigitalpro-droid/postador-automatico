@@ -9,6 +9,10 @@
 // reescrita de legenda, resposta a comentário) NÃO mudam: sob 503 fazem UMA
 // chamada, sem espera, e o erro segue o caminho de antes.
 //
+// Revisão do 2a — na legenda queimada, "sem fala" dito pela reserva no lugar do
+// primário sobrecarregado NÃO libera o reel: a transcrição de áudio só foi
+// medida no modelo primário (M-240).
+//
 // SDK do Gemini mockado (padrão do judge-thinking.test): nenhuma chamada real.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { readFileSync, readdirSync, statSync } from "node:fs";
@@ -38,6 +42,10 @@ import {
   generateTweetReelCopyDetailed,
 } from "../tweet-reel-copy.js";
 import { judgeAndPhraseBatch } from "../../intelligence/radar-phrase.js";
+import {
+  deveSegurarSemLegenda,
+  prepareTweetReelSubtitles,
+} from "../../media/tweet-reel-subtitles.js";
 import { generateContent } from "../gemini-client.js";
 import { scoreContentQuality } from "../quality-gate.js";
 import { reviewRenderedPost } from "../visual-qa.js";
@@ -53,6 +61,26 @@ function sobrecarga(): Error {
     "[GoogleGenerativeAI Error]: Error fetching from https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent: [503 Service Unavailable] This model is currently overloaded. Please try again later."
   ) as Error & { status: number };
   err.status = 503;
+  return err;
+}
+
+/** 429 por minuto, sem errorDetails: a escada de cota espera o teto de 45 s. */
+function cota(): Error {
+  return new Error("[GoogleGenerativeAI Error]: [429 Too Many Requests] quota exceeded");
+}
+
+/** 429 de cota DIÁRIA (M-222): o QuotaFailure traz um quotaId "...PerDay...". */
+function cotaDiaria(): Error {
+  const err = new Error(
+    "[GoogleGenerativeAI Error]: [429 Too Many Requests] quota exceeded"
+  ) as Error & { status: number; errorDetails: unknown[] };
+  err.status = 429;
+  err.errorDetails = [
+    {
+      "@type": "type.googleapis.com/google.rpc.QuotaFailure",
+      violations: [{ quotaId: "GenerateRequestsPerDayPerProjectPerModel-FreeTier" }],
+    },
+  ];
   return err;
 }
 
@@ -181,6 +209,134 @@ describe("fase 14 (2a) — o caminho do radar tolera 503 do Gemini", () => {
     sdk(() => sobrecarga());
     await expect(judgeAndPhraseBatch(CANDIDATO)).rejects.toThrow(/overloaded/);
     expect(chamadas).toHaveLength(4);
+  });
+
+  // ── Revisão do 2a — "sem fala" dito pela reserva não libera o reel ────────
+  // A transcrição de áudio só foi medida no modelo primário (M-240). Com a
+  // tolerância, a reserva responde na hora a cada 503 do primário; se ela
+  // disser "sem fala" para um clipe com fala em inglês, o reel iria ao ar sem
+  // legenda. Antes do 2a esse mesmo 503 dava "falhou" e o reel ficava segurado.
+  describe("legenda queimada: 'sem fala' só vale vindo do modelo medido", () => {
+    const SEM_FALA = JSON.stringify({ segments: [] });
+    const esperas = () => sleeper.mock.calls.map(([ms]) => ms);
+    /** A montagem de verdade (2 tentativas do M-240), só sem ffmpeg e sem pausa. */
+    const legendaDaMontagem = () =>
+      prepareTweetReelSubtitles({
+        videoPath: "/tmp/clipe.mp4",
+        maxSeconds: 300,
+        jobId: "revisao-2a",
+        extrair: async () => AUDIO,
+        dormir: async () => {},
+      });
+    /** O primário (qualquer modelo que não seja a reserva) recusa as N primeiras chamadas. */
+    const primarioRecusa = (vezes: number, depois: string) => {
+      let faltam = vezes;
+      return (model: string) => {
+        if (model === GEMINI_FALLBACK_MODEL) return SEM_FALA;
+        return faltam-- > 0 ? sobrecarga() : depois;
+      };
+    };
+
+    it("primário 503 → a reserva diz 'sem fala' → 'falhou', com o motivo", async () => {
+      sdk(soAReservaResponde(SEM_FALA));
+      const r = await transcreverFalaDoClipe(AUDIO, "audio/flac");
+      expect(r.kind).toBe("falhou");
+      if (r.kind === "falhou") {
+        expect(r.motivo).toContain(GEMINI_FALLBACK_MODEL);
+        expect(r.motivo).toContain("sem fala");
+        expect(r.motivo).toContain("sobrecarga");
+      }
+      expect(chamadas).toEqual([TRANSCRIBE_MODEL, GEMINI_FALLBACK_MODEL]);
+    });
+
+    it("montagem: primário sobrecarregado nas 2 tentativas → reel SEGURADO, e a 2ª tentativa começa no primário", async () => {
+      sdk(soAReservaResponde(SEM_FALA));
+      const veredito = await legendaDaMontagem();
+      expect(veredito.kind).toBe("falhou");
+      expect(deveSegurarSemLegenda(veredito, true)).toBe(true);
+      // Se o disjuntor curto desviasse a 2ª tentativa direto para a reserva, o
+      // "sem fala" dela passaria sem o primário ter sido consultado.
+      expect(chamadas).toEqual([
+        TRANSCRIBE_MODEL,
+        GEMINI_FALLBACK_MODEL,
+        TRANSCRIBE_MODEL,
+        GEMINI_FALLBACK_MODEL,
+      ]);
+    });
+
+    it("montagem: o primário volta na 2ª tentativa e confirma 'sem fala' → o reel segue sem legenda (clipe só com música)", async () => {
+      sdk(primarioRecusa(1, SEM_FALA));
+      const veredito = await legendaDaMontagem();
+      expect(veredito).toEqual({ kind: "sem-fala" });
+      expect(deveSegurarSemLegenda(veredito, true)).toBe(false);
+      expect(chamadas).toEqual([TRANSCRIBE_MODEL, GEMINI_FALLBACK_MODEL, TRANSCRIBE_MODEL]);
+    });
+
+    it("montagem: o primário volta na 2ª tentativa e ACHA fala → legendas (a reserva tinha errado o 'sem fala')", async () => {
+      sdk(primarioRecusa(1, LEGENDAS));
+      const veredito = await legendaDaMontagem();
+      expect(veredito.kind).toBe("legendas");
+      expect(chamadas).toEqual([TRANSCRIBE_MODEL, GEMINI_FALLBACK_MODEL, TRANSCRIBE_MODEL]);
+    });
+
+    it("disjuntor marcado por OUTRA chamada do processo (legenda do post) não desvia a transcrição", async () => {
+      sdk(soAReservaResponde(COPY));
+      await generateTweetReelCopyDetailed(TWEET); // primário 503 → marca o disjuntor curto
+      chamadas = [];
+
+      // O primário voltou. A reserva, se fosse consultada primeiro, diria "sem
+      // fala" — e, sem recusa do primário nesta chamada, a resposta passaria.
+      sdk((model) => (model === GEMINI_FALLBACK_MODEL ? SEM_FALA : LEGENDAS));
+      const r = await transcreverFalaDoClipe(AUDIO, "audio/flac");
+      expect(r.kind).toBe("legendas");
+      expect(chamadas).toEqual([TRANSCRIBE_MODEL]);
+    });
+
+    it("'sem fala' do PRIMÁRIO vale, mesmo depois de a escada passar pela reserva", async () => {
+      // Primário 503 → reserva 503 → 15 s → o primário responde "sem fala".
+      let recusas = 1;
+      sdk((model) => {
+        if (model === GEMINI_FALLBACK_MODEL) return sobrecarga();
+        return recusas-- > 0 ? sobrecarga() : SEM_FALA;
+      });
+      expect(await transcreverFalaDoClipe(AUDIO, "audio/flac")).toEqual({ kind: "sem-fala" });
+      expect(chamadas).toEqual([TRANSCRIBE_MODEL, GEMINI_FALLBACK_MODEL, TRANSCRIBE_MODEL]);
+      expect(esperas()).toEqual([15_000]);
+    });
+
+    it("reserva alcançada por COTA (caminho que já existia): o 'sem fala' dela continua valendo", async () => {
+      sdk((model) => (model === GEMINI_FALLBACK_MODEL ? SEM_FALA : cota()));
+      expect(await transcreverFalaDoClipe(AUDIO, "audio/flac")).toEqual({ kind: "sem-fala" });
+      expect(chamadas).toEqual([TRANSCRIBE_MODEL, TRANSCRIBE_MODEL, GEMINI_FALLBACK_MODEL]);
+      expect(esperas()).toEqual([45_000]);
+    });
+
+    it("primário sem cota hoje + reserva com um soluço de sobrecarga: o 'sem fala' da reserva vale (quem tirou o primário foi a cota)", async () => {
+      let recusasDaReserva = 1;
+      sdk((model) => {
+        if (model !== GEMINI_FALLBACK_MODEL) return cotaDiaria();
+        return recusasDaReserva-- > 0 ? sobrecarga() : SEM_FALA;
+      });
+      expect(await transcreverFalaDoClipe(AUDIO, "audio/flac")).toEqual({ kind: "sem-fala" });
+      expect(chamadas).toEqual([
+        TRANSCRIBE_MODEL,
+        GEMINI_FALLBACK_MODEL,
+        GEMINI_FALLBACK_MODEL,
+      ]);
+      expect(esperas()).toEqual([15_000]);
+    });
+
+    it("cota e DEPOIS sobrecarga no primário: o 'sem fala' da reserva não vale", async () => {
+      // 429 → 45 s → 503 no retry do primário → reserva na hora → "sem fala".
+      let chamadasAoPrimario = 0;
+      sdk((model) => {
+        if (model === GEMINI_FALLBACK_MODEL) return SEM_FALA;
+        return chamadasAoPrimario++ === 0 ? cota() : sobrecarga();
+      });
+      expect((await transcreverFalaDoClipe(AUDIO, "audio/flac")).kind).toBe("falhou");
+      expect(chamadas).toEqual([TRANSCRIBE_MODEL, TRANSCRIBE_MODEL, GEMINI_FALLBACK_MODEL]);
+      expect(esperas()).toEqual([45_000]);
+    });
   });
 
   describe("GEMINI_OVERLOAD_RETRY=off → comportamento de antes (1 chamada, sem espera)", () => {

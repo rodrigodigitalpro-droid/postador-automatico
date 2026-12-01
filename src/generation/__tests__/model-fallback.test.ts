@@ -255,6 +255,18 @@ function overloadErr(status = 503, rotulo = "Service Unavailable") {
   return err;
 }
 
+/**
+ * Erro DETERMINÍSTICO do modelo (aposentado ou com o nome digitado errado): o
+ * 404 do SDK, por duck typing. Não é cota nem sobrecarga — repetir não resolve.
+ */
+function naoEncontradoErr(modelo = "reserva") {
+  const err = new Error(
+    `[GoogleGenerativeAI Error]: Error fetching from https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent: [404 Not Found] models/${modelo} is not found for API version v1beta, or is not supported for generateContent.`
+  ) as Error & { status: number };
+  err.status = 404;
+  return err;
+}
+
 describe("isOverloadError (fase 14, 2a)", () => {
   it("status 500/502/503/504 → sobrecarga", () => {
     for (const status of [500, 502, 503, 504]) {
@@ -281,6 +293,13 @@ describe("isOverloadError (fase 14, 2a)", () => {
     ).toBe(true);
     expect(isOverloadError(new Error("read ECONNRESET"))).toBe(true);
     expect(isOverloadError("The model is overloaded")).toBe(true);
+  });
+
+  it("a mensagem é lida sem diferenciar maiúsculas de minúsculas", () => {
+    // Revisão do 2a — o rótulo HTTP vem como "Service Unavailable" (só a
+    // inicial maiúscula). Sozinho, sem "overloaded" na frase e sem `status`, só
+    // casa porque a regex ignora a caixa.
+    expect(isOverloadError(new Error("503 Service Unavailable"))).toBe(true);
   });
 
   it("cota, erro de requisição e resposta fora do contrato NÃO são sobrecarga", () => {
@@ -315,6 +334,9 @@ describe("isOverloadError (fase 14, 2a)", () => {
 
 describe("withModelFallback — sobrecarga (fase 14, 2a)", () => {
   const TOLERA = { overload: true } as const;
+  // Revisão do 2a — tolerante e nunca desviado pelo disjuntor curto (é o que a
+  // legenda queimada do tweet-reel passa).
+  const PRIMARIO_PRIMEIRO = { overload: true, primaryFirst: true } as const;
   type Run = (m: string) => Promise<string>;
   const ENV_ORIGINAL = process.env.GEMINI_OVERLOAD_RETRY;
 
@@ -390,6 +412,51 @@ describe("withModelFallback — sobrecarga (fase 14, 2a)", () => {
     expect(modelos(run)).toEqual(["primario", "primario", "reserva", "reserva"]);
     expect(esperas()).toEqual([45_000, 75_000]);
     expect(avisos().some((linha) => linha.includes("gemini-overload"))).toBe(false);
+  });
+
+  // Revisão do 2a — "sem a opção nada muda" também vale DEPOIS do 1º erro. O
+  // 503 pode aparecer em dois outros pontos da escada de cota (no retry do
+  // primário depois dos 45 s; na reserva depois do 429 persistente) e, em
+  // ambos, quem não pediu a tolerância continua recebendo o erro na hora: nada
+  // de troca de modelo nem de esperas de 15 s/45 s na geração de clientes.
+  describe.each([
+    ["sem a opção", undefined, undefined],
+    ["com a opção e GEMINI_OVERLOAD_RETRY=off", TOLERA, "off"],
+  ] as const)("desligado (%s): 503 no meio da escada de cota propaga na hora", (_caso, opcoes, flag) => {
+    beforeEach(() => {
+      if (flag) process.env.GEMINI_OVERLOAD_RETRY = flag;
+    });
+
+    it("429 → 45 s → 503 no retry do primário: lança o 503, sem reserva e sem nova espera", async () => {
+      const erro = overloadErr();
+      const run = vi
+        .fn<Run>()
+        .mockRejectedValueOnce(quotaErr()) // primário: 429
+        .mockRejectedValueOnce(erro) // primário (45 s): 503
+        .mockResolvedValue("nunca chega aqui");
+      await expect(
+        withModelFallback(run, "primario", "reserva", opcoes)
+      ).rejects.toBe(erro);
+      expect(modelos(run)).toEqual(["primario", "primario"]);
+      expect(esperas()).toEqual([45_000]);
+      expect(avisos().some((linha) => linha.includes("gemini-overload"))).toBe(false);
+    });
+
+    it("429, 429 e 503 na reserva: lança o 503, sem a escada de 15 s/45 s", async () => {
+      const erro = overloadErr();
+      const run = vi
+        .fn<Run>()
+        .mockRejectedValueOnce(quotaErr()) // primário: 429
+        .mockRejectedValueOnce(quotaErr()) // primário (45 s): 429
+        .mockRejectedValueOnce(erro) // reserva: 503
+        .mockResolvedValue("nunca chega aqui");
+      await expect(
+        withModelFallback(run, "primario", "reserva", opcoes)
+      ).rejects.toBe(erro);
+      expect(modelos(run)).toEqual(["primario", "primario", "reserva"]);
+      expect(esperas()).toEqual([45_000]);
+      expect(avisos().some((linha) => linha.includes("gemini-overload"))).toBe(false);
+    });
   });
 
   // ── A escada ──────────────────────────────────────────────────────────────
@@ -670,6 +737,173 @@ describe("withModelFallback — sobrecarga (fase 14, 2a)", () => {
     expect(await withModelFallback(run, "primario", "reserva", TOLERA)).toBe("ok:primario");
     expect(modelos(run)).toEqual(["reserva", "primario", "primario"]);
     expect(esperas()).toEqual([15_000, 45_000]);
+  });
+
+  // Revisão do 2a — reserva QUEBRADA (modelo aposentado ou nome errado: 404).
+  // Antes do disjuntor o primário atendia; com o desvio, toda chamada tolerante
+  // do processo morria na reserva por até 2 min sem consultar o primário.
+  it("disjuntor: desviado para a reserva e ela falha com erro que não é sobrecarga nem cota (404) → o primário, pulado, ganha a vez", async () => {
+    const run = vi
+      .fn<Run>()
+      .mockRejectedValueOnce(overloadErr()) // 1ª chamada: primário
+      .mockResolvedValueOnce("ok:reserva"); // 1ª chamada: reserva
+    await withModelFallback(run, "primario", "reserva", TOLERA);
+
+    run.mockReset();
+    run
+      .mockRejectedValueOnce(naoEncontradoErr()) // reserva (desvio): 404
+      .mockResolvedValueOnce("ok:primario"); // primário, na hora — pulado, já recuperado
+    expect(await withModelFallback(run, "primario", "reserva", TOLERA)).toBe("ok:primario");
+    expect(modelos(run)).toEqual(["reserva", "primario"]);
+    expect(esperas()).toEqual([]);
+    // O log diz QUEM falhou e com o quê: a reserva quebrada fica visível.
+    expect(
+      avisos().some(
+        (linha) =>
+          linha.includes("gemini-overload") &&
+          linha.includes("reserva falhou") &&
+          linha.includes("HTTP 404")
+      )
+    ).toBe(true);
+
+    // O sucesso apagou a marca do primário: a chamada seguinte não é desviada.
+    run.mockReset();
+    run.mockResolvedValue("ok");
+    await withModelFallback(run, "primario", "reserva", TOLERA);
+    expect(modelos(run)).toEqual(["primario"]);
+  });
+
+  it("disjuntor: desviado + reserva 404 + primário ainda recusando → segue SEM reserva: 15 s e 45 s no primário, lança o último erro dele", async () => {
+    const run = vi
+      .fn<Run>()
+      .mockRejectedValueOnce(overloadErr()) // 1ª chamada: primário
+      .mockResolvedValueOnce("ok:reserva"); // 1ª chamada: reserva
+    await withModelFallback(run, "primario", "reserva", TOLERA);
+
+    run.mockReset();
+    const ultimo = overloadErr(504, "Gateway Timeout");
+    run
+      .mockRejectedValueOnce(naoEncontradoErr()) // reserva (desvio): 404
+      .mockRejectedValueOnce(overloadErr()) // primário, na hora
+      .mockRejectedValueOnce(overloadErr()) // primário (15 s)
+      .mockRejectedValueOnce(ultimo) // primário (45 s) — repetir a reserva não mudaria o 404
+      .mockResolvedValue("nunca chega aqui");
+    await expect(
+      withModelFallback(run, "primario", "reserva", TOLERA)
+    ).rejects.toBe(ultimo);
+    expect(modelos(run)).toEqual(["reserva", "primario", "primario", "primario"]);
+    expect(esperas()).toEqual([15_000, 45_000]);
+  });
+
+  it("disjuntor: desviado + reserva 404 + primário com 429 → a escada de cota de sempre, sem reserva (45 s e 1 retry)", async () => {
+    const run = vi
+      .fn<Run>()
+      .mockRejectedValueOnce(overloadErr()) // 1ª chamada: primário
+      .mockResolvedValueOnce("ok:reserva"); // 1ª chamada: reserva
+    await withModelFallback(run, "primario", "reserva", TOLERA);
+
+    run.mockReset();
+    const ultimo = quotaErr();
+    run
+      .mockRejectedValueOnce(naoEncontradoErr()) // reserva (desvio): 404
+      .mockRejectedValueOnce(quotaErr()) // primário, na hora: 429
+      .mockRejectedValueOnce(ultimo) // primário (45 s): 429 — não há reserva para onde cair
+      .mockResolvedValue("nunca chega aqui");
+    await expect(
+      withModelFallback(run, "primario", "reserva", TOLERA)
+    ).rejects.toBe(ultimo);
+    expect(modelos(run)).toEqual(["reserva", "primario", "primario"]);
+    expect(esperas()).toEqual([45_000]);
+  });
+
+  it("sem desvio, erro que não é sobrecarga nem cota na reserva segue propagando na hora (reserva alcançada por cota)", async () => {
+    const erro = naoEncontradoErr();
+    const run = vi
+      .fn<Run>()
+      .mockRejectedValueOnce(quotaErr()) // primário: 429
+      .mockRejectedValueOnce(quotaErr()) // primário (45 s): 429
+      .mockRejectedValueOnce(erro) // reserva: 404 — o primário JÁ teve a vez
+      .mockResolvedValue("nunca chega aqui");
+    await expect(
+      withModelFallback(run, "primario", "reserva", TOLERA)
+    ).rejects.toBe(erro);
+    expect(modelos(run)).toEqual(["primario", "primario", "reserva"]);
+    expect(esperas()).toEqual([45_000]);
+  });
+
+  // ── primaryFirst: o disjuntor não desvia quem só mediu o primário ─────────
+  // Revisão do 2a — a legenda queimada do tweet-reel só foi medida no modelo
+  // primário (M-240): ela pede que o primário tenha sempre a 1ª tentativa.
+
+  it("primaryFirst: com o primário marcado e a reserva livre, a chamada começa no primário (sem desvio)", async () => {
+    const run = vi
+      .fn<Run>()
+      .mockRejectedValueOnce(overloadErr())
+      .mockResolvedValue("ok");
+    await withModelFallback(run, "primario", "reserva", TOLERA); // marca o primário
+
+    run.mockClear();
+    vi.mocked(console.warn).mockClear();
+    expect(await withModelFallback(run, "primario", "reserva", PRIMARIO_PRIMEIRO)).toBe("ok");
+    expect(modelos(run)).toEqual(["primario"]);
+    expect(avisos()).toEqual([]);
+  });
+
+  it("primaryFirst: o primário segue recusando → reserva NA HORA, como na escada (só muda quem tem a 1ª tentativa)", async () => {
+    const run = vi
+      .fn<Run>()
+      .mockRejectedValueOnce(overloadErr())
+      .mockResolvedValue("ok");
+    await withModelFallback(run, "primario", "reserva", TOLERA); // marca o primário
+
+    run.mockReset();
+    run
+      .mockRejectedValueOnce(overloadErr()) // primário: ainda sobrecarregado
+      .mockResolvedValueOnce("ok:reserva"); // reserva, na hora
+    expect(
+      await withModelFallback(run, "primario", "reserva", PRIMARIO_PRIMEIRO)
+    ).toBe("ok:reserva");
+    expect(modelos(run)).toEqual(["primario", "reserva"]);
+    expect(esperas()).toEqual([]);
+  });
+
+  it("primaryFirst continua marcando o disjuntor para as outras chamadas", async () => {
+    const run = vi
+      .fn<Run>()
+      .mockRejectedValueOnce(overloadErr()) // primário
+      .mockResolvedValue("ok"); // reserva e o que vier
+    await withModelFallback(run, "primario", "reserva", PRIMARIO_PRIMEIRO);
+    expect(modelos(run)).toEqual(["primario", "reserva"]);
+
+    // A chamada seguinte sem primaryFirst (legenda do post, juiz) é desviada.
+    run.mockClear();
+    await withModelFallback(run, "primario", "reserva", TOLERA);
+    expect(modelos(run)).toEqual(["reserva"]);
+  });
+
+  it("primaryFirst não passa por cima da cota diária (M-222): primário esgotado hoje → direto na reserva", async () => {
+    const run = vi
+      .fn<Run>()
+      .mockRejectedValueOnce(dailyErr()) // primário: sem cota hoje
+      .mockResolvedValue("ok:reserva");
+    await withModelFallback(run, "primario", "reserva", PRIMARIO_PRIMEIRO);
+
+    run.mockClear();
+    expect(
+      await withModelFallback(run, "primario", "reserva", PRIMARIO_PRIMEIRO)
+    ).toBe("ok:reserva");
+    expect(modelos(run)).toEqual(["reserva"]);
+  });
+
+  it("primaryFirst sem overload não liga nada: 503 propaga na hora", async () => {
+    const erro = overloadErr();
+    const run = vi.fn<Run>().mockRejectedValue(erro);
+    await expect(
+      withModelFallback(run, "primario", "reserva", { primaryFirst: true })
+    ).rejects.toBe(erro);
+    expect(modelos(run)).toEqual(["primario"]);
+    expect(esperas()).toEqual([]);
+    expect(avisos()).toEqual([]);
   });
 
   it("disjuntor só vale para quem pede: chamada SEM a opção começa no primário", async () => {
