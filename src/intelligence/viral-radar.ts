@@ -305,9 +305,21 @@ export interface RadarCandidate {
    * hora, razão contra a mediana do próprio autor e a pré-nota que ordena a
    * fila (contas em radar-prescore.ts). Preenchido pela leitura do X
    * (x-watchlist.ts); as outras fontes não trazem. NÃO persiste em
-   * viral_candidates — só vive no lote em memória da varredura.
+   * viral_candidates — só vive no lote em memória da varredura. Quem grava é
+   * a tabela de apoio viral_candidate_signals (radar-signals.ts, item 1c).
    */
   sinais?: RadarSinais;
+  /**
+   * Fase 14 (1c) — CONTA LIDA: handle (sem @) da conta cuja página trouxe este
+   * post. No repost é diferente de `author`, que é o autor ORIGINAL e leva o
+   * crédito: sem este campo, a conta que rende por repost nunca aparecia como
+   * "quente" no rodízio da watchlist. Preenchido pela leitura de timeline do X
+   * (mapFxTimeline); a ponte, que relê UM post por id, não lê conta nenhuma e
+   * deixa vazio. NÃO persiste em viral_candidates — viaja no lote em memória
+   * até a gravação em viral_candidate_signals.source_handle
+   * (signalsFromCandidate, em radar-signals.ts).
+   */
+  contaLida?: string;
 }
 
 // ============================================================

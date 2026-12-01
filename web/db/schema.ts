@@ -1144,3 +1144,62 @@ export const xWatchlistSweeps = pgTable(
 
 export type XWatchlistSweep = typeof xWatchlistSweeps.$inferSelect;
 export type NewXWatchlistSweep = typeof xWatchlistSweeps.$inferInsert;
+
+// ============================================================
+// Fase 14 (1c) — SINAIS DO CANDIDATO DO RADAR (viral_candidate_signals).
+// Tabela de APOIO de viral_candidates, uma linha por candidato: o que a
+// varredura mediu no post (data real, duração, números na 1ª e na última
+// leitura, views por hora, razão contra a mediana do autor, pré-nota), a conta
+// LIDA em que ele apareceu, o que o juiz e a conferência visual disseram e
+// quantas vezes a legenda falhou na montagem.
+//
+// Por que tabela à parte: viral_candidates não pode ganhar coluna — há leitura
+// sem lista de colunas (painel e motor) e o Drizzle lista todas as colunas em
+// todo INSERT; coluna nova quebraria tudo se o deploy chegasse antes da
+// migration. Aqui o motor lê e grava sempre em try/catch
+// (src/intelligence/radar-signals.ts): sem a tabela, o radar segue sem os
+// sinais, na ordem antiga.
+//
+// A FK com ON DELETE CASCADE leva a linha junto com o candidato: a exclusão de
+// conta apaga os viral_candidates do usuário e não precisa citar esta tabela.
+// Só o motor escreve e lê; o painel ainda não usa.
+// Espelhado em src/db/schema.ts (motor) — manter em sincronia.
+// ============================================================
+export const viralCandidateSignals = pgTable('viral_candidate_signals', {
+  candidateId: uuid('candidate_id')
+    .primaryKey()
+    .references(() => viralCandidates.id, { onDelete: 'cascade' }),
+  // Conta LIDA da watchlist do X em cuja página o post apareceu (handle sem @).
+  // No repost é diferente de viral_candidates.author (o autor original).
+  // Gravada uma vez, na descoberta.
+  sourceHandle: text('source_handle'),
+  // Quando o autor postou — a idade REAL do post (discovered_at é a descoberta).
+  postedAt: timestamp('posted_at', { withTimezone: true }),
+  // Duração do vídeo em segundos (null em post de texto).
+  durationS: real('duration_s'),
+  authorFollowers: integer('author_followers'),
+  // Números na 1ª leitura (a da descoberta): gravados uma vez, nunca sobrescritos.
+  viewsFirst: integer('views_first'),
+  likesFirst: integer('likes_first'),
+  sampledFirstAt: timestamp('sampled_first_at', { withTimezone: true }),
+  // Números na leitura mais recente (a montagem relê o post antes de montar).
+  viewsLast: integer('views_last'),
+  likesLast: integer('likes_last'),
+  sampledLastAt: timestamp('sampled_last_at', { withTimezone: true }),
+  // Views por hora de vida, razão contra a mediana do autor e pré-nota.
+  vph: real('vph'),
+  authorRatio: real('author_ratio'),
+  preScore: real('pre_score'),
+  // Juiz: classe do conteúdo e nota de 0 a 10.
+  judgeClass: text('judge_class'),
+  judgeScore: real('judge_score'),
+  // Conferência visual dos quadros do clipe: a resposta (texto/JSON) e a classe.
+  clipCheck: text('clip_check'),
+  clipClass: text('clip_class'),
+  // Montagens que falharam por falta de legenda.
+  legendFailures: integer('legend_failures').notNull().default(0),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export type ViralCandidateSignals = typeof viralCandidateSignals.$inferSelect;
+export type NewViralCandidateSignals = typeof viralCandidateSignals.$inferInsert;

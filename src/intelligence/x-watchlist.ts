@@ -62,9 +62,20 @@
 // completa ela custava o mesmo que a completa e, no perfil medido do
 // datacenter, ficava colada no teto em TODA varredura.
 //
+// Fase 14 (1c) — A CONTA LIDA VIAJA NO CANDIDATO. No repost, `author` é o
+// autor ORIGINAL do post (é dele o crédito na legenda); a conta em cuja página
+// o post apareceu se perdia, e quem rende por repost (curadoria como a de
+// @_akhaliq) nunca virava conta "quente". mapFxTimeline carimba `contaLida`
+// em todo candidato; a task da varredura a grava ao inserir o candidato, na
+// tabela de apoio (viral_candidate_signals.source_handle, pelo módulo
+// radar-signals.ts), e loadHotXAuthors passa a contar a conta lida junto do
+// autor.
+//
 // O banco de dados só entra em loadHotXAuthors e na memória da varredura
 // (loadXSweepState / recordXSweep), com import LAZY (mesmo padrão de
-// media-usage.ts): o resto do módulo segue testável sem DATABASE_URL.
+// media-usage.ts): o resto do módulo segue testável sem DATABASE_URL. Os
+// sinais do candidato são lidos por radar-signals.ts, que tem o próprio
+// import lazy e o próprio try/catch.
 import { and, eq, gte, inArray, ne, or } from "drizzle-orm";
 import {
   rotateQueries,
@@ -74,6 +85,7 @@ import {
 } from "./viral-radar.js";
 import { envEnum, envFlag, envInt } from "../config/env.js";
 import { calcularSinais, idadeEmHoras, projecao } from "./radar-prescore.js";
+import { loadSignals } from "./radar-signals.js";
 
 /** User-Agent próprio (mesma régua do resolvedor manual do web). */
 const FX_USER_AGENT = "PostadorAutomatico/1.0 (radar de virais)";
@@ -478,6 +490,9 @@ export function stripTrailingTco(text: string): string {
  * doutrina: descarta, não degrada pra print), e video_url recebe a melhor
  * variante até o teto de altura. Todo candidato sai com `sinais`.
  *
+ * Fase 14 (1c) — todo candidato sai também com `contaLida`: o `handle` desta
+ * página, sem @. É a conta que foi LIDA; no repost ela não é o `author`.
+ *
  * Convenções ESPELHADAS do resolvedor manual (web/lib/x-video.ts): título =
  * texto (+ "[post citado]" no quote, cap 500), author = @screen_name do
  * autor REAL (repost credita o original), score = views.
@@ -497,6 +512,9 @@ export function mapFxTimeline(
   const minLikes = opts.minLikes ?? envInt("VIRAL_X_MIN_LIKES", 1_000);
   const regua = reguaDeVideo(opts, minViews, minLikes);
   const projecoes = projecoesDaPagina(results, handle, opts.nowMs);
+  // Fase 14 (1c) — a conta LIDA: a dona desta página, com a mesma limpeza de
+  // handle do plano da varredura. Vai em todo candidato da página.
+  const contaLida = limparHandle(handle) || undefined;
 
   const out: RadarCandidate[] = [];
   for (const t of results) {
@@ -616,6 +634,7 @@ export function mapFxTimeline(
         thumbnailUrl: rawVideo?.thumbnail_url ?? null,
         openDiscovery: true,
         sinais,
+        contaLida,
       });
       continue;
     }
@@ -651,6 +670,7 @@ export function mapFxTimeline(
       thumbnailUrl: photoUrl,
       openDiscovery: true,
       sinais,
+      contaLida,
     });
   }
   return out;
@@ -1302,17 +1322,24 @@ export function planXWatchlistSweep(input: XSweepPlanInput): XSweepPlan {
  * o juiz aprovou, só não deu tempo de usar. Sem esta exceção o autor deixava
  * de ser quente antes dos 7 dias, justamente quando a fila está cheia.
  *
- * LIMITE CONHECIDO: `author` é o autor ORIGINAL do post. Conta que rende por
- * repost (curadoria como a de @_akhaliq) nunca aparece aqui com o próprio
- * handle. Resolver pede gravar a conta LIDA junto do candidato — fica para a
- * tabela de sinais do item 1c (anotado na 14-ESPEC). O efeito é só na ordem
- * de leitura.
+ * Fase 14 (1c) — A CONTA LIDA TAMBÉM ESQUENTA. `author` é o autor ORIGINAL do
+ * post: conta que rende por repost (curadoria como a de @_akhaliq) nunca
+ * aparecia aqui com o próprio handle. A conta LIDA agora viaja no candidato e
+ * é gravada com os sinais dele (viral_candidate_signals.source_handle); o
+ * candidato que a tem gravada a traz para a lista.
+ * O autor CONTINUA contando: quando o mesmo post aparece em duas páginas da
+ * varredura, a conta lida gravada é só a da primeira página — o autor que
+ * postou o vídeo segue sendo uma conta que rende. Candidato sem sinais
+ * gravados (anterior à tabela, colado no painel, achado pela ponte) vale pelo
+ * autor, como antes. O efeito é só na ordem de leitura.
  *
  * Lê SÓ as linhas do `userId` informado (o dono do radar): candidato de
- * outra conta nunca esquenta nada. Tabela existente, lida por coluna
- * explícita; banco de dados fora do ar → lista vazia com aviso, e o rodízio
- * segue sem as quentes. Import do db LAZY (padrão de media-usage.ts). Nunca
- * lança.
+ * outra conta nunca esquenta nada, e os sinais são pedidos só pelos ids
+ * dessas linhas. Tabela existente, lida por coluna explícita; banco de dados
+ * fora do ar → lista vazia com aviso, e o rodízio segue sem as quentes. A
+ * tabela de sinais é nova e tem o próprio try/catch (loadSignals): sem ela,
+ * ou com RADAR_SIGNALS=off, a lista sai só dos autores, como antes do 1c.
+ * Import do db LAZY (padrão de media-usage.ts). Nunca lança.
  */
 export async function loadHotXAuthors(
   userId: string,
@@ -1323,7 +1350,7 @@ export async function loadHotXAuthors(
     const { viralCandidates } = await import("../db/schema.js");
     const desde = new Date(nowMs - X_HOT_WINDOW_DAYS * 86_400_000);
     const rows = await db
-      .select({ author: viralCandidates.author })
+      .select({ id: viralCandidates.id, author: viralCandidates.author })
       .from(viralCandidates)
       .where(
         and(
@@ -1336,8 +1363,14 @@ export async function loadHotXAuthors(
           gte(viralCandidates.discoveredAt, desde)
         )
       );
+    // Fase 14 (1c) — a conta LIDA de cada candidato (nunca lança: sem a tabela
+    // de sinais devolve vazio, e ficam só os autores).
+    const sinais = await loadSignals(rows.map((r) => r.id));
     return contasDistintas(
-      rows.map((r) => r.author ?? ""),
+      rows.flatMap((r) => [
+        sinais.get(r.id)?.sourceHandle ?? "",
+        r.author ?? "",
+      ]),
       new Set<string>()
     );
   } catch (err) {

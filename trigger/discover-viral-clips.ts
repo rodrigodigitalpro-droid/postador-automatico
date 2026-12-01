@@ -57,6 +57,13 @@ import {
   xTrendsOnlyFor,
   xTrendsSkipLine,
 } from "../src/orchestration/x-trends-only.js";
+// Fase 14 (1c) — os sinais da leitura e a conta LIDA de cada candidato vão para
+// a tabela de apoio viral_candidate_signals (ver o passo 4). O módulo tem o
+// próprio try/catch: sem a tabela, a varredura segue como antes.
+import {
+  saveSignals,
+  signalsFromCandidate,
+} from "../src/intelligence/radar-signals.js";
 // M-182b — a pauta de comentários não tem cron próprio (teto de 10 schedules
 // do plano); é disparada no fim deste run. Ver o comentário no passo 6.
 import { mountCommentAgendaTask } from "./mount-comment-agenda.js";
@@ -368,7 +375,7 @@ export const discoverViralClipsRunTask = task({
     for (let i = 0; i < fresh.length; i++) {
       const c = fresh[i];
       try {
-        await db
+        const [linha] = await db
           .insert(viralCandidates)
           .values({
             userId,
@@ -385,8 +392,19 @@ export const discoverViralClipsRunTask = task({
           })
           // Dedup no banco (UNIQUE user_id+source_url): corrida entre runs ou
           // com o candidato manual vira no-op silencioso, não erro.
-          .onConflictDoNothing();
+          .onConflictDoNothing()
+          // Fase 14 (1c) — o id do candidato que ACABOU de entrar, para gravar
+          // os sinais dele. No conflito não volta linha: o candidato já
+          // existia e os sinais da descoberta dele ficam como estão.
+          .returning({ id: viralCandidates.id });
         inserted++;
+        // Fase 14 (1c) — os sinais da leitura (data real do post, números,
+        // velocidade, pré-nota) e a conta LIDA saem da memória da varredura e
+        // vão para viral_candidate_signals. É a conta lida gravada que faz a
+        // conta que rende por repost virar "quente" no rodízio. Nunca lança:
+        // sem a tabela, ou com RADAR_SIGNALS=off, o candidato entra do mesmo
+        // jeito; fonte que não mede sinais (YouTube, Reddit…) não grava nada.
+        if (linha) await saveSignals(linha.id, signalsFromCandidate(c));
       } catch (err) {
         // Um insert com conflito/erro não derruba o lote (ex.: corrida de dedup).
         logger.warn("discover-viral-clips: insert de candidato falhou", {

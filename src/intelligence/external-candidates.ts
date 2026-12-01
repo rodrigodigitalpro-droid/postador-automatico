@@ -118,6 +118,11 @@ export interface MapFxStatusOptions {
  * null. Reaproveita o mapFxTimeline da watchlist (M-168) embrulhando o tweet
  * numa "timeline" de um item: filtros e convenções idênticos. Um 'x-text'
  * (post sem vídeo) é descartado — a ponte só alimenta o tweet-reel.
+ *
+ * Fase 14 (1c) — o candidato sai SEM `contaLida`: aqui o post é relido por id,
+ * ninguém leu a página de uma conta. O "handle" passado ao mapFxTimeline é só
+ * o autor do post (ou "i"); deixá-lo no candidato gravaria o próprio autor
+ * como a conta em que o post foi achado.
  */
 export function mapFxStatusToCandidate(
   json: unknown,
@@ -136,7 +141,7 @@ export function mapFxStatusToCandidate(
     minViews: opts.minViews,
     minLikes: opts.minLikes,
   });
-  return c && c.sourcePlatform === "x" ? c : null;
+  return c && c.sourcePlatform === "x" ? { ...c, contaLida: undefined } : null;
 }
 
 /** Contagem do que caiu em cada etapa (vai pro log da task). */
