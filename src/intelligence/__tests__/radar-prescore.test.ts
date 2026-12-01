@@ -45,6 +45,34 @@ describe("Fase 14 (1a) — data do post pelo id do X", () => {
     }
   });
 
+  // O painel (web/lib/x-video.ts, X_HOSTS) aceita os espelhos de embed e grava
+  // a URL COLADA como source_url: sem aceitá-los aqui, o candidato manual
+  // ficaria sem data na hora de medir a idade real do post.
+  it.each(["fxtwitter.com", "vxtwitter.com", "fixupx.com"])(
+    "aceita o espelho de embed %s, que o painel grava como foi colado",
+    (host) => {
+      const esperado = "2026-11-25T17:00:00.615Z";
+      for (const url of [
+        `https://${host}/OpenAI/status/2125635627341561995`,
+        `https://www.${host}/OpenAI/status/2125635627341561995?s=46`,
+        `http://${host}/i/status/2125635627341561995/video/1`,
+      ]) {
+        expect(xPostedAtFromUrl(url)?.toISOString(), url).toBe(esperado);
+      }
+    }
+  );
+
+  it("subdomínio de espelho ou do próprio X também vale (o painel aceita qualquer um)", () => {
+    for (const url of [
+      "https://d.fxtwitter.com/OpenAI/status/2125635627341561995",
+      "https://m.twitter.com/OpenAI/status/2125635627341561995",
+    ]) {
+      expect(xPostedAtFromUrl(url)?.toISOString(), url).toBe(
+        "2026-11-25T17:00:00.615Z"
+      );
+    }
+  });
+
   it("ida e volta: o id de um instante devolve o mesmo instante (a sequência não mexe na data)", () => {
     const ms = Date.UTC(2026, 10, 30, 12, 0, 0, 345);
     expect(xPostedAtFromId(snowflake(ms))?.getTime()).toBe(ms);
@@ -57,6 +85,11 @@ describe("Fase 14 (1a) — data do post pelo id do X", () => {
       "https://x.com/OpenAI",
       "https://www.youtube.com/watch?v=abc123def45",
       "ftp://x.com/OpenAI/status/2125635627341561995",
+      // Parecido com espelho não é espelho; espelho sem post também não serve.
+      "https://fxtwitter.com.exemplo.net/OpenAI/status/2125635627341561995",
+      "https://naofxtwitter.com/OpenAI/status/2125635627341561995",
+      "https://fxtwitter.com/OpenAI",
+      "ftp://vxtwitter.com/OpenAI/status/2125635627341561995",
       "lixo",
       "",
       null,
@@ -96,6 +129,17 @@ describe("Fase 14 (1a) — idade e views por hora", () => {
     expect(idadeEmHoras(agora - 90 * 60_000, agora)).toBe(1.5);
     expect(idadeEmHoras(agora + 5 * 60_000, agora)).toBe(0);
     expect(idadeEmHoras(Number.NaN, agora)).toBe(0);
+  });
+
+  it("data desconhecida NÃO é idade 0: quem não tem a data do post cai na descoberta antes de medir", () => {
+    const agora = Date.UTC(2026, 10, 30, 12, 0, 0);
+    const descobertoEmMs = agora - 30 * 3_600_000;
+    const semData = xPostedAtFromUrl("https://www.youtube.com/watch?v=abc123def45");
+    expect(semData).toBeNull();
+    // A armadilha que o contrato proíbe: null → NaN → 0 h, o frescor máximo.
+    expect(idadeEmHoras(Number(semData?.getTime()), agora)).toBe(0);
+    // O certo: a data da descoberta no lugar do null.
+    expect(idadeEmHoras(semData?.getTime() ?? descobertoEmMs, agora)).toBe(30);
   });
 
   it("views ÷ horas de vida, com piso de 1 h (a primeira hora é barulho)", () => {

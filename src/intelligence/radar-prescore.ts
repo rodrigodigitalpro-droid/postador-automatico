@@ -91,15 +91,52 @@ export function xPostedAtFromId(id: string | null | undefined): Date | null {
 }
 
 /**
- * PURA — instante do post a partir da URL de status (x.com / twitter.com).
- * Serve a quem só tem a source_url do candidato (linha do banco, link colado
- * no painel) e precisa da idade REAL do post, não da hora da descoberta.
- * Reaproveita o extrator de id da ponte (xStatusIdFromUrl) — uma régua só
- * para "isto é link de post do X". null se não for, ou se o id não trouxer data.
+ * Hosts que o PAINEL aceita como link de post do X — espelha X_HOSTS de
+ * web/lib/x-video.ts: x.com, twitter.com e os espelhos de embed (fxtwitter,
+ * vxtwitter, fixupx), com qualquer subdomínio. O painel grava a URL COLADA
+ * como source_url, então é com estes hosts que a linha do banco chega aqui.
+ */
+const X_LINK_HOST_RE =
+  /(^|\.)(?:x\.com|twitter\.com|fxtwitter\.com|vxtwitter\.com|fixupx\.com)$/i;
+
+/**
+ * PURA — id do status de um link de post do X, direto ou por espelho de embed.
+ * O caminho do espelho é o mesmo do X (/autor/status/<id>): troca só o host e
+ * reaproveita o extrator da ponte (xStatusIdFromUrl) — a régua do CAMINHO
+ * continua uma só. A ponte em si não muda: ela segue aceitando só x.com e
+ * twitter.com.
+ */
+function statusIdDoLinkDoX(raw: string): string | null {
+  const direto = xStatusIdFromUrl(raw);
+  if (direto) return direto;
+  let u: URL;
+  try {
+    u = new URL(raw.trim());
+  } catch {
+    return null;
+  }
+  if (!X_LINK_HOST_RE.test(u.hostname)) return null;
+  u.hostname = "x.com";
+  return xStatusIdFromUrl(u.toString());
+}
+
+/**
+ * PURA — instante do post a partir da URL de status. Serve a quem só tem a
+ * source_url do candidato (linha do banco, link colado no painel) e precisa da
+ * idade REAL do post, não da hora da descoberta. Aceita os links que o painel
+ * aceita: x.com, twitter.com e os espelhos fxtwitter.com, vxtwitter.com e
+ * fixupx.com (X_LINK_HOST_RE).
+ *
+ * CONTRATO: null = IDADE DESCONHECIDA (não é link de post do X, ou o id não
+ * traz data). Quem ordena por idade tem de cair na data da descoberta
+ * (discovered_at) — NUNCA tratar o null como idade 0. Idade 0 é frescor
+ * MÁXIMO, e "sem data não é frescor máximo" (M-194, computeRelevanceScore em
+ * radar-autopilot.ts). Cuidado com o atalho
+ * `idadeEmHoras(Number(data?.getTime()), agora)`: com data nula ele dá 0.
  */
 export function xPostedAtFromUrl(url: string | null | undefined): Date | null {
   if (!url) return null;
-  return xPostedAtFromId(xStatusIdFromUrl(url));
+  return xPostedAtFromId(statusIdDoLinkDoX(url));
 }
 
 // ============================================================
@@ -127,6 +164,9 @@ function mediana(valores: readonly number[]): number {
 /**
  * PURA — idade do post em horas. Nunca negativa: relógio adiantado da fonte
  * (post "do futuro") vira 0, não um número que inverte as contas abaixo.
+ * Instante inválido (NaN) também vira 0 — é guarda para as contas não darem
+ * NaN, NÃO a resposta para "não sei a data": quem não tem a data do post
+ * (xPostedAtFromUrl devolveu null) decide ANTES de chamar esta função.
  */
 export function idadeEmHoras(postadoEmMs: number, agoraMs: number): number {
   return naoNegativo((agoraMs - postadoEmMs) / 3_600_000);

@@ -94,6 +94,17 @@ export const X_TEXT_MIN_CHARS = 50;
  * vídeo; com 10 mil / 200, 17; com 5 mil / 100, 23. O piso antigo era o
  * gargalo do slot de reel — o juiz e a escolha (itens 1d/1e) é que separam o
  * bom do mediano, não um corte cego na porta.
+ *
+ * O PISO BAIXO CONTA COM O RESTO DA ETAPA 1 (revisão do 1a). Sozinho ele tem
+ * dois efeitos: (a) o score gravado é o da PRIMEIRA leitura — o dedup por URL
+ * não relê o post —, então um vídeo achado cedo com 30 mil views fica com 30
+ * mil mesmo chegando a milhões, e na ordem antiga (computeRelevanceScore, que
+ * é também o caminho de rollback do 1e) perde para candidato mediano; (b) o
+ * reprovado pelo juiz não é gravado e volta a cada varredura enquanto estiver
+ * na janela, disputando o teto de novos por run. Quem resolve é o 1d (ordena
+ * pela pré-nota e grava o reprovado) e o 1c/1e (sinais e ordem nova). Sem
+ * eles no ar — ou em rollback da ordem nova — suba junto
+ * VIRAL_X_VIDEO_MIN_VIEWS e VIRAL_X_VIDEO_MIN_LIKES (50000 / 1000 = antes).
  */
 export const X_VIDEO_MIN_VIEWS_DEFAULT = 5_000;
 export const X_VIDEO_MIN_LIKES_DEFAULT = 100;
@@ -516,6 +527,9 @@ export function mapFxTimeline(
         sourcePlatform: "x",
         sourceUrl,
         // A principal chega a 4K; grava a melhor variante até o teto de altura.
+        // É OUTRO arquivo do mesmo clipe (o painel e as linhas antigas guardam
+        // a principal): por isso a trava de duplicata do M-197 compara o id da
+        // mídia, não a URL inteira (normalizeMediaKey, em duplicate-guard.ts).
         videoUrl: pickXVideoVariantUrl(rawVideo, regua.maxHeight) ?? videoUrl,
         audioUrl: null,
         title,

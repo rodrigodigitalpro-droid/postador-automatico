@@ -28,6 +28,7 @@ import {
 import { judgeDownDefaultRelevant } from "../viral-radar.js";
 import { mapFxStatusToCandidate } from "../external-candidates.js";
 import { xPostedAtFromUrl } from "../radar-prescore.js";
+import { findIdentityCollision } from "../../publish/duplicate-guard.js";
 
 /** 21/07/2026 12:00 UTC — âncora fixa dos testes. */
 const NOW_MS = Date.UTC(2026, 6, 21, 12, 0, 0);
@@ -676,6 +677,41 @@ describe("Fase 14 (1a) — video_url recebe a melhor variante de até 1080p", ()
     vi.stubEnv("VIRAL_X_VIDEO_MAX_HEIGHT", "0");
     expect(gravada(ESCADA_4K)).toBe(urlDaVariante(3840, 2160));
   });
+
+  it("a variante gravada segue sendo o MESMO clipe para a trava de duplicata (M-197)", () => {
+    // O painel (web/lib/x-video.ts) e as linhas de antes da Fase 14 guardam a
+    // URL PRINCIPAL do vídeo; a varredura grava outra variante. A trava de
+    // identidade exata do piloto tem de reconhecer as duas como a mesma mídia.
+    const video = fxVideo({ escada: ESCADA_4K });
+    const proprio = fxTweet({ media: { videos: [video] } });
+    const citando = fxTweet({
+      autor: "curador",
+      text: "This is the demo everyone is talking about, watch until the end.",
+      quote: { text: "Introducing our new model.", media: { videos: [video] } },
+    });
+    const [daVarredura, quote] = mapFxTimeline(
+      pagina(proprio, citando),
+      "contaoficial",
+      RADAR
+    );
+    expect(daVarredura.videoUrl).toBe(urlDaVariante(1920, 1080));
+    expect(daVarredura.videoUrl).not.toBe(video.url);
+
+    // O mesmo post colado no painel: URL de compartilhamento + vídeo principal.
+    const coladoNoPainel = {
+      videoUrl: video.url,
+      title: TEXTO_F14,
+      sourceUrl: `${proprio.url}?s=46`,
+    };
+    expect(findIdentityCollision(daVarredura, [coladoNoPainel])?.key).toBe(
+      `media:video.twimg.com/amplify_video/${MIDIA}`
+    );
+    // E o quote-tweet desse vídeo (outro post, outro texto) colide também.
+    expect(quote.sourceUrl).toBe(citando.url);
+    expect(findIdentityCollision(quote, [coladoNoPainel])?.key).toBe(
+      `media:video.twimg.com/amplify_video/${MIDIA}`
+    );
+  });
 });
 
 describe("Fase 14 (1a) — pickXVideoVariantUrl", () => {
@@ -725,7 +761,23 @@ describe("Fase 14 (1a) — pickXVideoVariantUrl", () => {
   });
 
   it("`formats` incompleto: a principal também concorre", () => {
-    // Só o m3u8 veio em formats; a principal (1080p) é a única MP4 conhecida.
+    // Em formats só vieram o m3u8 e UMA variante pequena; a principal (1080p)
+    // não está na lista. Se ela não concorresse, a escolha cairia em 640x360.
+    const video = {
+      url: urlDaVariante(1920, 1080),
+      formats: [
+        { url: urlDoM3u8(), container: "m3u8" },
+        { url: urlDaVariante(640, 360), bitrate: 832_000, container: "mp4", codec: "h264" },
+      ],
+    };
+    expect(pickXVideoVariantUrl(video, 1080)).toBe(urlDaVariante(1920, 1080));
+    // Concorrer não é ganhar sempre: principal acima do teto perde para a que cabe.
+    expect(
+      pickXVideoVariantUrl({ ...video, url: urlDaVariante(3840, 2160) }, 1080)
+    ).toBe(urlDaVariante(640, 360));
+  });
+
+  it("`formats` só com o m3u8: a principal é a única MP4 conhecida", () => {
     const video = {
       url: urlDaVariante(1920, 1080),
       formats: [{ url: urlDoM3u8(), container: "m3u8" }],
@@ -1146,6 +1198,31 @@ describe("Fase 14 (1a) — pauta de comentários (chamador com piso próprio) l�
       ["x-text", p.texto.url, null],
     ]);
   });
+
+  it("…e pode pedir só o PISO de vídeo (videoMinViews / videoMinLikes): o texto segue no piso do chamador", () => {
+    const media = { videos: [fxVideo({ escada: ESCADA_4K })] };
+    // Abaixo do piso do chamador (15 mil / 300), acima do piso de vídeo pedido.
+    const porViews = fxTweet({ views: 6_000, likes: 40, media });
+    const porCurtidas = fxTweet({ views: 900, likes: 120, media });
+    const abaixoDosDois = fxTweet({ views: 4_999, likes: 99, media });
+    const gif = fxTweet({ views: 6_000, likes: 40, media: { videos: [fxGif()] } });
+    // Os mesmos números SEM vídeo: o piso de vídeo não vale para texto.
+    const textoFraco = fxTweet({ views: 6_000, likes: 120 });
+    const texto = fxTweet({ views: 20_000, likes: 40 });
+    const out = mapFxTimeline(
+      pagina(porViews, porCurtidas, abaixoDosDois, gif, textoFraco, texto),
+      "contaoficial",
+      { ...PAUTA, videoMinViews: 5_000, videoMinLikes: 100 }
+    );
+    // Só o piso foi pedido: o resto segue na leitura de antes (GIF passa e
+    // video_url é a principal), e as envs do radar continuam sem pesar.
+    expect(resumo(out)).toEqual([
+      ["x", porViews.url, urlDaVariante(3840, 2160)],
+      ["x", porCurtidas.url, urlDaVariante(3840, 2160)],
+      ["x", gif.url, URL_DO_GIF],
+      ["x-text", texto.url, null],
+    ]);
+  });
 });
 
 describe("Fase 14 (1a) — varredura do radar e ponte Agent-Reach leem com a régua de vídeo", () => {
@@ -1216,7 +1293,48 @@ describe("Fase 14 (1a) — escopo: a leitura do X do motor é só da conta do do
       .split("\n")
       .filter((linha) => !/^\s*(\/\/|\/\*|\*)/.test(linha))
       .join("\n");
-  const USA_O_LEITOR = /intelligence\/x-watchlist\.js|VIRAL_X_VIDEO_/;
+  /**
+   * O leitor chega a uma task por DOIS caminhos: direto (x-watchlist.js) ou
+   * pela ponte (external-candidates.js, que relê o post por id com o mesmo
+   * mapFxTimeline). As flags VIRAL_X_VIDEO_* são do leitor: task nenhuma as lê.
+   */
+  const IMPORTA_O_LEITOR = /intelligence\/(?:x-watchlist|external-candidates)\.js/;
+  const USA_O_LEITOR = new RegExp(`${IMPORTA_O_LEITOR.source}|VIRAL_X_VIDEO_`);
+  /** Guarda da conta do dono (src/orchestration/x-trends-only.ts). */
+  const GUARDA_DO_DONO = /\b(?:isOwnerAccount|xTrendsOnlyFor)\(/;
+
+  /**
+   * EXCEÇÃO EXPLÍCITA — task que roda para clientes e mesmo assim usa o leitor,
+   * porque só o chama atrás da guarda do dono. Vazia hoje; é por aqui que entra
+   * a releitura do post na montagem (item 1g, pela ponte). Estar na lista não
+   * basta: o teste confere que toda função importada do leitor só é chamada
+   * DEPOIS da guarda no arquivo.
+   */
+  const SO_ATRAS_DA_GUARDA_DO_DONO: readonly string[] = [];
+
+  /**
+   * Funções importadas do leitor que o código chama sem a guarda do dono ANTES
+   * (ou sem guarda nenhuma). Estático e posicional, como o resto deste
+   * contrato: prova que a guarda existe e vem antes da chamada.
+   */
+  function chamadasSemGuardaDoDono(src: string): string[] {
+    const guarda = src.search(GUARDA_DO_DONO);
+    const importadas = [
+      ...src.matchAll(
+        new RegExp(`import \\{([^}]+)\\} from "[^"]*${IMPORTA_O_LEITOR.source}"`, "g")
+      ),
+    ].flatMap((m) =>
+      m[1]
+        .split(",")
+        // `a as b` é chamada como `b`; `type T` não é chamada.
+        .map((nome) => nome.trim().split(/\s+as\s+/).pop() ?? "")
+        .filter((nome) => /^[A-Za-z_$][\w$]*$/.test(nome))
+    );
+    return importadas.filter((nome) => {
+      const chamada = src.search(new RegExp(`\\b${nome.replace(/\$/g, "\\$")}\\(`));
+      return chamada > -1 && (guarda === -1 || chamada < guarda);
+    });
+  }
 
   it("só a varredura do radar e a pauta importam o leitor, e as duas saem cedo quando não há dono", () => {
     const importam = readdirSync(join(RAIZ, "trigger"))
@@ -1266,7 +1384,21 @@ describe("Fase 14 (1a) — escopo: a leitura do X do motor é só da conta do do
     );
   });
 
-  it("geração/publicação de clientes e posts manuais do painel não usam o leitor nem as flags novas", () => {
+  it("pela ponte (external-candidates.js) o leitor só chega à task da ponte e às exceções declaradas", () => {
+    const importam = readdirSync(join(RAIZ, "trigger"))
+      .filter(
+        (f) =>
+          f.endsWith(".ts") &&
+          codigo(`trigger/${f}`).includes("intelligence/external-candidates.js")
+      )
+      .sort();
+    expect(
+      importam,
+      "task nova lendo o X pela ponte: ponha a chamada atrás da guarda do dono e declare em SO_ATRAS_DA_GUARDA_DO_DONO"
+    ).toEqual(["ingest-external-candidates.ts", ...SO_ATRAS_DA_GUARDA_DO_DONO].sort());
+  });
+
+  it("geração/publicação de clientes e posts manuais do painel não usam o leitor (nem direto, nem pela ponte) nem as flags novas", () => {
     // Estas tasks rodam para QUALQUER conta (clientes do SaaS e o painel).
     for (const f of [
       "enqueue-for-active-accounts.ts",
@@ -1278,11 +1410,60 @@ describe("Fase 14 (1a) — escopo: a leitura do X do motor é só da conta do do
       "assemble-tweet-reel.ts",
       "assemble-tweet-print.ts",
     ]) {
+      const src = codigo(`trigger/${f}`);
+      if (SO_ATRAS_DA_GUARDA_DO_DONO.includes(f)) {
+        // Exceção declarada: pode importar o leitor, mas só chamá-lo depois
+        // da guarda do dono — e a régua de vídeo continua sendo do leitor.
+        expect(src, `${f}: as flags da régua de vídeo são do leitor`).not.toMatch(
+          /VIRAL_X_VIDEO_/
+        );
+        expect(
+          chamadasSemGuardaDoDono(src),
+          `${f}: leitor do X chamado sem a guarda do dono antes (isOwnerAccount / xTrendsOnlyFor)`
+        ).toEqual([]);
+        continue;
+      }
       expect(
-        codigo(`trigger/${f}`),
-        `${f} roda para clientes: a leitura do X só pode entrar aqui atrás de guarda do dono`
+        src,
+        `${f} roda para clientes: a leitura do X só pode entrar aqui atrás de guarda do dono (e o arquivo vai para SO_ATRAS_DA_GUARDA_DO_DONO)`
       ).not.toMatch(USA_O_LEITOR);
     }
+  });
+
+  it("o contrato enxerga o leitor pela ponte, e a exceção só vale com a guarda do dono ANTES da chamada", () => {
+    const PONTE = 'import { resolveExternalXCandidates } from "../src/intelligence/external-candidates.js";';
+    const DONO = 'import { isOwnerAccount } from "../src/orchestration/x-trends-only.js";';
+    const semGuarda = [PONTE, "const lido = await resolveExternalXCandidates([{ url }]);"].join("\n");
+    const comGuarda = [
+      PONTE,
+      DONO,
+      "if (isOwnerAccount(payload.userId)) {",
+      "  const lido = await resolveExternalXCandidates([{ url }]);",
+      "}",
+    ].join("\n");
+    const guardaTarde = [
+      PONTE,
+      DONO,
+      "const lido = await resolveExternalXCandidates([{ url }]);",
+      "if (isOwnerAccount(payload.userId)) usar(lido);",
+    ].join("\n");
+    const direto = [
+      "import {",
+      "  mapFxTimeline as mapear,",
+      "  type FxVideo,",
+      '} from "../src/intelligence/x-watchlist.js";',
+      "const candidatos = mapear(json, handle, { nowMs });",
+    ].join("\n");
+
+    // Era o furo: o import pela ponte não casava com o padrão.
+    expect(semGuarda).toMatch(USA_O_LEITOR);
+    expect(direto).toMatch(USA_O_LEITOR);
+    expect('import { db } from "../src/db/client.js";').not.toMatch(USA_O_LEITOR);
+
+    expect(chamadasSemGuardaDoDono(semGuarda)).toEqual(["resolveExternalXCandidates"]);
+    expect(chamadasSemGuardaDoDono(guardaTarde)).toEqual(["resolveExternalXCandidates"]);
+    expect(chamadasSemGuardaDoDono(direto)).toEqual(["mapear"]);
+    expect(chamadasSemGuardaDoDono(comGuarda)).toEqual([]);
   });
 
   it("as flags novas só são lidas no leitor (a régua de vídeo do X não vaza para outra fonte)", () => {

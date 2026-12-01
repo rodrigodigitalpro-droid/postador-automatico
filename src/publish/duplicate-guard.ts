@@ -116,13 +116,36 @@ export const MIN_SHARED_TOKENS = 4;
 // CAMADA 1 — chaves de identidade EXATA
 // ────────────────────────────────────────────────────────────────────────
 
+/** CDN de mídia do X (mesma régua do TWIMG_RE de x-watchlist.ts). */
+const TWIMG_HOST_RE = /(^|\.)twimg\.com$/i;
+
+/**
+ * Vídeo no CDN do X: `/<família>/<id da mídia>/…`. O que vem depois do id é a
+ * VARIANTE — `/vid/avc1/1920x1080/<arquivo>.mp4`, `/pu/vid/…` no vídeo enviado
+ * pelo usuário, `/pl/<lista>.m3u8` no streaming — e cada resolução tem o seu
+ * arquivo. O GIF (`tweet_video`) é um arquivo só: ali o "id" é o próprio nome.
+ */
+const TWIMG_MEDIA_PATH_RE =
+  /^\/(amplify_video|ext_tw_video|tweet_video)\/([^/]+)/i;
+
 /**
  * Normaliza a URL do vídeo para servir de chave. PURA.
  *
  * A query string do twimg carrega `?tag=29`, que varia entre respostas da API
- * para o MESMO arquivo — compará-la crua produziria falso negativo. O caminho
- * já contém o id do tweet de origem e o nome do arquivo, que identificam o
- * clipe de forma única.
+ * para o MESMO arquivo — compará-la crua produziria falso negativo.
+ *
+ * Fase 14 (1a) — NO CDN DO X A CHAVE É A MÍDIA, NÃO O ARQUIVO. Até aqui a
+ * chave era host + caminho inteiro, e funcionava porque todo mundo gravava a
+ * mesma variante (a principal do fxtwitter, a maior). A varredura passou a
+ * gravar a melhor variante de até 1080p (x-watchlist.ts), enquanto o painel
+ * (web/lib/x-video.ts) e as linhas antigas guardam a principal, que chega a
+ * 4K: o mesmo clipe com duas URLs não colidia, e o piloto podia publicar de
+ * novo um vídeo já usado. O id da mídia é atribuído pelo próprio X e é igual
+ * em todas as variantes — a chave vira `host/família/id`. Como a chave é
+ * calculada na leitura, vale também para o que já está gravado.
+ *
+ * Fora do CDN do X (ou num caminho do CDN que não seja de vídeo conhecido)
+ * segue host + caminho inteiro, como antes.
  *
  * Devolve null para entrada vazia/inválida: sem chave é melhor que chave
  * errada (uma chave "" casaria com todo candidato sem vídeo).
@@ -134,6 +157,10 @@ export function normalizeMediaKey(
   if (!raw) return null;
   try {
     const u = new URL(raw);
+    if (TWIMG_HOST_RE.test(u.hostname)) {
+      const midia = TWIMG_MEDIA_PATH_RE.exec(u.pathname);
+      if (midia) return `${u.host}/${midia[1]}/${midia[2]}`.toLowerCase();
+    }
     return `${u.host}${u.pathname}`.toLowerCase();
   } catch {
     // Não é URL absoluta — usa o texto cru sem query string.

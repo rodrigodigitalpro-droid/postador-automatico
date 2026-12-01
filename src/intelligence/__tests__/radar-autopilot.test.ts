@@ -794,6 +794,35 @@ describe("M-197 — trava de identidade no picker", () => {
       pickAutoRadarCandidate([duplicado, alternativa], [], 0, NOW, [jaUsado]).candidate?.id
     ).toBe("alt");
   });
+
+  it("Fase 14 (1a): o MESMO clipe em outra resolução (1080p da varredura × 4K já usado) é pulado", () => {
+    // A varredura grava a melhor variante de até 1080p; o painel e as linhas
+    // antigas guardam a principal (4K). Outro arquivo no CDN, a mesma mídia —
+    // URLs reais do post 2127736393896227082 (lidas do fxtwitter em 01/12/2026).
+    const midia = "https://video.twimg.com/amplify_video/2127733620643352577/vid/avc1";
+    const daVarredura = cand({
+      id: "varredura-1080p",
+      sourcePlatform: "x",
+      videoUrl: `${midia}/1920x1080/AOJycmAanmT2M7O0.mp4?tag=29`,
+      title: "Our new video model is rolling out today.",
+      score: 161849,
+      discoveredAt: NOW,
+    });
+    const jaUsado = {
+      videoUrl: `${midia}/3840x2160/QzsNFSPZ4tgvA6Wk.mp4?tag=29`,
+      title: "Our new video model is rolling out today.",
+      // Link de compartilhamento colado no painel: não é a URL canônica.
+      sourceUrl: "https://x.com/BytePlusGlobal/status/2127736393896227082?s=46",
+    };
+    expect(
+      pickAutoRadarCandidate([daVarredura], [], 0, NOW, [jaUsado]).candidate,
+      "o vídeo já usado não pode voltar só porque a resolução gravada mudou"
+    ).toBeNull();
+    // Controle: sem o usado na lista, o mesmo candidato é escolhido.
+    expect(pickAutoRadarCandidate([daVarredura], [], 0, NOW, []).candidate?.id).toBe(
+      "varredura-1080p"
+    );
+  });
 });
 
 // ============================================================
