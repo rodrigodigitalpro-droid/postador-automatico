@@ -1110,3 +1110,37 @@ export const accountMetricsDaily = pgTable(
 );
 
 export type AccountMetricsDaily = typeof accountMetricsDaily.$inferSelect;
+
+// ============================================================
+// Fase 14 (1b, revisão) — MEMÓRIA DA VARREDURA DO X (x_watchlist_sweeps): uma
+// linha por varredura da watchlist do dono do radar. É o que deixa uma
+// varredura saber da anterior: quais contas ficaram sem leitura (entram
+// primeiro na seguinte), se a completa do dia já rodou e qual é a rodada.
+// Só o motor escreve e lê (src/intelligence/x-watchlist.ts); serve também
+// para medir a duração real da leitura por varredura.
+// Espelhado em src/db/schema.ts (motor) — manter em sincronia.
+// ============================================================
+export const xWatchlistSweeps = pgTable(
+  'x_watchlist_sweeps',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ranAt: timestamp('ran_at', { withTimezone: true }).defaultNow().notNull(),
+    userId: text('user_id').notNull(),
+    // true = varredura completa (a 1ª do dia); false = de rodízio.
+    fullSweep: boolean('full_sweep').notNull(),
+    seed: integer('seed'),
+    // Contas planejadas, contas lidas e candidatos que a leitura rendeu.
+    accounts: integer('accounts').notNull().default(0),
+    accountsRead: integer('accounts_read').notNull().default(0),
+    candidates: integer('candidates').notNull().default(0),
+    durationMs: integer('duration_ms'),
+    // Resumo da leitura (por passada e por endpoint) — a mesma linha do log.
+    summary: text('summary'),
+    // JSON com os handles sem leitura, na ordem em que entram na seguinte.
+    pending: text('pending').notNull().default('[]'),
+  },
+  (t) => [index('x_watchlist_sweeps_user_ran_idx').on(t.userId, t.ranAt)],
+);
+
+export type XWatchlistSweep = typeof xWatchlistSweeps.$inferSelect;
+export type NewXWatchlistSweep = typeof xWatchlistSweeps.$inferInsert;

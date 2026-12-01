@@ -19,6 +19,15 @@
 // NÃO pode mudar: com as flags nos valores de antes, a leitura é a do M-242,
 // requisição por requisição.
 //
+// ── Fase 14 (1b) — AJUSTES DA REVISÃO ─────────────────────────────────────
+// A revisão mostrou que as regras do 1b não agiam em produção: a casca fazia
+// sempre varredura completa e nada levava as pendentes de uma varredura para
+// a outra; e que a de rodízio, com o orçamento da completa, custava o mesmo
+// que ela. O fim do arquivo cobre a varredura COM MEMÓRIA (runXWatchlistSweep
+// + tabela x_watchlist_sweeps), o orçamento próprio do rodízio, a fila das
+// pendentes e os ajustes menores (handle torto na lista, banco com
+// X_TRENDS_ONLY=off, autor de candidato expirado, leitura da pauta).
+//
 // Tudo sem rede: fetch e sleep injetados (ou o fetch global trocado); onde o
 // orçamento de tempo importa, o relógio também é de mentira.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
@@ -26,18 +35,46 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { PgDialect } from "drizzle-orm/pg-core";
 
-const { mockWhere } = vi.hoisted(() => ({ mockWhere: vi.fn() }));
-// loadHotXAuthors importa o client Drizzle de forma LAZY (o client lança sem
-// DATABASE_URL). db.select({...}).from(...).where(...) → as linhas do teste.
-vi.mock("../../db/client.js", () => ({
-  db: { select: () => ({ from: () => ({ where: mockWhere }) }) },
+const { mockWhere, mockSweepsWhere, mockSweepsInsert } = vi.hoisted(() => ({
+  mockWhere: vi.fn(),
+  mockSweepsWhere: vi.fn(),
+  mockSweepsInsert: vi.fn(),
 }));
+// loadHotXAuthors e a memória da varredura importam o client Drizzle de forma
+// LAZY (o client lança sem DATABASE_URL). O banco de dados de mentira separa
+// as duas tabelas pelo nome:
+//   • db.select({...}).from(viral_candidates).where(filtro)   → mockWhere
+//   • db.select({...}).from(x_watchlist_sweeps).where(filtro) → mockSweepsWhere
+//   • db.insert(x_watchlist_sweeps).values(linha)             → mockSweepsInsert
+vi.mock("../../db/client.js", async () => {
+  const { getTableName } = await import("drizzle-orm");
+  const nomeDa = (tabela: unknown) =>
+    getTableName(tabela as Parameters<typeof getTableName>[0]);
+  return {
+    db: {
+      select: () => ({
+        from: (tabela: unknown) => ({
+          where: (filtro: unknown) =>
+            nomeDa(tabela) === "x_watchlist_sweeps"
+              ? mockSweepsWhere(filtro)
+              : mockWhere(filtro),
+        }),
+      }),
+      insert: (tabela: unknown) => ({
+        values: (linha: unknown) => mockSweepsInsert(linha, nomeDa(tabela)),
+      }),
+    },
+  };
+});
 
 import {
   fetchFxTimelinesPaced,
   fetchXWatchlistCandidates,
   fetchXAgendaCandidates,
   readXWatchlist,
+  runXWatchlistSweep,
+  loadXSweepState,
+  recordXSweep,
   planXWatchlistSweep,
   loadHotXAuthors,
   summarizeFxReads,
@@ -54,17 +91,23 @@ import {
   X_READ_MODE_DEFAULT,
   X_MAX_ACCOUNTS_PER_SWEEP_DEFAULT,
   X_BANK_PER_SWEEP_DEFAULT,
+  X_ROTATION_BUDGET_MS_DEFAULT,
+  X_AGENDA_READ_MODE,
+  X_AGENDA_BUDGET_MS,
+  X_SWEEP_MEMORY_HOURS,
   X_HOT_WINDOW_DAYS,
   type FxEndpoint,
   type XSweepPlanInput,
+  type XWatchlistLeitura,
 } from "../x-watchlist.js";
-import { rotationWindowIndex } from "../viral-radar.js";
+import { rotationWindowIndex, EXPIRED_FAIL_REASON } from "../viral-radar.js";
+import { X_TRENDS_ONLY_ENV } from "../../orchestration/x-trends-only.js";
 
 const ok = (body: unknown = { code: 200, results: [] }) =>
   new Response(JSON.stringify(body), { status: 200 });
 const nf = () => new Response(JSON.stringify({ code: 404, results: [] }), { status: 404 });
 
-/** Flags da Fase 14 (1b) e o ritmo do M-242. */
+/** Flags da Fase 14 (1b), as do ajuste da revisão e o ritmo do M-242. */
 const ENVS_DO_LEITOR = [
   "VIRAL_X_PACE_MS",
   "VIRAL_X_RETRY_DELAY_MS",
@@ -72,6 +115,10 @@ const ENVS_DO_LEITOR = [
   "VIRAL_X_SWEEP_BUDGET_MS",
   "VIRAL_X_MAX_ACCOUNTS_PER_SWEEP",
   "VIRAL_X_BANK_PER_SWEEP",
+  "VIRAL_X_ROTATION_BUDGET_MS",
+  "VIRAL_X_SWEEP_MEMORY",
+  // O banco de contas desliga com X_TRENDS_ONLY=off (cotaPadraoDoBanco).
+  "X_TRENDS_ONLY",
 ];
 /** Régua do post (Fase 14, 1a): os testes partem dos defaults do código. */
 const ENVS_DA_REGUA = [
@@ -102,6 +149,8 @@ function limpar() {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
   mockWhere.mockReset();
+  mockSweepsWhere.mockReset();
+  mockSweepsInsert.mockReset();
 }
 
 /** O que o fxtwitter de mentira responde a uma requisição. */
@@ -1126,7 +1175,10 @@ describe("Fase 14 (1b) — readXWatchlist: candidatos + leitura conta a conta", 
       ["b", 0, X_FETCH_NO_BUDGET_REASON],
       ["c", 0, X_FETCH_NO_BUDGET_REASON],
     ]);
-    expect(leitura.pendentes).toEqual(["a", "b", "c"]);
+    // Revisão do 1b — a ordem das pendentes é a prioridade da varredura
+    // seguinte: quem ficou sem tentativa (b, c) vem ANTES de quem foi tentada e
+    // falhou (a).
+    expect(leitura.pendentes).toEqual(["b", "c", "a"]);
     expect(leitura.duracaoMs).toBe(18_500);
     expect(leitura.resumo).toMatchObject({ semLeitura: 3, semTentativa: 2 });
   });
@@ -1249,7 +1301,7 @@ describe("Fase 14 (1b) — contas quentes e rodízio na varredura", () => {
   beforeEach(envsPadrao);
   afterEach(limpar);
 
-  it("loadHotXAuthors: autores de candidato do X NÃO dispensado, dos últimos 7 dias, SÓ do dono", async () => {
+  it("loadHotXAuthors: autores de candidato do X NÃO dispensado (ou só expirado), dos últimos 7 dias, SÓ do dono", async () => {
     mockWhere.mockResolvedValue([
       { author: "@OpenAI" },
       { author: "@openai" },
@@ -1264,17 +1316,26 @@ describe("Fase 14 (1b) — contas quentes e rodízio na varredura", () => {
     const consulta = new PgDialect().sqlToQuery(mockWhere.mock.calls[0][0]);
     expect(consulta.sql).toContain('"viral_candidates"."user_id" = $1');
     expect(consulta.sql).toContain('"viral_candidates"."source_platform" in ($2, $3)');
-    expect(consulta.sql).toContain('"viral_candidates"."status" <> $4');
-    expect(consulta.sql).toContain('"viral_candidates"."discovered_at" >= $5');
-    // Tudo com "and": nenhuma condição alarga a outra.
-    expect(consulta.sql).not.toMatch(/\bor\b/i);
+    // Revisão do 1b — o dispensado só conta quando o motivo é o teto de 30
+    // 'new' vivos ('expirado'): o juiz tinha aprovado, só não deu tempo de
+    // usar. Reprovado pelo juiz e dispensado pelo dono seguem de fora.
+    expect(consulta.sql).toContain(
+      '("viral_candidates"."status" <> $4 or "viral_candidates"."fail_reason" = $5)'
+    );
+    expect(consulta.sql).toContain('"viral_candidates"."discovered_at" >= $6');
+    // O único "or" é esse, entre parênteses: as outras condições são "and" e
+    // nenhuma alarga a outra (dono, fonte e janela valem para as duas pontas).
+    expect(consulta.sql.match(/\bor\b/gi)).toHaveLength(1);
+    expect(consulta.sql.match(/\band\b/gi)).toHaveLength(3);
     expect(consulta.params).toEqual([
       "user-dono",
       "x",
       "x-text",
       "dismissed",
+      EXPIRED_FAIL_REASON,
       new Date(NOW_MS - X_HOT_WINDOW_DAYS * 86_400_000).toISOString(),
     ]);
+    expect(EXPIRED_FAIL_REASON).toBe("expirado");
   });
 
   it("a consulta é sempre de UMA conta, a informada: candidato de cliente nunca esquenta conta para o dono", async () => {
@@ -1414,7 +1475,7 @@ describe("Fase 14 (1b) — flags nos valores de antes (statuses / 0 / 0 / 0) dev
     expect(leitura.fora).toEqual([]);
   });
 
-  it("fetchXWatchlistCandidates (o que a varredura chama hoje): só as contas pedidas, só /statuses", async () => {
+  it("fetchXWatchlistCandidates (a casca, sem memória): só as contas pedidas, só /statuses", async () => {
     vi.spyOn(console, "log").mockImplementation(() => {});
     vi.spyOn(console, "warn").mockImplementation(() => {});
     vi.stubEnv("VIRAL_X_PACE_MS", "0");
@@ -1432,6 +1493,44 @@ describe("Fase 14 (1b) — flags nos valores de antes (statuses / 0 / 0 / 0) dev
     const out = await fetchXWatchlistCandidates(["a", "b"], NOW_MS);
     expect(urls).toEqual(["a/statuses", "b/statuses", "b/statuses"]);
     expect(out).toHaveLength(1);
+  });
+
+  it("runXWatchlistSweep (o que a task chama) com VIRAL_X_SWEEP_MEMORY=off: requisição por requisição, a varredura do M-242 — sem tocar no banco de dados", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.stubEnv("VIRAL_X_SWEEP_MEMORY", "off");
+    const sementes = ["OpenAI", "@xai", "minchoi", "Deevid_AI"];
+    const roteiro = (handle: string, _e: FxEndpoint, vez: number): Resposta => {
+      if (handle === "xai") return vez === 1 ? 404 : "ok";
+      if (handle === "minchoi") return 500;
+      return "ok";
+    };
+
+    const antes = fxFalso(roteiro);
+    await leituraDoM242(sementes, {
+      pace: X_FETCH_PACE_MS_DEFAULT,
+      retryDelay: X_FETCH_RETRY_DELAY_MS_DEFAULT,
+      sleep: antes.sleep,
+      fetchFn: antes.fetchFn,
+    });
+
+    // Duas varreduras seguidas no mesmo dia: as duas completas, na ordem da
+    // lista, e a segunda não sabe das pendentes da primeira.
+    for (const hora of [0, 4]) {
+      const agora = fxFalso(roteiro);
+      const { leitura } = await runXWatchlistSweep({
+        userId: "user-dono",
+        sementes,
+        nowMs: NOW_MS + hora * 3_600_000,
+        sleep: agora.sleep,
+        fetchFn: agora.fetchFn,
+      });
+      expect(agora.eventos, `varredura ${hora} h depois`).toEqual(antes.eventos);
+      expect(leitura).toMatchObject({ completa: true, pendentes: ["minchoi"], fora: [] });
+    }
+    expect(mockSweepsWhere).not.toHaveBeenCalled();
+    expect(mockSweepsInsert).not.toHaveBeenCalled();
+    expect(mockWhere).not.toHaveBeenCalled();
   });
 
   it("uma flag de cada vez: cada uma liga só a própria parte", async () => {
@@ -1470,10 +1569,961 @@ describe("Fase 14 (1b) — flags nos valores de antes (statuses / 0 / 0 / 0) dev
   });
 });
 
+// ═════════════════════════════════════════════════════════════════════════
+// Fase 14 (1b) — AJUSTES DA REVISÃO
+// ═════════════════════════════════════════════════════════════════════════
+
+describe("Fase 14 (1b, revisão) — a varredura de rodízio tem orçamento próprio", () => {
+  beforeEach(envsPadrao);
+  afterEach(limpar);
+
+  /** Varredura com relógio de mentira; devolve a leitura e as requisições que saíram. */
+  async function medir(
+    roteiro: Parameters<typeof fxFalso>[0],
+    opcoes: Parameters<typeof readXWatchlist>[0]
+  ) {
+    const relogio = relogioFalso();
+    const fx = fxFalso(roteiro, relogio);
+    const { leitura } = await readXWatchlist({
+      quentes: [],
+      seed: 7,
+      sleep: fx.sleep,
+      fetchFn: fx.fetchFn,
+      agora: relogio.agora,
+      ...opcoes,
+    });
+    return { leitura, requisicoes: fx.requisicoes() };
+  }
+
+  /** Perfil do datacenter: 1 conta em 3 falha nos dois endpoints, 1 em 3 só responde pelo /media. */
+  const TODAS = [...DEFAULT_X_WATCHLIST, ...X_WATCHLIST_BANCO];
+  const perfilDoDatacenter = (handle: string, endpoint: FxEndpoint): Resposta => {
+    const tipo = TODAS.indexOf(handle) % 3;
+    if (tipo === 0) return "ok";
+    if (tipo === 1) return endpoint === "media" ? "ok" : 404;
+    return 404;
+  };
+
+  it("o default: 150 s no rodízio — metade dos 300 s da completa", () => {
+    expect(X_ROTATION_BUDGET_MS_DEFAULT).toBe(150_000);
+    expect(X_ROTATION_BUDGET_MS_DEFAULT).toBe(X_SWEEP_BUDGET_MS_DEFAULT / 2);
+  });
+
+  it("pior caso — tudo travado: a de rodízio para dentro de 150 s e a completa, de 300 s", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const rodizio = await medir(() => "cai", { completa: false });
+    // 7 contas × 2 tentativas de 8 s (+ pausas) = 144,5 s; a 8ª não cabe mais.
+    expect(rodizio.leitura.duracaoMs).toBe(144_500);
+    expect(rodizio.leitura.duracaoMs).toBeLessThanOrEqual(X_ROTATION_BUDGET_MS_DEFAULT);
+    expect(rodizio.requisicoes).toHaveLength(14);
+
+    const completa = await medir(() => "cai", {});
+    expect(completa.leitura.duracaoMs).toBe(291_500);
+    expect(completa.requisicoes).toHaveLength(28);
+  });
+
+  it("perfil do datacenter: a de rodízio para em 150 s onde a completa leva 294 s — e antes do ajuste custava o mesmo que ela", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const completa = await medir(perfilDoDatacenter, {});
+    // 1ª passada das 25 (206 s) + 2ª passada nas 8 que falharam (88 s).
+    expect(completa.leitura.duracaoMs).toBe(294_000);
+
+    const rodizio = await medir(perfilDoDatacenter, { completa: false });
+    expect(rodizio.leitura.duracaoMs).toBeLessThanOrEqual(150_000);
+    expect(rodizio.leitura.duracaoMs).toBeLessThan(completa.leitura.duracaoMs * 0.55);
+    // O orçamento corta o TEMPO, não a lista: o plano segue o do 1b (as 18
+    // sementes + a cota de 6 do banco) e as contas que renderam foram lidas.
+    expect(rodizio.leitura.contas).toHaveLength(24);
+    expect(rodizio.leitura.resumo.lidasNa1a).toBeGreaterThanOrEqual(8);
+
+    // O que a revisão mediu: com o orçamento da completa (0 = sem orçamento
+    // próprio), a varredura de rodízio custava o mesmo que ela.
+    vi.stubEnv("VIRAL_X_ROTATION_BUDGET_MS", "0");
+    const semOrcamentoProprio = await medir(perfilDoDatacenter, { completa: false });
+    expect(semOrcamentoProprio.leitura.contas).toHaveLength(24);
+    expect(semOrcamentoProprio.leitura.duracaoMs).toBeGreaterThan(250_000);
+  });
+
+  it("quem não coube nos 150 s volta como pendente e é TENTADA na varredura seguinte", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const antes = await medir(perfilDoDatacenter, { completa: false, seed: 7 });
+    const semTentativa = antes.leitura.contas.filter((c) => c.tentativas === 0).map((c) => c.handle);
+    expect(semTentativa.length).toBeGreaterThan(0);
+    // Na fila das pendentes, quem ficou sem tentativa vem antes de quem falhou.
+    expect(antes.leitura.pendentes.slice(0, semTentativa.length)).toEqual(semTentativa);
+
+    const depois = await medir(perfilDoDatacenter, {
+      completa: false,
+      seed: 8,
+      pendentes: antes.leitura.pendentes,
+    });
+    const tentadasDepois = new Set(
+      depois.leitura.contas.filter((c) => c.tentativas > 0).map((c) => c.handle)
+    );
+    expect(semTentativa.filter((h) => !tentadasDepois.has(h))).toEqual([]);
+    // É por elas que a leitura começa.
+    expect(depois.requisicoes[0]).toBe(`${semTentativa[0]}/statuses`);
+    expect(depois.leitura.duracaoMs).toBeLessThanOrEqual(150_000);
+  });
+
+  it("com o fxtwitter respondendo tudo, a de rodízio lê o plano inteiro (os 150 s são teto, não meta)", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const { leitura } = await medir(() => "ok", { completa: false });
+    expect(leitura.contas).toHaveLength(24);
+    expect(leitura.contas.every((c) => c.lida)).toBe(true);
+    expect(leitura.pendentes).toEqual([]);
+    // 24 leituras de 2 s + 23 pausas de 2,5 s.
+    expect(leitura.duracaoMs).toBe(105_500);
+  });
+
+  it("vale o MENOR dos orçamentos ligados: o do rodízio nunca passa do geral", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.stubEnv("VIRAL_X_SWEEP_BUDGET_MS", "60000");
+    const peloGeral = await medir(() => "cai", { completa: false });
+    expect(peloGeral.leitura.duracaoMs).toBeLessThanOrEqual(60_000);
+    expect(peloGeral.leitura.duracaoMs).toBeGreaterThan(40_000);
+
+    vi.stubEnv("VIRAL_X_SWEEP_BUDGET_MS", "300000");
+    vi.stubEnv("VIRAL_X_ROTATION_BUDGET_MS", "40000");
+    const peloRodizio = await medir(() => "cai", { completa: false });
+    expect(peloRodizio.leitura.duracaoMs).toBeLessThanOrEqual(40_000);
+
+    // Geral desligado (sem teto) e o do rodízio ligado: o rodízio tem teto.
+    vi.stubEnv("VIRAL_X_SWEEP_BUDGET_MS", "0");
+    vi.stubEnv("VIRAL_X_ROTATION_BUDGET_MS", "150000");
+    const soORodizio = await medir(() => "cai", { completa: false });
+    expect(soORodizio.leitura.duracaoMs).toBe(144_500);
+  });
+
+  it("a flag do rodízio não mexe na varredura completa", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.stubEnv("VIRAL_X_ROTATION_BUDGET_MS", "20000");
+    const completa = await medir(() => "cai", { completa: true });
+    expect(completa.leitura.contas).toHaveLength(25);
+    expect(completa.leitura.duracaoMs).toBe(291_500);
+  });
+
+  it("a opção do chamador vence a env (budgetMs)", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { leitura, requisicoes } = await medir(() => 404, {
+      completa: false,
+      maxContas: 20,
+      budgetMs: 0,
+    });
+    // 18 sementes + 2 do banco; sem orçamento não há 2ª passada: 2 por conta.
+    expect(leitura.contas).toHaveLength(20);
+    expect(requisicoes).toHaveLength(40);
+  });
+
+  it("valor inválido em VIRAL_X_ROTATION_BUDGET_MS cai nos 150 s COM aviso", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const aviso = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.stubEnv("VIRAL_X_ROTATION_BUDGET_MS", "dois minutos e meio");
+    const { leitura } = await medir(() => "cai", { completa: false });
+    expect(leitura.duracaoMs).toBe(144_500);
+    expect(aviso).toHaveBeenCalledWith(expect.stringContaining("VIRAL_X_ROTATION_BUDGET_MS"));
+  });
+});
+
+describe("Fase 14 (1b, revisão) — a fila das pendentes", () => {
+  beforeEach(envsPadrao);
+  afterEach(limpar);
+
+  it("as pendentes entram na ORDEM em que vieram (a fila de quem espera), não na ordem da lista de contas", () => {
+    const pendentes = ["aisearchio", "@deevid_ai", "contaquesaiu", "OpenAI", "OPENAI"];
+    for (const completa of [true, false]) {
+      const p = plano({ completa, pendentes });
+      expect(p.contas.slice(0, 3)).toEqual([
+        { handle: "aisearchio", origem: "banco", motivo: "pendente" },
+        { handle: "Deevid_AI", origem: "semente", motivo: "pendente" },
+        { handle: "OpenAI", origem: "semente", motivo: "pendente" },
+      ]);
+      expect(p.contas[3].motivo).not.toBe("pendente");
+    }
+  });
+
+  it("no rodízio as pendentes passam na frente em até METADE das vagas (13 das 25); as outras disputam o resto", () => {
+    // 16 sementes sem leitura na varredura anterior. Sem o limite, as 16 iam
+    // na frente — e, se elas falham sempre (do datacenter isso acontece),
+    // gastavam os 150 s do rodízio inteiros sem render nada.
+    const pendentes = DEFAULT_X_WATCHLIST.slice(0, 16);
+    const p = plano({ pendentes, quentes: ["GeminiApp", "claudeai"], seed: 5 });
+    expect(p.contas.slice(0, 13)).toEqual(
+      pendentes.slice(0, 13).map((handle) => ({ handle, origem: "semente", motivo: "pendente" }))
+    );
+    // GeminiApp é a 15ª pendente: não coube na frente e entra pelo motivo que
+    // teria de qualquer jeito (é quente). As outras duas voltam ao rodízio.
+    expect(p.contas.slice(13, 15).map((c) => c.motivo)).toEqual(["quente", "quente"]);
+    expect(ordenado(handlesDe(p.contas.slice(13, 15)))).toEqual(["GeminiApp", "claudeai"]);
+    expect(p.contas.slice(15).every((c) => c.motivo === "rodizio")).toBe(true);
+    const noRodizio = handlesDe(p.contas.slice(15));
+    expect(noRodizio).toContain(pendentes[13]);
+    expect(noRodizio).toContain(pendentes[15]);
+    // O plano segue do tamanho de sempre (18 sementes + 6 do banco) e ninguém
+    // some da lista: quem não coube está em `fora`.
+    expect(p.contas).toHaveLength(24);
+    expect(ordenado(handlesDe([...p.contas, ...p.fora]))).toEqual(
+      ordenado([...DEFAULT_X_WATCHLIST, ...X_WATCHLIST_BANCO])
+    );
+  });
+
+  it("com teto menor que a lista é metade do TETO, e as vagas que sobram são de quentes e rodízio", () => {
+    const pendentes = DEFAULT_X_WATCHLIST.slice(0, 10);
+    const p = plano({ maxContas: 12, pendentes, quentes: ["GeminiApp", "claudeai"], seed: 5 });
+    expect(p.contas).toHaveLength(12);
+    expect(p.contas.slice(0, 6)).toEqual(
+      pendentes.slice(0, 6).map((handle) => ({ handle, origem: "semente", motivo: "pendente" }))
+    );
+    expect(p.contas.slice(6, 8).map((c) => c.motivo)).toEqual(["quente", "quente"]);
+    expect(p.contas.slice(8).every((c) => c.motivo === "rodizio")).toBe(true);
+    expect(ordenado(handlesDe([...p.contas, ...p.fora]))).toEqual(
+      ordenado([...DEFAULT_X_WATCHLIST, ...X_WATCHLIST_BANCO])
+    );
+  });
+
+  it("metade arredonda para cima, e conta que saiu da lista não ocupa vaga na frente", () => {
+    const p = plano({
+      maxContas: 5,
+      pendentes: ["contaquesaiu", "outraquesaiu", "xai", "minchoi", "OpenAI", "mreflow"],
+    });
+    expect(p.contas).toHaveLength(5);
+    expect(p.contas.slice(0, 3)).toEqual([
+      { handle: "xai", origem: "semente", motivo: "pendente" },
+      { handle: "minchoi", origem: "semente", motivo: "pendente" },
+      { handle: "OpenAI", origem: "semente", motivo: "pendente" },
+    ]);
+    expect(p.contas.slice(3).every((c) => c.motivo === "rodizio")).toBe(true);
+  });
+
+  it("na varredura completa não há limite (ela lê todas); no rodízio SEM teto vale metade da lista", () => {
+    const pendentes = DEFAULT_X_WATCHLIST.slice(0, 16);
+    const completa = plano({ completa: true, pendentes });
+    expect(handlesDe(completa.contas.slice(0, 16))).toEqual(pendentes);
+    expect(completa.contas.slice(0, 16).every((c) => c.motivo === "pendente")).toBe(true);
+    expect(completa.contas[16].motivo).toBe("completa");
+
+    const semTeto = plano({ completa: false, maxContas: 0, pendentes });
+    expect(handlesDe(semTeto.contas.slice(0, 13))).toEqual(pendentes.slice(0, 13));
+    expect(semTeto.contas.filter((c) => c.motivo === "pendente")).toHaveLength(13);
+  });
+
+  it("a pendente que não coube na varredura CONTINUA pendente, com a vez que tinha", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const fx = fxFalso(() => "ok");
+    const { leitura } = await readXWatchlist({
+      sementes: ["a", "b", "c", "d", "e", "f", "g", "h"],
+      banco: [],
+      nowMs: NOW_MS,
+      completa: false,
+      quentes: [],
+      seed: 11,
+      maxContas: 4,
+      pendentes: ["h", "g", "f", "e", "d"],
+      sleep: fx.sleep,
+      fetchFn: fx.fetchFn,
+    });
+    // Teto de 4: duas vagas na frente (h, g); as outras duas saem do rodízio.
+    expect(leitura.contas).toHaveLength(4);
+    expect(leitura.contas.slice(0, 2)).toMatchObject([
+      { handle: "h", motivo: "pendente", lida: true },
+      { handle: "g", motivo: "pendente", lida: true },
+    ]);
+    // f, e, d: quem o rodízio não sorteou segue na fila, na mesma ordem.
+    const lidas = new Set(handlesDe(leitura.contas));
+    const aindaNaFila = ["f", "e", "d"].filter((h) => !lidas.has(h));
+    expect(aindaNaFila.length).toBeGreaterThan(0);
+    expect(leitura.pendentes).toEqual(aindaNaFila);
+  });
+
+  it("quem ficou sem TENTATIVA passa na frente de quem foi tentada e falhou — e é lida primeiro na varredura seguinte", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const sementes = ["a", "b", "c", "d"];
+    // 1ª varredura: a e b travam e o orçamento acaba antes de c e d.
+    const relogio = relogioFalso();
+    const primeira = fxFalso(() => "cai", relogio);
+    const antes = await readXWatchlist({
+      sementes,
+      banco: [],
+      nowMs: NOW_MS,
+      budgetMs: 40_000,
+      sleep: primeira.sleep,
+      fetchFn: primeira.fetchFn,
+      agora: relogio.agora,
+    });
+    expect(antes.leitura.contas.map((c) => [c.handle, c.tentativas])).toEqual([
+      ["a", 2],
+      ["b", 2],
+      ["c", 0],
+      ["d", 0],
+    ]);
+    expect(antes.leitura.pendentes).toEqual(["c", "d", "a", "b"]);
+
+    // 2ª varredura, com as pendentes devolvidas: começa pelo fim da fila de antes.
+    const seguinte = fxFalso(() => "ok");
+    await readXWatchlist({
+      sementes,
+      banco: [],
+      nowMs: NOW_MS,
+      pendentes: antes.leitura.pendentes,
+      sleep: seguinte.sleep,
+      fetchFn: seguinte.fetchFn,
+    });
+    expect(seguinte.requisicoes()).toEqual(["c/statuses", "d/statuses", "a/statuses", "b/statuses"]);
+  });
+});
+
+describe("Fase 14 (1b, revisão) — handle torto na lista não desloca as contas seguintes", () => {
+  beforeEach(envsPadrao);
+  afterEach(limpar);
+
+  it("o plano e a leitura limpam o handle do MESMO jeito: '@@' e '@ @' somem nos dois", async () => {
+    const lista = ["a", "@@", "@@b", "@ @", " @ c "];
+    const p = planXWatchlistSweep({
+      sementes: lista,
+      completa: true,
+      seed: 1,
+      maxContas: 0,
+      bancoPorVarredura: 0,
+    });
+    expect(handlesDe(p.contas)).toEqual(["a", "b", "c"]);
+
+    const fx = fxFalso(() => "ok");
+    const lidas = await fetchFxTimelinesPaced(lista, { sleep: fx.sleep, fetchFn: fx.fetchFn });
+    expect(lidas.map((r) => r.handle)).toEqual(["a", "b", "c"]);
+    expect(fx.requisicoes()).toEqual(["a/statuses", "b/statuses", "c/statuses"]);
+  });
+
+  it("'@@' no meio de VIRAL_X_WATCHLIST: cada conta fica com a PRÓPRIA leitura", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    // Era o defeito: o plano guardava "@" (tirava um @ só), a leitura pulava a
+    // entrada, e dali em diante cada conta recebia a leitura da vizinha — "@"
+    // aparecia como a conta que falhou, b como lida e c como "sem resposta".
+    const fx = fxFalso((handle) => (handle === "b" ? 404 : { pagina: paginaComVideo(handle) }));
+    const { candidatos, leitura } = await readXWatchlist({
+      sementes: ["a", "@@", "b", "c"],
+      banco: [],
+      nowMs: NOW_MS,
+      sleep: fx.sleep,
+      fetchFn: fx.fetchFn,
+    });
+    expect(leitura.contas.map((c) => [c.handle, c.lida, c.tentativas, c.candidatos])).toEqual([
+      ["a", true, 1, 1],
+      ["b", false, 4, 0],
+      ["c", true, 1, 1],
+    ]);
+    expect(leitura.pendentes).toEqual(["b"]);
+    expect(candidatos.map((c) => c.author)).toEqual(["@a", "@c"]);
+  });
+});
+
+describe("Fase 14 (1b, revisão) — com X_TRENDS_ONLY=off o banco de contas desliga sozinho", () => {
+  beforeEach(envsPadrao);
+  afterEach(limpar);
+
+  async function ler(opcoes: Parameters<typeof readXWatchlist>[0] = {}) {
+    const fx = fxFalso(() => "ok");
+    const { leitura } = await readXWatchlist({
+      sementes: ["semA", "semB"],
+      nowMs: NOW_MS,
+      sleep: fx.sleep,
+      fetchFn: fx.fetchFn,
+      ...opcoes,
+    });
+    return { leitura, requisicoes: fx.requisicoes() };
+  }
+
+  it("regime padrão (X_TRENDS_ONLY ligado): a varredura lê as sementes e o banco", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    for (const valor of ["", "on"]) {
+      vi.stubEnv("X_TRENDS_ONLY", valor);
+      const { leitura } = await ler();
+      expect(leitura.contas.filter((c) => c.origem === "banco")).toHaveLength(
+        X_WATCHLIST_BANCO.length
+      );
+    }
+  });
+
+  it("X_TRENDS_ONLY=off: só as sementes — sem o filtro de tema, o post de conta em teste iria direto ao juiz", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.stubEnv("X_TRENDS_ONLY", "off");
+    for (const completa of [true, false]) {
+      const { leitura, requisicoes } = await ler({ completa, quentes: [], seed: 3 });
+      expect(ordenado(requisicoes), `completa=${completa}`).toEqual([
+        "semA/statuses",
+        "semB/statuses",
+      ]);
+      expect(leitura.contas.every((c) => c.origem === "semente")).toBe(true);
+      expect(leitura.fora).toEqual([]);
+    }
+    // Nem a conta do banco que tinha ficado pendente volta.
+    const comPendente = await ler({ pendentes: ["LumaLabsAI"] });
+    expect(handlesDe(comPendente.leitura.contas)).toEqual(["semA", "semB"]);
+    expect(comPendente.leitura.pendentes).toEqual([]);
+  });
+
+  it("a cota pedida pelo chamador vence (quem liga o banco à mão sabe o regime)", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.stubEnv("X_TRENDS_ONLY", "off");
+    const { leitura } = await ler({ completa: false, quentes: [], bancoPorVarredura: 2 });
+    expect(leitura.contas.filter((c) => c.origem === "banco")).toHaveLength(2);
+  });
+
+  it("o leitor lê a MESMA env do kill-switch do M-239", () => {
+    expect(X_TRENDS_ONLY_ENV).toBe("X_TRENDS_ONLY");
+    const leitor = readFileSync(join(process.cwd(), "src/intelligence/x-watchlist.ts"), "utf8");
+    expect(leitor).toContain(`envFlag("${X_TRENDS_ONLY_ENV}", true)`);
+  });
+});
+
+describe("Fase 14 (1b, revisão) — a pauta de comentários tem modo e orçamento próprios", () => {
+  beforeEach(envsPadrao);
+  afterEach(limpar);
+
+  it("os valores: modo alternado fixo e 120 s (menos que os 300 s da varredura)", () => {
+    expect([X_AGENDA_READ_MODE, X_AGENDA_BUDGET_MS]).toEqual(["alternado", 120_000]);
+    expect(X_AGENDA_BUDGET_MS).toBeLessThan(X_SWEEP_BUDGET_MS_DEFAULT);
+  });
+
+  it("as flags do radar não mexem na pauta: VIRAL_X_READ_MODE=media não tira o post de texto e VIRAL_X_SWEEP_BUDGET_MS=0 não tira a 2ª passada", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.stubEnv("VIRAL_X_PACE_MS", "0");
+    vi.stubEnv("VIRAL_X_READ_MODE", "media");
+    vi.stubEnv("VIRAL_X_SWEEP_BUDGET_MS", "0");
+    // perfilA: um post de TEXTO, que só o /statuses traz. perfilB: falha sempre.
+    const soTexto = {
+      code: 200,
+      results: [
+        {
+          id: "2127474840118702200",
+          url: "https://x.com/perfilA/status/2127474840118702200",
+          text: "The new reasoning model now plans a whole week of meals from a single photo of your fridge.",
+          author: { screen_name: "perfilA" },
+          created_timestamp: Math.floor(NOW_MS / 1000) - 3 * 3_600,
+          views: 90_000,
+          likes: 2_000,
+          replying_to: null,
+        },
+      ],
+    };
+    const urls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string | URL | Request) => {
+        const [, handle, endpoint] = /profile\/([^/]+)\/(statuses|media)$/.exec(String(url)) ?? [];
+        urls.push(`${handle}/${endpoint}`);
+        if (handle === "perfilB") return nf();
+        return new Response(
+          JSON.stringify(endpoint === "statuses" ? soTexto : { code: 200, results: [] })
+        );
+      })
+    );
+    const out = await fetchXAgendaCandidates({
+      handles: ["perfilA", "perfilB"],
+      nowMs: NOW_MS,
+      minViews: 15_000,
+      minLikes: 300,
+    });
+    expect(urls).toEqual([
+      "perfilA/statuses", // com VIRAL_X_READ_MODE=media valendo aqui, seria perfilA/media
+      "perfilB/statuses",
+      "perfilB/media",
+      "perfilB/statuses", // 2ª passada
+      "perfilB/media",
+    ]);
+    expect(out.map((c) => [c.sourcePlatform, c.author])).toEqual([["x-text", "@perfilA"]]);
+  });
+
+  it("a leitura da pauta para em 120 s: os 300 s da varredura não valem aqui", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.stubEnv("VIRAL_X_PACE_MS", "0");
+    // Relógio de mentira no Date.now (a pauta não recebe relógio): cada
+    // requisição trava os 8 s do timeout.
+    let t = NOW_MS;
+    vi.spyOn(Date, "now").mockImplementation(() => t);
+    const fetchGlobal = vi.fn(async () => {
+      t += X_FETCH_TIMEOUT_MS;
+      throw new Error("timeout");
+    });
+    vi.stubGlobal("fetch", fetchGlobal);
+    const out = await fetchXAgendaCandidates({
+      handles: Array.from({ length: 18 }, (_, i) => `perfil${i}`),
+      nowMs: NOW_MS,
+    });
+    expect(out).toEqual([]);
+    expect(t - NOW_MS).toBeLessThanOrEqual(X_AGENDA_BUDGET_MS);
+    // 120 s ÷ 8 s por requisição = 15. Com os 300 s do radar seriam 37.
+    expect(fetchGlobal).toHaveBeenCalledTimes(15);
+  });
+});
+
+// ─── A VARREDURA COM MEMÓRIA ──────────────────────────────────────────────
+
+/** Uma linha de x_watchlist_sweeps, como recordXSweep grava. */
+interface LinhaDaMemoria {
+  userId: string;
+  ranAt: Date;
+  fullSweep: boolean;
+  seed: number;
+  accounts: number;
+  accountsRead: number;
+  candidates: number;
+  durationMs: number;
+  summary: string;
+  pending: string;
+}
+
+/**
+ * Tabela x_watchlist_sweeps de mentira: o que uma varredura grava, a seguinte
+ * lê — com o filtro DE VERDADE da consulta (dono e janela), tirado do SQL que
+ * o Drizzle monta.
+ */
+function memoriaFalsa(iniciais: Array<Partial<LinhaDaMemoria>> = []) {
+  const linhas = iniciais.map((l) => ({ ...l })) as LinhaDaMemoria[];
+  mockSweepsWhere.mockImplementation(async (filtro: never) => {
+    const [userId, desde] = new PgDialect().sqlToQuery(filtro).params as [string, string];
+    return linhas
+      .filter((l) => l.userId === userId && l.ranAt.getTime() >= Date.parse(desde))
+      .map((l) => ({ ...l }));
+  });
+  mockSweepsInsert.mockImplementation(async (linha: LinhaDaMemoria) => {
+    linhas.push({ ...linha });
+  });
+  return linhas;
+}
+
+const DONO = "user-dono";
+/** 01/12/2026 05:30 de Brasília — a varredura das 08:30 UTC. */
+const DIA_0830 = Date.UTC(2026, 11, 1, 8, 30, 0);
+const HORA = 3_600_000;
+
+describe("Fase 14 (1b, revisão) — memória das varreduras (tabela x_watchlist_sweeps)", () => {
+  beforeEach(envsPadrao);
+  afterEach(limpar);
+
+  const linha = (o: Partial<LinhaDaMemoria>): Partial<LinhaDaMemoria> => ({
+    userId: DONO,
+    fullSweep: false,
+    pending: "[]",
+    ...o,
+  });
+
+  it("loadXSweepState: pendentes da varredura MAIS RECENTE, a completa de hoje e a rodada — pelo dia de Brasília", async () => {
+    memoriaFalsa([
+      // Ontem (BRT): a completa de ontem não vale para hoje.
+      linha({ ranAt: new Date(DIA_0830 - 20 * HORA), fullSweep: true, pending: '["velha"]' }),
+      // 01:30 UTC de hoje = 22:30 de ONTEM em Brasília.
+      linha({ ranAt: new Date(DIA_0830 - 7 * HORA), pending: '["OpenAI","@xai"," "]' }),
+    ]);
+    // Às 08:30 UTC (05:30 BRT) ainda não houve varredura hoje.
+    expect(await loadXSweepState(DONO, DIA_0830)).toEqual({
+      pendentes: ["OpenAI", "xai"],
+      completaHoje: false,
+      rodadasHoje: 0,
+    });
+  });
+
+  it("loadXSweepState: depois da completa de hoje, as seguintes são rodadas 1, 2…", async () => {
+    const linhas = memoriaFalsa([
+      linha({ ranAt: new Date(DIA_0830), fullSweep: true, pending: '["minchoi"]' }),
+    ]);
+    expect(await loadXSweepState(DONO, DIA_0830 + 4 * HORA)).toEqual({
+      pendentes: ["minchoi"],
+      completaHoje: true,
+      rodadasHoje: 1,
+    });
+    // A das 01:30 UTC do dia seguinte ainda é o MESMO dia de Brasília (22:30).
+    linhas.push(linha({ ranAt: new Date(DIA_0830 + 4 * HORA), pending: "[]" }) as LinhaDaMemoria);
+    expect(await loadXSweepState(DONO, DIA_0830 + 17 * HORA)).toEqual({
+      pendentes: [],
+      completaHoje: true,
+      rodadasHoje: 2,
+    });
+    // 08:30 UTC do dia seguinte: outro dia — a completa volta a ser devida.
+    expect(await loadXSweepState(DONO, DIA_0830 + 24 * HORA)).toMatchObject({
+      completaHoje: false,
+      rodadasHoje: 0,
+    });
+  });
+
+  it("loadXSweepState: a consulta é do DONO informado e das últimas 48 h — linha de outra conta não entra", async () => {
+    memoriaFalsa([
+      linha({ userId: "cliente-1", ranAt: new Date(DIA_0830 - HORA), fullSweep: true, pending: '["x"]' }),
+      // Mais velha que a janela da memória.
+      linha({ ranAt: new Date(DIA_0830 - (X_SWEEP_MEMORY_HOURS + 1) * HORA), pending: '["antiga"]' }),
+    ]);
+    expect(await loadXSweepState(DONO, DIA_0830)).toEqual({
+      pendentes: [],
+      completaHoje: false,
+      rodadasHoje: 0,
+    });
+    expect(mockSweepsWhere).toHaveBeenCalledTimes(1);
+    const consulta = new PgDialect().sqlToQuery(mockSweepsWhere.mock.calls[0][0]);
+    expect(consulta.sql).toBe(
+      '("x_watchlist_sweeps"."user_id" = $1 and "x_watchlist_sweeps"."ran_at" >= $2)'
+    );
+    expect(consulta.params).toEqual([
+      DONO,
+      new Date(DIA_0830 - X_SWEEP_MEMORY_HOURS * HORA).toISOString(),
+    ]);
+    // E a de um cliente só leria as próprias linhas (ele nem tem varredura).
+    await loadXSweepState("cliente-1", DIA_0830);
+    const doCliente = new PgDialect().sqlToQuery(mockSweepsWhere.mock.calls[1][0]);
+    expect(doCliente.params[0]).toBe("cliente-1");
+    expect(doCliente.params).not.toContain(DONO);
+  });
+
+  it("loadXSweepState: `pending` ilegível vira lista vazia (nunca lança)", async () => {
+    for (const pending of ["não é json", '{"a":1}', "null", ""]) {
+      memoriaFalsa([linha({ ranAt: new Date(DIA_0830 - HORA), pending })]);
+      expect((await loadXSweepState(DONO, DIA_0830))?.pendentes, pending).toEqual([]);
+    }
+  });
+
+  it("recordXSweep: grava uma linha com o tipo, a semente, a duração, o resumo e as pendentes na ordem", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const linhas = memoriaFalsa();
+    const relogio = relogioFalso();
+    const fx = fxFalso((handle) => (handle === "b" ? 404 : { pagina: paginaComVideo(handle) }), relogio);
+    const { leitura } = await readXWatchlist({
+      sementes: ["a", "b", "c"],
+      banco: [],
+      nowMs: DIA_0830,
+      seed: 77,
+      sleep: fx.sleep,
+      fetchFn: fx.fetchFn,
+      agora: relogio.agora,
+    });
+    await recordXSweep(DONO, leitura, DIA_0830);
+    expect(mockSweepsInsert).toHaveBeenCalledTimes(1);
+    expect(mockSweepsInsert.mock.calls[0][1]).toBe("x_watchlist_sweeps");
+    expect(linhas).toEqual([
+      {
+        userId: DONO,
+        ranAt: new Date(DIA_0830),
+        fullSweep: true,
+        seed: 77,
+        accounts: 3,
+        accountsRead: 2,
+        candidates: 2,
+        durationMs: leitura.duracaoMs,
+        summary: formatFxReadSummary(leitura.resumo),
+        pending: '["b"]',
+      },
+    ]);
+    expect(linhas[0].durationMs).toBeGreaterThan(0);
+    expect(linhas[0].summary).toContain("2/3 contas lidas");
+  });
+
+  it("sem a tabela (migration não aplicada): leitura devolve null e gravação só avisa — nada lança", async () => {
+    const aviso = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const semTabela = new Error('relation "x_watchlist_sweeps" does not exist');
+    mockSweepsWhere.mockRejectedValue(semTabela);
+    mockSweepsInsert.mockRejectedValue(semTabela);
+    expect(await loadXSweepState(DONO, DIA_0830)).toBeNull();
+    await expect(
+      recordXSweep(DONO, { contas: [], pendentes: [], resumo: summarizeFxReads([]) } as unknown as XWatchlistLeitura, DIA_0830)
+    ).resolves.toBeUndefined();
+    expect(aviso).toHaveBeenCalledWith(expect.stringContaining("leitura de x_watchlist_sweeps falhou"));
+    expect(aviso).toHaveBeenCalledWith(expect.stringContaining("gravação em x_watchlist_sweeps falhou"));
+  });
+});
+
+describe("Fase 14 (1b, revisão) — runXWatchlistSweep: a varredura que a task chama", () => {
+  beforeEach(() => {
+    envsPadrao();
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+  afterEach(limpar);
+
+  it("a varredura seguinte COMEÇA pela conta que falhou na anterior", async () => {
+    const linhas = memoriaFalsa();
+    const sementes = ["a", "b", "c", "d"];
+    // 1ª do dia: c falha nas duas passadas.
+    const primeira = fxFalso((handle) => (handle === "c" ? 404 : "ok"));
+    const antes = await runXWatchlistSweep({
+      userId: DONO,
+      sementes,
+      banco: [],
+      nowMs: DIA_0830,
+      sleep: primeira.sleep,
+      fetchFn: primeira.fetchFn,
+    });
+    expect(antes.leitura).toMatchObject({ completa: true, pendentes: ["c"] });
+    expect(primeira.requisicoes().slice(0, 2)).toEqual(["a/statuses", "b/statuses"]);
+    expect(linhas).toHaveLength(1);
+    expect(linhas[0]).toMatchObject({ userId: DONO, fullSweep: true, pending: '["c"]' });
+
+    // 4 horas depois: ninguém passou as pendentes — elas vêm da memória.
+    const seguinte = fxFalso(() => "ok");
+    const depois = await runXWatchlistSweep({
+      userId: DONO,
+      sementes,
+      banco: [],
+      nowMs: DIA_0830 + 4 * HORA,
+      quentes: [],
+      sleep: seguinte.sleep,
+      fetchFn: seguinte.fetchFn,
+    });
+    expect(seguinte.requisicoes()[0]).toBe("c/statuses");
+    expect(depois.leitura.contas[0]).toMatchObject({ handle: "c", motivo: "pendente", lida: true });
+    expect(depois.leitura).toMatchObject({ completa: false, pendentes: [] });
+    expect(linhas).toHaveLength(2);
+    expect(linhas[1]).toMatchObject({ fullSweep: false, pending: "[]" });
+    // O log da varredura diz o tipo e quantas pendentes passaram na frente.
+    const logs = vi.mocked(console.log).mock.calls.map((c) => String(c[0]));
+    expect(logs.filter((l) => l.includes("[x-watchlist] varredura"))).toEqual([
+      expect.stringContaining("varredura completa (4 sementes + 0 do banco):"),
+      expect.stringContaining("varredura de rodízio (4 sementes + 0 do banco, pendentes na frente: 1):"),
+    ]);
+  });
+
+  it("a 1ª do dia é COMPLETA, as outras são de RODÍZIO com a semente deslocada pela rodada; no dia seguinte, completa de novo", async () => {
+    memoriaFalsa();
+    const sementes = ["a", "b", "c", "d", "e", "f"];
+    // As horas do cron da Etapa 1 (UTC): 08:30, 12:30, 16:30, 19:30, 22:30 e
+    // 01:30 — esta última ainda é o mesmo dia de Brasília (22:30).
+    const horas = [0, 4, 8, 11, 14, 17, 24].map((h) => DIA_0830 + h * HORA);
+    const leituras = [];
+    for (const nowMs of horas) {
+      const fx = fxFalso(() => "ok");
+      const { leitura } = await runXWatchlistSweep({
+        userId: DONO,
+        sementes,
+        banco: [],
+        nowMs,
+        quentes: [],
+        sleep: fx.sleep,
+        fetchFn: fx.fetchFn,
+      });
+      leituras.push(leitura);
+    }
+    expect(leituras.map((l) => l.completa)).toEqual([true, false, false, false, false, false, true]);
+    // A semente: janela de 6 h + a rodada do dia.
+    expect(leituras.map((l) => l.seed)).toEqual(
+      horas.map((nowMs, i) => rotationWindowIndex(new Date(nowMs)) + (i === 6 ? 0 : i))
+    );
+    // 12:30 e 16:30 UTC caem na MESMA janela de 6 h: sem a rodada, sorteariam o
+    // mesmo rodízio.
+    expect(rotationWindowIndex(new Date(horas[1]))).toBe(rotationWindowIndex(new Date(horas[2])));
+    expect(leituras[1].seed).not.toBe(leituras[2].seed);
+    expect(new Set(leituras.slice(0, 6).map((l) => l.seed)).size).toBe(6);
+  });
+
+  it("`completa: true` força a completa (o 'Vasculhar agora' do painel) e `seedOffset` desloca a semente (a guarda passa 1)", async () => {
+    const ler = async (o: { completa?: boolean; seedOffset?: number }) => {
+      // A completa de hoje já rodou e deixou `b` sem leitura.
+      memoriaFalsa([
+        { userId: DONO, ranAt: new Date(DIA_0830), fullSweep: true, pending: '["b"]' },
+      ]);
+      const fx = fxFalso(() => "ok");
+      const { leitura } = await runXWatchlistSweep({
+        userId: DONO,
+        sementes: ["a", "b", "c"],
+        banco: [],
+        nowMs: DIA_0830 + 2 * HORA,
+        quentes: [],
+        sleep: fx.sleep,
+        fetchFn: fx.fetchFn,
+        ...o,
+      });
+      return { leitura, requisicoes: fx.requisicoes() };
+    };
+    const janela = rotationWindowIndex(new Date(DIA_0830 + 2 * HORA));
+    // A completa de hoje já rodou: a guarda faz rodízio, com a semente dela.
+    const daGuarda = await ler({ seedOffset: 1 });
+    expect(daGuarda.leitura).toMatchObject({ completa: false, seed: janela + 1 + 1 });
+    // O dono pediu: lê todas, na ordem da lista — com a pendente na frente.
+    const manual = await ler({ completa: true });
+    expect(manual.leitura.completa).toBe(true);
+    expect(manual.requisicoes).toEqual(["b/statuses", "a/statuses", "c/statuses"]);
+  });
+
+  it("o caso da revisão: o fim de fila que ficou sem tentativa volta para a FRENTE", async () => {
+    memoriaFalsa();
+    // 1ª do dia com tudo travado em 8 s: o orçamento acaba na 14ª conta e
+    // ficam sem tentativa as 4 últimas sementes e o banco inteiro.
+    const relogio = relogioFalso();
+    const travado = fxFalso(() => "cai", relogio);
+    const antes = await runXWatchlistSweep({
+      userId: DONO,
+      nowMs: DIA_0830,
+      sleep: travado.sleep,
+      fetchFn: travado.fetchFn,
+      agora: relogio.agora,
+    });
+    const semTentativa = [
+      "GeminiApp",
+      "perplexity_ai",
+      "claudeai",
+      "Deevid_AI",
+      ...X_WATCHLIST_BANCO,
+    ];
+    expect(
+      antes.leitura.contas.filter((c) => c.tentativas === 0).map((c) => c.handle)
+    ).toEqual(semTentativa);
+    // Quem não foi tentada vem antes de quem falhou.
+    expect(antes.leitura.pendentes.slice(0, 11)).toEqual(semTentativa);
+    expect(antes.leitura.pendentes).toHaveLength(25);
+
+    // Varredura seguinte (rodízio): antes do ajuste o fim de fila era sempre
+    // o mesmo; agora é por ele que a leitura começa.
+    const seguinte = fxFalso(() => "ok");
+    const depois = await runXWatchlistSweep({
+      userId: DONO,
+      nowMs: DIA_0830 + 4 * HORA,
+      quentes: [],
+      sleep: seguinte.sleep,
+      fetchFn: seguinte.fetchFn,
+    });
+    expect(depois.leitura.completa).toBe(false);
+    // As 4 sementes e 6 contas do banco (a cota do rodízio) que tinham ficado
+    // sem tentativa são as 10 primeiras requisições.
+    expect(seguinte.requisicoes().slice(0, 10)).toEqual(
+      semTentativa.slice(0, 10).map((h) => `${h}/statuses`)
+    );
+    expect(depois.leitura.contas.slice(0, 10).every((c) => c.motivo === "pendente")).toBe(true);
+    // A 7ª do banco não coube na cota desta varredura: continua na fila.
+    expect(depois.leitura.contas).toHaveLength(24);
+    expect(depois.leitura.pendentes).toEqual(["aisearchio"]);
+  });
+
+  it("um dia de 6 varreduras, no pior caso (tudo travado): 300 s na completa e no máximo 150 s em cada uma das outras", async () => {
+    const linhas = memoriaFalsa();
+    const duracoes: number[] = [];
+    for (const h of [0, 4, 8, 11, 14, 17]) {
+      const relogio = relogioFalso();
+      const fx = fxFalso(() => "cai", relogio);
+      const { leitura } = await runXWatchlistSweep({
+        userId: DONO,
+        nowMs: DIA_0830 + h * HORA,
+        quentes: [],
+        sleep: fx.sleep,
+        fetchFn: fx.fetchFn,
+        agora: relogio.agora,
+      });
+      duracoes.push(leitura.duracaoMs);
+    }
+    expect(duracoes[0]).toBe(291_500);
+    for (const d of duracoes.slice(1)) expect(d).toBeLessThanOrEqual(X_ROTATION_BUDGET_MS_DEFAULT);
+    const total = duracoes.reduce((a, b) => a + b, 0);
+    expect(total).toBeLessThanOrEqual(X_SWEEP_BUDGET_MS_DEFAULT + 5 * X_ROTATION_BUDGET_MS_DEFAULT);
+    // Antes do ajuste eram 6 × 291,5 s (toda varredura era completa).
+    expect(total).toBeLessThan(6 * 291_500 * 0.65);
+    // A duração real de cada varredura fica gravada — é o que se confere em
+    // produção antes de ligar as 6 varreduras.
+    expect(linhas.map((l) => l.durationMs)).toEqual(duracoes);
+    expect(linhas.map((l) => l.fullSweep)).toEqual([true, false, false, false, false, false]);
+  });
+
+  it("a memória é do dono: lê e grava só as linhas do userId informado", async () => {
+    const linhas = memoriaFalsa([
+      // Linha de OUTRA conta, de hoje e completa: não pode fazer a do dono virar rodízio.
+      { userId: "cliente-1", ranAt: new Date(DIA_0830 - HORA), fullSweep: true, pending: '["b"]' },
+    ]);
+    const fx = fxFalso(() => "ok");
+    const { leitura } = await runXWatchlistSweep({
+      userId: DONO,
+      sementes: ["a", "b", "c"],
+      banco: [],
+      nowMs: DIA_0830,
+      sleep: fx.sleep,
+      fetchFn: fx.fetchFn,
+    });
+    expect(leitura.completa).toBe(true);
+    expect(fx.requisicoes()).toEqual(["a/statuses", "b/statuses", "c/statuses"]);
+    expect(linhas.map((l) => l.userId)).toEqual(["cliente-1", DONO]);
+    for (const [filtro] of mockSweepsWhere.mock.calls) {
+      expect(new PgDialect().sqlToQuery(filtro).params[0]).toBe(DONO);
+    }
+  });
+
+  it("sem a tabela (migration não aplicada), a varredura é a de antes: completa, sem pendentes — e não lança", async () => {
+    const semTabela = new Error('relation "x_watchlist_sweeps" does not exist');
+    mockSweepsWhere.mockRejectedValue(semTabela);
+    mockSweepsInsert.mockRejectedValue(semTabela);
+    const requisicoesDe = async (ler: (fx: ReturnType<typeof fxFalso>) => Promise<unknown>) => {
+      const fx = fxFalso((handle) => (handle === "semB" ? 404 : "ok"));
+      await ler(fx);
+      return fx.requisicoes();
+    };
+    const comMemoriaQuebrada = await requisicoesDe((fx) =>
+      runXWatchlistSweep({
+        userId: DONO,
+        sementes: ["semA", "semB"],
+        nowMs: DIA_0830,
+        sleep: fx.sleep,
+        fetchFn: fx.fetchFn,
+      })
+    );
+    const daCasca = await requisicoesDe((fx) =>
+      readXWatchlist({
+        sementes: ["semA", "semB"],
+        nowMs: DIA_0830,
+        sleep: fx.sleep,
+        fetchFn: fx.fetchFn,
+      })
+    );
+    expect(comMemoriaQuebrada).toEqual(daCasca);
+    expect(comMemoriaQuebrada).toHaveLength(2 + 3 + X_WATCHLIST_BANCO.length);
+  });
+
+  it("VIRAL_X_SWEEP_MEMORY=off: a casca de antes — toda varredura completa, sem ler nem gravar a memória", async () => {
+    vi.stubEnv("VIRAL_X_SWEEP_MEMORY", "off");
+    memoriaFalsa([
+      { userId: DONO, ranAt: new Date(DIA_0830), fullSweep: true, pending: '["c"]' },
+    ]);
+    const fx = fxFalso(() => "ok");
+    const { leitura } = await runXWatchlistSweep({
+      userId: DONO,
+      sementes: ["a", "b", "c"],
+      banco: [],
+      nowMs: DIA_0830 + 4 * HORA,
+      seedOffset: 1,
+      sleep: fx.sleep,
+      fetchFn: fx.fetchFn,
+    });
+    expect(leitura).toMatchObject({
+      completa: true,
+      seed: rotationWindowIndex(new Date(DIA_0830 + 4 * HORA)) + 1,
+    });
+    expect(fx.requisicoes()).toEqual(["a/statuses", "b/statuses", "c/statuses"]);
+    expect(mockSweepsWhere).not.toHaveBeenCalled();
+    expect(mockSweepsInsert).not.toHaveBeenCalled();
+    expect(mockWhere).not.toHaveBeenCalled();
+  });
+
+  it("na varredura de rodízio as contas quentes saem do banco de dados do DONO", async () => {
+    memoriaFalsa([{ userId: DONO, ranAt: new Date(DIA_0830), fullSweep: true, pending: "[]" }]);
+    mockWhere.mockResolvedValue([{ author: "@e" }]);
+    const fx = fxFalso(() => "ok");
+    const { leitura } = await runXWatchlistSweep({
+      userId: DONO,
+      sementes: ["a", "b", "c", "d", "e"],
+      banco: [],
+      nowMs: DIA_0830 + 4 * HORA,
+      sleep: fx.sleep,
+      fetchFn: fx.fetchFn,
+    });
+    expect(leitura.contas[0]).toMatchObject({ handle: "e", motivo: "quente" });
+    expect(mockWhere).toHaveBeenCalledTimes(1);
+    expect(new PgDialect().sqlToQuery(mockWhere.mock.calls[0][0]).params[0]).toBe(DONO);
+  });
+});
+
 // "Conta de cliente não é afetada": como no item 1a, o leitor não recebe conta
 // nenhuma — só é alcançável por tasks do dono do radar (contrato estático em
 // x-watchlist.test.ts). O que este bloco acrescenta: o que nasceu no 1b
-// (varredura, banco, rodízio, quentes e as quatro flags) não aparece em task
+// (varredura, banco, rodízio, quentes, memória e as flags) não aparece em task
 // nenhuma que roda para clientes, e as flags só são lidas no leitor.
 describe("Fase 14 (1b) — escopo: banco, rodízio e flags não chegam a conta de cliente", () => {
   const RAIZ = process.cwd();
@@ -1484,14 +2534,19 @@ describe("Fase 14 (1b) — escopo: banco, rodízio e flags não chegam a conta d
       .split("\n")
       .filter((linha) => !/^\s*(\/\/|\/\*|\*)/.test(linha))
       .join("\n");
+  // As quatro flags do 1b e as duas do ajuste da revisão.
   const FLAGS_DO_1B =
-    /VIRAL_X_(?:READ_MODE|SWEEP_BUDGET_MS|MAX_ACCOUNTS_PER_SWEEP|BANK_PER_SWEEP)/;
+    /VIRAL_X_(?:READ_MODE|SWEEP_BUDGET_MS|MAX_ACCOUNTS_PER_SWEEP|BANK_PER_SWEEP|ROTATION_BUDGET_MS|SWEEP_MEMORY)/;
+  /** A memória da varredura (tabela nova do ajuste da revisão). */
+  const MEMORIA_DA_VARREDURA = /xWatchlistSweeps|x_watchlist_sweeps/;
   const NASCEU_NO_1B = new RegExp(
-    `${FLAGS_DO_1B.source}|readXWatchlist|planXWatchlistSweep|loadHotXAuthors|X_WATCHLIST_BANCO`
+    `${FLAGS_DO_1B.source}|readXWatchlist|runXWatchlistSweep|loadXSweepState|recordXSweep|` +
+      `planXWatchlistSweep|loadHotXAuthors|X_WATCHLIST_BANCO|${MEMORIA_DA_VARREDURA.source}`
   );
 
-  it("as quatro flags só são lidas no leitor", () => {
-    const leem: string[] = [];
+  /** Arquivos .ts de src/ e trigger/ (fora os testes) cujo CÓDIGO casa com o padrão. */
+  function arquivosQueUsam(padrao: RegExp): string[] {
+    const achados: string[] = [];
     const varrer = (dir: string) => {
       for (const nome of readdirSync(join(RAIZ, dir))) {
         if (nome === "node_modules" || nome === "__tests__") continue;
@@ -1500,15 +2555,51 @@ describe("Fase 14 (1b) — escopo: banco, rodízio e flags não chegam a conta d
         else if (
           nome.endsWith(".ts") &&
           !nome.endsWith(".test.ts") &&
-          FLAGS_DO_1B.test(codigo(rel))
+          padrao.test(codigo(rel))
         ) {
-          leem.push(rel);
+          achados.push(rel);
         }
       }
     };
     varrer("src");
     varrer("trigger");
-    expect(leem).toEqual(["src/intelligence/x-watchlist.ts"]);
+    return achados;
+  }
+
+  it("as flags do 1b (e as do ajuste da revisão) só são lidas no leitor", () => {
+    expect(arquivosQueUsam(FLAGS_DO_1B)).toEqual(["src/intelligence/x-watchlist.ts"]);
+  });
+
+  it("a tabela da memória só existe no espelho do schema e no leitor", () => {
+    expect(arquivosQueUsam(MEMORIA_DA_VARREDURA)).toEqual([
+      "src/db/schema.ts",
+      "src/intelligence/x-watchlist.ts",
+    ]);
+    // Tabela nova, sem coluna nova em tabela existente — e a migration existe.
+    const migration = ler("web/drizzle/0025_fase14_x_watchlist_sweeps.sql");
+    expect(migration).toContain('CREATE TABLE IF NOT EXISTS "x_watchlist_sweeps"');
+    expect(migration).not.toMatch(/ALTER TABLE/i);
+    expect(ler("web/db/schema.ts")).toContain("'x_watchlist_sweeps'");
+  });
+
+  it("a task da varredura chama a varredura COM MEMÓRIA — com o dono, o deslocamento da semente e o 'Vasculhar agora' lendo todas", () => {
+    const src = codigo("trigger/discover-viral-clips.ts");
+    // A casca (sempre completa, sem levar as pendentes) saiu da task.
+    expect(src).not.toContain("fetchXWatchlistCandidates");
+    // A flag que desliga a fonte segue valendo, na frente da chamada.
+    expect(src).toMatch(
+      /envFlag\("VIRAL_X_WATCHLIST_ENABLED", true\)\s*\?\s*await runXWatchlistSweep\(\{/
+    );
+    const chamada = /runXWatchlistSweep\(\{([\s\S]*?)\}\)/.exec(src)?.[1] ?? "";
+    expect(chamada).toMatch(/\buserId,/);
+    expect(chamada).toMatch(/\bseedOffset,/);
+    expect(chamada).toContain(
+      "sementes: parseCsvEnv(process.env.VIRAL_X_WATCHLIST, DEFAULT_X_WATCHLIST)"
+    );
+    expect(chamada).toContain('completa: gatilho === "manual" ? true : undefined');
+    // E o dono da varredura é o dono do radar (a guarda de saída sem dono é
+    // conferida no contrato do 1a, em x-watchlist.test.ts).
+    expect(src).toContain("const userId = process.env.VIRAL_RADAR_USER_ID?.trim();");
   });
 
   it("geração/publicação de clientes e posts manuais do painel não conhecem a varredura nova", () => {
@@ -1536,5 +2627,11 @@ describe("Fase 14 (1b) — escopo: banco, rodízio e flags não chegam a conta d
     expect(env).toMatch(/^# VIRAL_X_SWEEP_BUDGET_MS=300000\s/m);
     expect(env).toMatch(/^# VIRAL_X_MAX_ACCOUNTS_PER_SWEEP=25\s/m);
     expect(env).toMatch(/^# VIRAL_X_BANK_PER_SWEEP=6\s/m);
+  });
+
+  it(".env.example documenta as duas flags do ajuste da revisão com o default", () => {
+    const env = ler(".env.example");
+    expect(env).toMatch(/^# VIRAL_X_ROTATION_BUDGET_MS=150000\s/m);
+    expect(env).toMatch(/^# VIRAL_X_SWEEP_MEMORY=on\s/m);
   });
 });

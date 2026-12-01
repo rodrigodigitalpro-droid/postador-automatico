@@ -39,8 +39,10 @@ import {
 import { groupByTopic } from "../src/intelligence/topic-overlap.js";
 // M-168 — watchlist do X (fxtwitter): a fonte que replica o fluxo manual
 // comprovado, depois que o Reddit negou a API (request 18088301, 21/07).
+// Fase 14 (1b, revisão) — a varredura com MEMÓRIA (runXWatchlistSweep) no
+// lugar da casca fetchXWatchlistCandidates; ver o passo 1.
 import {
-  fetchXWatchlistCandidates,
+  runXWatchlistSweep,
   DEFAULT_X_WATCHLIST,
 } from "../src/intelligence/x-watchlist.js";
 // M-195 — FONTES ABERTAS: descobrem por TEMA, não por lista de contas. Existem
@@ -184,11 +186,27 @@ export const discoverViralClipsRunTask = task({
 
     // M-168 — watchlist do X (default LIGADA; VIRAL_X_WATCHLIST_ENABLED=0
     // desliga, VIRAL_X_WATCHLIST sobrepõe as contas via CSV).
-    const xWatchlist = envFlag("VIRAL_X_WATCHLIST_ENABLED", true)
-      ? await fetchXWatchlistCandidates(
-          parseCsvEnv(process.env.VIRAL_X_WATCHLIST, DEFAULT_X_WATCHLIST)
-        )
-      : [];
+    //
+    // Fase 14 (1b, revisão) — A VARREDURA TEM MEMÓRIA. A casca que estava aqui
+    // (fetchXWatchlistCandidates) fazia sempre varredura completa e não levava
+    // nada de uma para a outra: o rodízio nunca rodava em produção e, quando o
+    // orçamento da leitura acabava, ficava sem tentativa sempre o mesmo fim de
+    // fila. runXWatchlistSweep lê a varredura anterior (tabela
+    // x_watchlist_sweeps), põe na frente quem ficou sem leitura e decide o
+    // tipo: a 1ª do dia lê TODAS (até 300 s); as outras — guarda e horas
+    // extras do cron — leem pendentes + quentes + rodízio até onde couber em
+    // 150 s, que é o que segura o custo com várias varreduras por dia.
+    // "Vasculhar agora" (gatilho manual) segue lendo todas: o dono pediu.
+    // Sem a tabela, ou com VIRAL_X_SWEEP_MEMORY=off, é a varredura de antes.
+    const xLeitura = envFlag("VIRAL_X_WATCHLIST_ENABLED", true)
+      ? await runXWatchlistSweep({
+          userId,
+          sementes: parseCsvEnv(process.env.VIRAL_X_WATCHLIST, DEFAULT_X_WATCHLIST),
+          seedOffset,
+          completa: gatilho === "manual" ? true : undefined,
+        })
+      : null;
+    const xWatchlist = xLeitura?.candidatos ?? [];
 
     // ── M-195 — FONTES ABERTAS: descoberta por RELEVÂNCIA, não por lista ──
     //

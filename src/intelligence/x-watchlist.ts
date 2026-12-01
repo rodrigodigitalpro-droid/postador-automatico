@@ -48,18 +48,31 @@
 // FALHA DE LEITURA NUNCA REBAIXA CONTA: 404 não quer dizer que a conta não
 // existe (o fxtwitter responde "User not found" para conta que existe). Quem
 // não foi lida volta em `leitura.pendentes`; devolvida em `pendentes` na
-// varredura seguinte, entra PRIMEIRO. O módulo não guarda estado entre
-// varreduras: quem carrega essa lista de uma para a outra é quem as agenda.
+// varredura seguinte, entra PRIMEIRO.
 //
-// O banco de dados só entra em loadHotXAuthors, com import LAZY (mesmo padrão
-// de media-usage.ts): o resto do módulo segue testável sem DATABASE_URL.
-import { and, eq, gte, inArray, ne } from "drizzle-orm";
+// Fase 14 (1b, revisão) — A VARREDURA TEM MEMÓRIA. A casca
+// (fetchXWatchlistCandidates) fazia sempre varredura completa e não levava
+// nada de uma para a outra: em produção o rodízio nunca rodava, as quentes
+// nunca eram lidas do banco de dados e, quando o orçamento acabava na 1ª
+// passada, ficava sem tentativa sempre o mesmo fim de fila. Quem a task chama
+// agora é runXWatchlistSweep: lê a memória (tabela x_watchlist_sweeps, uma
+// linha por varredura), devolve as pendentes da anterior, decide se esta é a
+// completa do dia, desloca a semente pela rodada e grava a própria leitura.
+// A varredura de RODÍZIO ganhou orçamento próprio (150 s): com os 300 s da
+// completa ela custava o mesmo que a completa e, no perfil medido do
+// datacenter, ficava colada no teto em TODA varredura.
+//
+// O banco de dados só entra em loadHotXAuthors e na memória da varredura
+// (loadXSweepState / recordXSweep), com import LAZY (mesmo padrão de
+// media-usage.ts): o resto do módulo segue testável sem DATABASE_URL.
+import { and, eq, gte, inArray, ne, or } from "drizzle-orm";
 import {
   rotateQueries,
   rotationWindowIndex,
+  EXPIRED_FAIL_REASON,
   type RadarCandidate,
 } from "./viral-radar.js";
-import { envEnum, envInt } from "../config/env.js";
+import { envEnum, envFlag, envInt } from "../config/env.js";
 import { calcularSinais, idadeEmHoras, projecao } from "./radar-prescore.js";
 
 /** User-Agent próprio (mesma régua do resolvedor manual do web). */
@@ -68,6 +81,20 @@ const FX_USER_AGENT = "PostadorAutomatico/1.0 (radar de virais)";
 /** Só mídia servida pelo CDN oficial do X (allowlist anti-SSRF — espelha
  * TWIMG_RE do web/lib/x-video.ts e o SAFE_MEDIA_HOSTS do motor). */
 const TWIMG_RE = /(^|\.)twimg\.com$/i;
+
+/**
+ * Handle limpo: sem espaço e sem @ na frente — quantos vierem ("@@conta" e
+ * "@ conta" também). É a ÚNICA limpeza de handle do leitor (revisão do 1b): o
+ * plano da varredura e a leitura compassada passam a lista por esta mesma
+ * função. Antes cada um tirava um "@" por conta própria, e uma entrada torta
+ * em VIRAL_X_WATCHLIST ("@@") sumia num lugar e não no outro, deslocando as
+ * contas seguintes. Limpar duas vezes dá o mesmo que limpar uma.
+ */
+function limparHandle(raw: unknown): string {
+  return String(raw ?? "")
+    .replace(/^[@\s]+/, "")
+    .trimEnd();
+}
 
 /**
  * Contas default da watchlist (env VIRAL_X_WATCHLIST sobrepõe, CSV).
@@ -115,7 +142,9 @@ export const DEFAULT_X_WATCHLIST = [
  *
  * Essa prova de tema é do regime X_TRENDS_ONLY (default ligado). Com ele
  * desligado, a varredura não pede sinal de IA a conta nenhuma — só o juiz
- * filtra —, então desligue o banco junto (VIRAL_X_BANK_PER_SWEEP=0).
+ * filtra. Por isso, com X_TRENDS_ONLY=off o BANCO DESLIGA SOZINHO
+ * (cotaPadraoDoBanco): o kill-switch do M-239 continua sendo uma flag só, e
+ * a varredura volta a ler apenas as sementes.
  */
 export const X_WATCHLIST_BANCO = [
   "_akhaliq",
@@ -807,7 +836,7 @@ export async function fetchFxTimelinesPaced(
   }
   const contas: Conta[] = [];
   for (const raw of handles) {
-    const handle = raw.trim().replace(/^@/, "");
+    const handle = limparHandle(raw);
     if (!handle) continue;
     contas.push({
       r: {
@@ -971,6 +1000,22 @@ export function formatFxReadSummary(resumo: FxReadSummary): string {
 }
 
 /**
+ * Fase 14 (1b, revisão) — A LEITURA DA PAUTA NÃO OBEDECE ÀS FLAGS DO RADAR.
+ * A pauta usa o leitor resiliente (2ª tentativa no outro endpoint, 2ª
+ * passada), mas com modo FIXO e orçamento PRÓPRIO:
+ *   • VIRAL_X_READ_MODE=media serve para medir o endpoint no radar; na pauta
+ *     ele tiraria todo post de texto (o /media só traz post com mídia);
+ *   • os 300 s da varredura são demais para a task da pauta (maxDuration de
+ *     600 s, e a parte que não é do X já leva ~163 s de mediana): aqui a
+ *     leitura do X para em 120 s, e o perfil que ficou sem tempo é só pulado.
+ * Conta recuperada por /media entrega só os posts com mídia: para a pauta é
+ * menos alvo, não alvo errado. O ritmo (VIRAL_X_PACE_MS e
+ * VIRAL_X_RETRY_DELAY_MS) segue o do M-242.
+ */
+export const X_AGENDA_READ_MODE: FxReadMode = "alternado";
+export const X_AGENDA_BUDGET_MS = 120_000;
+
+/**
  * M-182 — Busca posts do X para a pauta de comentários com pisos próprios.
  * Reutiliza mapFxTimeline (mesma infra do fxtwitter do radar) mas com pisos
  * mais baixos via opts, evitando alterar a assinatura do radar (M-168).
@@ -1003,10 +1048,16 @@ export async function fetchXAgendaCandidates(
   // M-242 — leitura compassada (pausa + 1 retentativa): em rajada o fxtwitter
   // devolvia 404 a quase metade das contas.
   // Fase 14 (1b) — a pauta usa o MESMO leitor resiliente do radar (outro
-  // endpoint na 2ª tentativa, orçamento, 2ª passada; flags VIRAL_X_READ_MODE e
-  // VIRAL_X_SWEEP_BUDGET_MS). O banco de contas e o rodízio NÃO valem aqui:
-  // a pauta lê exatamente os perfis que recebeu.
-  for (const r of await fetchFxTimelinesPaced(handles)) {
+  // endpoint na 2ª tentativa, orçamento, 2ª passada), com modo e orçamento
+  // próprios: as flags VIRAL_X_READ_MODE e VIRAL_X_SWEEP_BUDGET_MS são do
+  // radar e não mexem aqui (X_AGENDA_READ_MODE / X_AGENDA_BUDGET_MS). O banco
+  // de contas e o rodízio NÃO valem aqui: a pauta lê exatamente os perfis que
+  // recebeu.
+  const lidas = await fetchFxTimelinesPaced(handles, {
+    modo: X_AGENDA_READ_MODE,
+    budgetMs: X_AGENDA_BUDGET_MS,
+  });
+  for (const r of lidas) {
     if (!r.json) {
       failures++;
       console.warn(`[x-watchlist] M-182: @${r.handle} ${r.erro} (${r.tentativas} tentativas) — pulando`);
@@ -1034,6 +1085,35 @@ export const X_MAX_ACCOUNTS_PER_SWEEP_DEFAULT = 25;
 
 /** Contas do banco por varredura de rodízio (env VIRAL_X_BANK_PER_SWEEP; 0 = banco desligado). */
 export const X_BANK_PER_SWEEP_DEFAULT = 6;
+
+/**
+ * Fase 14 (1b, revisão) — A VARREDURA DE RODÍZIO TEM ORÇAMENTO PRÓPRIO (env
+ * VIRAL_X_ROTATION_BUDGET_MS): metade do da completa.
+ *
+ * SIMULADO na revisão com a função real e relógio de mentira, no perfil
+ * medido do datacenter (7 de 18 contas respondendo, ~39% das requisições;
+ * acerto em 2,5 s, falha em 3,2 s): com os 300 s da completa, a varredura de
+ * rodízio — que planeja 24 das 25 contas — levava 273 s em média, o mesmo que
+ * a completa (279 s), ~125 s disso em pausas, que são relógio cobrado. Com 6
+ * varreduras por dia eram ~1.650 s/dia só de leitura. Com 150 s ela fica em
+ * ~143 s nesse perfil (~118 s quando o fxtwitter responde tudo) e NUNCA passa
+ * de 150 s: no pior caso, 300 + 5 × 150 = 1.050 s/dia.
+ *
+ * O orçamento corta o TEMPO, não a lista: a varredura lê, na ordem do plano
+ * (pendentes, quentes, rodízio), quantas contas couberem. Quem ficou sem
+ * tentativa volta como pendente e entra na frente na seguinte — a memória das
+ * varreduras é que faz o rodízio fechar. Na mesma simulação, com 6 varreduras
+ * por dia, cada semente é lida ~3 vezes por dia e cada conta do banco ~2.
+ *
+ * Um teto de CONTAS menor só para o rodízio (12, por exemplo) foi simulado e
+ * descartado: como as sementes passam na frente do banco, o banco só era lido
+ * na completa (1 vez por dia), e o custo no pior caso era o mesmo.
+ *
+ * Vale o MENOR dos orçamentos ligados — o do rodízio nunca passa do geral.
+ * 0 = sem orçamento próprio: a de rodízio usa o da completa (como era antes
+ * deste ajuste).
+ */
+export const X_ROTATION_BUDGET_MS_DEFAULT = 150_000;
 
 /** Janela das contas "quentes": autor com candidato inserido nos últimos N dias. */
 export const X_HOT_WINDOW_DAYS = 7;
@@ -1064,7 +1144,10 @@ export interface XSweepPlanInput {
   completa: boolean;
   /** Autores quentes (com ou sem @, sem diferenciar maiúsculas). */
   quentes?: readonly string[];
-  /** Contas que ficaram sem leitura na varredura anterior. */
+  /**
+   * Contas que ficaram sem leitura na varredura anterior, NA ORDEM de
+   * prioridade: a primeira da lista é a primeira a ser lida.
+   */
   pendentes?: readonly string[];
   /** Semente do rodízio (rotationWindowIndex). */
   seed: number;
@@ -1081,16 +1164,16 @@ export interface XSweepPlan {
   fora: XSweepConta[];
 }
 
-/** Chave de comparação de um handle: sem @, sem espaços, minúsculas. */
+/** Chave de comparação de um handle: limpo (limparHandle) e em minúsculas. */
 function chaveDaConta(handle: string): string {
-  return String(handle ?? "").trim().replace(/^@/, "").toLowerCase();
+  return limparHandle(handle).toLowerCase();
 }
 
 /** Handles distintos de uma lista (sem @), pulando os que já apareceram em `vistas`. */
 function contasDistintas(lista: readonly string[], vistas: Set<string>): string[] {
   const out: string[] = [];
   for (const raw of lista) {
-    const handle = String(raw ?? "").trim().replace(/^@/, "");
+    const handle = limparHandle(raw);
     const chave = handle.toLowerCase();
     if (!handle || vistas.has(chave)) continue;
     vistas.add(chave);
@@ -1117,10 +1200,21 @@ const PESO_DO_MOTIVO: Record<XSweepMotivo, number> = {
  *     sorteio das buscas do YouTube (rotateQueries). O banco entra até a cota
  *     (`bancoPorVarredura`).
  *   • Nas duas: quem ficou sem leitura na varredura anterior (`pendentes`)
- *     vai PRIMEIRO. É o inverso de rebaixar — falha de leitura é problema do
- *     fxtwitter, não da conta, e nada aqui tira uma conta da lista por isso.
+ *     vai PRIMEIRO, na ordem em que a lista veio. É o inverso de rebaixar —
+ *     falha de leitura é problema do fxtwitter, não da conta, e nada aqui tira
+ *     uma conta da lista por isso.
  *   • O teto (`maxContas`) corta o FIM da fila; sementes passam na frente do
  *     banco. O que não coube sai em `fora`.
+ *
+ * Revisão do 1b — NO RODÍZIO AS PENDENTES PASSAM NA FRENTE EM ATÉ METADE DAS
+ * VAGAS (metade do teto ou, se a lista for menor, metade da lista). A
+ * varredura de rodízio tem orçamento curto, e do datacenter há conta que
+ * falha varredura após varredura ("User not found" para conta que existe):
+ * sem esse limite, uma dúzia delas gastaria o tempo todo e a varredura não
+ * renderia nada. A outra metade é de quem pode render (quentes e rodízio). A
+ * pendente que não coube na frente disputa o resto como qualquer conta e, se
+ * não for lida, CONTINUA pendente (readXWatchlist a devolve em `pendentes`):
+ * não perde a vez. Na varredura completa não há limite — ela lê todas.
  *
  * A ORDEM IMPORTA mesmo quando todas cabem: a leitura tem orçamento de tempo
  * (fetchFxTimelinesPaced) e, se ele acabar, quem fica sem tentativa é o fim
@@ -1136,35 +1230,48 @@ export function planXWatchlistSweep(input: XSweepPlanInput): XSweepPlan {
   const sementes = contasDistintas(input.sementes, vistas);
   const bancoLigado = input.bancoPorVarredura > 0 && sementes.length > 0;
   const banco = bancoLigado ? contasDistintas(input.banco ?? [], vistas) : [];
-  const pendentes = new Set((input.pendentes ?? []).map(chaveDaConta));
   const quentes = new Set((input.quentes ?? []).map(chaveDaConta));
+  const cotaDoBanco = input.completa ? Infinity : input.bancoPorVarredura;
+  const teto = input.maxContas > 0 ? input.maxContas : Infinity;
+
+  const emOrdem = (lista: string[]) =>
+    input.completa ? lista : rotateQueries(lista, lista.length, input.seed);
+  // Ordem de base: sementes na frente do banco.
+  const base = [
+    ...emOrdem(sementes).map((handle) => ({ handle, origem: "semente" as const })),
+    ...emOrdem(banco).map((handle) => ({ handle, origem: "banco" as const })),
+  ];
+
+  // Fila das pendentes: a posição na lista recebida é a vez de cada uma. Só
+  // conta quem está nesta varredura (conta que saiu da lista não ocupa vaga).
+  const nestaVarredura = new Set(base.map((c) => chaveDaConta(c.handle)));
+  const vagasNaFrente = input.completa
+    ? Infinity
+    : Math.ceil(Math.min(teto, base.length) / 2);
+  const vezDaPendente = new Map<string, number>();
+  for (const raw of input.pendentes ?? []) {
+    if (vezDaPendente.size >= vagasNaFrente) break;
+    const chave = chaveDaConta(raw);
+    if (!nestaVarredura.has(chave) || vezDaPendente.has(chave)) continue;
+    vezDaPendente.set(chave, vezDaPendente.size);
+  }
 
   const motivoDe = (handle: string): XSweepMotivo => {
     const chave = chaveDaConta(handle);
-    if (pendentes.has(chave)) return "pendente";
+    if (vezDaPendente.has(chave)) return "pendente";
     if (quentes.has(chave)) return "quente";
     return input.completa ? "completa" : "rodizio";
   };
-  const emOrdem = (lista: string[]) =>
-    input.completa ? lista : rotateQueries(lista, lista.length, input.seed);
+  const vez = (c: XSweepConta) => vezDaPendente.get(chaveDaConta(c.handle)) ?? 0;
 
-  // Sementes na frente do banco; dentro de cada motivo a ordem de base se
-  // mantém (Array.prototype.sort é estável).
-  const fila: XSweepConta[] = [
-    ...emOrdem(sementes).map((handle) => ({
-      handle,
-      origem: "semente" as const,
-      motivo: motivoDe(handle),
-    })),
-    ...emOrdem(banco).map((handle) => ({
-      handle,
-      origem: "banco" as const,
-      motivo: motivoDe(handle),
-    })),
-  ].sort((a, b) => PESO_DO_MOTIVO[a.motivo] - PESO_DO_MOTIVO[b.motivo]);
+  // Pendentes pela vez; dentro dos outros motivos a ordem de base se mantém
+  // (Array.prototype.sort é estável).
+  const fila: XSweepConta[] = base
+    .map((c) => ({ ...c, motivo: motivoDe(c.handle) }))
+    .sort(
+      (a, b) => PESO_DO_MOTIVO[a.motivo] - PESO_DO_MOTIVO[b.motivo] || vez(a) - vez(b)
+    );
 
-  const cotaDoBanco = input.completa ? Infinity : input.bancoPorVarredura;
-  const teto = input.maxContas > 0 ? input.maxContas : Infinity;
   const contas: XSweepConta[] = [];
   const fora: XSweepConta[] = [];
   let doBanco = 0;
@@ -1190,6 +1297,17 @@ export function planXWatchlistSweep(input: XSweepPlanInput): XSweepPlan {
  * não pode virar "quente" — senão toda conta que posta vídeo seria quente e o
  * rodízio não escolheria nada.
  *
+ * Revisão do 1b — o EXPIRADO conta. O teto de 30 'new' vivos dispensa o
+ * candidato mais antigo com fail_reason 'expirado' (EXPIRED_FAIL_REASON):
+ * o juiz aprovou, só não deu tempo de usar. Sem esta exceção o autor deixava
+ * de ser quente antes dos 7 dias, justamente quando a fila está cheia.
+ *
+ * LIMITE CONHECIDO: `author` é o autor ORIGINAL do post. Conta que rende por
+ * repost (curadoria como a de @_akhaliq) nunca aparece aqui com o próprio
+ * handle. Resolver pede gravar a conta LIDA junto do candidato — fica para a
+ * tabela de sinais do item 1c (anotado na 14-ESPEC). O efeito é só na ordem
+ * de leitura.
+ *
  * Lê SÓ as linhas do `userId` informado (o dono do radar): candidato de
  * outra conta nunca esquenta nada. Tabela existente, lida por coluna
  * explícita; banco de dados fora do ar → lista vazia com aviso, e o rodízio
@@ -1211,7 +1329,10 @@ export async function loadHotXAuthors(
         and(
           eq(viralCandidates.userId, userId),
           inArray(viralCandidates.sourcePlatform, ["x", "x-text"]),
-          ne(viralCandidates.status, "dismissed"),
+          or(
+            ne(viralCandidates.status, "dismissed"),
+            eq(viralCandidates.failReason, EXPIRED_FAIL_REASON)
+          ),
           gte(viralCandidates.discoveredAt, desde)
         )
       );
@@ -1228,6 +1349,38 @@ export async function loadHotXAuthors(
   }
 }
 
+/**
+ * Revisão do 1b — orçamento da varredura de RODÍZIO: o menor dos orçamentos
+ * LIGADOS (0 = desligado) entre o geral e o do rodízio; 0 quando nenhum está
+ * ligado (sem teto e sem 2ª passada).
+ */
+function orcamentoDoRodizio(): number {
+  const ligados = [
+    envInt("VIRAL_X_SWEEP_BUDGET_MS", X_SWEEP_BUDGET_MS_DEFAULT),
+    envInt("VIRAL_X_ROTATION_BUDGET_MS", X_ROTATION_BUDGET_MS_DEFAULT),
+  ].filter((ms) => ms > 0);
+  return ligados.length > 0 ? Math.min(...ligados) : 0;
+}
+
+/**
+ * Revisão do 1b — cota do banco quando o chamador não diz: a env
+ * VIRAL_X_BANK_PER_SWEEP, e ZERO com X_TRENDS_ONLY=off.
+ *
+ * Conta do banco não é autor confiável: quem exige o sinal forte de IA do
+ * post dela é o filtro do X_TRENDS_ONLY (isXTrendCandidate). Com o
+ * kill-switch do M-239 desligado ("volta ao comportamento anterior") esse
+ * filtro não roda, e o vídeo, o texto e o repost de conta em teste iriam
+ * direto ao juiz e à fila do dono. Desligado o regime, desliga o banco junto:
+ * o rollback continua sendo uma flag só.
+ *
+ * A env é lida pelo nome (o mesmo de X_TRENDS_ONLY_ENV): x-trends-only.ts
+ * importa este módulo, então o import no sentido contrário fecharia um ciclo.
+ */
+function cotaPadraoDoBanco(): number {
+  if (!envFlag("X_TRENDS_ONLY", true)) return 0;
+  return envInt("VIRAL_X_BANK_PER_SWEEP", X_BANK_PER_SWEEP_DEFAULT);
+}
+
 /** Opções da varredura da watchlist. As da leitura compassada passam direto. */
 export interface ReadXWatchlistOptions extends FxPacedReadOptions {
   /** Sementes (default DEFAULT_X_WATCHLIST). */
@@ -1238,7 +1391,8 @@ export interface ReadXWatchlistOptions extends FxPacedReadOptions {
   nowMs?: number;
   /**
    * É a 1ª varredura do dia? true (default) = lê todas. false = quentes +
-   * rodízio do resto. Quem sabe a resposta é quem agenda as varreduras.
+   * rodízio do resto, com o orçamento do rodízio. Quem sabe a resposta é
+   * runXWatchlistSweep, pela memória das varreduras.
    */
   completa?: boolean;
   /**
@@ -1248,14 +1402,19 @@ export interface ReadXWatchlistOptions extends FxPacedReadOptions {
   userId?: string | null;
   /** Contas quentes já resolvidas — dispensa a leitura do banco de dados. */
   quentes?: readonly string[];
-  /** `leitura.pendentes` da varredura anterior: entram primeiro nesta. */
+  /** `leitura.pendentes` da varredura anterior: entram primeiro nesta, nessa ordem. */
   pendentes?: readonly string[];
   /** Semente do rodízio (default: rotationWindowIndex do relógio da leitura). */
   seed?: number;
   /** Default: env VIRAL_X_MAX_ACCOUNTS_PER_SWEEP. */
   maxContas?: number;
-  /** Default: env VIRAL_X_BANK_PER_SWEEP. */
+  /** Default: env VIRAL_X_BANK_PER_SWEEP (0 com X_TRENDS_ONLY=off — cotaPadraoDoBanco). */
   bancoPorVarredura?: number;
+  /**
+   * Orçamento da leitura. Default: env VIRAL_X_SWEEP_BUDGET_MS; na varredura
+   * de rodízio, o menor entre ela e VIRAL_X_ROTATION_BUDGET_MS.
+   */
+  budgetMs?: number;
 }
 
 /** A leitura de UMA conta numa varredura. */
@@ -1277,8 +1436,12 @@ export interface XWatchlistLeitura {
   /** Uma linha por conta planejada, na ordem em que foi lida. */
   contas: XWatchlistContaLida[];
   /**
-   * Planejadas e NÃO lidas (falharam nas duas passadas ou ficaram sem tempo).
-   * Devolva em `pendentes` na varredura seguinte: elas entram primeiro.
+   * Contas que seguem devendo leitura, JÁ na ordem de prioridade da varredura
+   * seguinte (devolva em `pendentes`): primeiro quem espera há mais tempo — a
+   * pendente de antes que nem entrou nesta varredura e a conta que ficou sem
+   * tentativa porque o orçamento acabou —, por último quem foi tentada e
+   * falhou nas duas passadas. Assim a conta que acabou de falhar não passa na
+   * frente de quem ainda nem foi tentada.
    */
   pendentes: string[];
   /** Contas da lista que ficaram fora desta varredura (cota do banco ou teto). */
@@ -1310,8 +1473,10 @@ export interface XWatchlistRead {
  * cliente; `userId` serve só para ler as contas quentes do próprio dono.
  *
  * Com VIRAL_X_READ_MODE=statuses e VIRAL_X_SWEEP_BUDGET_MS,
- * VIRAL_X_MAX_ACCOUNTS_PER_SWEEP e VIRAL_X_BANK_PER_SWEEP em 0, lê as sementes
- * na ordem da lista, uma passada, como antes da Fase 14 (1b).
+ * VIRAL_X_MAX_ACCOUNTS_PER_SWEEP e VIRAL_X_BANK_PER_SWEEP em 0, a varredura
+ * COMPLETA lê as sementes na ordem da lista, uma passada, como antes da Fase
+ * 14 (1b). (Em produção a de rodízio só acontece com a memória ligada: quem
+ * decide o tipo é runXWatchlistSweep.)
  */
 export async function readXWatchlist(
   opts: ReadXWatchlistOptions = {}
@@ -1337,21 +1502,27 @@ export async function readXWatchlist(
     maxContas:
       opts.maxContas ??
       envInt("VIRAL_X_MAX_ACCOUNTS_PER_SWEEP", X_MAX_ACCOUNTS_PER_SWEEP_DEFAULT),
-    bancoPorVarredura:
-      opts.bancoPorVarredura ??
-      envInt("VIRAL_X_BANK_PER_SWEEP", X_BANK_PER_SWEEP_DEFAULT),
+    bancoPorVarredura: opts.bancoPorVarredura ?? cotaPadraoDoBanco(),
   });
 
-  // Uma linha por conta do plano, na mesma ordem (o plano não tem handle vazio).
+  // Orçamento: o da completa é o geral (quem lê a env é o leitor compassado);
+  // o do rodízio é o menor entre o geral e o próprio.
+  const opcoesDaLeitura: FxPacedReadOptions =
+    completa || opts.budgetMs !== undefined
+      ? opts
+      : { ...opts, budgetMs: orcamentoDoRodizio() };
   const lidas = await fetchFxTimelinesPaced(
     plano.contas.map((c) => c.handle),
-    opts
+    opcoesDaLeitura
   );
+  // Plano e leitura casam pelo HANDLE, não pela posição: as duas listas passam
+  // pela mesma limpeza (limparHandle), mas a posição não pode ser o que as une.
+  const porConta = new Map(lidas.map((r) => [chaveDaConta(r.handle), r]));
 
   const candidatos: RadarCandidate[] = [];
   const contas: XWatchlistContaLida[] = [];
-  plano.contas.forEach((conta, i) => {
-    const r = lidas[i];
+  plano.contas.forEach((conta) => {
+    const r = porConta.get(chaveDaConta(conta.handle));
     const daConta = r?.json ? mapFxTimeline(r.json, r.handle, { nowMs }) : [];
     candidatos.push(...daConta);
     if (!r?.json) {
@@ -1374,10 +1545,12 @@ export async function readXWatchlist(
   const resumo = summarizeFxReads(lidas);
   const duracaoMs = Math.max(0, relogio() - inicio);
   const doBanco = plano.contas.filter((c) => c.origem === "banco").length;
+  const naFrente = plano.contas.filter((c) => c.motivo === "pendente").length;
   console.log(
     `[x-watchlist] varredura ${completa ? "completa" : "de rodízio"} ` +
       `(${plano.contas.length - doBanco} sementes + ${doBanco} do banco` +
-      `${plano.fora.length > 0 ? `, ${plano.fora.length} fora` : ""}): ` +
+      `${plano.fora.length > 0 ? `, ${plano.fora.length} fora` : ""}` +
+      `${naFrente > 0 ? `, pendentes na frente: ${naFrente}` : ""}): ` +
       `${formatFxReadSummary(resumo)}; ${candidatos.length} candidatos ` +
       `em ${Math.round(duracaoMs / 1000)} s`
   );
@@ -1393,11 +1566,29 @@ export async function readXWatchlist(
     );
   }
 
+  // Quem segue devendo leitura, na ordem em que entra na varredura seguinte.
+  // 1º — já era pendente e nem entrou nesta varredura (teto, cota do banco ou
+  // metade das vagas): mantém a vez que tinha na fila.
+  const foraDoPlano = new Map(plano.fora.map((c) => [chaveDaConta(c.handle), c.handle]));
+  const aindaNaFila: string[] = [];
+  for (const raw of opts.pendentes ?? []) {
+    const handle = foraDoPlano.get(chaveDaConta(raw));
+    if (handle !== undefined && !aindaNaFila.includes(handle)) aindaNaFila.push(handle);
+  }
+  const naoLidas = contas.filter((c) => !c.lida);
+  const pendentes = [
+    ...aindaNaFila,
+    // 2º — planejada e sem tentativa: o orçamento acabou antes da vez dela.
+    ...naoLidas.filter((c) => c.tentativas === 0).map((c) => c.handle),
+    // 3º — tentada e sem leitura nas duas passadas.
+    ...naoLidas.filter((c) => c.tentativas > 0).map((c) => c.handle),
+  ];
+
   return {
     candidatos,
     leitura: {
       contas,
-      pendentes: contas.filter((c) => !c.lida).map((c) => c.handle),
+      pendentes,
       fora: plano.fora.map((c) => c.handle),
       resumo,
       completa,
@@ -1408,13 +1599,199 @@ export async function readXWatchlist(
   };
 }
 
+// ============================================================
+// Fase 14 (1b, revisão) — MEMÓRIA ENTRE VARREDURAS
+// ============================================================
+
+/** Por quanto tempo a leitura de uma varredura vale de memória para as seguintes. */
+export const X_SWEEP_MEMORY_HOURS = 48;
+
+/** O que uma varredura precisa saber das anteriores. */
+export interface XSweepState {
+  /**
+   * Contas que a varredura mais recente deixou sem leitura, na ordem de
+   * prioridade (`leitura.pendentes` dela): entram primeiro nesta.
+   */
+  pendentes: string[];
+  /** A varredura COMPLETA de hoje (dia de Brasília) já rodou? */
+  completaHoje: boolean;
+  /** Varreduras já feitas hoje: é o índice desta rodada, que desloca a semente. */
+  rodadasHoje: number;
+}
+
+/** Meia-noite de Brasília (UTC−3, sem horário de verão) do dia de `nowMs`, em ms. */
+function inicioDoDiaBrtMs(nowMs: number): number {
+  const BRT_MS = 3 * 3_600_000;
+  return Math.floor((nowMs - BRT_MS) / 86_400_000) * 86_400_000 + BRT_MS;
+}
+
+/** `pending` da linha (JSON de handles) → lista limpa; qualquer outra coisa → vazia. */
+function lerPendentes(raw: unknown): string[] {
+  try {
+    const lista: unknown = JSON.parse(String(raw ?? "[]"));
+    if (!Array.isArray(lista)) return [];
+    return lista.map(limparHandle).filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Revisão do 1b — lê a MEMÓRIA das varreduras do dono (tabela
+ * x_watchlist_sweeps, as linhas das últimas 48 h): as pendentes da mais
+ * recente, se a completa de hoje já rodou e quantas rodadas o dia já teve.
+ *
+ * "Hoje" é o dia de Brasília. A completa conta mesmo que não tenha lido conta
+ * nenhuma (fxtwitter fora do ar): repetir a completa a cada varredura numa
+ * pane que dura dias custaria 300 s por rodada para não achar nada. As contas
+ * que ela não leu voltam como pendentes e entram na frente das de rodízio.
+ *
+ * Lê SÓ as linhas do `userId` informado. Tabela nova, sempre em try/catch:
+ * sem ela (migration não aplicada) ou com o banco de dados fora do ar devolve
+ * null, com aviso — e a varredura segue completa e sem pendentes, como antes.
+ * Import do db LAZY. Nunca lança.
+ */
+export async function loadXSweepState(
+  userId: string,
+  nowMs: number = Date.now()
+): Promise<XSweepState | null> {
+  try {
+    const { db } = await import("../db/client.js");
+    const { xWatchlistSweeps } = await import("../db/schema.js");
+    const desde = new Date(nowMs - X_SWEEP_MEMORY_HOURS * 3_600_000);
+    const rows = await db
+      .select({
+        ranAt: xWatchlistSweeps.ranAt,
+        fullSweep: xWatchlistSweeps.fullSweep,
+        pending: xWatchlistSweeps.pending,
+      })
+      .from(xWatchlistSweeps)
+      .where(
+        and(eq(xWatchlistSweeps.userId, userId), gte(xWatchlistSweeps.ranAt, desde))
+      );
+    // A mais recente primeiro (a consulta não ordena: são poucas linhas).
+    const linhas = rows
+      .map((r) => ({ ...r, ms: new Date(r.ranAt).getTime() }))
+      .filter((r) => Number.isFinite(r.ms))
+      .sort((a, b) => b.ms - a.ms);
+    const inicioDoDia = inicioDoDiaBrtMs(nowMs);
+    const deHoje = linhas.filter((r) => r.ms >= inicioDoDia);
+    return {
+      pendentes: lerPendentes(linhas[0]?.pending),
+      completaHoje: deHoje.some((r) => r.fullSweep === true),
+      rodadasHoje: deHoje.length,
+    };
+  } catch (err) {
+    console.warn(
+      "[x-watchlist] memória da varredura: leitura de x_watchlist_sweeps falhou — " +
+        "varredura completa e sem pendentes, como antes " +
+        `(${err instanceof Error ? err.message : String(err)})`
+    );
+    return null;
+  }
+}
+
+/**
+ * Revisão do 1b — grava a leitura de uma varredura (uma linha em
+ * x_watchlist_sweeps). É a memória da varredura seguinte e, de quebra, a
+ * medição que o log já trazia, agora consultável: duração real, contas lidas
+ * e o resumo por passada e por endpoint. Tabela nova, em try/catch: falha na
+ * gravação só gera aviso. Nunca lança.
+ */
+export async function recordXSweep(
+  userId: string,
+  leitura: XWatchlistLeitura,
+  nowMs: number = Date.now()
+): Promise<void> {
+  try {
+    const { db } = await import("../db/client.js");
+    const { xWatchlistSweeps } = await import("../db/schema.js");
+    await db.insert(xWatchlistSweeps).values({
+      userId,
+      ranAt: new Date(nowMs),
+      fullSweep: leitura.completa,
+      seed: leitura.seed,
+      accounts: leitura.contas.length,
+      accountsRead: leitura.resumo.lidasNa1a + leitura.resumo.recuperadasNa2a,
+      candidates: leitura.candidatos,
+      durationMs: Math.round(leitura.duracaoMs),
+      summary: formatFxReadSummary(leitura.resumo),
+      pending: JSON.stringify(leitura.pendentes),
+    });
+  } catch (err) {
+    console.warn(
+      "[x-watchlist] memória da varredura: gravação em x_watchlist_sweeps falhou — " +
+        "a próxima varredura não saberá desta " +
+        `(${err instanceof Error ? err.message : String(err)})`
+    );
+  }
+}
+
+/** Opções da varredura com memória. As de readXWatchlist passam direto. */
+export interface RunXWatchlistSweepOptions extends ReadXWatchlistOptions {
+  /** Dono do radar: de quem é a memória das varreduras e as contas quentes. */
+  userId: string;
+  /** Deslocamento da semente do rodízio (a guarda passa 1 — M-213). */
+  seedOffset?: number;
+}
+
+/**
+ * Revisão do 1b — A VARREDURA QUE A TASK CHAMA: readXWatchlist com MEMÓRIA.
+ *
+ *   1. lê a memória do dono (loadXSweepState);
+ *   2. decide o tipo: COMPLETA quando a completa de hoje ainda não rodou (é a
+ *      1ª varredura do dia de Brasília), de RODÍZIO nas demais — pendentes,
+ *      quentes e rodízio do resto, dentro do orçamento do rodízio.
+ *      `completa: true` força a completa (o "Vasculhar agora" do painel: o
+ *      dono pediu, lê todas);
+ *   3. devolve à leitura as pendentes da varredura anterior — quem ficou sem
+ *      tentativa ou falhou volta para a FRENTE, em vez de ficar sempre o mesmo
+ *      fim de fila sem leitura;
+ *   4. desloca a semente pela rodada do dia: duas varreduras na mesma janela
+ *      de 6 h (12:30 e 16:30 UTC, por exemplo) não sorteiam o mesmo rodízio;
+ *   5. grava a leitura (recordXSweep) para a seguinte.
+ *
+ * SEM MEMÓRIA — tabela ausente, banco de dados fora do ar ou
+ * VIRAL_X_SWEEP_MEMORY=off — é a casca de antes: varredura completa, sem
+ * pendentes. Nunca lança.
+ */
+export async function runXWatchlistSweep(
+  opts: RunXWatchlistSweepOptions
+): Promise<XWatchlistRead> {
+  const nowMs = opts.nowMs ?? Date.now();
+  const sementeDaJanela =
+    rotationWindowIndex(new Date(nowMs)) + (opts.seedOffset ?? 0);
+
+  if (!envFlag("VIRAL_X_SWEEP_MEMORY", true)) {
+    return readXWatchlist({
+      ...opts,
+      nowMs,
+      completa: opts.completa ?? true,
+      seed: opts.seed ?? sementeDaJanela,
+    });
+  }
+
+  const memoria = await loadXSweepState(opts.userId, nowMs);
+  const lido = await readXWatchlist({
+    ...opts,
+    nowMs,
+    completa: opts.completa ?? !(memoria?.completaHoje ?? false),
+    pendentes: opts.pendentes ?? memoria?.pendentes ?? [],
+    seed: opts.seed ?? sementeDaJanela + (memoria?.rodadasHoje ?? 0),
+  });
+  await recordXSweep(opts.userId, lido.leitura, nowMs);
+  return lido;
+}
+
 /**
  * Busca os posts recentes das contas da watchlist via fxtwitter. Nunca lança.
  *
  * Fase 14 (1b) — CASCA de readXWatchlist: `handles` são as sementes de uma
  * varredura COMPLETA (o banco entra pela flag), e volta só a lista de
- * candidatos. Quem precisa da leitura conta a conta, das contas quentes ou
- * das pendentes chama readXWatchlist.
+ * candidatos. NÃO tem memória: a varredura de produção
+ * (discover-viral-clips) chama runXWatchlistSweep, que carrega as pendentes
+ * e faz o rodízio. Quem só precisa da leitura conta a conta chama
+ * readXWatchlist.
  */
 export async function fetchXWatchlistCandidates(
   handles: string[],
