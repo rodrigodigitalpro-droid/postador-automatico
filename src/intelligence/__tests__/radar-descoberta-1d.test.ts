@@ -1023,6 +1023,94 @@ describe("Fase 14 (1d) — a pauta de comentários só sai da varredura completa
     expect(tipoDaVarredura()).toBe("completa");
     expect(mockPauta).toHaveBeenCalledTimes(1);
   });
+
+  // Revisão do 1d — o dedup (sem try/catch) era lido DEPOIS da leitura do X,
+  // e a memória é gravada no fim da leitura: um erro passageiro do banco de
+  // dados no dedup derrubava a tentativa com a "completa de hoje" já gravada.
+  // A repetição do Trigger.dev virava rodízio e o dia ficava sem pauta (a
+  // guarda, com a memória, também é de rodízio).
+  it("erro passageiro do banco de dados no dedup da rodada principal: a tentativa cai ANTES de ler o X e de gravar a memória — a repetição é a completa e monta a pauta", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    // A memória de verdade: o que uma varredura grava, a seguinte lê.
+    const linhas: Array<[string, boolean, string]> = [RODIZIO_DE_ONTEM];
+    let quedas = 1;
+    const original = executar.getMockImplementation()!;
+    executar.mockImplementation(async (sql: string, params: unknown[]) => {
+      if (/ from "x_watchlist_sweeps" /.test(sql)) return { rows: linhas };
+      if (sql.startsWith('insert into "x_watchlist_sweeps" ')) {
+        const linha = lerInsert({ sql, params });
+        linhas.push([String(linha.ran_at), Boolean(linha.full_sweep), String(linha.pending)]);
+        return { rows: [] };
+      }
+      if (sql.startsWith('select "source_url" from "viral_candidates" ') && quedas-- > 0) {
+        throw new Error("Connection terminated unexpectedly");
+      }
+      return original(sql, params);
+    });
+    const principal = { trigger: "cron", rodada: "principal" };
+
+    // 1ª tentativa: o banco de dados cai no dedup (o Drizzle embrulha o erro do driver).
+    await expect(rodarVarredura(principal)).rejects.toMatchObject({
+      message: expect.stringMatching(/^Failed query: select "source_url" from "viral_candidates" /),
+      cause: expect.objectContaining({ message: "Connection terminated unexpectedly" }),
+    });
+    expect(linhas).toEqual([RODIZIO_DE_ONTEM]);
+    expect(tipoDaVarredura()).toBeNull();
+    expect(mockJuiz).not.toHaveBeenCalled();
+    expect(mockPauta).not.toHaveBeenCalled();
+
+    // A repetição do Trigger.dev: a completa de hoje não ficou gravada.
+    vi.resetModules();
+    vi.mocked(console.log).mockClear();
+    const resultado = await rodarVarredura(principal);
+    expect(resultado).toMatchObject({ enabled: true, inserted: 1, commentAgendaRunId: "run_pauta" });
+    expect(tipoDaVarredura()).toBe("completa");
+    expect(mockPauta).toHaveBeenCalledTimes(1);
+    expect(linhas.slice(1).map(([, completa]) => completa)).toEqual([true]);
+  });
+});
+
+describe("Fase 14 (1d, revisão) — banco de dados fora do ar: a varredura cai em milissegundos, sem ler fonte nenhuma", { timeout: 60_000 }, () => {
+  let fetchDasFontes: typeof fetch;
+
+  beforeEach(() => {
+    vi.stubEnv("VIRAL_X_WATCHLIST", "OpenAI");
+    fetchDasFontes = fxFalso({ paginas: { OpenAI: pagina(post({ n: 1, autor: "OpenAI" })) } });
+    vi.stubGlobal("fetch", fetchDasFontes);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+
+  // Antes cada tentativa lia o X inteiro (até 300 s na completa, 150 s no
+  // rodízio) e só então caía no dedup: com as repetições do Trigger.dev (3 da
+  // task × 3 da casca) e as 6 rodadas, até 54 leituras do X num dia.
+  it.each<[string, () => void]>([
+    ["no regime do dono", () => {}],
+    // Fora dele, nem o Reddit (que é sempre lido) nem o YouTube são buscados.
+    ["com X_TRENDS_ONLY=off", regimeDesligado],
+  ])("%s: só a consulta do dedup é tentada — nada de fonte, juiz, memória, pauta ou telemetria", async (_caso, regime) => {
+    regime();
+    executar.mockRejectedValue(new Error("connect ECONNREFUSED"));
+    // A tentativa cai no dedup (o Drizzle embrulha o erro do driver).
+    await expect(rodarVarredura()).rejects.toMatchObject({
+      message: expect.stringMatching(/^Failed query: select "source_url" from "viral_candidates" /),
+      cause: expect.objectContaining({ message: "connect ECONNREFUSED" }),
+    });
+    expect(fetchDasFontes).not.toHaveBeenCalled();
+    expect(mockJuiz).not.toHaveBeenCalled();
+    expect(mockPauta).not.toHaveBeenCalled();
+    expect(consultas().map((c) => c.sql)).toEqual([
+      expect.stringMatching(/^select "source_url" from "viral_candidates" /),
+    ]);
+  });
+
+  it("com o banco de dados de pé, o dedup continua valendo: o post já conhecido não volta ao juiz", async () => {
+    banco({ conhecidas: [urlDoPost("OpenAI", 1)] });
+    const resultado = await rodarVarredura();
+    expect(resultado).toMatchObject({ enabled: true, xWatchlistFound: 1, inserted: 0 });
+    expect(mockJuiz).not.toHaveBeenCalled();
+    // E a consulta do dedup é a primeira — antes da memória do X e de tudo o mais.
+    expect(consultas()[0].sql).toMatch(/^select "source_url" from "viral_candidates" /);
+  });
 });
 
 // ═════════════════════════════════════════════════════════════════════════

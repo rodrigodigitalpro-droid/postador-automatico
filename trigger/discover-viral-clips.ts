@@ -221,6 +221,29 @@ export const discoverViralClipsRunTask = task({
       );
     }
 
+    // ── 0. O que este dono JÁ TEM (o dedup por source_url do passo 2) ──
+    // Puxa os source_url que já temos pra este dono (qualquer status — não
+    // re-descobrir algo já triado/usado/descartado).
+    //
+    // Fase 14 (1d, revisão) — LIDO ANTES DAS FONTES, de propósito. Esta é a
+    // primeira consulta que pode derrubar a varredura (não tem try/catch: sem
+    // saber o que já existe, não há dedup). Depois da leitura das fontes, o
+    // banco de dados fora do ar custava a leitura do X inteira a cada tentativa
+    // (até 300 s), para nada — com 6 rodadas por dia e as repetições do
+    // Trigger.dev (3 da task × 3 da casca), até 54 leituras do X num dia. E a
+    // memória da varredura do X é gravada no fim da leitura: um erro passageiro
+    // aqui deixava gravada uma "completa de hoje" que não terminou, e a
+    // repetição da rodada principal virava rodízio, sem a pauta de comentários.
+    // Lido antes, o erro derruba a tentativa em milissegundos, sem ler fonte
+    // nenhuma e sem gravar a memória. O que entrar no banco de dados durante a
+    // leitura (link colado no painel, ponte) fica fora desta lista: o ON
+    // CONFLICT DO NOTHING dos INSERTs do passo 4 segura.
+    const existingRows = await db
+      .select({ sourceUrl: viralCandidates.sourceUrl })
+      .from(viralCandidates)
+      .where(eq(viralCandidates.userId, userId));
+    const knownUrls = new Set(existingRows.map((r) => r.sourceUrl));
+
     // ── 1. FETCH das fontes (falha isolada por fonte, já tratada dentro) ──
     const subreddits = parseCsvEnv(
       process.env.VIRAL_SUBREDDITS,
@@ -325,13 +348,8 @@ export const discoverViralClipsRunTask = task({
     });
 
     // ── 2. DEDUP por source_url (contra os já existentes deste usuário) ──
-    // Puxa os source_url que já temos pra este dono (qualquer status — não
-    // re-descobrir algo já triado/usado/descartado).
-    const existingRows = await db
-      .select({ sourceUrl: viralCandidates.sourceUrl })
-      .from(viralCandidates)
-      .where(eq(viralCandidates.userId, userId));
-    const knownUrls = new Set(existingRows.map((r) => r.sourceUrl));
+    // A lista do que o dono já tem (knownUrls) foi lida no passo 0, antes das
+    // fontes.
 
     // M-111b — filtro heurístico barato ANTES do dedup: derruba spam óbvio
     // (título ilegível pro público / farm de hashtag) sem gastar juiz de IA.
@@ -609,7 +627,8 @@ export const discoverViralClipsRunTask = task({
     // varredura do dia de Brasília e quando o painel pede; nas de rodízio —
     // horas extras e a varredura de resgate da guarda — é false. Sem a
     // leitura do X (fonte desligada) vale a rodada: toda execução menos a
-    // hora extra do cron, que é como era antes.
+    // hora extra do cron, que é como era antes. (Repetição da rodada principal
+    // depois de erro do banco de dados segue completa: ver o passo 0.)
     const varreduraCompleta = xLeitura
       ? xLeitura.leitura.completa
       : !rodadaExtra;

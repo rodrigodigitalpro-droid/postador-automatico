@@ -2540,8 +2540,9 @@ describe("Fase 14 (1b, revisão) — runXWatchlistSweep: a varredura que a task 
       expect(leitura).toMatchObject({
         completa: false,
         pendentes: [],
-        // Sem memória não há rodada do dia: a semente é a da janela de 6 h.
-        seed: rotationWindowIndex(new Date(DIA_0830 + 4 * HORA)),
+        // Sem memória não há rodada do dia: a de rodízio sorteia pela HORA
+        // (revisão do 1d — ver o teste das horas extras na mesma janela).
+        seed: Math.floor((DIA_0830 + 4 * HORA) / HORA),
       });
       expect(leitura.contas.map((c) => c.motivo)).toEqual(["rodizio", "rodizio", "rodizio"]);
       expect(mockSweepsWhere).not.toHaveBeenCalled();
@@ -2588,6 +2589,67 @@ describe("Fase 14 (1b, revisão) — runXWatchlistSweep: a varredura que a task 
       // Agora a memória já tem a completa de hoje (a que acabou de ser gravada).
       expect((await lerNaHoraExtra({ completaSemMemoria: false })).completa).toBe(false);
       expect((await lerNaHoraExtra({ completaSemMemoria: true })).completa).toBe(false);
+    });
+
+    // Revisão do 1d — sem a memória não há rodada do dia para deslocar a
+    // semente, e as horas extras 12:30/16:30 e 19:30/22:30 UTC caem, duas a
+    // duas, na mesma janela de 6 h. Com a semente da janela, cada par sorteava
+    // o MESMO rodízio — e, com o orçamento de 150 s lendo só parte das contas
+    // do datacenter, relia as mesmas contas.
+    it.each<[string, () => void]>([
+      ["sem a tabela", semTabela],
+      ["VIRAL_X_SWEEP_MEMORY=off", () => vi.stubEnv("VIRAL_X_SWEEP_MEMORY", "off")],
+    ])("%s: as horas extras na MESMA janela de 6 h sorteiam rodízios DIFERENTES — a semente é a hora", async (_caso, semMemoria) => {
+      semMemoria();
+      const sementes = ["a", "b", "c", "d", "e", "f", "g", "h"];
+      // 12:30, 16:30, 19:30 e 22:30 UTC — as horas extras dentro do dia UTC.
+      const horas = [4, 8, 11, 14].map((h) => DIA_0830 + h * HORA);
+      const lidas = [];
+      for (const nowMs of horas) {
+        const fx = fxFalso(() => "ok");
+        const { leitura } = await runXWatchlistSweep({
+          userId: DONO,
+          sementes,
+          banco: [],
+          nowMs,
+          quentes: [],
+          completaSemMemoria: false,
+          sleep: fx.sleep,
+          fetchFn: fx.fetchFn,
+        });
+        expect(leitura.completa).toBe(false);
+        lidas.push({ seed: leitura.seed, ordem: fx.requisicoes() });
+      }
+      // As duas de cada par estão na mesma janela de 6 h…
+      expect(rotationWindowIndex(new Date(horas[0]))).toBe(rotationWindowIndex(new Date(horas[1])));
+      expect(rotationWindowIndex(new Date(horas[2]))).toBe(rotationWindowIndex(new Date(horas[3])));
+      // …mas cada hora tem a própria semente e a própria ordem de leitura.
+      expect(lidas.map((l) => l.seed)).toEqual(horas.map((nowMs) => Math.floor(nowMs / HORA)));
+      expect(lidas[0].ordem).not.toEqual(lidas[1].ordem);
+      expect(lidas[2].ordem).not.toEqual(lidas[3].ordem);
+      // O deslocamento da guarda (seedOffset) continua somando.
+      const fx = fxFalso(() => "ok");
+      const { leitura } = await runXWatchlistSweep({
+        userId: DONO,
+        sementes,
+        banco: [],
+        nowMs: horas[0],
+        quentes: [],
+        completaSemMemoria: false,
+        seedOffset: 1,
+        sleep: fx.sleep,
+        fetchFn: fx.fetchFn,
+      });
+      expect(leitura.seed).toBe(Math.floor(horas[0] / HORA) + 1);
+    });
+
+    it("sem memória, a COMPLETA segue com a semente da janela de 6 h (lê a lista na ordem, como antes)", async () => {
+      semTabela();
+      const leitura = await lerNaHoraExtra({ completaSemMemoria: true });
+      expect(leitura).toMatchObject({
+        completa: true,
+        seed: rotationWindowIndex(new Date(DIA_0830 + 4 * HORA)),
+      });
     });
 
     it("`completa: true` (o 'Vasculhar agora') vence a opção, com ou sem memória", async () => {

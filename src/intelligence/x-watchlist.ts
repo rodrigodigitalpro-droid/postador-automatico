@@ -1799,7 +1799,8 @@ export interface RunXWatchlistSweepOptions extends ReadXWatchlistOptions {
  * VIRAL_X_SWEEP_MEMORY=off — é a casca de antes: varredura completa, sem
  * pendentes. Fase 14 (1d): com `completaSemMemoria: false` (as horas extras
  * do cron), sem memória ela é de rodízio — a completa fica só na rodada
- * principal. Nunca lança.
+ * principal —, sorteada pela hora (revisão do 1d: sem a rodada do dia, duas
+ * horas extras na mesma janela de 6 h liam as mesmas contas). Nunca lança.
  */
 export async function runXWatchlistSweep(
   opts: RunXWatchlistSweepOptions
@@ -1809,24 +1810,38 @@ export async function runXWatchlistSweep(
     rotationWindowIndex(new Date(nowMs)) + (opts.seedOffset ?? 0);
   // Fase 14 (1d) — o tipo da varredura quando a memória não responde.
   const completaSemMemoria = opts.completaSemMemoria ?? true;
+  // Revisão do 1d — a semente SEM MEMÓRIA. Sem ela não há a rodada do dia
+  // para deslocar a semente, e as horas extras 12:30 e 16:30 UTC (e 19:30 e
+  // 22:30) caem na MESMA janela de 6 h: sorteavam o mesmo rodízio e, com o
+  // orçamento de 150 s (metade das contas, do datacenter), reliam as mesmas
+  // contas. A varredura de RODÍZIO sem memória sorteia pela HORA; a completa
+  // lê a lista na ordem e segue com a semente da janela, como antes.
+  const sementeSemMemoria = (completa: boolean) =>
+    completa
+      ? sementeDaJanela
+      : Math.floor(nowMs / 3_600_000) + (opts.seedOffset ?? 0);
 
   if (!envFlag("VIRAL_X_SWEEP_MEMORY", true)) {
+    const completa = opts.completa ?? completaSemMemoria;
     return readXWatchlist({
       ...opts,
       nowMs,
-      completa: opts.completa ?? completaSemMemoria,
-      seed: opts.seed ?? sementeDaJanela,
+      completa,
+      seed: opts.seed ?? sementeSemMemoria(completa),
     });
   }
 
   const memoria = await loadXSweepState(opts.userId, nowMs);
+  const completa =
+    opts.completa ?? (memoria ? !memoria.completaHoje : completaSemMemoria);
   const lido = await readXWatchlist({
     ...opts,
     nowMs,
-    completa:
-      opts.completa ?? (memoria ? !memoria.completaHoje : completaSemMemoria),
+    completa,
     pendentes: opts.pendentes ?? memoria?.pendentes ?? [],
-    seed: opts.seed ?? sementeDaJanela + (memoria?.rodadasHoje ?? 0),
+    seed:
+      opts.seed ??
+      (memoria ? sementeDaJanela + memoria.rodadasHoje : sementeSemMemoria(completa)),
   });
   await recordXSweep(opts.userId, lido.leitura, nowMs);
   return lido;
