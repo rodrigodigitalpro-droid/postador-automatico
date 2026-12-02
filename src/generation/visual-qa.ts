@@ -1296,6 +1296,59 @@ export function decideRadarClip(review: RadarClipReview): RadarClipDecision {
 }
 
 /**
+ * Integração das Etapas 1 e 2 — teto do resumo da conferência que vai para os
+ * sinais do radar (viral_candidate_signals.clip_check). Bem abaixo do teto que
+ * o módulo dos sinais aplica à coluna (4.000 caracteres, cortados em unidades
+ * UTF-16 — partiria o JSON e, no limite, um emoji): o resumo chega lá inteiro.
+ */
+export const RADAR_CLIP_RESUMO_MAX_CHARS = 1_000;
+
+/** Teto do nome do modelo no resumo (vem de env ou da resposta; nome real tem ~25). */
+const RADAR_CLIP_RESUMO_MODELO_MAX_CHARS = 80;
+
+/**
+ * PURA — o que a conferência viu, no formato que vai para os sinais do radar
+ * (clip_check): um JSON curto com classe, texto na tela, idioma, se entende só
+ * pela imagem, apelo visual, o VEREDITO QUE A REGRA DARIA (decideRadarClip —
+ * o mesmo em "shadow" e em "on", na fila automática e no clique manual; com a
+ * regra que dispensaria, quando dispensa), o modelo que respondeu e o motivo
+ * do juiz. É o dado que, comparado depois com o alcance de cada reel, diz se a
+ * conferência pode passar de "shadow" para "on".
+ *
+ * Cortado com segurança: o motivo e o modelo são cortados por ponto de código
+ * (nunca partem um emoji) e o JSON inteiro fica dentro de
+ * RADAR_CLIP_RESUMO_MAX_CHARS — se o escape do JSON (aspas, barras,
+ * caracteres de controle) passar do teto, o motivo encolhe até caber. A saída
+ * é sempre JSON válido, sem metade de par substituto.
+ */
+export function resumoDaConferenciaParaOsSinais(review: RadarClipReview): string {
+  const decisao = decideRadarClip(review);
+  const montar = (motivo: string): string =>
+    JSON.stringify({
+      classe: review.classe,
+      texto_na_tela: review.texto_na_tela,
+      idioma: review.idioma_do_texto,
+      entende_so_pela_imagem: review.entende_so_pela_imagem,
+      apelo: review.apelo_visual,
+      veredito: decisao.aprova ? "aprova" : "dispensa",
+      regra: decisao.aprova ? null : decisao.regra,
+      modelo: review.modelo
+        ? cortaSemPartir(review.modelo, RADAR_CLIP_RESUMO_MODELO_MAX_CHARS)
+        : null,
+      motivo,
+    });
+  let motivo = cortaSemPartir(review.motivo ?? "", RADAR_CLIP_REASON_MAX_CHARS);
+  let json = montar(motivo);
+  // Sem o motivo o resto cabe com folga (classe, rótulos e o modelo cortado).
+  while (json.length > RADAR_CLIP_RESUMO_MAX_CHARS && motivo !== "") {
+    const pontos = Array.from(motivo);
+    motivo = pontos.slice(0, Math.floor(pontos.length / 2)).join("");
+    json = montar(motivo);
+  }
+  return json;
+}
+
+/**
  * O que a conferência concluiu, para a montagem decidir:
  *   • "conferido"         — o juiz respondeu dentro do contrato;
  *   • "sem-quadros"       — nenhum quadro saiu do vídeo (arquivo ilegível ou

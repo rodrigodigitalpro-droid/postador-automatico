@@ -113,8 +113,8 @@ export type LegendaFalhaCausa = "extracao" | "fala-sem-legenda";
  * indeterminado. É dele que a conferência visual e a abertura no resultado
  * (itens 2c e 3c) tiram "tem fala?" e os trechos de fala. O que a montagem faz
  * com cada "falhou" está em destinoDaLegendaQueFalhou: sem `causa` o candidato
- * volta à fila (é nesse caminho que entra o contador legend_failures do item
- * 1c, a integrar); com `causa` ele não volta.
+ * volta à fila (é nesse caminho, e só nele, que a montagem conta
+ * legend_failures — item 1c, só na conta do dono); com `causa` ele não volta.
  */
 export type LegendaVeredito = (
   | { kind: "legendas"; cues: SubtitleCue[] }

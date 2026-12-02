@@ -32,7 +32,9 @@
 // o link colado no painel (trigger/enrich-radar-candidate.ts, revisão do 1e:
 // apaga o veredito da descoberta quando o juiz do painel aprova o link do
 // dono) e a montagem do tweet-reel (trigger/assemble-tweet-reel.ts, revisão
-// do 1f: conta a falha de legenda do candidato do dono). Task que
+// do 1f: conta a falha de legenda do candidato do dono; item 1g: grava os
+// números da releitura do post; integração das Etapas 1 e 2: grava o que a
+// conferência visual do 2c viu, em clip_check / clip_class). Task que
 // atende cliente só pode usar o módulo DENTRO de um `if (isOwnerAccount(…))`
 // ou `if (xTrendsOnlyFor(…))`, e quem o importa é lista fechada (contrato
 // estático em __tests__/radar-signals.test.ts). Kill-switch: com

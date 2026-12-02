@@ -60,6 +60,15 @@ vi.mock("../../media/tweet-reel-subtitles.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../media/tweet-reel-subtitles.js")>()),
   prepareTweetReelSubtitles: mockLegenda,
 }));
+// Integração das Etapas 1 e 2 — a conferência visual do 2c (default shadow)
+// roda na montagem do dono: sem este mock ela chamaria o ffmpeg e o ffprobe de
+// verdade no clipe de mentira. Termina "sem quadros", o que em shadow só vai
+// para o log (nada é gravado nos sinais); a contagem com a conferência
+// gravando está em radar-integracao-etapas-1-2.test.ts.
+vi.mock("../../media/tweet-reel-keyframes.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../media/tweet-reel-keyframes.js")>()),
+  conferirClipeDoRadar: async () => ({ kind: "sem-quadros" }),
+}));
 
 const DONO = "user-dono";
 const CLIENTE = "cliente-1";

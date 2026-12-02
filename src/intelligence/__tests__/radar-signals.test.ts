@@ -1514,7 +1514,10 @@ describe("Fase 14 (1c) — escopo: os sinais não chegam a conta de cliente", ()
    * `if (isOwnerAccount(userId))` — conta de cliente em
    * radar-legenda-1f.test.ts — e, desde o item 1g, grava os números da
    * releitura do post dentro de `if (xTrendsOnlyFor(userId) && …)` — conta de
-   * cliente em radar-conferencia-1g.test.ts). Estar na lista não basta: o
+   * cliente em radar-conferencia-1g.test.ts —, e, desde a integração das
+   * Etapas 1 e 2, grava a conferência visual dentro de
+   * `if (isOwnerAccount(userId) && conferencia.kind === "conferido")` — conta
+   * de cliente em radar-integracao-etapas-1-2.test.ts). Estar na lista não basta: o
    * teste confere que CADA uso do que a task importa do módulo está dentro do
    * `if` da guarda do dono (usosSemGuardaDoDono).
    */

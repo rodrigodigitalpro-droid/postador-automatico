@@ -117,6 +117,7 @@ import {
   destinoDoClipeConferido,
   formatRadarClipReview,
   radarClipCheckMode,
+  resumoDaConferenciaParaOsSinais,
   type RadarClipDestino,
   type RadarClipOutcome,
 } from "../src/generation/visual-qa.js";
@@ -654,13 +655,24 @@ export const assembleTweetReel = task({
             modoDaConferencia === "shadow" ? " (shadow: só registro, a montagem segue)" : ""
           }`
         );
-        // PONTO DE INTEGRAÇÃO (Etapa 1, itens 1c/1e — depois do merge): gravar
-        // aqui o resultado em viral_candidate_signals, nos dois modos, com
-        //   saveSignals(candidateId, { clipCheck: conferencia.review,
-        //                              clipClass: conferencia.review.classe })
-        // quando conferencia.kind === "conferido" (o saveSignals já roda em
-        // try/catch e não lança). Nesta branch a tabela não existe: o resultado
-        // sai tipado (RadarClipOutcome) e fica no log acima.
+        // Integração das Etapas 1 e 2 — o que a conferência viu vai para os
+        // sinais do radar (clip_check / clip_class), em "shadow" e em "on": é
+        // este dado, comparado depois com o alcance de cada reel, que diz se a
+        // conferência pode passar a agir. clip_check é um JSON curto
+        // (resumoDaConferenciaParaOsSinais: classe, texto na tela, idioma,
+        // entende só pela imagem, apelo, o veredito que a regra daria, modelo e
+        // motivo), gravado ANTES de a montagem seguir ou desistir — a dispensa
+        // do "on" também fica registrada. Só com veredito ("conferido"): falha
+        // do juiz fica no log acima. Só a conta do dono, com a guarda na
+        // própria condição (contrato de radar-signals.test.ts). Sem a tabela
+        // de apoio (migration 0024) ou com RADAR_SIGNALS=off nada é gravado e
+        // a montagem segue igual (saveSignals nunca lança).
+        if (isOwnerAccount(userId) && conferencia.kind === "conferido") {
+          await saveSignals(candidateId, {
+            clipCheck: resumoDaConferenciaParaOsSinais(conferencia.review),
+            clipClass: conferencia.review.classe,
+          });
+        }
         if (modoDaConferencia === "on") destinoDoClipe = diria;
       }
       // Dispensa primeiro: se o vídeo não serve, tanto faz o que a legenda deu.
@@ -699,14 +711,14 @@ export const assembleTweetReel = task({
         // no dia: o vídeo não vai ao ar sem conferir, e o candidato volta a 'new'
         // para outra rodada. Custo desta volta: download + quadros + as esperas
         // do juiz — overlay, ffmpeg da montagem e upload não rodaram.
-        // PONTO DE INTEGRAÇÃO (Etapa 1, itens 1c/1e — depois do merge): contar a
-        // tentativa aqui (bumpLegendFailure(candidateId), ou um contador próprio
-        // na mesma tabela) SÓ quando conferencia.causa === "erro-api". Com
-        // "sem-cota" a falha não é do candidato: contar tiraria da fila, em três
-        // rodadas, os melhores candidatos de um dia sem cota. O picker já
-        // rebaixa com 2 falhas e tira da fila automática com 3; sem o contador,
-        // o que limita as voltas é o número de rodadas do piloto automático por
-        // dia.
+        // Integração das Etapas 1 e 2 — a volta NÃO é contada por enquanto: só
+        // a flag em "on" chega aqui (em "shadow", o default, destinoDoClipe é
+        // sempre "seguir"). O contador das falhas do juiz é PRÉ-REQUISITO para
+        // ligar RADAR_CLIP_CHECK=on (especificação da fase 14, item 2c): contar
+        // SÓ com conferencia.causa === "erro-api" — com "sem-cota" a falha não
+        // é do candidato, e contar tiraria da fila, em três rodadas, os
+        // melhores candidatos de um dia sem cota. Sem o contador, em "on", o
+        // que limita as voltas é o número de rodadas do piloto automático.
         throw new ConferenciaIndisponivelError(destinoDoClipe.motivo);
       }
       let legendaNote: string | null = null;
@@ -1136,6 +1148,10 @@ export const assembleTweetReel = task({
         // sem a falha somada. Sem a tabela de apoio (migration 0024) ou com
         // a flag dos sinais desligada nada é contado e a devolução é a de
         // antes. Cliente: nada muda.
+        // Integração das Etapas 1 e 2 — só a falha PASSAGEIRA chega aqui (o
+        // destino "devolver" do 2b, sem `causa`): "encerrar" vira 'failed' no
+        // ramo de cima e "montar-com-aviso" (clique manual) nem lança. Uma
+        // contagem por montagem, só no "devolver".
         if (isOwnerAccount(userId)) {
           const falhas = await bumpLegendFailure(candidateId);
           if (falhas !== null) {
