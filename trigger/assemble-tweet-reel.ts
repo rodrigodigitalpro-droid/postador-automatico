@@ -46,8 +46,10 @@ import {
 // M-235 — legenda PT-BR queimada da fala do clipe (flag TWEET_REEL_SUBTITLES).
 import {
   prepareTweetReelSubtitles,
-  deveSegurarSemLegenda,
+  destinoDaLegendaQueFalhou,
   tweetReelSubtitlesEnabled,
+  type LegendaFalhaCausa,
+  type LegendaFalhaDestino,
 } from "../src/media/tweet-reel-subtitles.js";
 import { uploadToR2 } from "../src/r2-client.js";
 import { makeR2Key } from "../src/media/r2-keys.js";
@@ -207,8 +209,20 @@ async function renderTweetOverlay(input: {
 /**
  * M-240 — a fala do clipe não pôde ser legendada (transcrição falhou 2×).
  * Não é defeito do candidato: ele volta à fila em vez de virar 'failed'.
+ *
+ * Fase 14 (2b, revisão) — com `causa` a falha NÃO é passageira (o detector
+ * mediu fala e o Gemini insiste em "sem fala", ou a faixa de áudio não extrai):
+ * a rodada seguinte daria o mesmo resultado, então o candidato não volta à fila
+ * — vira 'failed' com o motivo (ver destinoDaLegendaQueFalhou).
  */
-class LegendaIndisponivelError extends Error {}
+class LegendaIndisponivelError extends Error {
+  constructor(
+    motivo: string,
+    readonly causa?: LegendaFalhaCausa
+  ) {
+    super(motivo);
+  }
+}
 
 export const assembleTweetReel = task({
   id: "assemble-tweet-reel",
@@ -446,9 +460,30 @@ export const assembleTweetReel = task({
             jobId: candidateId,
           })
         : null;
-      if (legenda && deveSegurarSemLegenda(legenda)) {
-        throw new LegendaIndisponivelError(
-          legenda.kind === "falhou" ? legenda.motivo : "legenda indisponível"
+      // Fase 14 (2b, revisão) — nem todo "falhou" volta à fila. Falha da
+      // transcrição (API, cota) é passageira e devolve o candidato, como no
+      // M-240. As duas falhas que o detector de fala trouxe (fala medida que o
+      // Gemini não legenda; faixa de áudio que não extrai) se repetem iguais a
+      // cada rodada: na fila automática o candidato é encerrado com o motivo; no
+      // clique manual do /radar (payload sem requestedStatus) o reel é montado
+      // sem legenda e entra 'pending' com o aviso, para o humano decidir — o
+      // que esse clique já fazia antes do 2b.
+      const destinoDaLegenda: LegendaFalhaDestino = legenda
+        ? destinoDaLegendaQueFalhou(legenda, {
+            manual: payload.requestedStatus === undefined,
+          })
+        : { acao: "seguir" };
+      if (destinoDaLegenda.acao === "devolver") {
+        throw new LegendaIndisponivelError(destinoDaLegenda.motivo);
+      }
+      if (destinoDaLegenda.acao === "encerrar") {
+        throw new LegendaIndisponivelError(destinoDaLegenda.motivo, destinoDaLegenda.causa);
+      }
+      let legendaNote: string | null = null;
+      if (destinoDaLegenda.acao === "montar-com-aviso") {
+        legendaNote = destinoDaLegenda.aviso;
+        console.warn(
+          `[assemble-tweet-reel] fase 14 (2b): legenda falhou (${destinoDaLegenda.causa}) — montagem manual segue SEM legenda, com o aviso no card`
         );
       }
       const subtitles = legenda?.kind === "legendas" ? legenda.cues : null;
@@ -558,7 +593,10 @@ export const assembleTweetReel = task({
             reelResult.sourceSeconds ?? 0
           )}s — abaixo da faixa de 35-55s que a pesquisa de outliers mostrou performar. Publique só se o clipe se sustentar sozinho.`
         : null;
-      const qualityNote = [trimNote, shortNote].filter(Boolean).join("\n\n") || null;
+      // Fase 14 (2b, revisão) — o aviso da legenda vem primeiro: é o que decide
+      // se o reel pode ir ao ar (só existe na montagem manual, sempre 'pending').
+      const qualityNote =
+        [legendaNote, trimNote, shortNote].filter(Boolean).join("\n\n") || null;
 
       // ── Upload R2 ─────────────────────────────────────────────────────────
       const clientId = userId.replace(/[^a-zA-Z0-9_-]/g, "-");
@@ -766,6 +804,14 @@ export const assembleTweetReel = task({
       );
       return { ok: true as const, publicationId, mediaUrl };
     } catch (e) {
+      // Fase 14 (2b, revisão) — falha de legenda com `causa` se repete igual a
+      // cada rodada (não depende de o Gemini voltar). Devolver o candidato a
+      // 'new' fazia o picker escolhê-lo de novo para sempre, com o slot do dia
+      // sem post: ele vira 'failed' com o motivo, que o card do /radar mostra.
+      if (e instanceof LegendaIndisponivelError && e.causa) {
+        await markFailed(e.message);
+        return { ok: false as const, reason: `legenda indisponível: ${e.message}` };
+      }
       // M-240 — legenda indisponível NÃO queima o candidato (o vídeo pode ser
       // bom; a falha foi do Gemini): volta a 'new' para outra tentativa.
       if (e instanceof LegendaIndisponivelError) {

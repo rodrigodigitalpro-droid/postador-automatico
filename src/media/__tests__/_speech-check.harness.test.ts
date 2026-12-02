@@ -15,6 +15,10 @@
  * Amostras:
  *   • sintéticas, geradas aqui pelo ffmpeg: silêncio, tom puro de 440 Hz, ruído
  *     rosa e um vídeo sem faixa de áudio;
+ *   • controle positivo, gerado aqui (sem arquivo e sem variável de ambiente):
+ *     voz sintética — pulsos glotais e formantes de vogal (ver vozSintetica). É
+ *     o que prova que o detector OUVE: sem ele, um detector surdo passava em
+ *     todos os casos sintéticos, que só esperam "sem fala";
  *   • reais (opcionais): AMOSTRA_FALA e AMOSTRA_MUSICA — caminho local ou URL
  *     http(s) de um vídeo COM fala e de um SÓ com música. Sem as variáveis, os
  *     dois casos reais são pulados. Os arquivos ficam na pasta temporária do
@@ -39,7 +43,10 @@
  *     p_max 0,231; ruído rosa (20 s, semente 14) → 0,0 s, p_max 0,096 (sem
  *     semente fixa variou de 0,06 a 0,21) → "sem-fala"; detector em 1 a 1,5 s;
  *   vídeo sem faixa de áudio → a extração não sai e a sonda diz "nao" →
- *     "sem-audio".
+ *     "sem-audio";
+ *   voz sintética (8 s, controle positivo) → PCM direto no detector: 6,432 s de
+ *     fala (80,4% das janelas), p_max 0,9986; pelo ffmpeg (clipe com AAC):
+ *     6,8 s (85% das janelas), p_max 1,00 → "fala".
  * A 2ª saída (PCM) do ffmpeg custou ~0,2 s a mais na extração dos 83 s e o
  * FLAC que vai ao Gemini saiu byte a byte igual ao de antes.
  */
@@ -87,6 +94,84 @@ function clipeSintetico(nome: string, segundos: number, audio: string | null): s
   const codec = ["-c:v", "libx264", "-pix_fmt", "yuv420p"];
   if (audio === null) ffmpeg([...video, ...codec, "-an", out]);
   else ffmpeg([...video, "-f", "lavfi", "-i", audio, "-t", String(segundos), ...codec, "-c:a", "aac", "-shortest", out]);
+  return out;
+}
+
+/**
+ * CONTROLE POSITIVO sem arquivo e sem variável de ambiente (revisão do 2b): VOZ
+ * SINTÉTICA em PCM s16le mono 16 kHz — um trem de pulsos glotais (~120 Hz, com
+ * entonação e vibrato) passando por três formantes de vogal, em sílabas de
+ * 180 ms com 60 ms de pausa (a-e-i-o-u). Não é fala de gente: é o sinal mais
+ * simples que o Silero mede como voz, gerado aqui e sempre igual (nada de
+ * sorteio).
+ *
+ * Por que existe: rodado do jeito padrão, o harness só tinha controles
+ * NEGATIVOS (silêncio, tom, ruído → 0 s) e os reels com fala dependiam de
+ * AMOSTRA_FALA. Um detector SURDO (bytes lidos na ordem errada, por exemplo)
+ * responde ok:true com 0 s para qualquer áudio e passava em tudo — e "sem fala"
+ * é justamente a classe em que a matriz deixa o reel sair sem legenda quando o
+ * Gemini falha.
+ */
+function vozSintetica(segundos: number): Buffer {
+  const SR = 16000;
+  /** Três formantes por vogal: [frequência, largura de banda], em Hz. */
+  const VOGAIS: Array<Array<[number, number]>> = [
+    [[730, 90], [1090, 110], [2440, 170]], // a
+    [[530, 80], [1840, 120], [2480, 170]], // e
+    [[270, 60], [2290, 130], [3010, 180]], // i
+    [[570, 80], [840, 100], [2410, 170]], // o
+    [[300, 60], [870, 100], [2240, 170]], // u
+  ];
+  const n = Math.round(segundos * SR);
+  const silaba = Math.round(0.18 * SR);
+  const passo = silaba + Math.round(0.06 * SR);
+  const borda = Math.round(0.02 * SR); // ataque e queda de cada sílaba
+  const onda = new Float64Array(n);
+  const y1 = [0, 0, 0];
+  const y2 = [0, 0, 0];
+  let fase = 0;
+  for (let i = 0; i < n; i++) {
+    const t = i / SR;
+    const k = Math.floor(i / passo);
+    const pos = i - k * passo;
+    const vogal = VOGAIS[k % VOGAIS.length];
+    const f0 =
+      120 * (1 + 0.15 * Math.sin(2 * Math.PI * 0.4 * t)) * (1 + 0.03 * Math.sin(2 * Math.PI * 5.5 * t));
+    fase += f0 / SR;
+    let pulso = 0;
+    if (fase >= 1) {
+      fase -= 1;
+      pulso = 1;
+    }
+    const envelope = pos < silaba ? Math.min(1, pos / borda, (silaba - pos) / borda) : 0;
+    const x = pulso * envelope;
+    let soma = 0;
+    for (let f = 0; f < 3; f++) {
+      // ressonador de 2ª ordem na frequência do formante
+      const [fc, bw] = vogal[f];
+      const r = Math.exp((-Math.PI * bw) / SR);
+      const y = x * (1 - r) + 2 * r * Math.cos((2 * Math.PI * fc) / SR) * y1[f] - r * r * y2[f];
+      y2[f] = y1[f];
+      y1[f] = y;
+      soma += y / (f + 1);
+    }
+    onda[i] = soma;
+  }
+  let pico = 0;
+  for (const v of onda) pico = Math.max(pico, Math.abs(v));
+  const pcm = Buffer.alloc(n * 2);
+  for (let i = 0; i < n; i++) pcm.writeInt16LE(Math.round((onda[i] / pico) * 0.5 * 32767), i * 2);
+  return pcm;
+}
+
+/** Clipe 640x360 cujo áudio é um PCM s16le mono 16 kHz (a voz sintética). */
+function clipeComPcm(nome: string, segundos: number, pcmPath: string): string {
+  const out = path.join(TMP, `${nome}.mp4`);
+  ffmpeg([
+    "-f", "lavfi", "-i", `testsrc=size=640x360:rate=30:duration=${segundos}`,
+    "-f", "s16le", "-ar", "16000", "-ac", "1", "-i", pcmPath,
+    "-t", String(segundos), "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", out,
+  ]);
   return out;
 }
 
@@ -183,6 +268,10 @@ const SINTETICOS: Record<string, { segundos: number; audio: string | null }> = {
   mudo: { segundos: 8, audio: null },
 };
 const clipes: Record<string, string> = {};
+/** Segundos da voz sintética do controle positivo. */
+const VOZ_SEGUNDOS = 8;
+/** PCM da voz sintética, como o detector o recebe (sem passar pelo ffmpeg). */
+const VOZ_PCM = path.join(TMP, "voz-sintetica.pcm");
 let fala: string | null = null;
 let musica: string | null = null;
 const FLAG_ORIGINAL = process.env.TWEET_REEL_SPEECH_CHECK;
@@ -194,6 +283,8 @@ beforeAll(async () => {
   for (const [nome, c] of Object.entries(SINTETICOS)) {
     clipes[nome] = clipeSintetico(nome, c.segundos, c.audio);
   }
+  fs.writeFileSync(VOZ_PCM, vozSintetica(VOZ_SEGUNDOS));
+  clipes.voz = clipeComPcm("voz", VOZ_SEGUNDOS, VOZ_PCM);
   fala = await amostraReal("AMOSTRA_FALA", "real-fala");
   musica = await amostraReal("AMOSTRA_MUSICA", "real-musica");
 }, 300_000);
@@ -269,6 +360,77 @@ describe("detector de fala local (fase 14, 2b) — áudio sintético", () => {
       if (antes === undefined) delete process.env.FFMPEG_PATH;
       else process.env.FFMPEG_PATH = antes;
     }
+  }, 120_000);
+});
+
+describe("detector de fala local (fase 14, 2b) — controle positivo (voz sintética)", () => {
+  /**
+   * Referência do PCM da voz sintética entregue DIRETO ao detector (sem ffmpeg
+   * no meio), medida em 01/12/2026 com o silero-vad 6.3: 6,432 s de fala em 8 s
+   * (80,4% das janelas), p_max 0,9986. Trocando uma coisa por vez numa cópia do
+   * script, fora do repositório: bytes invertidos (detector surdo) → 0 s,
+   * p_max 0,13; sem o contexto de 64 amostras → 5,152 s; sem levar o estado de
+   * uma janela para a outra → 6,080 s; limiar 0,4 ou 0,6 → 7,040 ou 5,984 s;
+   * amplitude ×10 ou ÷10 → 6,048 ou 3,136 s; taxa de 8 kHz → 0,640 s. A folga
+   * de 0,2 s pega todos (a menor diferença é 0,352 s).
+   */
+  const VOZ_REFERENCIA = { speechSeconds: 6.432, folga: 0.2 };
+
+  it("PCM direto no detector → fala, p_max a partir de 0,9 e os segundos da referência", async () => {
+    const t0 = Date.now();
+    const medida = await detectSpeech(VOZ_PCM);
+    expect(medida, "o detector tem de responder (Python + onnxruntime + modelo)").not.toBeNull();
+    tabela.push(
+      `${"voz-pcm".padEnd(10)} classe=${classifySpeech({ audio: "sim", medida }).padEnd(13)} ` +
+        `${formatSpeechMeasure(medida!)} | trechos=${medida!.segments.length} | detector ${Date.now() - t0} ms`
+    );
+    expect(classifySpeech({ audio: "sim", medida })).toBe("fala");
+    expect(medida!.pMax).toBeGreaterThanOrEqual(0.9);
+    expect(
+      Math.abs(medida!.speechSeconds - VOZ_REFERENCIA.speechSeconds),
+      `segundos de fala da voz sintética (medido: ${medida!.speechSeconds})`
+    ).toBeLessThanOrEqual(VOZ_REFERENCIA.folga);
+    expect(medida!.segments.length).toBeGreaterThan(0);
+  }, 120_000);
+
+  it("clipe com a voz, ponta a ponta (ffmpeg → detector → matriz): fala; 'sem fala' do Gemini é contestado com os trechos e, persistindo, falhou", async () => {
+    const r = await medir("voz", clipes.voz);
+    expect(r.flac).not.toBeNull();
+    expect(r.medida).not.toBeNull();
+    expect(r.classe).toBe("fala");
+    expect(r.medida!.pMax).toBeGreaterThanOrEqual(0.9);
+
+    const gemini = geminiSimulado([{ kind: "sem-fala" }, { kind: "sem-fala" }]);
+    const veredito = await prepareTweetReelSubtitles({
+      videoPath: clipes.voz,
+      maxSeconds: 300,
+      jobId: "harness-2b-e2e-voz",
+      transcrever: gemini.transcrever,
+      dormir: async () => {},
+    });
+    expect(veredito.kind).toBe("falhou");
+    expect(veredito.kind === "falhou" && veredito.causa).toBe("fala-sem-legenda");
+    expect(veredito.fala?.classe).toBe("fala");
+    expect(gemini.chamadas).toHaveLength(2);
+    expect(gemini.chamadas[0]).toBeUndefined();
+    expect(gemini.chamadas[1]?.trechosDeFala?.length).toBeGreaterThan(0);
+    // o PCM do detector não fica para trás
+    expect(fs.existsSync(path.join(os.tmpdir(), "tweetreel-vad-harness-2b-e2e-voz.pcm"))).toBe(false);
+
+    // a transcrição acha a fala na nova tentativa → legendas, e a medida vai junto
+    const achou = geminiSimulado([
+      { kind: "sem-fala" },
+      { kind: "legendas", segments: [{ start: 0, end: 2, text: "Olá, pessoal" }] },
+    ]);
+    const comLegenda = await prepareTweetReelSubtitles({
+      videoPath: clipes.voz,
+      maxSeconds: 300,
+      jobId: "harness-2b-e2e-voz-legenda",
+      transcrever: achou.transcrever,
+      dormir: async () => {},
+    });
+    expect(comLegenda.kind).toBe("legendas");
+    expect(comLegenda.fala?.classe).toBe("fala");
   }, 120_000);
 });
 

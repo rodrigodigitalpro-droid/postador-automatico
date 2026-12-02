@@ -25,6 +25,7 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import {
   buildTranscriptionAudioArgs,
+  destinoDaLegendaQueFalhou,
   detectSpeech,
   deveSegurarSemLegenda,
   prepareTweetReelSubtitles,
@@ -623,6 +624,43 @@ describe("fase 14 (2b) — clipe duvidoso e detector indisponível", () => {
   });
 });
 
+// A linha "detector de fala — <classe>: <medida>" é a que se confere no 1º run
+// em produção para saber se o detector rodou no container (Python do apt +
+// onnxruntime do pip). Sem ela, detector que mede e detector indisponível ficam
+// iguais no log de uma montagem que deu certo.
+describe("fase 14 (2b) — a medida do detector vai para o log", () => {
+  const linhasDaMedida = () =>
+    vi
+      .mocked(console.info)
+      .mock.calls.map((c) => String(c[0]))
+      .filter((linha) => linha.includes("detector de fala —"));
+
+  it.each<[string, SpeechMeasure, string]>([
+    ["fala", MEDIDA_FALA, "71,3 s de fala (86% das janelas), p_max 1,00, maior sequência 5,8 s"],
+    ["sem-fala", MEDIDA_MUSICA, "0,0 s de fala (0% das janelas), p_max 0,06, maior sequência 0,0 s"],
+    ["duvidoso", MEDIDA_DUVIDOSA, "1,6 s de fala (3% das janelas), p_max 0,93, maior sequência 0,5 s"],
+  ])("classe %s → uma linha com a classe, a medida e o tempo", async (classe, medida, texto) => {
+    await montagem({ roteiro: ["L"], medida });
+    const linhas = linhasDaMedida();
+    expect(linhas).toHaveLength(1);
+    expect(linhas[0].startsWith(
+      `[tweet-reel-subtitles] fase 14 (2b): detector de fala — ${classe}: ${texto} (medido em `
+    )).toBe(true);
+    expect(linhas[0]).toMatch(/\(medido em \d+ ms\)$/);
+  });
+
+  it("uma linha só por montagem, mesmo com três chamadas ao Gemini", async () => {
+    const r = await montagem({ roteiro: ["S", "F", "L"] });
+    expect(r.transcricoes).toHaveLength(3);
+    expect(linhasDaMedida()).toHaveLength(1);
+  });
+
+  it("detector indisponível → nenhuma linha de medida", async () => {
+    await montagem({ roteiro: ["L"], medida: null });
+    expect(linhasDaMedida()).toEqual([]);
+  });
+});
+
 /**
  * Extrator de teste: grava um PCM onde a montagem pediu. Se ela não pediu um
  * caminho na pasta temporária, LANÇA — um teste nunca cria arquivo solto no
@@ -1001,6 +1039,145 @@ describe("fase 14 (2b) — deveSegurarSemLegenda com os vereditos novos", () => 
 });
 
 // ════════════════════════════════════════════════════════════════════════════
+// 6b. Para onde vai o candidato quando a legenda falha (revisão do 2b)
+// ════════════════════════════════════════════════════════════════════════════
+// "falhou" com `causa` se repete igual a cada rodada: devolver o candidato a
+// 'new', como na falha passageira do M-240, fazia o picker escolhê-lo para
+// sempre. A prova com a task de verdade é o assemble-tweet-reel-legenda.test.ts;
+// aqui fica a função pura.
+describe("fase 14 (2b, revisão) — destinoDaLegendaQueFalhou", () => {
+  const fala = { classe: "fala" as const, medida: MEDIDA_FALA };
+  const FALA_SEM_LEGENDA: LegendaVeredito = {
+    kind: "falhou",
+    causa: "fala-sem-legenda",
+    motivo: "o detector mediu fala e a transcrição respondeu \"sem fala\" nas duas tentativas",
+    fala,
+  };
+  const EXTRACAO: LegendaVeredito = {
+    kind: "falhou",
+    causa: "extracao",
+    motivo: "o clipe tem faixa de áudio, mas a extração falhou (ffmpeg)",
+  };
+  const PASSAGEIRA: LegendaVeredito = { kind: "falhou", motivo: "gemini-2.5-flash: 503", fala };
+
+  it("falha passageira (sem causa) → devolve à fila com o motivo do Gemini, nas duas filas (M-240)", () => {
+    for (const manual of [false, true]) {
+      expect(destinoDaLegendaQueFalhou(PASSAGEIRA, { manual, obrigatoria: true })).toEqual({
+        acao: "devolver",
+        motivo: "gemini-2.5-flash: 503",
+      });
+    }
+  });
+
+  it("fila automática + falha com causa → ENCERRA, com o motivo e a saída para o humano", () => {
+    expect(destinoDaLegendaQueFalhou(FALA_SEM_LEGENDA, { manual: false, obrigatoria: true })).toEqual({
+      acao: "encerrar",
+      causa: "fala-sem-legenda",
+      motivo:
+        'A legenda em português não saiu: o detector mediu fala e a transcrição respondeu "sem fala" nas duas tentativas. ' +
+        "Por isso o reel não vai ao ar sozinho. Para usar mesmo assim, cole o link de novo no radar e monte pelo botão: " +
+        "o reel entra na fila de aprovação com um aviso.",
+    });
+    expect(destinoDaLegendaQueFalhou(EXTRACAO, { manual: false, obrigatoria: true })).toEqual({
+      acao: "encerrar",
+      causa: "extracao",
+      motivo:
+        "O áudio do vídeo não pôde ser lido: o clipe tem faixa de áudio, mas a extração falhou (ffmpeg). " +
+        "Por isso o reel não vai ao ar sozinho. Para usar mesmo assim, cole o link de novo no radar e monte pelo botão: " +
+        "o reel entra na fila de aprovação com um aviso.",
+    });
+  });
+
+  it("clique manual + falha com causa → MONTA com o aviso que o painel mostra ('[Editor')", () => {
+    expect(destinoDaLegendaQueFalhou(FALA_SEM_LEGENDA, { manual: true, obrigatoria: true })).toEqual({
+      acao: "montar-com-aviso",
+      causa: "fala-sem-legenda",
+      aviso:
+        '[Editor de montagem] A legenda em português não saiu: o detector mediu fala e a transcrição respondeu "sem fala" nas duas tentativas. ' +
+        "O reel foi montado SEM legenda. Assista à prévia antes de aprovar — se a fala fizer falta para entender o vídeo, descarte.",
+    });
+    const extracao = destinoDaLegendaQueFalhou(EXTRACAO, { manual: true, obrigatoria: true });
+    expect(extracao.acao).toBe("montar-com-aviso");
+    expect(extracao.acao === "montar-com-aviso" && extracao.causa).toBe("extracao");
+    expect(extracao.acao === "montar-com-aviso" && extracao.aviso).toMatch(
+      /^\[Editor de montagem\] O áudio do vídeo não pôde ser lido: .+ montado SEM legenda/
+    );
+  });
+
+  it("legenda não obrigatória (TWEET_REEL_SUBTITLES_REQUIRED=off) → segue, qualquer que seja a falha", () => {
+    for (const veredito of [FALA_SEM_LEGENDA, EXTRACAO, PASSAGEIRA]) {
+      for (const manual of [false, true]) {
+        expect(destinoDaLegendaQueFalhou(veredito, { manual, obrigatoria: false })).toEqual({
+          acao: "seguir",
+        });
+      }
+    }
+  });
+
+  it("sem `obrigatoria`, vale a flag TWEET_REEL_SUBTITLES_REQUIRED (default ligada)", () => {
+    delete process.env.TWEET_REEL_SUBTITLES_REQUIRED;
+    expect(destinoDaLegendaQueFalhou(EXTRACAO, { manual: false }).acao).toBe("encerrar");
+    process.env.TWEET_REEL_SUBTITLES_REQUIRED = "off";
+    expect(destinoDaLegendaQueFalhou(EXTRACAO, { manual: false }).acao).toBe("seguir");
+  });
+
+  it("legendas prontas e 'sem fala' → segue (nada a segurar)", () => {
+    for (const manual of [false, true]) {
+      expect(destinoDaLegendaQueFalhou({ kind: "legendas", cues: [], fala }, { manual, obrigatoria: true })).toEqual({
+        acao: "seguir",
+      });
+      expect(destinoDaLegendaQueFalhou({ kind: "sem-fala" }, { manual, obrigatoria: true })).toEqual({
+        acao: "seguir",
+      });
+    }
+  });
+
+  it("ponta a ponta com a matriz: os dois vereditos novos encerram; Gemini fora do ar devolve; só música segue", async () => {
+    const destino = async (opts: Parameters<typeof montagem>[0]) =>
+      destinoDaLegendaQueFalhou((await montagem(opts)).veredito, { manual: false, obrigatoria: true });
+    // fala medida + "sem fala" duas vezes
+    const semLegenda = await destino({ roteiro: ["S", "S"] });
+    expect(semLegenda.acao).toBe("encerrar");
+    expect(semLegenda.acao === "encerrar" && semLegenda.motivo).toContain(
+      "71,3 s de fala (86% das janelas), p_max 1,00, maior sequência 5,8 s"
+    );
+    // faixa de áudio que não extrai
+    expect((await destino({ roteiro: [], extracao: "null", faixa: "sim" })).acao).toBe("encerrar");
+    // fala medida + Gemini fora do ar nas duas tentativas: passageiro
+    expect(await destino({ roteiro: ["F", "F"] })).toEqual({ acao: "devolver", motivo: "motivo-2" });
+    // detector indisponível + Gemini fora do ar: o M-240 de sempre
+    expect(await destino({ roteiro: ["F", "F"], medida: null })).toEqual({
+      acao: "devolver",
+      motivo: "motivo-2",
+    });
+    // só música + Gemini fora do ar: nada a legendar
+    expect(await destino({ roteiro: ["F"], medida: MEDIDA_MUSICA })).toEqual({ acao: "seguir" });
+  });
+
+  it("o motivo de encerrar cabe no fail_reason (500 caracteres) mesmo com a maior medida", async () => {
+    // A montagem corta o fail_reason em 500: a saída para o humano (o fim da
+    // frase) não pode ficar de fora.
+    const maior: SpeechMeasure = {
+      speechSeconds: 900,
+      ratio: 1,
+      longestRun: 900,
+      pMax: 1,
+      segments: [{ start: 0, end: 900 }],
+    };
+    const { veredito } = await montagem({ roteiro: ["S", "S"], medida: maior });
+    const d = destinoDaLegendaQueFalhou(veredito, { manual: false, obrigatoria: true });
+    expect(d.acao).toBe("encerrar");
+    expect(d.acao === "encerrar" && d.motivo.length).toBeLessThanOrEqual(500);
+    expect(d.acao === "encerrar" && d.motivo.endsWith("com um aviso.")).toBe(true);
+    const extracao = destinoDaLegendaQueFalhou(
+      (await montagem({ roteiro: [], extracao: "null", faixa: "sim" })).veredito,
+      { manual: false, obrigatoria: true }
+    );
+    expect(extracao.acao === "encerrar" && extracao.motivo.length).toBeLessThanOrEqual(500);
+  });
+});
+
+// ════════════════════════════════════════════════════════════════════════════
 // 7. Guarda estática: o detector não vaza para fora do tweet-reel
 // ════════════════════════════════════════════════════════════════════════════
 // Lê os arquivos como texto (padrão do env-example-contract e do
@@ -1060,5 +1237,12 @@ describe("fase 14 (2b) — só o caminho do tweet-reel usa o detector de fala", 
 
   it("a opção de trechos do detector só é passada à transcrição pelo tweet-reel-subtitles", () => {
     expect(quemCasa(/\btrechosDeFala\s*:/)).toEqual(["src/media/tweet-reel-subtitles.ts"]);
+  });
+
+  it("só a montagem do tweet-reel decide o destino da legenda que falhou (revisão do 2b)", () => {
+    expect(quemCasa(/\bdestinoDaLegendaQueFalhou\b/)).toEqual([
+      "src/media/tweet-reel-subtitles.ts",
+      "trigger/assemble-tweet-reel.ts",
+    ]);
   });
 });

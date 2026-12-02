@@ -25,6 +25,17 @@ esta tabela e rodar o harness
 `src/media/__tests__/_speech-check.harness.test.ts` — as réguas do
 `speech-check.ts` foram medidas com esta versão.
 
+O harness roda sem nenhuma variável de ambiente
+(`npx vitest run --config vitest.harness.config.ts src/media/__tests__/_speech-check.harness.test.ts`)
+e tem de passar inteiro. O bloco "controle positivo (voz sintética)" é o que
+prova que o detector ouve: ele gera uma voz sintética, sempre igual, e exige
+classe `fala`, `p_max` a partir de 0,9 e os segundos de fala da referência
+(6,432 s em 8 s com a versão 6.3). Os outros casos sintéticos só esperam "sem
+fala", e um detector surdo passa neles. A voz sintética não é fala de gente: se
+uma versão nova do modelo mudar esse número, ou deixar de ouvi-la, medir com
+fala de verdade (`AMOSTRA_FALA` e `AMOSTRA_MUSICA`, no cabeçalho do harness)
+antes de trocar, e atualizar a referência do harness junto com esta tabela.
+
 O deploy leva o arquivo pelo `additionalFiles` do `trigger.config.ts`
 (`./src/python/models/*.onnx`), no mesmo esquema das fontes.
 

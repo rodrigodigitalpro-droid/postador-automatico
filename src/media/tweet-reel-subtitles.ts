@@ -29,6 +29,14 @@
  * fora do ar → segue sem legenda (antes ficava segurado). Detector indisponível
  * ou flag TWEET_REEL_SPEECH_CHECK=off → exatamente o M-240.
  *
+ * Fase 14 (2b, revisão) — os dois "falhou" novos (fala medida que o Gemini não
+ * legenda; faixa que não extrai) dão o MESMO resultado a cada rodada. Devolver o
+ * candidato à fila, como na falha passageira do M-240, fazia o picker escolher
+ * o mesmo candidato para sempre. destinoDaLegendaQueFalhou separa os casos: a
+ * falha passageira volta à fila; a que se repete encerra o candidato com o
+ * motivo (fila automática) ou monta o reel pendente com um aviso (clique manual
+ * do /radar, que antes do 2b já montava).
+ *
  * Flag TWEET_REEL_SUBTITLES (default ON desde 2026-11-22, amostra aprovada pelo dono; =off desliga).
  */
 import { execFile } from "child_process";
@@ -102,9 +110,10 @@ export type LegendaFalhaCausa = "extracao" | "fala-sem-legenda";
  * Fase 14 (2b) — `fala` só aparece quando o detector local chegou a uma
  * conclusão (flag TWEET_REEL_SPEECH_CHECK ligada e medida disponível); ausente =
  * indeterminado. É dele que a conferência visual e a abertura no resultado
- * (itens 2c e 3c) tiram "tem fala?" e os trechos de fala. Todo "falhou" é uma
- * falha de legenda do candidato (contador legend_failures do item 1c, a
- * integrar).
+ * (itens 2c e 3c) tiram "tem fala?" e os trechos de fala. O que a montagem faz
+ * com cada "falhou" está em destinoDaLegendaQueFalhou: sem `causa` o candidato
+ * volta à fila (é nesse caminho que entra o contador legend_failures do item
+ * 1c, a integrar); com `causa` ele não volta.
  */
 export type LegendaVeredito = (
   | { kind: "legendas"; cues: SubtitleCue[] }
@@ -122,6 +131,78 @@ export function deveSegurarSemLegenda(
   obrigatoria: boolean = tweetReelSubtitlesRequired()
 ): boolean {
   return obrigatoria && veredito.kind === "falhou";
+}
+
+/**
+ * Fase 14 (2b, revisão) — o que a montagem faz com o candidato depois do
+ * veredito da legenda:
+ *   • "seguir"           — nada a segurar (legendas prontas, "sem fala", ou a
+ *     legenda não é obrigatória);
+ *   • "devolver"         — a transcrição falhou (API, cota, resposta fora do
+ *     contrato). É passageiro: o candidato volta à fila e outra rodada tenta de
+ *     novo (M-240);
+ *   • "encerrar"         — a falha tem `causa` e se repete igual a cada rodada.
+ *     Na fila AUTOMÁTICA o candidato vira 'failed' com o motivo, que o card do
+ *     /radar mostra;
+ *   • "montar-com-aviso" — a mesma falha no clique MANUAL do /radar: o reel é
+ *     montado sem legenda e entra 'pending', com o aviso para o humano decidir.
+ */
+export type LegendaFalhaDestino =
+  | { acao: "seguir" }
+  | { acao: "devolver"; motivo: string }
+  | { acao: "encerrar"; causa: LegendaFalhaCausa; motivo: string }
+  | { acao: "montar-com-aviso"; causa: LegendaFalhaCausa; aviso: string };
+
+/** Abertura do motivo e do aviso, por causa (o `motivo` do veredito vem em seguida). */
+const FALHA_DE_LEGENDA_EM_PALAVRAS: Record<LegendaFalhaCausa, string> = {
+  "fala-sem-legenda": "A legenda em português não saiu",
+  extracao: "O áudio do vídeo não pôde ser lido",
+};
+
+/**
+ * Fase 14 (2b, revisão) — PURA: destino do candidato quando a legenda falha.
+ *
+ * O defeito que isto fecha: os dois "falhou" que o detector de fala trouxe
+ * ("fala-sem-legenda" e "extracao") não dependem do Gemini estar no ar — a
+ * rodada seguinte mede a mesma fala, ouve o mesmo "sem fala" e falha igual. A
+ * montagem tratava todo "falhou" como a falha passageira do M-240 e devolvia o
+ * candidato a 'new', sem motivo; o picker não guarda memória de tentativa e o
+ * escolhia de novo em toda rodada (download + overlay + até 3 chamadas Gemini a
+ * cada vez), com o slot do dia sem post. No clique manual do /radar o card
+ * voltava mudo em ~1 min, para sempre — antes do 2b esse clique montava o reel
+ * pendente (o "sem fala" do Gemini valia).
+ *
+ * `manual` = montagem pedida pelo painel (payload sem requestedStatus). Nela a
+ * publicação nasce 'pending' e o humano decide com o aviso na mão; na fila
+ * automática, vídeo com fala e sem legenda não vai ao ar (diretriz do
+ * fundador), então o candidato é encerrado.
+ */
+export function destinoDaLegendaQueFalhou(
+  veredito: LegendaVeredito,
+  opts: { manual: boolean; obrigatoria?: boolean }
+): LegendaFalhaDestino {
+  if (veredito.kind !== "falhou" || !deveSegurarSemLegenda(veredito, opts.obrigatoria)) {
+    return { acao: "seguir" };
+  }
+  const { causa, motivo } = veredito;
+  if (!causa) return { acao: "devolver", motivo };
+  const abertura = `${FALHA_DE_LEGENDA_EM_PALAVRAS[causa]}: ${motivo}.`;
+  if (opts.manual) {
+    return {
+      acao: "montar-com-aviso",
+      causa,
+      aviso:
+        `[Editor de montagem] ${abertura} O reel foi montado SEM legenda. Assista à prévia ` +
+        "antes de aprovar — se a fala fizer falta para entender o vídeo, descarte.",
+    };
+  }
+  return {
+    acao: "encerrar",
+    causa,
+    motivo:
+      `${abertura} Por isso o reel não vai ao ar sozinho. Para usar mesmo assim, cole o ` +
+      "link de novo no radar e monte pelo botão: o reel entra na fila de aprovação com um aviso.",
+  };
 }
 
 /** Uma "tela" de legenda: até 2 linhas visíveis entre start e end (segundos). */
