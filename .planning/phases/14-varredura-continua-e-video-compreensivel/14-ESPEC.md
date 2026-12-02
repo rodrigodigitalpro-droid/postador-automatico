@@ -94,6 +94,13 @@ Plano aprovado pelo fundador em 01/12/2026. Este arquivo é a especificação t�
 - Candidato com `legend_failures` ≥ 2 perde prioridade (×0,5); ≥ 3 sai da fila automática.
 - Flags: `RADAR_REAL_AGE` (on), `RADAR_MAX_TWEET_AGE_HOURS` (72), `RADAR_RANK_V2` (`off|shadow|on`, default `on` para o dono; `shadow` loga as duas escolhas lado a lado).
 - Mutação obrigatória: tirar o gate `xTrendsOnly` tem de quebrar um teste com fixture de cliente.
+- **Ajustes da implementação do 1e (02/12/2026)** — o que os próximos itens precisam respeitar:
+  - Predicado único `elegivelNaFilaAutomatica` (`radar-autopilot.ts`): o picker e `summarizeRadarSupply`/`loadRadarSupply` perguntam a ele. No dono, o estoque de vídeo do rodízio e da guarda diária (`contarEstoqueVideo`, 1f) deixa de contar post com idade real acima do teto, com 3+ falhas de legenda e, com a ordem nova decidindo, vídeo acima de 180 s.
+  - Idade real = id do link → `posted_at` gravada → descoberta (sem data nenhuma, sem teto). `RADAR_MAX_TWEET_AGE_HOURS=0` = sem teto; `RADAR_REAL_AGE=off` = idade pela descoberta e sem teto. O 1g usa a mesma régua: `referenciaDeIdade` + `idadeNaFilaH` contra `regrasDaFilaDoDono().idadeMaximaH`.
+  - Duas escalas na mesma fila: sem nota, `vph` ou duração gravados o candidato vai pelo `computeRelevanceScore` (intacto, com a idade real) × `fatorDeEscala` — a mediana, entre os que têm sinais na mesma fila, de rank novo ÷ relevância antiga (o frescor é o mesmo nas duas contas e se cancela). Com um só candidato com sinais decide a régua antiga; sem nenhum, a fila toda fica nela.
+  - Falhas de legenda valem em qualquer modo de `RADAR_RANK_V2` (o M-240 devolve à fila o candidato cuja legenda falhou). O 2b só conta (`bumpLegendFailure`); a regra é do picker. Vídeo acima de 180 s sai só da fila da ordem nova (modo `on`), e só com `duration_s` gravada.
+  - `pesoDaClasse(classe)` devolve 1: o 4c entra ali (multiplica só o rank novo; o fator de escala o repassa a quem não tem sinais).
+  - `shadow` e `on` logam uma linha por escolha (`[radar-autopilot] Fase 14 (1e) ordem da fila (…): antiga → … · nova → …`). Rollback da escolha: `RADAR_REAL_AGE=off` + `RADAR_RANK_V2=off` (as falhas de legenda seguem; `RADAR_SIGNALS=off` tira também elas). Os SELECTs do picker e do suprimento ganharam `sourceUrl` (o do suprimento, também `id`) para toda conta — só colunas; consultas e filtros do cliente são os de antes.
 
 **1f. Reposição no mesmo dia e guarda em dois tempos** — `trigger/enqueue-for-active-accounts.ts`, `trigger/daily-guard.ts`, `src/orchestration/daily-guard-core.ts`.
 - `enqueue-for-active-accounts-run` aceita `{ somenteUserId }` (filtro na query de contas, 151-159). Sem payload, tudo idêntico (cron das 09:00 UTC, para todos).

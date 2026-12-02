@@ -1470,9 +1470,14 @@ describe("Fase 14 (1c) — escopo: os sinais não chegam a conta de cliente", ()
    * sinais (o piloto automático, no item 1e), e aí o contrato das tasks não o
    * enxerga. Quem entra aqui usa os sinais só no caminho do dono e traz teste
    * com conta de cliente. Hoje: o leitor do X (contas quentes), com o teste
-   * "conta de cliente: lê só as próprias linhas…" mais acima.
+   * "conta de cliente: lê só as próprias linhas…" mais acima, e o piloto
+   * automático (item 1e: lê os sinais só sob `xTrendsOnly`), com os testes
+   * "conta de CLIENTE…" de radar-autopilot.test.ts.
    */
-  const IMPORTAM_OS_SINAIS_EM_SRC: readonly string[] = ["src/intelligence/x-watchlist.ts"];
+  const IMPORTAM_OS_SINAIS_EM_SRC: readonly string[] = [
+    "src/intelligence/radar-autopilot.ts",
+    "src/intelligence/x-watchlist.ts",
+  ];
 
   /** O que usosSemGuardaDoDono devolve quando o módulo aparece fora de um import estático. */
   const FORA_DE_IMPORT_ESTATICO = "módulo dos sinais fora de import estático";
