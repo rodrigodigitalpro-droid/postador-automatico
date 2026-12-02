@@ -71,11 +71,14 @@ export const RESPIRO_VIDEO_LEGENDA = 8;
 /** Respiro do card final e da faixa do Story em relação ao título e à legenda. */
 export const RESPIRO_TEXTO = 16;
 /**
- * Fonte um pouco mais alta que 16:9 (ex.: 848x480 → 1080x611) ainda deixa a
- * legenda abaixo do vídeo: o vídeo perde até 3% da largura para caber. Acima
- * disso (3:2, 5:4, quadrada, vertical), a legenda vai sobre o vídeo.
+ * Fonte um pouco mais alta que 16:9 (ex.: 848x480 → 1080x611; o 4K de
+ * 3692x2160 que o X entrega → 1080x632) ainda deixa a legenda abaixo do vídeo:
+ * o vídeo perde até 5% da largura para caber. Acima disso (16:10, 3:2, 5:4,
+ * quadrada, vertical), a legenda vai sobre o vídeo. Revisão do 3a: com 3%, o
+ * 3692x2160 (3,9% acima) caía no "sobre" com o vídeo terminando só 16 px abaixo
+ * do topo da faixa — a caixa da 1ª linha tapava a borda de baixo do clipe.
  */
-export const TOLERANCIA_ABAIXO = 0.03;
+export const TOLERANCIA_ABAIXO = 0.05;
 
 // ── Legenda v2 ─────────────────────────────────────────────────────────────
 export const LEGENDA_V2_FONTE = 58;

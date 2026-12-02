@@ -348,15 +348,16 @@ def draw_richtext(draw, lines: list, x: int, y: int, lh: int, font_reg, font_bol
     return lh * len(lines)
 
 
-def fit_text(text: str, max_width: int, max_height: int, base_size: int, loader=load_font) -> tuple:
+def fit_text(text: str, max_width: int, max_height: int, base_size: int, loader=load_font,
+             min_size: int = 30) -> tuple:
     """
     Auto-ajuste: encontra o maior tamanho de fonte (a partir de base_size)
     em que o texto, com wrap, caiba em (max_width, max_height).
     `loader(size)` escolhe a fonte/peso (default: load_font/bold). Retorna
-    (font, lines, line_height).
+    (font, lines, line_height). `min_size` é o piso (30 px em todo modo; só a
+    frase do overlay v2 do tweet-reel desce abaixo dele).
     """
     size = base_size
-    min_size = 30
     while size >= min_size:
         font = loader(size)
         lines = wrap_text(text, font, max_width)
@@ -2236,6 +2237,35 @@ def _image_headline(text: str, max_chars: int = 130) -> str:
 TWEET_OVERLAY_SAFE_TOP = 230
 TWEET_OVERLAY_SAFE_BOTTOM = 1440
 TWEET_OVERLAY_SAFE_RIGHT_FREE = 230
+# Fase 14 (revisão do 3a) — piso da frase na geometria v2 (title_bottom): a
+# frase manual do /radar chega a 280 caracteres e, no piso de 30 px do
+# fit_text, passava da base da faixa do título (a última linha caía em cima do
+# vídeo). Medido em 02/12/2026: 280 caracteres cabem em 26 px e, em caixa alta,
+# em 22 px (5 linhas).
+TWEET_OVERLAY_V2_MIN_PHRASE = 22
+
+
+def _ink_bottom(lines: list, font, lh: int, stroke_w: int) -> int:
+    """Base da TINTA do bloco de linhas desenhado com anchor "la" a cada `lh`,
+    contada do topo do bloco (com o contorno). A última linha não leva a
+    entrelinha que o fit_text soma: é a tinta que não pode passar da faixa."""
+    return max((i * lh + font.getbbox(line, anchor="la", stroke_width=stroke_w)[3]
+                for i, line in enumerate(lines)), default=0)
+
+
+def _cut_lines_with_ellipsis(lines: list, font, max_width: int, max_lines: int) -> list:
+    """Fica com as `max_lines` primeiras linhas (pelo menos 1) e fecha a última
+    com reticências, tirando palavras do fim dela até caber em `max_width`.
+    Sem linha a mais, nada é cortado nem ganha reticências."""
+    max_lines = max(1, max_lines)
+    if len(lines) <= max_lines:
+        return lines
+    kept = list(lines[:max_lines])
+    words = kept[-1].split()
+    while words and text_width(font, " ".join(words) + "…") > max_width:
+        words.pop()
+    kept[-1] = " ".join(words) + "…"
+    return kept
 
 
 def render_tweet_overlay(args: dict, width: int, height: int, palette: dict) -> Image.Image:
@@ -2348,6 +2378,21 @@ def render_tweet_overlay(args: dict, width: int, height: int, palette: dict) -> 
     phrase_font, phrase_lines, lh = fit_text(
         phrase, inner_w, phrase_area_h, base, loader=lambda sz: load_inter(sz, 700)
     )
+    if (title_bottom is not None
+            and _ink_bottom(phrase_lines, phrase_font, lh, stroke_w) > phrase_area_h):
+        # Revisão do 3a — nem no piso de 30 px a frase coube acima da faixa (a
+        # frase manual do /radar chega a 280 caracteres): encolhe até
+        # TWEET_OVERLAY_V2_MIN_PHRASE e, se ainda passar (palavras largas
+        # demais), as linhas que sobram saem e a última fecha com reticências.
+        # A frase nunca desce sobre o vídeo; a que já cabia sai como antes.
+        phrase_font, phrase_lines, lh = fit_text(
+            phrase, inner_w, phrase_area_h, base, loader=lambda sz: load_inter(sz, 700),
+            min_size=int(TWEET_OVERLAY_V2_MIN_PHRASE * s),
+        )
+        if _ink_bottom(phrase_lines, phrase_font, lh, stroke_w) > phrase_area_h:
+            phrase_lines = _cut_lines_with_ellipsis(
+                phrase_lines, phrase_font, inner_w, phrase_area_h // lh
+            )
     align_center = not tweet_card
     for i, line in enumerate(phrase_lines):
         ly = y + i * lh

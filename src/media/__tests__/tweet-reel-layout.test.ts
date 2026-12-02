@@ -56,6 +56,8 @@ const PROPORCOES = [
 const BORDAS = [
   ["848x480 (16:9 arredondado)", 848, 480],
   ["1280x720", 1280, 720],
+  ["3692x2160 (4K do X, 1,709:1)", 3692, 2160],
+  ["1846x1080 (o mesmo clipe em 1080p)", 1846, 1080],
   ["16:10", 1440, 900],
   ["4:3", 1440, 1080],
   ["2,39:1", 1920, 804],
@@ -212,6 +214,30 @@ describe("fase 14 (3a) — bordas da decisão abaixo/sobre", () => {
     const g = computeLayoutV2({ largura: 848, altura: 480 });
     expect(g.legenda.modo).toBe("abaixo");
     expect(g.video).toEqual({ x: 4, y: 628, largura: 1074, altura: 608 });
+  });
+
+  it("4K do X (3692x2160, 3,9% mais alto que a faixa) e o 1080p dele: legenda abaixo do vídeo, que perde 40 px de largura", () => {
+    // Revisão do 3a: com a tolerância de 3%, este clipe (real, do banco) caía no
+    // "sobre" — o vídeo ia até y=1260 e a caixa da 1ª linha, a partir de
+    // y≈1244, tapava a borda de baixo dele.
+    for (const [largura, altura] of [
+      [3692, 2160],
+      [1846, 1080],
+    ] as const) {
+      const g = computeLayoutV2({ largura, altura });
+      expect(g.legenda.modo).toBe("abaixo");
+      expect(g.video).toEqual({ x: 20, y: 628, largura: 1040, altura: 608 });
+      expect(g.legenda).toMatchObject({ topo: 1244, base: 1440 });
+    }
+  });
+
+  it("de 16:9 a 1,70:1, a legenda fica abaixo do vídeo, que perde no máximo 5% da largura", () => {
+    for (let altura = 1080; altura <= 1129; altura++) {
+      const g = computeLayoutV2({ largura: 1920, altura });
+      expect(g.legenda.modo).toBe("abaixo");
+      expect(g.legenda.topo).toBeGreaterThanOrEqual(g.video.y + g.video.altura);
+      expect(g.video.largura).toBeGreaterThanOrEqual(CANVAS_LARGURA * 0.95);
+    }
   });
 
   it("16:10 (gravação de tela) passa da tolerância: legenda sobre o vídeo, que fica na largura toda", () => {

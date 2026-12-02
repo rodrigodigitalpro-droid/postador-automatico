@@ -167,6 +167,52 @@ for label, extra in [
               and x1 <= 1080 - g.TWEET_OVERLAY_SAFE_RIGHT_FREE and x0 >= 0,
               f"overlay '{label}' acima da base do título v2 ({TITULO_BASE_V2}) e na área segura (bbox={bb})")
 
+# Revisão do 3a — a frase manual do /radar chega a 280 caracteres (limite do
+# painel). No piso de 30 px do fit_text a última linha passava da base da faixa
+# (tinta até y=655; em caixa alta, 695) e caía em cima do vídeo, que começa em
+# y=628. Na v2 a frase encolhe até 22 px e, no limite (palavras largas demais),
+# as linhas que sobram saem e a última fecha com reticências.
+_280 = ("Essa ferramenta de inteligência artificial gerou um comercial inteiro em minutos "
+        "e ninguém percebeu que nada daquilo foi filmado de verdade, e agora todo mundo quer "
+        "saber como isso foi feito sem câmera nenhuma e sem atores, só com um prompt e alguns "
+        "minutos de espera na frente do computador, e o resultado ficou melhor que muita "
+        "produção cara de agência grande de publicidade")[:280]
+check(len(_280) == 280, "frase de 280 caracteres (o teto do painel /radar)")
+for label, extra in [
+    ("v2: card + frase de 280 caracteres", {"phrase": _280}),
+    ("v2: card + 280 caracteres em caixa alta", {"phrase": _280.upper()}),
+    ("v2: card + palavras largas demais (corte com reticências)",
+     {"phrase": " ".join(["WMWMWMW"] * 35)}),
+]:
+    args = {"author_name": "Rodrigo Felix", "instagram_handle": "postador.ai",
+            "avatar_path": None, "show_read_caption": False, "title_bottom": TITULO_BASE_V2,
+            "tweet_card": True}
+    args.update(extra)
+    bb = _ink_bbox(args)
+    check(bb is not None, f"overlay '{label}' tem tinta")
+    if bb is not None:
+        x0, y0, x1, y1 = bb
+        check(y0 >= g.TWEET_OVERLAY_SAFE_TOP and y1 <= TITULO_BASE_V2
+              and x1 <= 1080 - g.TWEET_OVERLAY_SAFE_RIGHT_FREE and x0 >= 0,
+              f"overlay '{label}' acima da base do título v2 ({TITULO_BASE_V2}) e na área segura (bbox={bb})")
+
+# A frase real mais longa cabe inteira no piso (sem corte): 280 caracteres em
+# caixa alta, na faixa do card (de y=386 a 612, 776 px de largura útil).
+_fonte, _linhas, _lh = g.fit_text(_280.upper(), 776, TITULO_BASE_V2 - 386, 66,
+                                  loader=lambda sz: g.load_inter(sz, 700),
+                                  min_size=g.TWEET_OVERLAY_V2_MIN_PHRASE)
+check(_lh * len(_linhas) <= TITULO_BASE_V2 - 386
+      and " ".join(_linhas).split() == _280.upper().split(),
+      f"280 caracteres em caixa alta cabem inteiros no piso v2 ({len(_linhas)} linhas de {_lh} px)")
+# O corte: fica com as linhas que cabem e a última fecha com reticências.
+_f22 = g.load_inter(22, 700)
+check(g._cut_lines_with_ellipsis(["uma linha", "outra linha", "a terceira"], _f22, 776, 2)
+      == ["uma linha", "outra linha…"], "corte com reticências fica com as linhas que cabem")
+check(g._cut_lines_with_ellipsis(["W" * 60, "sobra"], _f22, 300, 1) == ["…"],
+      "corte com reticências nunca passa da largura (palavra larga demais vira só '…')")
+check(g._cut_lines_with_ellipsis(["linha única"], _f22, 776, 0) == ["linha única"],
+      "sem linha a mais, nada é cortado nem ganha reticências")
+
 # Sem title_bottom (o default, TWEET_REEL_LAYOUT=v1), o overlay é o de antes:
 # a chave ausente e a chave nula dão o MESMO PNG.
 _v1 = {"author_name": "Rodrigo Felix", "instagram_handle": "postador.ai", "avatar_path": None,
