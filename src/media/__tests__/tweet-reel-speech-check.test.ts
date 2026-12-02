@@ -1191,6 +1191,11 @@ describe("fase 14 (2b, revisão) — destinoDaLegendaQueFalhou", () => {
 // Fase 14 (3a) — a geometria v2 (tweet-reel-layout.ts) sonda o tamanho do clipe:
 // é da montagem do tweet-reel e só roda para a conta do dono com
 // TWEET_REEL_LAYOUT=v2 (guarda própria em tweet-reel-layout.test.ts).
+// Fase 14 (3c) — a abertura no resultado (tweet-reel-abertura.ts) lê os trechos
+// de fala que a legenda mediu e desloca as telas dela (importa só TIPOS dos
+// dois módulos; não roda o detector nem fala com a transcrição): é da montagem
+// do tweet-reel e só a fila automática do dono, com TWEET_REEL_COLD_OPEN=on,
+// manda o pedido (guarda própria em assemble-tweet-reel-abertura.test.ts).
 describe("fase 14 (2b) — só o caminho do tweet-reel usa o detector de fala", () => {
   const RAIZ = process.cwd();
 
@@ -1221,6 +1226,7 @@ describe("fase 14 (2b) — só o caminho do tweet-reel usa o detector de fala", 
 
   it("lista fechada de quem importa speech-check.ts e media-probe.ts", () => {
     expect(quemCasa(/["'][^"']*\/speech-check\.js["']/)).toEqual([
+      "src/media/tweet-reel-abertura.ts",
       "src/media/tweet-reel-subtitles.ts",
     ]);
     expect(quemCasa(/["'][^"']*\/media-probe\.js["']/)).toEqual([
@@ -1237,6 +1243,7 @@ describe("fase 14 (2b) — só o caminho do tweet-reel usa o detector de fala", 
 
   it("lista fechada de quem importa o tweet-reel-subtitles (tudo do tweet-reel)", () => {
     expect(quemCasa(/["'][^"']*\/tweet-reel-subtitles\.js["']/)).toEqual([
+      "src/media/tweet-reel-abertura.ts",
       "src/media/tweet-reel-builder.ts",
       "src/media/tweet-reel-end-card.ts",
       "trigger/assemble-tweet-reel.ts",

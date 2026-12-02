@@ -47,6 +47,16 @@ import {
 import { geometriaDoTweetReel, geometriaComTituloBase } from "../src/media/tweet-reel-layout.js";
 // Fase 14 (3b) — título grande: o overlay v2 devolve a base real do título.
 import { lerOverlayDoTitulo, type OverlayDoTitulo } from "../src/media/tweet-reel-overlay.js";
+// Fase 14 (3c) — abertura no resultado (flag TWEET_REEL_COLD_OPEN): o reel
+// começa no quadro do resultado que a conferência visual apontou.
+import {
+  aberturaNoResultadoNaMontagem,
+  capaDaAbertura,
+  duracaoDoReel,
+  formatarAbertura,
+  inicioDoReel,
+  pedidoDeAbertura,
+} from "../src/media/tweet-reel-abertura.js";
 // M-235 — legenda PT-BR queimada da fala do clipe (flag TWEET_REEL_SUBTITLES).
 import {
   prepareTweetReelSubtitles,
@@ -798,6 +808,17 @@ export const assembleTweetReel = task({
         );
       }
 
+      // ── Fase 14 (3c) — abertura no resultado ──────────────────────────────
+      // Com TWEET_REEL_COLD_OPEN=on, na fila automática do dono, o reel começa
+      // no primeiro quadro em que a conferência visual (2c) viu o resultado,
+      // recuando até 1,5 s para não partir uma fala medida pelo detector (2b).
+      // Quem decide é o montador, com a duração do clipe; o FIM nunca é
+      // cortado (M-164). Flag off, clique manual ou conta de cliente: null, e
+      // o montador recebe exatamente o que recebia antes.
+      const abertura = aberturaNoResultadoNaMontagem({ dono: isOwnerAccount(userId), manual })
+        ? pedidoDeAbertura(conferencia, legenda)
+        : null;
+
       // ── Monta o reel letterboxed ──────────────────────────────────────────
       const reelResult = await buildTweetReel({
         videoPath,
@@ -807,7 +828,11 @@ export const assembleTweetReel = task({
         subtitles,
         endCardQuestion,
         geometria: geometriaDoReel,
+        ...(abertura ? { abertura } : {}),
       });
+      if (reelResult.abertura) {
+        console.info(`[assemble-tweet-reel] ${formatarAbertura(reelResult.abertura)}`);
+      }
       const mp4 = reelResult.buffer;
       // M-164 — corte NUNCA mais é surpresa no ar (caso real: final da copa
       // publicada incompleta): quando o fonte excede o teto, o card pendente
@@ -821,9 +846,10 @@ export const assembleTweetReel = task({
         : null;
       // M-196 — o outro lado da régua: reel curto demais pra faixa que performa.
       // Não bloqueia (o piso duro do builder já barrou o inútil); informa.
+      // Fase 14 (3c) — com a abertura no resultado, o reel tem o início a menos.
       const shortNote = reelResult.short
         ? `[Editor de montagem] O reel tem ~${Math.round(
-            reelResult.sourceSeconds ?? 0
+            (reelResult.sourceSeconds ?? 0) - inicioDoReel(reelResult)
           )}s — abaixo da faixa de 35-55s que a pesquisa de outliers mostrou performar. Publique só se o clipe se sustentar sozinho.`
         : null;
       // Fase 14 (2b, revisão) — o aviso da legenda vem primeiro: é o que decide
@@ -847,12 +873,17 @@ export const assembleTweetReel = task({
       // A duração do REEL não é a do fonte: quando o clipe excede o teto, o
       // arquivo final tem `maxSeconds` — pegar a capa a 15% de um fonte de
       // 40min cairia fora do vídeo montado e o ffmpeg devolveria nada.
-      const reelSeconds = reelResult.trimmed
-        ? reelResult.maxSeconds
-        : reelResult.sourceSeconds;
+      // Fase 14 (3c) — com a abertura no resultado, o reel começa depois do
+      // início do clipe e dura esse tanto a menos (o fim é o mesmo); a capa sai
+      // logo depois do resultado, que agora abre o reel.
+      const reelSeconds = duracaoDoReel(reelResult);
       let coverUrl: string | null = null;
       try {
-        const coverPng = await extractCoverFromVideo(mp4, reelSeconds);
+        const coverPng = await extractCoverFromVideo(
+          mp4,
+          reelSeconds,
+          capaDaAbertura(reelResult.abertura)
+        );
         if (coverPng) {
           coverUrl = await uploadToR2(
             makeR2Key(`${clientId}-cover`, "png"),

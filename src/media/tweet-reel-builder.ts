@@ -24,6 +24,11 @@
  * vídeo vai para o retângulo que ela calculou (logo abaixo do título) e a
  * legenda e o card final saem nas faixas dela. Sem a geometria, o comando é o
  * de antes, byte a byte.
+ *
+ * Fase 14 (3c) — com o pedido de abertura no resultado (`abertura`, de
+ * tweet-reel-abertura.ts) o reel pode começar no quadro do resultado: `-ss`
+ * antes do `-i` do vídeo e do áudio separado, legenda e card final no mesmo
+ * deslocamento, e o FIM é o de sempre. Sem o pedido, o comando é o de antes.
  */
 import { execFile } from "child_process";
 import { promisify } from "util";
@@ -34,6 +39,12 @@ import { captionFontClause } from "./video-builder.js";
 import { buildSubtitleDrawtext, type SubtitleCue } from "./tweet-reel-subtitles.js";
 import { buildEndCardDrawtext } from "./tweet-reel-end-card.js";
 import type { LayoutV2 } from "./tweet-reel-layout.js";
+import {
+  decidirAbertura,
+  deslocarTelas,
+  type AberturaDecidida,
+  type PedidoDeAbertura,
+} from "./tweet-reel-abertura.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -123,8 +134,16 @@ export interface TweetReelResult {
   /**
    * M-196 — true = o reel saiu abaixo da faixa de 35-55s do M-141. Não impede
    * a publicação (só o piso duro impede); vira aviso no card pendente.
+   * Fase 14 (3c) — com a abertura no resultado, vale a duração do reel cortado.
    */
   short: boolean;
+  /**
+   * Fase 14 (3c) — o que o montador decidiu sobre a abertura no resultado. Só
+   * existe quando o pedido veio (`abertura` nos parâmetros); com `corta`, o
+   * reel começa `startAt` segundos depois do início do clipe e dura esse tanto
+   * a menos (duracaoDoReel).
+   */
+  abertura?: AberturaDecidida;
 }
 
 function ffmpegBin(): string {
@@ -133,6 +152,11 @@ function ffmpegBin(): string {
 
 function ffprobeBin(): string {
   return process.env.FFPROBE_PATH || "ffprobe";
+}
+
+/** Fase 14 (3c) — segundos com até 3 casas, sem notação científica (vão para o -ss e o -t). */
+function segundos(n: number): string {
+  return String(Math.round(n * 1000) / 1000);
 }
 
 export interface BuildTweetReelParams {
@@ -163,6 +187,14 @@ export interface BuildTweetReelParams {
    * (legenda.maxChars). Ausente/null = reel idêntico ao de antes.
    */
   geometria?: LayoutV2 | null;
+  /**
+   * Fase 14 (3c) — pedido de abertura no resultado (flag TWEET_REEL_COLD_OPEN=on,
+   * só a fila automática do dono): o quadro do resultado da conferência visual
+   * e os trechos de fala do detector. O montador decide com a duração sondada
+   * do clipe (decidirAbertura). As telas de legenda vêm em segundos do clipe;
+   * o deslocamento é feito aqui. Ausente/null = reel idêntico ao de antes.
+   */
+  abertura?: PedidoDeAbertura | null;
 }
 
 /**
@@ -198,6 +230,12 @@ async function hasAudioStream(filePath: string): Promise<boolean> {
  * antes do M-235 (flag TWEET_REEL_SUBTITLES off = byte a byte o mesmo reel);
  * presente, os drawtext da legenda entram DEPOIS do overlay do card (por cima
  * do vídeo, nunca por baixo do PNG).
+ *
+ * Fase 14 (3c) — `startAt` (s) põe `-ss` antes do `-i` do vídeo e do `-i` do
+ * áudio separado (o ffmpeg busca nas duas entradas e o tempo do reel recomeça
+ * em 0; o filtro não muda) e desconta o mesmo tanto do teto `-t`: o reel vai
+ * de `startAt` até o mesmo ponto do clipe em que terminava antes — o fim nunca
+ * é cortado (M-164). Ausente, 0, inválido ou além do teto = comando de antes.
  */
 export function buildTweetReelArgs(opts: {
   videoPath: string;
@@ -211,9 +249,20 @@ export function buildTweetReelArgs(opts: {
   endCardFilter?: string | null;
   /** Fase 14 (3a) — geometria v2; ausente/null = comando de antes. */
   geometria?: LayoutV2 | null;
+  /** Fase 14 (3c) — onde o reel começa no clipe (s); ausente/0 = comando de antes. */
+  startAt?: number | null;
 }): string[] {
   const { videoPath, audioPath, overlayPath, out, hasEmbeddedAudio, maxSeconds } =
     opts;
+  // Fase 14 (3c) — só um início dentro do teto muda o comando.
+  const startAt =
+    typeof opts.startAt === "number" &&
+    Number.isFinite(opts.startAt) &&
+    opts.startAt > 0 &&
+    opts.startAt < maxSeconds
+      ? opts.startAt
+      : 0;
+  const busca = startAt > 0 ? ["-ss", segundos(startAt)] : [];
   // M-237 — o card final entra depois da legenda (por cima dela, se cruzarem).
   const sub =
     (opts.subtitlesFilter ? `,${opts.subtitlesFilter}` : "") +
@@ -237,16 +286,18 @@ export function buildTweetReelArgs(opts: {
     "lavfi",
     "-i",
     `color=c=black:s=${W}x${H}:r=30`,
-    // input 1: o clipe (vídeo + talvez áudio embutido)
+    // input 1: o clipe (vídeo + talvez áudio embutido). Fase 14 (3c) — com a
+    // abertura no resultado, a busca vem antes (vale para o áudio embutido).
+    ...busca,
     "-i",
     videoPath,
     // input 2: overlay PNG
     "-i",
     overlayPath,
   ];
-  // input 3 (opcional): faixa de áudio DASH separada
+  // input 3 (opcional): faixa de áudio DASH separada — mesma busca do vídeo.
   if (separateAudio) {
-    args.push("-i", audioPath!);
+    args.push(...busca, "-i", audioPath!);
   }
 
   // filter_complex:
@@ -330,9 +381,11 @@ export function buildTweetReelArgs(opts: {
     // milissegundos.
     "-movflags",
     "+faststart",
-    // corte LIMPO no teto de duração (protege o maxDuration da task)
+    // corte LIMPO no teto de duração (protege o maxDuration da task). Fase 14
+    // (3c) — com a abertura no resultado, o teto desconta o início: o reel
+    // termina no mesmo ponto do clipe de sempre.
     "-t",
-    String(maxSeconds),
+    startAt > 0 ? segundos(maxSeconds - startAt) : String(maxSeconds),
     // -shortest: o canvas preto (lavfi) é infinito → termina junto do clipe
     "-shortest",
     out
@@ -369,6 +422,17 @@ export async function buildTweetReel(
     );
   }
 
+  // Fase 14 (3c) — abertura no resultado: com o pedido, decide onde o reel
+  // começa (nunca abaixo do piso, nunca cortando o fim). Sem o pedido, 0.
+  const abertura = params.abertura
+    ? decidirAbertura(params.abertura, {
+        duracaoDaFonte: sourceSeconds,
+        maxSeconds: MAX_SECONDS,
+        minSeconds: MIN_SECONDS,
+      })
+    : null;
+  const startAt = abertura?.corta ? abertura.startAt : 0;
+
   const dir = path.join(os.tmpdir(), `tweetreel-${jobId}`);
   await fs.rm(dir, { recursive: true, force: true });
   await fs.mkdir(dir, { recursive: true });
@@ -386,15 +450,19 @@ export async function buildTweetReel(
       : await hasAudioStream(videoPath);
     // M-235 — legenda PT-BR da fala (só quando o caller mandou telas).
     // Fase 14 (3a) — com a geometria v2, na faixa dela (abaixo do vídeo).
+    // Fase 14 (3c) — com a abertura no resultado, as telas voltam `startAt`
+    // segundos (a que ficaria antes do novo início some).
+    const telas = startAt > 0 && subtitles ? deslocarTelas(subtitles, startAt) : subtitles;
     const subtitlesFilter =
-      subtitles && subtitles.length > 0
-        ? buildSubtitleDrawtext(subtitles, captionFontClause(), geometria?.legenda)
+      telas && telas.length > 0
+        ? buildSubtitleDrawtext(telas, captionFontClause(), geometria?.legenda)
         : "";
     // M-237 — card final com a pergunta da legenda. A duração do reel é a do
     // fonte limitada ao teto; probe null → sem card (sem medida não há como
     // ancorar os últimos 2 s). Duração do reel inalterada (+0 s).
+    // Fase 14 (3c) — menos o início da abertura: o card segue no fim do clipe.
     const reelSeconds =
-      sourceSeconds === null ? null : Math.min(sourceSeconds, MAX_SECONDS);
+      sourceSeconds === null ? null : Math.min(sourceSeconds, MAX_SECONDS) - startAt;
     const endCardFilter = endCardQuestion
       ? buildEndCardDrawtext(
           endCardQuestion,
@@ -413,6 +481,7 @@ export async function buildTweetReel(
       subtitlesFilter,
       endCardFilter,
       geometria,
+      startAt,
     });
 
     await execFileAsync(ffmpegBin(), args, { maxBuffer: 256 * 1024 * 1024 });
@@ -430,7 +499,9 @@ export async function buildTweetReel(
       trimmed: sourceSeconds !== null && sourceSeconds > MAX_SECONDS + 1,
       maxSeconds: MAX_SECONDS,
       // Só é "curto" com medida real — probe null não gera aviso especulativo.
-      short: duration.short,
+      // Fase 14 (3c) — com a abertura no resultado, a medida é a do reel cortado.
+      short: startAt > 0 ? judgeDuration(reelSeconds).short : duration.short,
+      ...(abertura ? { abertura } : {}),
     };
   } finally {
     await fs.rm(dir, { recursive: true, force: true }).catch(() => {});

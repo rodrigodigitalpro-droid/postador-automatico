@@ -45,3 +45,25 @@ describe("M-196 — instante da capa", () => {
     }
   });
 });
+
+// Fase 14 (3c) — com a abertura no resultado, o reel abre no resultado e a
+// montagem pede a capa logo depois dele (~0,6 s), não a 15% do vídeo.
+describe("fase 14 (3c) — instante pedido por quem chama", () => {
+  it("vale o instante pedido quando cai dentro do vídeo", () => {
+    expect(coverTimestampFor(31.4, 0.6)).toBe(0.6);
+    expect(coverTimestampFor(31.4, 1.8)).toBe(1.8);
+    // sem duração medida, o instante pedido vale do mesmo jeito
+    expect(coverTimestampFor(null, 0.6)).toBe(0.6);
+  });
+
+  it("com o mesmo piso de 0,5 s (nunca o frame 0)", () => {
+    expect(coverTimestampFor(31.4, 0)).toBe(0.5);
+    expect(coverTimestampFor(31.4, 0.2)).toBe(0.5);
+  });
+
+  it("ausente, inválido, negativo ou depois do fim: a regra de sempre (15%)", () => {
+    for (const at of [undefined, null, Number.NaN, -1, 40, 45, Number.POSITIVE_INFINITY]) {
+      expect(coverTimestampFor(40, at)).toBeCloseTo(6, 5);
+    }
+  });
+});
