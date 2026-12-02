@@ -213,6 +213,46 @@ describe("M-235 — quebra de linha", () => {
       expect(melhorou).toBeGreaterThan(50);
     });
 
+    /**
+     * Força bruta (até 3 telas): de todas as partições das palavras em telas
+     * que cabem em 2 linhas, a de menor tela maior e, empatando, a de maior
+     * tela menor.
+     */
+    const otimo = (texto: string): { min: number; max: number } => {
+      const linhas = wrapSubtitleLines(texto);
+      const palavras = linhas.join(" ").split(" ").filter(Boolean);
+      let melhor = { min: -1, max: Number.POSITIVE_INFINITY };
+      const percorrer = (inicio: number, faltam: number, min: number, max: number) => {
+        if (faltam === 0) {
+          if (inicio < palavras.length) return;
+          if (min > melhor.min || (min === melhor.min && max < melhor.max)) melhor = { min, max };
+          return;
+        }
+        for (let fim = inicio + 1; fim <= palavras.length - (faltam - 1); fim++) {
+          const tela = palavras.slice(inicio, fim).join(" ");
+          if (wrapSubtitleLines(tela).length > 2) break;
+          percorrer(fim, faltam - 1, Math.min(min, tela.length), Math.max(max, tela.length));
+        }
+      };
+      percorrer(0, Math.ceil(linhas.length / 2), Number.POSITIVE_INFINITY, 0);
+      return melhor;
+    };
+
+    it("é o ótimo: a força bruta não acha tela menor maior nem, empatando, tela maior menor (até 3 telas)", () => {
+      let conferidos = 0;
+      for (const texto of corpus) {
+        const telas = splitSubtitleScreens(texto);
+        if (telas.length < 2 || telas.length > 3) continue;
+        conferidos++;
+        expect({
+          min: Math.min(...telas.map(tamanho)),
+          max: Math.max(...telas.map(tamanho)),
+        }).toEqual(otimo(texto));
+      }
+      // O corpus tem dezenas de casos de 2 e 3 telas (alguns com empate na menor).
+      expect(conferidos).toBeGreaterThan(40);
+    });
+
     it("cada tela dura a proporção dos caracteres dela, e as telas cobrem o segmento", () => {
       const text =
         "Hoje ele já dobra roupa, separa peças e arruma uma bancada inteira, e cada demonstração nova deixa o modelo um pouco melhor na próxima tarefa.";

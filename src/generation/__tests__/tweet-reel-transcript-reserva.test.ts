@@ -65,11 +65,13 @@ import { judgeAndPhraseBatch } from "../../intelligence/radar-phrase.js";
 import { RADAR_CLIP_MODEL, reviewRadarClip } from "../visual-qa.js";
 import { generateContent, transcribeAudioWithTimestamps } from "../gemini-client.js";
 import {
+  destinoDaLegendaQueFalhou,
   prepareTweetReelSubtitles,
   segmentsToCues,
   SUBTITLE_MAX_LINE_CHARS,
   type SubtitleCue,
 } from "../../media/tweet-reel-subtitles.js";
+import type { SpeechMeasure } from "../../media/speech-check.js";
 
 /** 503 do SDK por duck typing (o formato medido em produção, item 2a). */
 function sobrecarga(): Error {
@@ -278,6 +280,68 @@ describe("fase 14 (2d) — a legenda queimada tem reserva própria", () => {
       expect(esperas()).toEqual(esperado);
     }
   );
+
+  // O mesmo caso na montagem, com o detector de fala local (matriz do 2b): o
+  // primário está sem cota o dia todo, e as tentativas vão à reserva, que diz
+  // "sem fala". Medidas do detector no formato real (as do 2b).
+  describe("revisão do 2d — 'sem fala' da reserva na cota, com o detector de fala local", () => {
+    const MUSICA: SpeechMeasure = { speechSeconds: 0, ratio: 0, longestRun: 0, pMax: 0.0551, segments: [] };
+    const DUVIDOSA: SpeechMeasure = {
+      speechSeconds: 1.6,
+      ratio: 0.03,
+      longestRun: 0.512,
+      pMax: 0.93,
+      segments: [{ start: 4, end: 5.1 }],
+    };
+    const FALA: SpeechMeasure = {
+      speechSeconds: 71.264,
+      ratio: 0.8592,
+      longestRun: 5.824,
+      pMax: 1,
+      segments: [
+        { start: 0.13, end: 3.04 },
+        { start: 3.46, end: 13.5 },
+        { start: 20, end: 31.2 },
+      ],
+    };
+    const montagem = (medida: SpeechMeasure) =>
+      prepareTweetReelSubtitles({
+        videoPath: "/tmp/clipe-2d-cota.mp4",
+        maxSeconds: 300,
+        jobId: "reserva-2d-cota",
+        extrair: async () => AUDIO,
+        dormir: async () => {},
+        detectar: async () => medida,
+      });
+    const naFilaAutomatica = { manual: false, obrigatoria: true };
+
+    beforeEach(() => sdk((model) => (model === RESERVA ? SEM_FALA : cotaDiaria())));
+
+    it("detector 'sem-fala' (só música): o reel segue sem legenda, como antes", async () => {
+      const v = await montagem(MUSICA);
+      expect(v.kind).toBe("sem-fala");
+      expect(v.fala?.classe).toBe("sem-fala");
+      expect(destinoDaLegendaQueFalhou(v, naFilaAutomatica)).toEqual({ acao: "seguir" });
+      expect(chamadas).toEqual([TRANSCRIBE_MODEL, RESERVA]);
+    });
+
+    it("detector 'duvidoso': o candidato volta à fila (antes, o reel saía sem legenda)", async () => {
+      const v = await montagem(DUVIDOSA);
+      expect(v.kind).toBe("falhou");
+      expect(v.fala?.classe).toBe("duvidoso");
+      expect(destinoDaLegendaQueFalhou(v, naFilaAutomatica).acao).toBe("devolver");
+      expect(chamadas).toEqual([TRANSCRIBE_MODEL, RESERVA, RESERVA]);
+    });
+
+    it("detector 'fala': o candidato volta à fila para o primário (antes, era encerrado com 'fala-sem-legenda')", async () => {
+      const v = await montagem(FALA);
+      expect(v.kind).toBe("falhou");
+      expect(v.fala?.classe).toBe("fala");
+      expect(v.kind === "falhou" && v.causa).toBeFalsy();
+      expect(destinoDaLegendaQueFalhou(v, naFilaAutomatica).acao).toBe("devolver");
+      expect(chamadas).toEqual([TRANSCRIBE_MODEL, RESERVA, RESERVA]);
+    });
+  });
 });
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -759,6 +823,25 @@ describe("revisão do 2d — reserva recusada pelo Gemini", () => {
     expect(errosNoLog()).toEqual([
       `[tweet-reel-transcript] o Gemini recusou a reserva da legenda ${RESERVA} (HTTP 404) — confira GEMINI_TRANSCRIBE_FALLBACK_MODEL`,
     ]);
+  });
+
+  it("recusa que a escada já tratou como cota não recomeça a escada: o teto de espera continua 15 s + 45 s", async () => {
+    // 403 real do Gemini com credencial padrão (ADC) sem projeto de cota: a
+    // mensagem fala em "quota", e o withModelFallback conta o degrau como
+    // perdido em vez de propagar. Recomeçar sem a reserva somaria outros 60 s
+    // de espera numa montagem que já esperou o teto.
+    const semProjetoDeCota = () => {
+      const err = new Error(
+        `[GoogleGenerativeAI Error]: Error fetching from https://generativelanguage.googleapis.com/v1beta/models/${RESERVA}:generateContent: [403 Forbidden] Your application is authenticating by using local Application Default Credentials. The generativelanguage.googleapis.com API requires a quota project, which is not set by default.`
+      ) as Error & { status: number };
+      err.status = 403;
+      return err;
+    };
+    sdk((model) => (model === RESERVA ? semProjetoDeCota() : sobrecarga()));
+    expect((await transcreverFalaDoClipe(AUDIO, "audio/flac")).kind).toBe("falhou");
+    expect(chamadas).toEqual([TRANSCRIBE_MODEL, RESERVA, TRANSCRIBE_MODEL, RESERVA]);
+    expect(esperas()).toEqual([15_000, 45_000]);
+    expect(errosNoLog()).toEqual([]);
   });
 
   it("erro da reserva que não é recusa (sem status HTTP) continua propagando na hora, sem erro no log (regra do 2a)", async () => {
