@@ -250,6 +250,7 @@ describe("Fase 14 (1g) — lerRespostaDoPost: o que UMA resposta do fxtwitter di
     ["aviso sem motivo", "2/status", 404, { ...V2_NAO_EXISTE, status: { type: "tombstone", id: ID } }],
     ["aviso de OUTRO post", "2/status", 404, v2Aviso("deleted", "1")],
     ["aviso com HTTP 500", "2/status", 500, { ...v2Aviso("deleted"), code: 500 }],
+    ["aviso com HTTP 200 e 404 no corpo", "2/status", 200, v2Aviso("deleted")],
     ["aviso com 404 no HTTP e outro código no corpo", "2/status", 404, { ...v2Aviso("deleted"), code: 500 }],
     ["aviso no campo do OUTRO caminho", "status", 404, v2Aviso("deleted")],
   ])("falha de leitura (a montagem segue): %s", (_caso, caminho, http, corpo) => {
