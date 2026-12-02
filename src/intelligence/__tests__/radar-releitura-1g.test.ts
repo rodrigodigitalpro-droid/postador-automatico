@@ -367,8 +367,9 @@ describe("Fase 14 (1g) — destinoDaConferencia: dispensa por idade real ou por 
       "Fase 14 (1g) conferência do post — releitura: no-ar (/status: no ar (9000 views, 300 curtidas)); " +
         "20,0 h de idade real (teto 72 h) → a montagem segue"
     );
-    expect(destinoDaConferencia({ ...base, idadeMaximaH: 0 }).linha).toContain("(sem teto)");
-    expect(destinoDaConferencia({ ...base, idadeH: null }).linha).toContain("idade real desconhecida");
+    // Sem teto a idade pode ser a da descoberta (RADAR_REAL_AGE=off): o log não a chama de real.
+    expect(destinoDaConferencia({ ...base, idadeMaximaH: 0 }).linha).toContain("; 20,0 h de idade (sem teto) →");
+    expect(destinoDaConferencia({ ...base, idadeH: null }).linha).toContain("; idade desconhecida →");
   });
 });
 

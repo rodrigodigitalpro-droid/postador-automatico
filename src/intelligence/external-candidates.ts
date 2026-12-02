@@ -447,9 +447,15 @@ function horas(h: number): string {
 export function destinoDaConferencia(i: {
   /** Montagem pedida pelo painel /radar (payload sem requestedStatus). */
   manual: boolean;
-  /** Idade real do post em horas; null = sem data nenhuma. */
+  /**
+   * Idade do post em horas — a real (data do id do link); com
+   * RADAR_REAL_AGE=off, a da descoberta. null = sem data nenhuma.
+   */
   idadeH: number | null;
-  /** Teto da fila automática (RADAR_MAX_TWEET_AGE_HOURS); 0 = sem teto. */
+  /**
+   * Teto da fila automática (RADAR_MAX_TWEET_AGE_HOURS); 0 = sem teto — e é
+   * 0 também com RADAR_REAL_AGE=off (a régua do item 1e).
+   */
   idadeMaximaH: number;
   /** A releitura; null = não relido. */
   releitura: ReleituraDoPost | null;
@@ -469,10 +475,13 @@ export function destinoDaConferencia(i: {
     : i.releitura.estado === "sem-id"
       ? "link sem id de post do X"
       : `${i.releitura.estado} (${i.releitura.leituras.join(" · ")})`;
+  // Com teto, a idade é a real (o teto só vale com RADAR_REAL_AGE ligada).
   const idade =
     i.idadeH === null
-      ? "idade real desconhecida"
-      : `${horas(i.idadeH)} de idade real${i.idadeMaximaH > 0 ? ` (teto ${i.idadeMaximaH} h)` : " (sem teto)"}`;
+      ? "idade desconhecida"
+      : i.idadeMaximaH > 0
+        ? `${horas(i.idadeH)} de idade real (teto ${i.idadeMaximaH} h)`
+        : `${horas(i.idadeH)} de idade (sem teto)`;
   const base = `Fase 14 (1g) conferência do post — releitura: ${releitura}; ${idade}`;
   if (motivo && !i.manual) {
     return { acao: "dispensar", motivo, linha: `${base} → dispensado: ${motivo}` };

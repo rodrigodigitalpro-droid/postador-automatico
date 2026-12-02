@@ -147,6 +147,8 @@ interface PostDaAgenda {
 /** O cenário de cada teste. */
 const cenario = {
   link: linkDo(STATUS_RECENTE),
+  /** Quando a descoberta achou o post (a idade com RADAR_REAL_AGE=off). */
+  descobertoEm: "2026-12-02T08:30:00.000Z",
   /** Respostas do fxtwitter por caminho (ausente = requisição inesperada). */
   fx: {} as Partial<Record<"status" | "2/status", () => Promise<Response>>>,
   /** Posts da conta de hoje em diante (a consulta da janela). */
@@ -187,7 +189,7 @@ function banco() {
         score: 48_000,
         suggestedPhrase: FRASE,
         status: "new",
-        discoveredAt: "2026-12-02T08:30:00.000Z",
+        discoveredAt: cenario.descobertoEm,
       };
       return { rows: [COLUNAS_DO_CANDIDATO.map((k) => c[k] ?? null)] };
     }
@@ -286,6 +288,7 @@ beforeEach(() => {
   executar.mockReset();
   Object.assign(cenario, {
     link: linkDo(STATUS_RECENTE),
+    descobertoEm: "2026-12-02T08:30:00.000Z",
     fx: { status: async () => NO_AR(STATUS_RECENTE) },
     agenda: [],
     agendaDoM138: null,
@@ -420,8 +423,13 @@ describe("Fase 14 (1g) — conferência do post antes do download (dono, fila au
     executar.mockClear();
     vi.stubEnv("RADAR_MAX_TWEET_AGE_HOURS", "");
     vi.stubEnv("RADAR_REAL_AGE", "off");
+    // Idade pela descoberta e SEM teto (item 1e): nem o post achado há 112 h
+    // é dispensado — com o teto valendo, a própria descoberta já o barraria.
+    cenario.descobertoEm = "2026-11-28T00:30:00.000Z";
     expect(await montar(AUTOMATICO)).toMatchObject({ ok: true });
     expect(statusGravados()).toEqual(["building", "used"]);
+    const linha = linhasDoLog().find((l) => l.includes("Fase 14 (1g) conferência do post") && l.includes("sem teto"));
+    expect(linha).toContain("112,0 h de idade (sem teto)");
   });
 
   it("fxtwitter fora (timeout na 1ª): uma leitura só, nada é gravado e a montagem segue", async () => {
