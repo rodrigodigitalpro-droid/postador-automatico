@@ -159,6 +159,11 @@ const CLIPE = new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112]);
 const mockFetch = vi.fn();
 
 beforeEach(() => {
+  // Item 1g — relógio parado (só o Date; os temporizadores seguem de verdade):
+  // a conferência da montagem mede a idade REAL do post do LINK contra o teto
+  // de 72 h, e com o relógio de verdade este arquivo passaria a dispensar o
+  // candidato a partir de 03/12/2026 às 18:48 UTC.
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-02T16:30:00.000Z") });
   // O aviso do módulo dos sinais sai uma vez POR PROCESSO: módulos novos a cada teste.
   vi.resetModules();
   executar.mockReset();
@@ -184,6 +189,7 @@ beforeEach(() => {
     "RADAR_REAL_AGE",
     "RADAR_MAX_TWEET_AGE_HOURS",
     "RADAR_RANK_V2",
+    "RADAR_PRECHECK",
   ]) {
     vi.stubEnv(nome, "");
   }
@@ -193,6 +199,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();

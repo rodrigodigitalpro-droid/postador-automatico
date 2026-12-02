@@ -29,6 +29,7 @@ import { judgeDownDefaultRelevant } from "../viral-radar.js";
 import { mapFxStatusToCandidate } from "../external-candidates.js";
 import { xPostedAtFromUrl } from "../radar-prescore.js";
 import { findIdentityCollision } from "../../publish/duplicate-guard.js";
+import { contratoDaGuardaDoDono } from "./contrato-guarda-do-dono.js";
 
 /** 21/07/2026 12:00 UTC — âncora fixa dos testes. */
 const NOW_MS = Date.UTC(2026, 6, 21, 12, 0, 0);
@@ -1303,41 +1304,30 @@ describe("Fase 14 (1a) — escopo: a leitura do X do motor é só da conta do do
    */
   const IMPORTA_O_LEITOR = /intelligence\/(?:x-watchlist|external-candidates)\.js/;
   const USA_O_LEITOR = new RegExp(`${IMPORTA_O_LEITOR.source}|VIRAL_X_VIDEO_`);
-  /** Guarda da conta do dono (src/orchestration/x-trends-only.ts). */
-  const GUARDA_DO_DONO = /\b(?:isOwnerAccount|xTrendsOnlyFor)\(/;
 
   /**
    * EXCEÇÃO EXPLÍCITA — task que roda para clientes e mesmo assim usa o leitor,
-   * porque só o chama atrás da guarda do dono. Vazia hoje; é por aqui que entra
-   * a releitura do post na montagem (item 1g, pela ponte). Estar na lista não
-   * basta: o teste confere que toda função importada do leitor só é chamada
-   * DEPOIS da guarda no arquivo.
+   * porque só o usa atrás da guarda do dono. Hoje: a montagem do tweet-reel
+   * (item 1g: relê o post pela ponte, dentro de
+   * `if (xTrendsOnlyFor(userId) && …)` — conta de cliente em
+   * radar-conferencia-1g.test.ts). Estar na lista não basta: o teste confere
+   * que CADA uso do que a task importa do leitor está dentro do `if` da guarda
+   * do dono (usosSemGuardaDoDono).
    */
-  const SO_ATRAS_DA_GUARDA_DO_DONO: readonly string[] = [];
+  const SO_ATRAS_DA_GUARDA_DO_DONO: readonly string[] = ["assemble-tweet-reel.ts"];
 
   /**
-   * Funções importadas do leitor que o código chama sem a guarda do dono ANTES
-   * (ou sem guarda nenhuma). Estático e posicional, como o resto deste
-   * contrato: prova que a guarda existe e vem antes da chamada.
+   * Item 1g — o contrato era POSICIONAL (a primeira guarda do arquivo antes da
+   * primeira chamada) e aprovava guarda de outra coisa, guarda em outra função
+   * e guarda negada — o mesmo furo que a revisão do 1c achou no contrato dos
+   * sinais. Agora é o mesmo leitor por parser de radar-signals.test.ts
+   * (contrato-guarda-do-dono.ts): o que a task importa do leitor e usa FORA do
+   * `if` cuja condição chama isOwnerAccount/xTrendsOnlyFor.
    */
-  function chamadasSemGuardaDoDono(src: string): string[] {
-    const guarda = src.search(GUARDA_DO_DONO);
-    const importadas = [
-      ...src.matchAll(
-        new RegExp(`import \\{([^}]+)\\} from "[^"]*${IMPORTA_O_LEITOR.source}"`, "g")
-      ),
-    ].flatMap((m) =>
-      m[1]
-        .split(",")
-        // `a as b` é chamada como `b`; `type T` não é chamada.
-        .map((nome) => nome.trim().split(/\s+as\s+/).pop() ?? "")
-        .filter((nome) => /^[A-Za-z_$][\w$]*$/.test(nome))
-    );
-    return importadas.filter((nome) => {
-      const chamada = src.search(new RegExp(`\\b${nome.replace(/\$/g, "\\$")}\\(`));
-      return chamada > -1 && (guarda === -1 || chamada < guarda);
-    });
-  }
+  const { FORA_DE_IMPORT_ESTATICO, usosSemGuardaDoDono } = contratoDaGuardaDoDono(
+    (especificador) => IMPORTA_O_LEITOR.test(especificador),
+    "leitor do X"
+  );
 
   it("só a varredura do radar e a pauta importam o leitor, e as duas saem cedo quando não há dono", () => {
     const importam = readdirSync(join(RAIZ, "trigger"))
@@ -1415,14 +1405,17 @@ describe("Fase 14 (1a) — escopo: a leitura do X do motor é só da conta do do
     ]) {
       const src = codigo(`trigger/${f}`);
       if (SO_ATRAS_DA_GUARDA_DO_DONO.includes(f)) {
-        // Exceção declarada: pode importar o leitor, mas só chamá-lo depois
-        // da guarda do dono — e a régua de vídeo continua sendo do leitor.
+        // Exceção declarada: pode importar o leitor, mas só usá-lo dentro do
+        // `if` da guarda do dono — e a régua de vídeo continua sendo do leitor.
         expect(src, `${f}: as flags da régua de vídeo são do leitor`).not.toMatch(
           /VIRAL_X_VIDEO_/
         );
         expect(
-          chamadasSemGuardaDoDono(src),
-          `${f}: leitor do X chamado sem a guarda do dono antes (isOwnerAccount / xTrendsOnlyFor)`
+          // O arquivo inteiro, com os comentários: quem lê é o parser.
+          usosSemGuardaDoDono(ler(`trigger/${f}`)),
+          `${f}: leitor do X usado fora da guarda do dono — cada uso tem de ficar DENTRO de ` +
+            "`if (isOwnerAccount(…))` ou `if (xTrendsOnlyFor(…))`: a guarda chamada na própria " +
+            "condição (variável não vale), sem negação e sem `||`"
         ).toEqual([]);
         continue;
       }
@@ -1433,7 +1426,7 @@ describe("Fase 14 (1a) — escopo: a leitura do X do motor é só da conta do do
     }
   });
 
-  it("o contrato enxerga o leitor pela ponte, e a exceção só vale com a guarda do dono ANTES da chamada", () => {
+  it("o contrato enxerga o leitor pela ponte, e a exceção só vale com o uso DENTRO do `if` da guarda do dono", () => {
     const PONTE = 'import { resolveExternalXCandidates } from "../src/intelligence/external-candidates.js";';
     const DONO = 'import { isOwnerAccount } from "../src/orchestration/x-trends-only.js";';
     const semGuarda = [PONTE, "const lido = await resolveExternalXCandidates([{ url }]);"].join("\n");
@@ -1463,10 +1456,124 @@ describe("Fase 14 (1a) — escopo: a leitura do X do motor é só da conta do do
     expect(direto).toMatch(USA_O_LEITOR);
     expect('import { db } from "../src/db/client.js";').not.toMatch(USA_O_LEITOR);
 
-    expect(chamadasSemGuardaDoDono(semGuarda)).toEqual(["resolveExternalXCandidates"]);
-    expect(chamadasSemGuardaDoDono(guardaTarde)).toEqual(["resolveExternalXCandidates"]);
-    expect(chamadasSemGuardaDoDono(direto)).toEqual(["mapear"]);
-    expect(chamadasSemGuardaDoDono(comGuarda)).toEqual([]);
+    expect(usosSemGuardaDoDono(semGuarda)).toEqual(["resolveExternalXCandidates"]);
+    expect(usosSemGuardaDoDono(guardaTarde)).toEqual(["resolveExternalXCandidates"]);
+    expect(usosSemGuardaDoDono(direto)).toEqual(["mapear"]);
+    expect(usosSemGuardaDoDono(comGuarda)).toEqual([]);
+  });
+
+  // Item 1g — os furos do contrato posicional, um a um: cada caso abaixo
+  // passava (a guarda aparecia no texto ANTES da chamada) e agora reprova.
+  const RELEITURA =
+    'import { relerPostDoX, radarPrecheckEnabled } from "../src/intelligence/external-candidates.js";';
+  const GUARDAS =
+    'import { isOwnerAccount, xTrendsOnlyFor } from "../src/orchestration/x-trends-only.js";';
+  const montagem = (...linhas: string[]) => [RELEITURA, GUARDAS, ...linhas].join("\n");
+
+  it.each<[string, string, string[]]>([
+    [
+      "a guarda está no arquivo, mas para outra coisa",
+      montagem(
+        "if (xTrendsOnlyFor(userId)) logger.info('conta do dono');",
+        "const lido = await relerPostDoX(link);"
+      ),
+      ["relerPostDoX"],
+    ],
+    [
+      "a guarda está numa função e a releitura em outra",
+      montagem(
+        "function conferir(userId: string) {",
+        "  if (isOwnerAccount(userId)) logger.info('conta do dono');",
+        "}",
+        "async function montar(link: string) {",
+        "  return relerPostDoX(link);",
+        "}"
+      ),
+      ["relerPostDoX"],
+    ],
+    [
+      "a guarda está NEGADA (relê justamente para o cliente)",
+      montagem("if (!isOwnerAccount(userId)) {", "  await relerPostDoX(link);", "}"),
+      ["relerPostDoX"],
+    ],
+    [
+      "a releitura está no else da guarda",
+      montagem(
+        "if (isOwnerAccount(userId)) {",
+        "  logger.info('conta do dono');",
+        "} else {",
+        "  await relerPostDoX(link);",
+        "}"
+      ),
+      ["relerPostDoX"],
+    ],
+    [
+      "a guarda é só uma alternativa (||)",
+      montagem("if (xTrendsOnlyFor(userId) || manual) await relerPostDoX(link);"),
+      ["relerPostDoX"],
+    ],
+    [
+      "a guarda foi parar numa variável (o contrato não segue variável)",
+      montagem("const dono = xTrendsOnlyFor(userId);", "if (dono) await relerPostDoX(link);"),
+      ["relerPostDoX"],
+    ],
+    [
+      "a flag da ponte lida na condição, ao lado da guarda (é uso fora do bloco)",
+      montagem("if (xTrendsOnlyFor(userId) && radarPrecheckEnabled()) await relerPostDoX(link);"),
+      ["radarPrecheckEnabled"],
+    ],
+    [
+      "import dinâmico da ponte (nem dentro da guarda: o contrato só segue import estático)",
+      [
+        GUARDAS,
+        "if (isOwnerAccount(userId)) {",
+        '  const { relerPostDoX } = await import("../src/intelligence/external-candidates.js");',
+        "  await relerPostDoX(link);",
+        "}",
+      ].join("\n"),
+      [FORA_DE_IMPORT_ESTATICO],
+    ],
+  ])("o contrato REPROVA: %s", (_caso, src, esperado) => {
+    expect(usosSemGuardaDoDono(src)).toEqual(esperado);
+  });
+
+  it.each<[string, string]>([
+    [
+      "flag e releitura dentro do bloco do `if` da guarda, somada a outra exigência (&&)",
+      montagem(
+        "if (xTrendsOnlyFor(userId) && candidato.sourcePlatform === 'x') {",
+        "  if (radarPrecheckEnabled()) {",
+        "    const lido = await relerPostDoX(link);",
+        "  }",
+        "}"
+      ),
+    ],
+    [
+      "`if` de uma linha só, com isOwnerAccount",
+      montagem("if (isOwnerAccount(userId)) await relerPostDoX(link);"),
+    ],
+    [
+      "só o TIPO importado da ponte (não roda nada)",
+      [
+        'import type { ReleituraDoPost } from "../src/intelligence/external-candidates.js";',
+        "const lido: ReleituraDoPost | null = null;",
+      ].join("\n"),
+    ],
+  ])("o contrato APROVA: %s", (_caso, src) => {
+    expect(usosSemGuardaDoDono(src)).toEqual([]);
+  });
+
+  it("a montagem do tweet-reel de VERDADE usa a ponte, e só dentro do `if` da guarda do dono", () => {
+    const real = ler("trigger/assemble-tweet-reel.ts");
+    expect(real).toContain("relerPostDoX(candidate.sourceUrl)");
+    expect(usosSemGuardaDoDono(real)).toEqual([]);
+    // A mesma releitura, solta antes do download, reprova.
+    const solta = real.replace(
+      "      // ── Download do clipe (teto 200MB + timeout)",
+      "      await relerPostDoX(candidate.sourceUrl);\n      // ── Download do clipe (teto 200MB + timeout)"
+    );
+    expect(solta).not.toBe(real);
+    expect(usosSemGuardaDoDono(solta)).toEqual(["relerPostDoX"]);
   });
 
   it("as flags novas só são lidas no leitor (a régua de vídeo do X não vaza para outra fonte)", () => {

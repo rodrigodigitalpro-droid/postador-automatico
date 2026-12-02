@@ -16,10 +16,11 @@
 // PURO: sem rede, sem banco e sem env. O relógio entra por parâmetro.
 //
 // IMPORT CIRCULAR CONHECIDO (inofensivo): x-watchlist → este módulo →
-// external-candidates → x-watchlist. Os três só usam uns aos outros DENTRO de
-// funções; nada roda no topo do arquivo com símbolo do vizinho, então a ordem
-// de carga não importa. Mantenha assim: não chame nada de x-watchlist nem de
-// external-candidates no topo deste arquivo.
+// external-candidates → x-watchlist (e, desde o item 1g, external-candidates
+// → este módulo, para a releitura do post na montagem). Os três só usam uns
+// aos outros DENTRO de funções; nada roda no topo do arquivo com símbolo do
+// vizinho, então a ordem de carga não importa. Mantenha assim: não chame nada
+// de x-watchlist nem de external-candidates no topo deste arquivo.
 import { xStatusIdFromUrl } from "./external-candidates.js";
 
 /**
@@ -105,8 +106,12 @@ const X_LINK_HOST_RE =
  * reaproveita o extrator da ponte (xStatusIdFromUrl) — a régua do CAMINHO
  * continua uma só. A ponte em si não muda: ela segue aceitando só x.com e
  * twitter.com.
+ *
+ * Fase 14 (1g) — exportada para a releitura do post na montagem
+ * (relerPostDoX, em external-candidates.ts): o link do candidato é o mesmo
+ * que dá a idade real, então o id lido é o mesmo também.
  */
-function statusIdDoLinkDoX(raw: string): string | null {
+export function statusIdDoLinkDoX(raw: string): string | null {
   const direto = xStatusIdFromUrl(raw);
   if (direto) return direto;
   let u: URL;

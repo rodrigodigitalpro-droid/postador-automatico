@@ -81,6 +81,25 @@ import { loadCtaArmStats } from "../src/orchestration/performance-loader.js";
 // M-201 — mesmo loader que as lanes do radar já usam para o anti-repetição de
 // assunto (M-185). Aqui as legendas servem ao anti-repetição de FORMA.
 import { loadRecentCaptionsForAccount } from "../src/intelligence/radar-autopilot.js";
+// Fase 14 (1g) — conferência na montagem (conta do dono no regime
+// X_TRENDS_ONLY, flag RADAR_PRECHECK): a releitura do post por id (pela
+// ponte), a régua de idade da fila do dono (item 1e), os números novos nos
+// sinais do radar e a janela conferida na hora do INSERT. Cada uso fica DENTRO
+// do `if` da guarda do dono (contratos de escopo em
+// src/intelligence/__tests__/radar-signals.test.ts e x-watchlist.test.ts).
+import {
+  destinoDaConferencia,
+  radarPrecheckEnabled,
+  relerPostDoX,
+} from "../src/intelligence/external-candidates.js";
+import {
+  idadeNaFilaH,
+  referenciaDeIdade,
+  regrasDaFilaDoDono,
+} from "../src/intelligence/radar-autopilot.js";
+import { saveSignals } from "../src/intelligence/radar-signals.js";
+import { xTrendsOnlyFor } from "../src/orchestration/x-trends-only.js";
+import { slotOcupado } from "../src/scheduling/schedule-plan.js";
 import { parseDefaultPlatforms } from "../src/scheduling/schedule-plan.js";
 // M-174 — janelas adaptativas por conta no slot do radar.
 import { loadLearnedWindows } from "../src/scheduling/adaptive-windows.js";
@@ -372,6 +391,64 @@ export const assembleTweetReel = task({
           ok: false as const,
           reason: "sem rede-padrão configurada",
         };
+      }
+
+      // ── Fase 14 (1g) — conferência do post antes do download (só dono) ────
+      // Entre a descoberta e a montagem passam horas, às vezes dias: o vídeo
+      // do X pode ter ficado velho na fila ou saído do ar. Antes de pagar o
+      // download e o resto da montagem, a conta do dono no regime
+      // X_TRENDS_ONLY confere a idade REAL do post (data do id do link) contra
+      // o teto da fila automática — a régua do picker, item 1e — e relê o post
+      // por id no fxtwitter (até ~10 s). Fora do ar só conta com o "não
+      // existe"/"privado" explícito nas DUAS leituras (/status e /2/status):
+      // falha de leitura nunca dispensa. Velho demais ou fora do ar: o
+      // candidato vira 'dismissed' com o motivo e a montagem para aqui. O
+      // clique em /radar (payload sem requestedStatus) nunca é dispensado: só
+      // registra no log. Os números da releitura vão para os sinais do radar.
+      // RADAR_PRECHECK=off: nada disto roda. Cliente: nada muda.
+      if (xTrendsOnlyFor(userId) && candidate.sourcePlatform === "x") {
+        if (radarPrecheckEnabled()) {
+          const regrasDaIdade = regrasDaFilaDoDono();
+          const conferenciaDaIdade = {
+            manual: payload.requestedStatus === undefined,
+            idadeH: idadeNaFilaH(
+              referenciaDeIdade(candidate, undefined, regrasDaIdade.idadeReal),
+              new Date()
+            ),
+            // RADAR_REAL_AGE=off: idade pela descoberta e sem teto (item 1e).
+            idadeMaximaH: regrasDaIdade.idadeReal ? regrasDaIdade.idadeMaximaH : 0,
+          };
+          // Velho demais na fila automática: dispensa sem gastar a releitura.
+          let destinoDoPost = destinoDaConferencia({ ...conferenciaDaIdade, releitura: null });
+          if (destinoDoPost.acao === "seguir") {
+            const releitura = await relerPostDoX(candidate.sourceUrl);
+            if (
+              releitura.estado === "no-ar" &&
+              (releitura.views !== null || releitura.likes !== null)
+            ) {
+              // views_last / likes_last (a 1ª leitura, da descoberta, fica).
+              await saveSignals(candidateId, {
+                sample: { views: releitura.views, likes: releitura.likes, at: new Date() },
+              });
+            }
+            destinoDoPost = destinoDaConferencia({ ...conferenciaDaIdade, releitura });
+          }
+          console.log(`[assemble-tweet-reel] ${destinoDoPost.linha} (candidato ${candidateId})`);
+          if (destinoDoPost.acao === "dispensar") {
+            await db
+              .update(viralCandidates)
+              .set({ status: "dismissed", failReason: destinoDoPost.motivo.slice(0, 500) })
+              .where(and(eq(viralCandidates.id, candidateId), eq(viralCandidates.userId, userId)))
+              .catch((e) =>
+                console.error(
+                  `[assemble-tweet-reel] Fase 14 (1g): não consegui marcar 'dismissed': ${
+                    e instanceof Error ? e.message : String(e)
+                  }`
+                )
+              );
+            return { ok: false as const, reason: destinoDoPost.motivo };
+          }
+        }
       }
 
       // ── Download do clipe (teto 200MB + timeout) ──────────────────────────
@@ -723,6 +800,67 @@ export const assembleTweetReel = task({
               err instanceof Error ? err.message : String(err)
             }`
           );
+        }
+      }
+
+      // ── Fase 14 (1g) — a janela conferida na hora do INSERT (só dono) ─────
+      // O M-138 não enxerga montagem em andamento ('building' ainda não tem
+      // publication), e a reposição do dono (item 1f) pode contar como
+      // reservada a janela de uma montagem que já falhou: o card montado no
+      // /radar e o post reposto podiam cair na MESMA janela. Quem chega por
+      // último ao INSERT confere: horário a menos de 30 min de outro post
+      // pending/approved da conta vai para a próxima janela livre da agenda
+      // (nextFreeSlot, a régua do M-138, com o postsPerDay). Sem janela livre
+      // em 7 dias, ou com o banco de dados fora, fica o horário que veio.
+      if (scheduledFor && acc && xTrendsOnlyFor(userId)) {
+        if (radarPrecheckEnabled()) {
+          const horarioPedido = scheduledFor;
+          try {
+            const postsDaAgenda = await db
+              .select({ scheduledFor: publications.scheduledFor, status: publications.status })
+              .from(publications)
+              .where(
+                and(
+                  eq(publications.socialAccountId, socialAccountId),
+                  inArray(publications.status, ["pending", "approved", "publishing", "published"]),
+                  isNotNull(publications.scheduledFor),
+                  gte(publications.scheduledFor, startOfBrtDayUtc(now, 0))
+                )
+              );
+            const horariosCom = (status: readonly string[]) =>
+              postsDaAgenda
+                .filter((p) => status.includes(p.status))
+                .map((p) => p.scheduledFor)
+                .filter((d): d is Date => d instanceof Date);
+            if (slotOcupado(horarioPedido, horariosCom(["pending", "approved"]))) {
+              const outraJanela = nextFreeSlot({
+                niche: acc.nicho ?? "",
+                scheduleTimes: acc.scheduleTimes,
+                scheduleDays: acc.scheduleDays,
+                postsPerDay: acc.postsPerDay ?? 1,
+                taken: horariosCom(["pending", "approved", "publishing", "published"]),
+                now,
+                windowsOverride: await loadLearnedWindows(
+                  socialAccountId,
+                  windowsForNiche(acc.nicho ?? "")
+                ),
+              });
+              if (outraJanela) scheduledFor = outraJanela;
+              console.warn(
+                `[assemble-tweet-reel] Fase 14 (1g): ${horarioPedido.toISOString()} já tem post da conta a menos de 30 min — ${
+                  outraJanela
+                    ? `reagendado para ${outraJanela.toISOString()}`
+                    : "sem outra janela livre em 7 dias, fica o horário que veio"
+                }`
+              );
+            }
+          } catch (err) {
+            console.warn(
+              `[assemble-tweet-reel] Fase 14 (1g): conferência da janela falhou (fica o horário que veio): ${
+                err instanceof Error ? err.message : String(err)
+              }`
+            );
+          }
         }
       }
 

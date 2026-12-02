@@ -29,7 +29,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
-import ts from "typescript";
+import { contratoDaGuardaDoDono } from "./contrato-guarda-do-dono.js";
 import { getTableColumns } from "drizzle-orm";
 import { viralCandidateSignals } from "../../db/schema.js";
 import { passesHeuristicQuality, dedupeCandidates } from "../viral-radar.js";
@@ -1482,10 +1482,6 @@ describe("Fase 14 (1c) — escopo: os sinais não chegam a conta de cliente", ()
   const USA_OS_SINAIS = new RegExp(
     `${IMPORTA_OS_SINAIS.source}|\\bRADAR_SIGNALS\\b|${A_TABELA.source}`
   );
-  /** Guarda da conta do dono: as duas funções, e o módulo de onde têm de vir. */
-  const FUNCOES_DA_GUARDA = ["isOwnerAccount", "xTrendsOnlyFor"];
-  const MODULO_DA_GUARDA = /(?:^|\/)orchestration\/x-trends-only\.js$/;
-
   /** Tasks que rodam para QUALQUER conta (clientes do SaaS e o painel). */
   const TASKS_DE_CLIENTE = [
     "enqueue-for-active-accounts.ts",
@@ -1516,10 +1512,11 @@ describe("Fase 14 (1c) — escopo: os sinais não chegam a conta de cliente", ()
    * radar-revivido-1e.test.ts), e a montagem do tweet-reel (revisão do 1f:
    * assemble-tweet-reel.ts conta a falha de legenda dentro de
    * `if (isOwnerAccount(userId))` — conta de cliente em
-   * radar-legenda-1f.test.ts). É pelo mesmo arquivo da montagem que entra a
-   * releitura do post (item 1g). Estar na lista não basta: o teste confere que
-   * CADA uso do que a task importa do módulo está dentro do `if` da guarda do
-   * dono (usosSemGuardaDoDono).
+   * radar-legenda-1f.test.ts — e, desde o item 1g, grava os números da
+   * releitura do post dentro de `if (xTrendsOnlyFor(userId) && …)` — conta de
+   * cliente em radar-conferencia-1g.test.ts). Estar na lista não basta: o
+   * teste confere que CADA uso do que a task importa do módulo está dentro do
+   * `if` da guarda do dono (usosSemGuardaDoDono).
    */
   const SO_ATRAS_DA_GUARDA_DO_DONO: readonly string[] = [
     "assemble-tweet-reel.ts",
@@ -1542,114 +1539,17 @@ describe("Fase 14 (1c) — escopo: os sinais não chegam a conta de cliente", ()
     "src/intelligence/x-watchlist.ts",
   ];
 
-  /** O que usosSemGuardaDoDono devolve quando o módulo aparece fora de um import estático. */
-  const FORA_DE_IMPORT_ESTATICO = "módulo dos sinais fora de import estático";
-
   /**
-   * A condição de um `if` GARANTE a conta do dono? Só a chamada direta de uma
-   * guarda (`guardas`: os nomes que o arquivo importa de x-trends-only.js),
-   * sozinha ou somada a outras exigências com `&&`. Negada (`!`), como
-   * alternativa (`||`) ou guardada antes numa variável, não é garantia que
-   * este contrato saiba provar — e o que ele não prova, reprova.
+   * O leitor por parser (contrato-guarda-do-dono.ts, o mesmo do contrato da
+   * leitura do X em x-watchlist.test.ts): o que a task importa do módulo dos
+   * sinais e usa SEM a guarda do dono. Cada uso tem de estar DENTRO do `if`
+   * cuja condição chama isOwnerAccount/xTrendsOnlyFor — sozinha ou com `&&`;
+   * negada, com `||` ou guardada numa variável, reprova.
    */
-  function garanteODono(condicao: ts.Expression, guardas: ReadonlySet<string>): boolean {
-    if (ts.isParenthesizedExpression(condicao)) {
-      return garanteODono(condicao.expression, guardas);
-    }
-    if (ts.isBinaryExpression(condicao)) {
-      return (
-        condicao.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken &&
-        (garanteODono(condicao.left, guardas) || garanteODono(condicao.right, guardas))
-      );
-    }
-    return (
-      ts.isCallExpression(condicao) &&
-      ts.isIdentifier(condicao.expression) &&
-      guardas.has(condicao.expression.text)
-    );
-  }
-
-  /**
-   * O que a task importa do módulo dos sinais e usa SEM a guarda do dono
-   * (cada nome uma vez, na ordem em que aparece). Lista vazia = aprovada.
-   *
-   * Vale CADA uso do nome importado — chamada, cópia para outra variável,
-   * passagem como argumento —, e "atrás da guarda" é estar DENTRO do `if` cuja
-   * condição garante o dono (garanteODono). No `else`, depois do `if` ou em
-   * outra função, não vale. Import só de tipo não conta. O módulo citado fora
-   * de um import estático (import dinâmico, reexportação) também reprova: o
-   * contrato não teria como seguir os nomes.
-   *
-   * O que o contrato NÃO prova é o argumento da guarda (se a conta conferida é
-   * a do post): isso fica com o teste de conta de cliente de cada item.
-   */
-  function usosSemGuardaDoDono(src: string): string[] {
-    const arvore = ts.createSourceFile("task.ts", src, ts.ScriptTarget.Latest, true);
-    /** Nomes, NESTE arquivo, do que vem do módulo dos sinais e das guardas do dono. */
-    const dosSinais = new Set<string>();
-    const guardas = new Set<string>();
-    for (const declaracao of arvore.statements) {
-      if (!ts.isImportDeclaration(declaracao)) continue;
-      if (!ts.isStringLiteral(declaracao.moduleSpecifier)) continue;
-      const modulo = declaracao.moduleSpecifier.text;
-      const clausula = declaracao.importClause;
-      // `import type { … }` não traz nada que rode.
-      if (!clausula || clausula.phaseModifier === ts.SyntaxKind.TypeKeyword) continue;
-      /** [nome neste arquivo, nome no módulo] de cada import de valor. */
-      const nomes: Array<[string, string]> = [];
-      if (clausula.name) nomes.push([clausula.name.text, "default"]);
-      const lista = clausula.namedBindings;
-      if (lista && ts.isNamespaceImport(lista)) nomes.push([lista.name.text, "*"]);
-      if (lista && ts.isNamedImports(lista)) {
-        for (const item of lista.elements) {
-          // `a as b` é usado como `b`; `type T` não roda.
-          if (!item.isTypeOnly) nomes.push([item.name.text, (item.propertyName ?? item.name).text]);
-        }
-      }
-      for (const [local, original] of nomes) {
-        if (ehOModuloDosSinais(modulo)) dosSinais.add(local);
-        else if (MODULO_DA_GUARDA.test(modulo) && FUNCOES_DA_GUARDA.includes(original)) {
-          guardas.add(local);
-        }
-      }
-    }
-
-    /** O nó está dentro do `if` (no bloco do "então") de uma guarda do dono? */
-    const atrasDaGuarda = (no: ts.Node): boolean => {
-      for (let filho = no, pai = no.parent; pai; filho = pai, pai = pai.parent) {
-        if (
-          ts.isIfStatement(pai) &&
-          pai.thenStatement === filho &&
-          garanteODono(pai.expression, guardas)
-        ) {
-          return true;
-        }
-      }
-      return false;
-    };
-    /** `obj.nome` e `{ nome: valor }` só têm o mesmo nome: não são uso do import. */
-    const ehSoNomeDePropriedade = (id: ts.Identifier): boolean =>
-      (ts.isPropertyAccessExpression(id.parent) || ts.isPropertyAssignment(id.parent)) &&
-      id.parent.name === id;
-
-    const achados: string[] = [];
-    const visitar = (no: ts.Node): void => {
-      if (ts.isImportDeclaration(no)) return; // o import em si não é uso
-      if (ts.isStringLiteralLike(no) && ehOModuloDosSinais(no.text)) {
-        achados.push(FORA_DE_IMPORT_ESTATICO);
-      } else if (
-        ts.isIdentifier(no) &&
-        dosSinais.has(no.text) &&
-        !ehSoNomeDePropriedade(no) &&
-        !atrasDaGuarda(no)
-      ) {
-        achados.push(no.text);
-      }
-      ts.forEachChild(no, visitar);
-    };
-    visitar(arvore);
-    return [...new Set(achados)];
-  }
+  const { FORA_DE_IMPORT_ESTATICO, usosSemGuardaDoDono } = contratoDaGuardaDoDono(
+    ehOModuloDosSinais,
+    "módulo dos sinais"
+  );
 
   /** Arquivos .ts de src/ e trigger/ (fora os testes) cujo CÓDIGO casa com o padrão. */
   function arquivosQueUsam(padrao: RegExp): string[] {
