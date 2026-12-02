@@ -35,6 +35,23 @@ describe("M-224 — orçamento de schedules (plano free: 10)", () => {
     expect(ids.length, `schedules: ${ids.join(", ")}`).toBeLessThanOrEqual(9);
   });
 
+  // Fase 14 (1d) — a varredura contínua NÃO gasta schedule: as 6 horas da
+  // descoberta cabem num cron só (um cron pode ter várias horas). Continuam 9.
+  it("a descoberta do radar roda em 6 horas num schedule só — o total continua 9", () => {
+    const src = ler("discover-viral-clips.ts");
+    expect(src.match(/schedules\.task\(\{/g)).toHaveLength(1);
+    expect(src).toMatch(
+      /schedules\.task\(\{\s*id: "discover-viral-clips",\s*cron: "30 1,8,12,16,19,22 \* \* \*",/
+    );
+    // O cron de uma hora só (07:00 UTC) saiu: não ficou um segundo agendamento.
+    expect(src).not.toContain('cron: "0 7 * * *"');
+    const ids = agendadas();
+    expect(ids.filter((id) => id.startsWith("discover-viral-clips"))).toEqual([
+      "discover-viral-clips",
+    ]);
+    expect(ids, `schedules: ${ids.join(", ")}`).toHaveLength(9);
+  });
+
   it("reply-comments NÃO é agendada, mas segue existindo como task normal", () => {
     expect(agendadas()).not.toContain("reply-comments");
     const src = ler("reply-comments.ts");

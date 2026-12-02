@@ -1452,13 +1452,17 @@ describe("Fase 14 (1c) — escopo: os sinais não chegam a conta de cliente", ()
   const TASKS_SO_DO_DONO: readonly string[] = ["discover-viral-clips.ts"];
 
   /**
-   * EXCEÇÃO EXPLÍCITA — task de cliente que usa os sinais, só atrás da guarda
-   * do dono. Vazia hoje. É por aqui que entram a releitura do post e a falha
-   * de legenda na montagem (itens 1g e 2b, em assemble-tweet-reel.ts). Estar
-   * na lista não basta: o teste confere que CADA uso do que a task importa do
-   * módulo está dentro do `if` da guarda do dono (usosSemGuardaDoDono).
+   * EXCEÇÃO EXPLÍCITA — task que atende mais de uma conta e usa os sinais só
+   * atrás da guarda do dono. Hoje: a ponte Agent-Reach (item 1d), que aceita
+   * `payload.userId` e grava os sinais do candidato dentro de
+   * `if (isOwnerAccount(userId))` — o comportamento com conta de cliente está
+   * em radar-descoberta-1d.test.ts. É por aqui que entram também a releitura
+   * do post e a falha de legenda na montagem (itens 1g e 2b, em
+   * assemble-tweet-reel.ts). Estar na lista não basta: o teste confere que
+   * CADA uso do que a task importa do módulo está dentro do `if` da guarda do
+   * dono (usosSemGuardaDoDono).
    */
-  const SO_ATRAS_DA_GUARDA_DO_DONO: readonly string[] = [];
+  const SO_ATRAS_DA_GUARDA_DO_DONO: readonly string[] = ["ingest-external-candidates.ts"];
 
   /**
    * Módulos de src/ que importam os sinais — LISTA FECHADA. Um módulo de src/

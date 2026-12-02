@@ -23,9 +23,12 @@
 // antigo.
 //
 // ESCOPO: o módulo não sabe de quem é o candidato — quem chama é que roda para
-// a conta do dono do radar. Hoje são dois: a varredura
-// (trigger/discover-viral-clips.ts grava os sinais e a conta lida de cada
-// candidato que insere) e o leitor do X (contas quentes do rodízio). Task que
+// a conta do dono do radar. Hoje são três: a varredura
+// (trigger/discover-viral-clips.ts grava os sinais, a conta lida e — desde o
+// item 1d — a classe e a nota do juiz de cada candidato que insere, aprovado
+// ou reprovado), o leitor do X (contas quentes do rodízio) e a ponte
+// Agent-Reach (trigger/ingest-external-candidates.ts, só quando a conta é a
+// do dono). Task que
 // atende cliente só pode usar o módulo DENTRO de um `if (isOwnerAccount(…))`
 // ou `if (xTrendsOnlyFor(…))`, e quem o importa é lista fechada (contrato
 // estático em __tests__/radar-signals.test.ts). Kill-switch: com

@@ -25,17 +25,35 @@
 //
 // Kill-switch: AGENT_REACH_INGEST_ENABLED=0 desliga (default ligado — a ponte
 // só dispara quando o dono roda o script com --send).
+//
+// Fase 14 (1d) — A PONTE ACOMPANHA A VARREDURA, MAS SÓ PARA O DONO. A task
+// aceita `payload.userId`, então não é "só do dono": o que a Fase 14 trouxe
+// para a descoberta entra aqui atrás da guarda da conta, e para qualquer
+// outra conta a task faz exatamente o que fazia.
+//   • isOwnerAccount(userId): os sinais da leitura, a classe e a nota do juiz
+//     são gravados na tabela de apoio (radar-signals.ts) logo depois do
+//     INSERT. A ponte relê o post por id, então não há conta lida a gravar.
+//   • xTrendsOnlyFor(userId) — o regime do dono: o lote vai ao juiz da
+//     DESCOBERTA (números, classe, nota, critério (d) com prova visual) e o
+//     reprovado é gravado como dispensado, com o motivo (flag
+//     RADAR_PERSIST_REJECTED), como na varredura. Sem isso a ponte deixaria
+//     entrar na fila do dono o anúncio que a varredura barra, e o mesmo post
+//     reprovado voltaria ao juiz a cada disparo do script.
 import { task, logger } from "@trigger.dev/sdk";
 import { and, eq, desc } from "drizzle-orm";
 import { db } from "../src/db/client.js";
 import { viralCandidates, radarRuns } from "../src/db/schema.js";
 import { envFlag } from "../src/config/env.js";
-import { judgeAndPhraseBatch } from "../src/intelligence/radar-phrase.js";
+import {
+  judgeAndPhraseBatch,
+  type JudgeVerdict,
+} from "../src/intelligence/radar-phrase.js";
 import {
   passesHeuristicQuality,
   dedupeCandidates,
   overCapIds,
   judgeDownDefaultRelevant,
+  judgeRejectedFailReason,
   NEW_CANDIDATES_CAP,
   EXPIRED_FAIL_REASON,
 } from "../src/intelligence/viral-radar.js";
@@ -44,9 +62,27 @@ import {
   ExternalCandidatesPayloadSchema,
   resolveExternalXCandidates,
 } from "../src/intelligence/external-candidates.js";
+import {
+  isOwnerAccount,
+  xTrendsOnlyFor,
+} from "../src/orchestration/x-trends-only.js";
+// Fase 14 (1d) — os sinais do candidato. Cada uso fica DENTRO de um
+// `if (isOwnerAccount(…))` ou `if (xTrendsOnlyFor(…))` (contrato de escopo em
+// src/intelligence/__tests__/radar-signals.test.ts).
+import {
+  saveSignals,
+  signalsFromCandidate,
+} from "../src/intelligence/radar-signals.js";
 
 /** Mesmo teto de custo por run da varredura (juiz em lote). */
 const MAX_NEW_PER_RUN = 20;
+
+/**
+ * O veredito do juiz como a ponte o usa (ver o mesmo tipo na varredura): a
+ * nota, a classe, a pontuação e a marca `judged` faltam quando o juiz caiu.
+ */
+type Veredito = Pick<JudgeVerdict, "relevant" | "phrase"> &
+  Partial<Omit<JudgeVerdict, "relevant" | "phrase">>;
 
 export const ingestExternalCandidatesTask = task({
   id: "ingest-external-candidates",
@@ -104,11 +140,15 @@ export const ingestExternalCandidatesTask = task({
     if (fresh.length > MAX_NEW_PER_RUN) fresh = fresh.slice(0, MAX_NEW_PER_RUN);
 
     // ── 3. Juiz + frase em lote; juiz caído → descoberta aberta segurada ──
-    let verdicts: Array<{ relevant: boolean; phrase: string | null }> =
-      fresh.map(() => ({ relevant: true, phrase: null }));
+    // Fase 14 (1d) — no regime do dono, o juiz da DESCOBERTA (o mesmo da
+    // varredura). Para qualquer outra conta a opção vai desligada: o juiz de
+    // antes, com o prompt e a temperatura de antes.
+    let verdicts: Veredito[] = fresh.map(() => ({ relevant: true, phrase: null }));
     if (fresh.length > 0) {
       try {
-        verdicts = await judgeAndPhraseBatch(fresh);
+        verdicts = await judgeAndPhraseBatch(fresh, {
+          descobertaDoDono: xTrendsOnlyFor(userId),
+        });
       } catch (err) {
         logger.warn(
           "[radar] M-238: juiz/frases falhou — descoberta aberta segurada neste run",
@@ -120,16 +160,15 @@ export const ingestExternalCandidatesTask = task({
         }));
       }
     }
-    const judged = fresh
-      .map((c, i) => ({ c, v: verdicts[i] }))
-      .filter((x) => x.v?.relevant);
+    const julgados = fresh.map((c, i) => ({ c, v: verdicts[i] }));
+    const judged = julgados.filter((x) => x.v?.relevant);
     const rejectedByJudge = fresh.length - judged.length;
 
     // ── 4. INSERT como 'new' (mesma forma das outras fontes) ──
     let inserted = 0;
     for (const { c, v } of judged) {
       try {
-        await db
+        const insercao = db
           .insert(viralCandidates)
           .values({
             userId,
@@ -145,12 +184,76 @@ export const ingestExternalCandidatesTask = task({
             status: "new",
           })
           .onConflictDoNothing();
+        // Fase 14 (1d) — para o DONO o INSERT devolve o id da linha que entrou
+        // e os sinais dela são gravados em seguida: os números da releitura,
+        // a classe e a nota do juiz (é com a nota que o piloto automático
+        // ordena a fila). Nunca lança — sem a tabela de apoio, ou com a flag
+        // dos sinais desligada, o candidato entra do mesmo jeito. No conflito
+        // não volta linha: o candidato já existia e nada é regravado. Para
+        // outra conta, a consulta é a de antes, sem tirar nem pôr.
+        if (isOwnerAccount(userId)) {
+          const [linha] = await insercao.returning({ id: viralCandidates.id });
+          if (linha) {
+            await saveSignals(linha.id, {
+              ...signalsFromCandidate(c),
+              judgeClass: v.judgeClass,
+              judgeScore: v.judgeScore,
+            });
+          }
+        } else {
+          await insercao;
+        }
         inserted++;
       } catch (err) {
         logger.warn("[radar] M-238: insert de candidato falhou", {
           sourceUrl: c.sourceUrl,
           error: err instanceof Error ? err.message : String(err),
         });
+      }
+    }
+
+    // ── 4b. Fase 14 (1d) — o reprovado pelo juiz fica gravado, como na varredura ──
+    // Só no regime do dono e só o que o juiz JULGOU (`judged`): juiz caído ou
+    // item sem veredito não grava nada e volta no próximo disparo. Entra como
+    // 'dismissed', com o motivo e sem frase — não é material: o teto de 'new'
+    // vivos, o piloto automático e o painel não o enxergam. O mesmo
+    // onConflictDoNothing: linha que já existe não é regravada.
+    let rejectedPersisted = 0;
+    if (xTrendsOnlyFor(userId) && envFlag("RADAR_PERSIST_REJECTED", true)) {
+      for (const { c, v } of julgados) {
+        if (!v || v.relevant || v.judged !== true) continue;
+        try {
+          const [linha] = await db
+            .insert(viralCandidates)
+            .values({
+              userId,
+              sourcePlatform: c.sourcePlatform,
+              sourceUrl: c.sourceUrl,
+              videoUrl: c.videoUrl,
+              audioUrl: c.audioUrl,
+              title: c.title,
+              author: c.author,
+              score: c.score,
+              thumbnailUrl: c.thumbnailUrl,
+              status: "dismissed",
+              failReason: judgeRejectedFailReason(v.note, v.judgeClass),
+            })
+            .onConflictDoNothing()
+            .returning({ id: viralCandidates.id });
+          if (linha) {
+            rejectedPersisted++;
+            await saveSignals(linha.id, {
+              ...signalsFromCandidate(c),
+              judgeClass: v.judgeClass,
+              judgeScore: v.judgeScore,
+            });
+          }
+        } catch (err) {
+          logger.warn("[radar] M-238: gravação do reprovado pelo juiz falhou", {
+            sourceUrl: c.sourceUrl,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
       }
     }
 
@@ -210,6 +313,8 @@ export const ingestExternalCandidatesTask = task({
       dedupedByTopic: dismissedByTopic.length,
       dedupedByUrl,
       rejectedByJudge,
+      // Fase 14 (1d) — reprovados pelo juiz gravados como dispensados (só dono).
+      rejectedPersisted,
       inserted,
       expired,
     };

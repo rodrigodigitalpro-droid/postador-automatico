@@ -1681,7 +1681,8 @@ function lerPendentes(raw: unknown): string[] {
  *
  * Lê SÓ as linhas do `userId` informado. Tabela nova, sempre em try/catch:
  * sem ela (migration não aplicada) ou com o banco de dados fora do ar devolve
- * null, com aviso — e a varredura segue completa e sem pendentes, como antes.
+ * null, com aviso — e a varredura segue completa e sem pendentes, como antes
+ * (Fase 14, 1d: na hora extra do cron, de rodízio — ver completaSemMemoria).
  * Import do db LAZY. Nunca lança.
  */
 export async function loadXSweepState(
@@ -1717,7 +1718,7 @@ export async function loadXSweepState(
   } catch (err) {
     console.warn(
       "[x-watchlist] memória da varredura: leitura de x_watchlist_sweeps falhou — " +
-        "varredura completa e sem pendentes, como antes " +
+        "varredura sem pendentes (completa como antes; de rodízio na hora extra do cron) " +
         `(${err instanceof Error ? err.message : String(err)})`
     );
     return null;
@@ -1766,6 +1767,16 @@ export interface RunXWatchlistSweepOptions extends ReadXWatchlistOptions {
   userId: string;
   /** Deslocamento da semente do rodízio (a guarda passa 1 — M-213). */
   seedOffset?: number;
+  /**
+   * Fase 14 (1d) — o tipo da varredura quando NÃO HÁ MEMÓRIA (tabela ausente,
+   * banco de dados fora do ar ou VIRAL_X_SWEEP_MEMORY=off) e o chamador não
+   * forçou `completa`. true (default) = completa, a casca de antes. false = de
+   * rodízio: é o que a descoberta passa nas horas extras do cron — sem isto,
+   * sem a memória, as 6 varreduras do dia seriam TODAS completas (até 300 s
+   * cada, e a pauta de comentários disparada 6 vezes). Com a memória de pé a
+   * opção não age: quem decide é ela.
+   */
+  completaSemMemoria?: boolean;
 }
 
 /**
@@ -1786,7 +1797,9 @@ export interface RunXWatchlistSweepOptions extends ReadXWatchlistOptions {
  *
  * SEM MEMÓRIA — tabela ausente, banco de dados fora do ar ou
  * VIRAL_X_SWEEP_MEMORY=off — é a casca de antes: varredura completa, sem
- * pendentes. Nunca lança.
+ * pendentes. Fase 14 (1d): com `completaSemMemoria: false` (as horas extras
+ * do cron), sem memória ela é de rodízio — a completa fica só na rodada
+ * principal. Nunca lança.
  */
 export async function runXWatchlistSweep(
   opts: RunXWatchlistSweepOptions
@@ -1794,12 +1807,14 @@ export async function runXWatchlistSweep(
   const nowMs = opts.nowMs ?? Date.now();
   const sementeDaJanela =
     rotationWindowIndex(new Date(nowMs)) + (opts.seedOffset ?? 0);
+  // Fase 14 (1d) — o tipo da varredura quando a memória não responde.
+  const completaSemMemoria = opts.completaSemMemoria ?? true;
 
   if (!envFlag("VIRAL_X_SWEEP_MEMORY", true)) {
     return readXWatchlist({
       ...opts,
       nowMs,
-      completa: opts.completa ?? true,
+      completa: opts.completa ?? completaSemMemoria,
       seed: opts.seed ?? sementeDaJanela,
     });
   }
@@ -1808,7 +1823,8 @@ export async function runXWatchlistSweep(
   const lido = await readXWatchlist({
     ...opts,
     nowMs,
-    completa: opts.completa ?? !(memoria?.completaHoje ?? false),
+    completa:
+      opts.completa ?? (memoria ? !memoria.completaHoje : completaSemMemoria),
     pendentes: opts.pendentes ?? memoria?.pendentes ?? [],
     seed: opts.seed ?? sementeDaJanela + (memoria?.rodadasHoje ?? 0),
   });

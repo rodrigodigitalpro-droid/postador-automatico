@@ -20,6 +20,11 @@ describe("M-213 — semente de resgate", () => {
     const cron = new Date("2026-09-14T07:00:00Z");
     const guarda = new Date("2026-09-14T11:01:00Z");
     expect(rotationWindowIndex(cron)).toBe(rotationWindowIndex(guarda));
+    // Fase 14 (1d) — a rodada principal do cron foi para 08:30 UTC: segue na
+    // mesma janela da guarda, então o deslocamento continua necessário.
+    expect(rotationWindowIndex(new Date("2026-09-14T08:30:00Z"))).toBe(
+      rotationWindowIndex(guarda)
+    );
     // 13:00 UTC já é outra janela — por isso o deslocamento na semente é a
     // solução, não mover o cron (que colidiria com outras janelas do dia).
     expect(rotationWindowIndex(new Date("2026-09-14T13:00:00Z"))).toBe(

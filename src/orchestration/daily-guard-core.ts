@@ -27,8 +27,34 @@
 // e 3 dias seguidos nesse estado PAUSAM a rede nas redes-padrão da conta
 // (consertar antes de avisar: parar de acumular falha muda é o conserto
 // possível quando a causa é externa). O dono reativa no painel.
+//
+// Fase 14 (1d) — `descobertosHoje` CONTA SÓ CANDIDATO UTILIZÁVEL. A varredura
+// passou a gravar também o que o juiz REPROVOU (como 'dismissed', para o post
+// não voltar ao juiz a cada rodada). Contando toda linha do dia, um radar que
+// leu 12 posts e reprovou os 12 pareceria "trouxe 12" — e a varredura de
+// resgate nunca dispararia justamente no dia sem material. A regra está em
+// candidatoUtilizavel, abaixo.
 
 import { parseDefaultPlatforms } from "../scheduling/schedule-plan.js";
+import { EXPIRED_FAIL_REASON } from "../intelligence/viral-radar.js";
+
+/**
+ * Fase 14 (1d) — PURA: o candidato descoberto conta como material que o radar
+ * TROUXE? Conta o que não foi dispensado — na fila ('new'), em montagem, usado
+ * ou com montagem que falhou — e o que só saiu pelo teto de 'new' vivos
+ * ('expirado': o juiz aprovou, faltou vez). Não conta o dispensado: o que o
+ * juiz reprovou na descoberta, o que a conferência da montagem barrou e o que
+ * o dono descartou no painel.
+ *
+ * É a MESMA regra das contas quentes do rodízio do X (loadHotXAuthors, em
+ * x-watchlist.ts): o que não é material para uma não é para a outra.
+ */
+export function candidatoUtilizavel(c: {
+  status: string;
+  failReason?: string | null;
+}): boolean {
+  return c.status !== "dismissed" || c.failReason === EXPIRED_FAIL_REASON;
+}
 
 /** Quantos posts o dia deveria ter (env acompanha o postsPerDay do produto). */
 export const ALVO_POSTS_DIA = Number(process.env.DAILY_GUARD_TARGET ?? "3");
@@ -115,7 +141,10 @@ export function semPlataforma(
 export function avaliaDia(input: {
   postsDoDia: number;
   estoqueVideo: number;
-  /** Candidatos que o radar descobriu HOJE (dia BRT). Ausente = 0. */
+  /**
+   * Candidatos UTILIZÁVEIS que o radar descobriu HOJE (dia BRT) — ver
+   * candidatoUtilizavel. Ausente = 0.
+   */
   descobertosHoje?: number;
   /** M-211 — resumo por rede do dia (publication_targets). Ausente = sem eixo de rede. */
   falhasPorRede?: ReadonlyArray<FalhaRede>;

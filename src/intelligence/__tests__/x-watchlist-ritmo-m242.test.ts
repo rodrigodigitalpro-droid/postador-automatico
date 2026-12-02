@@ -2502,6 +2502,102 @@ describe("Fase 14 (1b, revisão) — runXWatchlistSweep: a varredura que a task 
     expect(mockWhere).not.toHaveBeenCalled();
   });
 
+  // Fase 14 (1d) — as horas extras do cron passam `completaSemMemoria: false`:
+  // sem a memória não dá para saber que a completa de hoje já rodou, e as 6
+  // varreduras do dia seriam TODAS completas.
+  describe("Fase 14 (1d) — completaSemMemoria: o tipo da varredura quando a memória não responde", () => {
+    /** Lê três sementes às 12:30 UTC (hora extra) e devolve a leitura. */
+    const lerNaHoraExtra = async (o: { completa?: boolean; completaSemMemoria?: boolean }) => {
+      const fx = fxFalso(() => "ok");
+      const { leitura } = await runXWatchlistSweep({
+        userId: DONO,
+        sementes: ["a", "b", "c"],
+        banco: [],
+        nowMs: DIA_0830 + 4 * HORA,
+        quentes: [],
+        sleep: fx.sleep,
+        fetchFn: fx.fetchFn,
+        ...o,
+      });
+      return leitura;
+    };
+    const semTabela = () => {
+      const erro = new Error('relation "x_watchlist_sweeps" does not exist');
+      mockSweepsWhere.mockRejectedValue(erro);
+      mockSweepsInsert.mockRejectedValue(erro);
+    };
+
+    it("sem a tabela: com false a varredura é de RODÍZIO; sem a opção (ou com true) segue completa, como antes", async () => {
+      semTabela();
+      expect((await lerNaHoraExtra({ completaSemMemoria: false })).completa).toBe(false);
+      expect((await lerNaHoraExtra({})).completa).toBe(true);
+      expect((await lerNaHoraExtra({ completaSemMemoria: true })).completa).toBe(true);
+    });
+
+    it("VIRAL_X_SWEEP_MEMORY=off: com false a varredura é de rodízio — e continua sem ler nem gravar a memória", async () => {
+      vi.stubEnv("VIRAL_X_SWEEP_MEMORY", "off");
+      const leitura = await lerNaHoraExtra({ completaSemMemoria: false });
+      expect(leitura).toMatchObject({
+        completa: false,
+        pendentes: [],
+        // Sem memória não há rodada do dia: a semente é a da janela de 6 h.
+        seed: rotationWindowIndex(new Date(DIA_0830 + 4 * HORA)),
+      });
+      expect(leitura.contas.map((c) => c.motivo)).toEqual(["rodizio", "rodizio", "rodizio"]);
+      expect(mockSweepsWhere).not.toHaveBeenCalled();
+      expect(mockSweepsInsert).not.toHaveBeenCalled();
+      // Sem a opção, a flag desligada segue sendo "toda varredura completa".
+      expect((await lerNaHoraExtra({})).completa).toBe(true);
+    });
+
+    it("um dia de 6 varreduras SEM a tabela: só a das 08:30 é completa — as 5 horas extras somam no máximo 5 × 150 s", async () => {
+      semTabela();
+      const duracoes: number[] = [];
+      const tipos: boolean[] = [];
+      for (const h of [0, 4, 8, 11, 14, 17]) {
+        const relogio = relogioFalso();
+        const fx = fxFalso(() => "cai", relogio);
+        const { leitura } = await runXWatchlistSweep({
+          userId: DONO,
+          nowMs: DIA_0830 + h * HORA,
+          quentes: [],
+          // É o que a task manda: principal às 08:30, extra nas outras horas.
+          completaSemMemoria: h === 0,
+          sleep: fx.sleep,
+          fetchFn: fx.fetchFn,
+          agora: relogio.agora,
+        });
+        duracoes.push(leitura.duracaoMs);
+        tipos.push(leitura.completa);
+      }
+      expect(tipos).toEqual([true, false, false, false, false, false]);
+      expect(duracoes[0]).toBe(291_500);
+      for (const d of duracoes.slice(1)) expect(d).toBeLessThanOrEqual(X_ROTATION_BUDGET_MS_DEFAULT);
+      // Sem a opção seriam 6 completas: 6 × 291,5 s.
+      expect(duracoes.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(
+        X_SWEEP_BUDGET_MS_DEFAULT + 5 * X_ROTATION_BUDGET_MS_DEFAULT
+      );
+    });
+
+    it("com a memória de pé a opção NÃO age: se a das 08:30 não rodou, a 1ª hora extra do dia é a completa; se rodou, é de rodízio", async () => {
+      // A completa de hoje não rodou (a última varredura é de ontem, 22:30 BRT).
+      memoriaFalsa([
+        { userId: DONO, ranAt: new Date(DIA_0830 - 7 * HORA), fullSweep: false, pending: "[]" },
+      ]);
+      expect((await lerNaHoraExtra({ completaSemMemoria: false })).completa).toBe(true);
+      // Agora a memória já tem a completa de hoje (a que acabou de ser gravada).
+      expect((await lerNaHoraExtra({ completaSemMemoria: false })).completa).toBe(false);
+      expect((await lerNaHoraExtra({ completaSemMemoria: true })).completa).toBe(false);
+    });
+
+    it("`completa: true` (o 'Vasculhar agora') vence a opção, com ou sem memória", async () => {
+      semTabela();
+      expect((await lerNaHoraExtra({ completa: true, completaSemMemoria: false })).completa).toBe(true);
+      vi.stubEnv("VIRAL_X_SWEEP_MEMORY", "off");
+      expect((await lerNaHoraExtra({ completa: true, completaSemMemoria: false })).completa).toBe(true);
+    });
+  });
+
   it("na varredura de rodízio as contas quentes saem do banco de dados do DONO", async () => {
     memoriaFalsa([{ userId: DONO, ranAt: new Date(DIA_0830), fullSweep: true, pending: "[]" }]);
     mockWhere.mockResolvedValue([{ author: "@e" }]);

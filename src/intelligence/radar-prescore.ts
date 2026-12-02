@@ -246,6 +246,52 @@ export function preScore(views: number, idadeH: number, razao: number = 1): numb
   return Math.log10(1 + viewsPorHora(views, idadeH)) * Math.sqrt(peso);
 }
 
+// ============================================================
+// Fase 14 (1d) — A FILA DA VARREDURA PELA PRÉ-NOTA
+// ============================================================
+
+/** O que a fila da varredura compara: a pré-nota e, no empate, o score cru. */
+export interface ComPreScore {
+  score: number;
+  sinais?: Pick<RadarSinais, "preScore"> | null;
+}
+
+/** Pré-nota do candidato; quem não tem sinais fica abaixo de qualquer pré-nota (que é ≥ 0). */
+function preScoreDe(c: ComPreScore): number {
+  const p = c.sinais?.preScore;
+  return typeof p === "number" && Number.isFinite(p) ? p : -1;
+}
+
+/**
+ * PURA — comparador da fila da varredura: POSITIVO quando `a` vale mais que
+ * `b`, negativo quando vale menos, 0 no empate. Vale a pré-nota; no empate, o
+ * score cru (as views, no X). Candidato sem sinais (fonte que não mede) perde
+ * para qualquer um que os tenha.
+ *
+ * É o comparador que a varredura do dono passa ao agrupamento por assunto
+ * (groupByTopic): entre dois posts sobre o mesmo evento fica o que está
+ * estourando agora, não o que juntou mais views em dois dias.
+ */
+export function compararPorPreScore(a: ComPreScore, b: ComPreScore): number {
+  const pa = preScoreDe(a);
+  const pb = preScoreDe(b);
+  if (pa !== pb) return pa - pb;
+  return naoNegativo(a.score) - naoNegativo(b.score);
+}
+
+/**
+ * PURA — a fila da varredura, da MAIOR pré-nota para a menor (ordenação
+ * estável: no empate total fica a ordem em que vieram). Não altera a lista
+ * recebida. É o que decide quem entra quando há mais achado do que vaga: o
+ * teto de candidatos novos por varredura corta o FIM da fila, e antes desta
+ * ordenação o fim da fila era simplesmente a última conta lida.
+ */
+export function ordenarPorPreScore<T extends ComPreScore>(
+  candidatos: readonly T[]
+): T[] {
+  return [...candidatos].sort((a, b) => compararPorPreScore(b, a));
+}
+
 /** O que a leitura de um post entrega para virar `sinais`. */
 export interface LeituraDoPost {
   views: number;

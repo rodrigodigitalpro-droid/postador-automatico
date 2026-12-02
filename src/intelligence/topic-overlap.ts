@@ -169,13 +169,25 @@ export function detectTopicOverlap(
  * mantém só o de maior score por assunto; os demais recebem uma razão de
  * dismissal legível no log.
  *
+ * Fase 14 (1d) — COMPARADOR OPCIONAL. "Melhor" era sempre o maior `score`
+ * cru (as views): entre dois posts sobre o mesmo evento ganhava o que juntou
+ * mais views, mesmo que tivesse dois dias e o outro, três horas. Quem chama
+ * pode dizer o que é melhor — a varredura do dono passa a pré-nota
+ * (compararPorPreScore, em radar-prescore.ts). Sem o comparador vale o maior
+ * score, como antes.
+ *
  * @param candidates - Lista com `title` e `score` (shape mínimo do candidato).
+ * @param compare - Opcional: POSITIVO quando `a` é melhor que `b`. No empate
+ *   (0) fica o que já estava no grupo.
  * @returns `{ winners, dismissed }` onde `winners` tem ≤ 1 por grupo de
  *   assunto e `dismissed` lista os descartados com motivo.
  */
 export function groupByTopic<
   T extends { title: string | null; score: number; sourceUrl: string },
->(candidates: T[]): {
+>(
+  candidates: T[],
+  compare: (a: T, b: T) => number = (a, b) => a.score - b.score
+): {
   winners: T[];
   dismissed: Array<{ candidate: T; reason: string; winnerUrl: string }>;
 } {
@@ -201,8 +213,9 @@ export function groupByTopic<
       const winnerTokens = extractStrongTokens(winners[i].title ?? "");
       const sim = jaccardSimilarity(candTokens, winnerTokens);
       if (sim >= TOPIC_OVERLAP_THRESHOLD) {
-        // Mesmo assunto: mantém o de MAIOR score.
-        if (candidate.score > winners[i].score) {
+        // Mesmo assunto: mantém o MELHOR (maior score, ou o que o comparador
+        // de quem chamou disser).
+        if (compare(candidate, winners[i]) > 0) {
           // O winner atual sai pra dismissed e o candidato entra.
           dismissed.push({
             candidate: winners[i],

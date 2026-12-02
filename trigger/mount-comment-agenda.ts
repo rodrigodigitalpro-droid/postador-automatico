@@ -47,7 +47,9 @@
 //   6. expiração de itens 'new' com mais de 3 dias
 //
 // AGENDAMENTO: sem cron próprio (M-182b) — disparada no fim do
-// discover-viral-clips (07:00 UTC / 04:00 BRT).
+// discover-viral-clips. Desde a Fase 14 (1d) a varredura roda várias vezes por
+// dia e a pauta sai SÓ da varredura completa do dia (08:30 UTC / 05:30 BRT) e
+// do "Vasculhar agora" do painel: segue diária, como era às 07:00 UTC.
 //
 // KILL-SWITCH: env COMMENT_AGENDA=0 desliga a task completamente (default on).
 //

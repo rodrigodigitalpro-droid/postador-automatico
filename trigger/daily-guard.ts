@@ -50,6 +50,7 @@ import {
   redesQuebradas,
   deveAutoPausar,
   semPlataforma,
+  candidatoUtilizavel,
   type FalhaRede,
   ALVO_POSTS_DIA,
   PISO_ESTOQUE_VIDEO,
@@ -120,12 +121,24 @@ export const dailyGuardRunTask = task({
     // no mínimo por construção (o enqueue das 06:00 acabou de consumir); o
     // sinal de "radar seco" é este, não o leftover. discovered_at é
     // timestamptz e `de` já é o início do dia BRT em UTC.
+    // (Desde a Fase 14 o radar roda 05:30 BRT — 08:30 UTC — e em mais cinco
+    // horas do dia; a conta segue sendo "o que entrou desde a meia-noite BRT".)
+    //
+    // Fase 14 (1d) — SÓ CANDIDATO UTILIZÁVEL. A varredura passou a gravar o
+    // que o juiz REPROVOU, como 'dismissed' com o motivo. A contagem crua do
+    // dia (count(*) de tudo que entrou) passaria a somar esses reprovados: um
+    // radar que leu 12 posts e reprovou os 12 pareceria "trouxe 12", e a
+    // varredura de resgate não dispararia no dia sem material. Lê o status de
+    // cada linha do dia (são dezenas) e conta pela regra pura do core.
     const contarDescobertosHoje = async () => {
-      const r = await db
-        .select({ n: raw<number>`count(*)::int` })
+      const linhas = await db
+        .select({
+          status: viralCandidates.status,
+          failReason: viralCandidates.failReason,
+        })
         .from(viralCandidates)
         .where(gte(viralCandidates.discoveredAt, de));
-      return r[0]?.n ?? 0;
+      return linhas.filter(candidatoUtilizavel).length;
     };
     // M-211 — resumo POR REDE dos alvos dos posts do dia. O TikTok ficou 11
     // dias com 0/32 e ninguém soube: a publicação-mãe vira 'published' se
@@ -173,9 +186,14 @@ export const dailyGuardRunTask = task({
       tentouVarredura = true;
       logger.warn("daily-guard: estoque de vídeo baixo — varredura extra", { estoqueVideo });
       try {
-        // M-213 — seedOffset=1: o cron (07:00 UTC) e a guarda (11:00 UTC) caem
-        // na MESMA janela de 6h da rotação → mesma semente → as 16 queries que
-        // o dedup acabou de esgotar. Deslocar a semente varre outro trecho.
+        // M-213 — seedOffset=1: o cron (08:30 UTC; eram 07:00) e a guarda
+        // (11:00 UTC) caem na MESMA janela de 6h da rotação → mesma semente →
+        // as 16 queries que o dedup acabou de esgotar. Deslocar a semente
+        // varre outro trecho.
+        // Fase 14 (1d) — a task da varredura roda UMA por vez (fila própria):
+        // se uma hora do cron ou o "Vasculhar agora" estiver rodando, esta
+        // espera a vez em vez de varrer junto. As horas do cron (01:30, 08:30,
+        // 12:30, 16:30, 19:30 e 22:30 UTC) não encostam nas 11:00.
         await discoverViralClipsRunTask
           .triggerAndWait({ seedOffset: 1, trigger: "guard" })
           .unwrap();
