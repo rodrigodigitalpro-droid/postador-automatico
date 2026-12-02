@@ -31,10 +31,33 @@
 //    demo muda: segue sem legenda, correto) de "falhou" (a montagem NÃO publica
 //    — ver prepareTweetReelSubtitles e o assemble-tweet-reel).
 //
+// Fase 14 (2a) — o 503 "model is currently overloaded" do Gemini passou a ser
+// tolerado (modelo reserva na hora, depois esperas de 15 s e 45 s). As
+// medições acima são do modelo primário (gemini-2.5-flash) e o "sem fala" da
+// reserva nunca foi MEDIDO; por isso, quando a reserva responde no lugar do
+// primário sobrecarregado, o "sem fala" dela NÃO libera o reel — ver
+// transcreverFalaDoClipe.
+//
+// Fase 14 (2d) — a legenda tem reserva PRÓPRIA (modeloReservaDaLegenda: env
+// GEMINI_TRANSCRIBE_FALLBACK_MODEL, default gemini-3.1-flash-lite). A reserva
+// geral do motor (gemini-2.5-flash-lite) foi medida contra o Whisper local e
+// atrasava a legenda até ~8 s; a nova fica no tempo do primário.
+//
+// Revisão do 2d — com pool próprio, a reserva passou a responder também no
+// caminho de COTA, e o "sem fala" dela continua sem medida: agora ele não libera
+// o reel em caminho nenhum. E a reserva que o Gemini RECUSA (400/403/404: nome
+// errado, modelo aposentado, sem acesso) não pode deixar a legenda pior que sem
+// reserva — ver transcreverFalaDoClipe.
+//
 // Nunca lança: todo erro vira { kind: "falhou", motivo }.
-import { GoogleGenerativeAI } from "@google/generative-ai";
+import { GoogleGenerativeAI, type GenerateContentResult } from "@google/generative-ai";
 import { z } from "zod";
-import { withModelFallback } from "./model-fallback.js";
+import {
+  isOverloadError,
+  isQuotaError,
+  withModelFallback,
+  type ModelFallbackOptions,
+} from "./model-fallback.js";
 
 /** Um trecho de fala já traduzido, em SEGUNDOS relativos ao início do clipe. */
 export interface SubtitleSegment {
@@ -112,6 +135,57 @@ export const TWEET_REEL_SUBTITLE_PROMPT =
   "mídia. Se NÃO houver fala (só música, silêncio ou ruído), responda " +
   '{"segments":[]}. Responda APENAS JSON válido, exatamente neste formato: ' +
   '{"segments":[{"start":"MM:SS","end":"MM:SS","text":"<legenda>"}]}';
+
+/**
+ * Fase 14 (2b) — trecho, em segundos, em que o detector de fala local
+ * (src/python/detect_speech.py) ouviu voz.
+ */
+export interface TrechoDeFala {
+  start: number;
+  end: number;
+}
+
+/** Fase 14 (2b) — opções da transcrição. Sem opções, a chamada é a do M-240. */
+export interface TranscricaoOpcoes {
+  /**
+   * Trechos em que o detector local mediu fala. Vão no prompt da NOVA
+   * tentativa, quando o modelo respondeu "sem fala" para um clipe em que o
+   * detector ouviu gente falando (ver decideSubtitleVerdict, em
+   * src/media/speech-check.ts). Ausente ou vazio = prompt de sempre.
+   */
+  trechosDeFala?: readonly TrechoDeFala[];
+}
+
+/** PURA — segundos → "MM:SS", o mesmo formato que o prompt pede de volta. */
+export function formatMmSs(seconds: number): string {
+  const total = Number.isFinite(seconds) && seconds > 0 ? Math.floor(seconds) : 0;
+  const mm = String(Math.floor(total / 60)).padStart(2, "0");
+  const ss = String(total % 60).padStart(2, "0");
+  return `${mm}:${ss}`;
+}
+
+/**
+ * PURA — prompt da legenda. Sem trechos é EXATAMENTE o
+ * TWEET_REEL_SUBTITLE_PROMPT (a 1ª chamada não muda). Com trechos, acrescenta o
+ * aviso de que um detector local mediu fala e onde — o modelo é chamado a ouvir
+ * de novo aqueles pontos antes de repetir "sem fala".
+ */
+export function buildSubtitlePrompt(trechos?: readonly TrechoDeFala[]): string {
+  const validos = (trechos ?? []).filter(
+    (t) => Number.isFinite(t.start) && Number.isFinite(t.end) && t.end > t.start
+  );
+  if (validos.length === 0) return TWEET_REEL_SUBTITLE_PROMPT;
+  const lista = validos
+    .map((t) => `${formatMmSs(t.start)}–${formatMmSs(t.end)}`)
+    .join(", ");
+  return (
+    TWEET_REEL_SUBTITLE_PROMPT +
+    " ATENÇÃO: um detector de voz local mediu FALA HUMANA nesta mídia, nos " +
+    `trechos (MM:SS) ${lista}. Ouça esses trechos de novo, com atenção, e ` +
+    'legende o que é dito neles. Só responda {"segments":[]} se, mesmo nesses ' +
+    "trechos, não houver nenhuma palavra falada."
+  );
+}
 
 /** Remove marcações de som/música que o modelo às vezes devolve apesar do prompt. */
 function cleanSegmentText(text: string): string {
@@ -191,12 +265,120 @@ export function parseSubtitleSegments(raw: string): SubtitleSegment[] | null {
 }
 
 /**
+ * Fase 14 (2d) — modelo RESERVA padrão da legenda queimada.
+ *
+ * MEDIDO em 01/12/2026: sincronia da legenda (TWEET_REEL_SUBTITLE_PROMPT,
+ * temperatura 0, FLAC mono 16 kHz) contra as palavras do Whisper local
+ * (faster-whisper small), em 4 reels reais da conta com fala em inglês — Embo
+ * (83 s), OpenWorks (166 s), GPT-Rosalind (84 s) e RSA (36 s). Desvio do início
+ * de cada legenda em relação à fala, mediana/p90 em segundos, na ordem dos
+ * reels (a medida tem ~1 s de ruído):
+ *   • gemini-2.5-flash (o primário): 0,8/1,3 · 1,4/4,1 · 1,7/4,0 · 0,7/1,3;
+ *     segmentos de até 4 s; 10 a 40 s de resposta;
+ *   • gemini-3.1-flash-lite (esta reserva): 1,0/2,3 · 1,4/3,4 · 1,0/3,2 ·
+ *     0,9/3,3, conferido a olho nos 4; 4 a 12 s de resposta; segmentos mais
+ *     longos (até 11 s, alguns acima de 80 caracteres), que o segmentsToCues
+ *     reparte em telas de até 2 linhas;
+ *   • gemini-2.5-flash-lite (a reserva geral, GEMINI_FALLBACK_MODEL): 3,4/7,8 ·
+ *     2,6/5,1 · 2,4/4,1 · 0,8/1,9 — atrasa até ~8 s e inventa tempo depois do
+ *     fim da fala.
+ * Ficaram de fora, medidos só no Embo: gemini-3.5-flash 4,4/5,6 (tempos em
+ * grade de 3 s), gemini-3.6-flash 4,0/7,6, gemini-3.5-flash-lite 33/64 (tempos
+ * inventados), gemini-3.7-flash 1,3/2,6 com 68 s de resposta e gemini-3.8-flash
+ * 0,8/2,0 com 54 s e 503 frequente.
+ */
+export const MODELO_RESERVA_DA_LEGENDA_PADRAO = "gemini-3.1-flash-lite";
+
+/**
+ * Fase 14 (2d) — a reserva da legenda queimada: GEMINI_TRANSCRIBE_FALLBACK_MODEL
+ * ou, sem a env, o modelo medido acima. Vale nos dois caminhos que chegam à
+ * reserva no withModelFallback: sobrecarga do primário (2a) e cota (M-222).
+ * Lida a cada chamada, como o GEMINI_TRANSCRIBE_MODEL.
+ *
+ * Só a legenda queimada usa. A legenda do post, o juiz da descoberta, a
+ * conferência visual do clipe e a geração de clientes seguem com a reserva
+ * geral (GEMINI_FALLBACK_MODEL); a transcrição do talking-head (gemini-client)
+ * segue sem reserva. "" = sem reserva (só o primário, com as esperas); com o
+ * valor da reserva geral (gemini-2.5-flash-lite), a sequência de chamadas e
+ * esperas é a de antes do 2d (o "sem fala" da reserva, desde a revisão do 2d,
+ * não libera o reel em caminho nenhum — ver transcreverFalaDoClipe).
+ */
+export function modeloReservaDaLegenda(): string {
+  return (process.env.GEMINI_TRANSCRIBE_FALLBACK_MODEL ?? MODELO_RESERVA_DA_LEGENDA_PADRAO).trim();
+}
+
+/** A escada do item 2a na legenda queimada (o primário sempre com a 1ª tentativa). */
+const ESCADA_DA_LEGENDA: ModelFallbackOptions = { overload: true, primaryFirst: true };
+
+/**
+ * Fase 14 (2d, revisão) — o Gemini RECUSOU o pedido (HTTP 400, 403 ou 404) e o
+ * withModelFallback o tratou como erro comum (nem cota nem sobrecarga, que têm
+ * escada própria)? Devolve o status, ou null. É o que ele responde a um modelo
+ * com nome errado, aposentado ou sem acesso, e a um recurso que o modelo não
+ * aceita: configuração, que repetir a mesma chamada não conserta. Mesma régua
+ * da conferência visual do clipe (statusDeRecusa em visual-qa.ts, revisão do
+ * 2c): lê o `status` numérico do erro do SDK por duck typing.
+ */
+function statusDeRecusa(err: unknown): 400 | 403 | 404 | null {
+  if (isQuotaError(err) || isOverloadError(err)) return null;
+  const status = (err as { status?: unknown } | null | undefined)?.status;
+  return status === 400 || status === 403 || status === 404 ? status : null;
+}
+
+/**
  * M-240 — transcreve + traduz a fala do clipe em UMA chamada Gemini.
  * NUNCA lança: qualquer falha → { kind: "falhou", motivo }.
+ *
+ * Fase 14 (2a, revisão) — "sem fala" só vale vindo de quem foi medido. Com a
+ * tolerância a sobrecarga, o modelo reserva passa a responder na hora sempre
+ * que o primário devolve 503 (de 24/11 a 01/12/2026 o 503 apareceu em 6 de 13
+ * montagens), e o "sem fala" da reserva nunca foi medido. Se ela disser "sem
+ * fala" para um clipe com fala em inglês, o reel iria ao ar sem legenda — o
+ * defeito que o M-240 fechou. Então: primário recusou por sobrecarga nesta
+ * chamada + resposta da reserva "sem fala" → "falhou" (antes do 2a esse mesmo
+ * 503 já dava "falhou"). A 2ª tentativa do prepareTweetReelSubtitles volta ao
+ * primário (`primaryFirst`): se ele confirmar "sem fala", o reel segue sem
+ * legenda; se não, fica segurado.
+ *
+ * Não muda: legendas vindas da reserva continuam valendo.
+ *
+ * Fase 14 (2d) — a reserva é a da legenda (modeloReservaDaLegenda), escolhida
+ * pela SINCRONIA medida contra o Whisper local; a reserva geral atrasava a
+ * legenda até ~8 s. A medição usou só clipes com fala: o "sem fala" da reserva
+ * continua sem medida, e a regra acima continua.
+ *
+ * Revisão do 2d — a regra vale também para a reserva alcançada por COTA (429
+ * persistente ou primário sem cota hoje). Antes, nesse caminho, a reserva era a
+ * geral, cuja cota diária a geração de clientes também gasta: sem cota nela, a
+ * chamada falhava e o candidato voltava à fila. Com o pool próprio, a reserva
+ * responde, e o "sem fala" dela liberava o reel ou, na classe "fala" do
+ * detector, encerrava o candidato. Agora vira "falhou": o candidato volta à fila
+ * para o primário, e só a medida "sem-fala" do detector local libera o reel sem
+ * legenda (matriz do 2b).
+ *
+ * Revisão do 2d — reserva RECUSADA pelo Gemini (statusDeRecusa: nome errado,
+ * modelo aposentado, sem acesso). A escada do 2a propaga esse erro na hora;
+ * com o primário sobrecarregado, a legenda ficava PIOR que sem reserva (sem
+ * reserva, o primário ganha de novo a vez depois de 15 s e de 45 s). Então: a
+ * recusa sai no log como ERRO pedindo para conferir
+ * GEMINI_TRANSCRIBE_FALLBACK_MODEL e, se o primário tinha recusado por
+ * sobrecarga, a chamada recomeça SEM reserva — o primário na hora e, se ele
+ * ainda recusar, as esperas de sempre nele mesmo (como o desvio do disjuntor no
+ * withModelFallback). No caminho de cota não há o que refazer: sem reserva, a
+ * chamada também falharia.
+ *
+ * Fase 14 (2b) — o detector de fala local passou a medir a fala sem depender
+ * do modelo (src/media/speech-check.ts). A regra do "sem fala" da reserva
+ * continua aqui como rede para os clipes em que ele não decide ("duvidoso" ou
+ * indisponível); quando ele mede que NÃO há fala, o "falhou" desta função não
+ * segura mais o reel. `opcoes.trechosDeFala` é a nova tentativa pedida por ele:
+ * o prompt leva os trechos em que a fala foi medida (buildSubtitlePrompt). Sem
+ * opções, a requisição é byte a byte a de antes.
  */
 export async function transcreverFalaDoClipe(
   audio: Buffer,
-  mimeType: string
+  mimeType: string,
+  opcoes?: TranscricaoOpcoes
 ): Promise<TranscricaoResultado> {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
@@ -212,29 +394,78 @@ export async function transcreverFalaDoClipe(
 
   // Mesmo modelo (e override) da transcrição do talking-head (W-41).
   const primary = process.env.GEMINI_TRANSCRIBE_MODEL ?? "gemini-2.5-flash";
+  // Fase 14 (2d) — a reserva é a da legenda, medida (não a geral do motor).
+  const reserva = modeloReservaDaLegenda();
   let usedModel = primary;
+  // Fase 14 (2a, revisão) — o primário recusou por sobrecarga NESTA chamada?
+  // Diz se a reserva respondeu no lugar dele por causa do 503 ou por cota (o
+  // motivo do "falhou" e, na revisão do 2d, se vale refazer sem a reserva).
+  let primarioSobrecarregado = false;
   try {
     const genAI = new GoogleGenerativeAI(apiKey);
-    const result = await withModelFallback((modelName) => {
+    const chamar = async (modelName: string): Promise<GenerateContentResult> => {
       usedModel = modelName;
-      return genAI
-        .getGenerativeModel({
-          model: modelName,
-          generationConfig: {
-            responseMimeType: "application/json",
-            temperature: 0, // transcrição/tradução fiel — sem criatividade
-          },
-        })
-        .generateContent([
-          { text: TWEET_REEL_SUBTITLE_PROMPT },
-          { inlineData: { mimeType, data: audio.toString("base64") } },
-        ]);
-    }, primary);
+      try {
+        return await genAI
+          .getGenerativeModel({
+            model: modelName,
+            generationConfig: {
+              responseMimeType: "application/json",
+              temperature: 0, // transcrição/tradução fiel — sem criatividade
+            },
+          })
+          .generateContent([
+            { text: buildSubtitlePrompt(opcoes?.trechosDeFala) },
+            { inlineData: { mimeType, data: audio.toString("base64") } },
+          ]);
+      } catch (err) {
+        if (modelName === primary && isOverloadError(err)) primarioSobrecarregado = true;
+        throw err;
+      }
+    };
+    // Fase 14 (2a) — a escada liga a tolerância a sobrecarga: o 503 "model is
+    // currently overloaded" deixava o reel sem legenda queimada (medido de
+    // 24/11 a 01/12/2026). Agora troca de modelo na hora e, se os dois
+    // recusarem, espera 15 s e 45 s antes de desistir. Fase 14 (2d): a reserva
+    // é a da legenda (modeloReservaDaLegenda), na sobrecarga e na cota.
+    // `primaryFirst`: o modelo primário sempre tem a 1ª tentativa — o disjuntor
+    // curto não desvia a transcrição para a reserva.
+    let result: GenerateContentResult;
+    try {
+      result = await withModelFallback(chamar, primary, reserva, ESCADA_DA_LEGENDA);
+    } catch (err) {
+      // Revisão do 2d — a reserva recusada pelo Gemini (ver o comentário da
+      // função): erro no log e, com o primário sobrecarregado, tudo de novo sem
+      // a reserva. Qualquer outro erro segue para o "falhou" de sempre.
+      const status = reserva !== primary && usedModel === reserva ? statusDeRecusa(err) : null;
+      if (status === null) throw err;
+      console.error(
+        `[tweet-reel-transcript] o Gemini recusou a reserva da legenda ${reserva} (HTTP ${status}) — confira GEMINI_TRANSCRIBE_FALLBACK_MODEL` +
+          (primarioSobrecarregado
+            ? `; tentando de novo só o ${primary}, com as esperas de 15 s e 45 s`
+            : "")
+      );
+      if (!primarioSobrecarregado) throw err;
+      result = await withModelFallback(chamar, primary, "", ESCADA_DA_LEGENDA);
+    }
     // Tag `gemini-quota` (grep do watchdog/dashboard): custo por reel visível.
     console.log(
       `[tweet-reel-transcript] gemini-quota: legenda do tweet-reel (M-235) — 1 chamada (${usedModel})`
     );
-    return classificaRespostaLegenda(result.response.text());
+    const veredito = classificaRespostaLegenda(result.response.text());
+    if (veredito.kind === "sem-fala" && usedModel !== primary) {
+      // "Sem fala" dito pela reserva no lugar do primário — por sobrecarga ou,
+      // desde a revisão do 2d, por cota: não libera o reel (ver o comentário da
+      // função).
+      return {
+        kind: "falhou",
+        motivo:
+          `${usedModel} respondeu "sem fala" no lugar do ${primary}, que ` +
+          `${primarioSobrecarregado ? "recusou por sobrecarga" : "estava sem cota"} — ` +
+          'o "sem fala" da reserva não foi medido; veredito não confirmado',
+      };
+    }
+    return veredito;
   } catch (err) {
     return {
       kind: "falhou",

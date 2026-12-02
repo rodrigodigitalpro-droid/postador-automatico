@@ -66,7 +66,13 @@ export default defineConfig({
       // fonte de sistema (DejaVu) → texto "sem as fontes padrão" (queixa do
       // fundador). additionalFiles preserva o caminho src/python/fonts/ que o
       // _font_dir() do script espera.
-      additionalFiles({ files: ["./src/python/fonts/*.ttf"] }),
+      // Fase 14 (2b) — o modelo do detector de fala (Silero VAD, ONNX) viaja do
+      // mesmo jeito: o detect_speech.py o procura em src/python/models/, ao
+      // lado do script. Sem o arquivo o detector responde {"ok": false} e a
+      // legenda segue a regra do M-240 (não quebra a montagem).
+      additionalFiles({
+        files: ["./src/python/fonts/*.ttf", "./src/python/models/*.onnx"],
+      }),
       // M-152d — server de PO token do YouTube no container (ver acima).
       bgutilPotProvider(),
     ],

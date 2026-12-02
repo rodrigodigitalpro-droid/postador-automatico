@@ -9,6 +9,7 @@ import {
   wrapSubtitleLines,
   balanceTwoLines,
   segmentsToCues,
+  splitSubtitleScreens,
   subtitleLayout,
   escapeSubtitleText,
   buildSubtitleDrawtext,
@@ -118,6 +119,153 @@ describe("M-235 — quebra de linha", () => {
     expect(cues).toHaveLength(1);
     expect(cues[0].lines).toHaveLength(2);
     expect(cues[0].lines[1]).not.toBe("gol?");
+  });
+
+  // ── Revisão do 2d — as palavras repartidas por igual entre as telas ────────
+  // De 2 em 2 linhas, um número ímpar de linhas deixava a última tela com 1
+  // linha (às vezes 1 palavra) e o tempo pela proporção de caracteres a fazia
+  // piscar. A reserva da legenda devolve segmentos de até 11 s e acima de 80
+  // caracteres; o primário passa de 2 linhas a partir de ~69 caracteres.
+  describe("revisão do 2d — telas parecidas (splitSubtitleScreens)", () => {
+    const VOCE_MOSTRA = "Você mostra a tarefa uma vez e o robô consegue repetir sem nenhum código.";
+    const tamanho = (tela: readonly string[]) => tela.join(" ").length;
+
+    /** A quebra de antes da revisão: linhas gulosas de 2 em 2. */
+    const deDoisEmDois = (texto: string): string[][] => {
+      const linhas = wrapSubtitleLines(texto);
+      const telas: string[][] = [];
+      for (let i = 0; i < linhas.length; i += 2) {
+        const par = linhas.slice(i, i + 2);
+        telas.push(par.length === 2 ? balanceTwoLines(par) : par);
+      }
+      return telas;
+    };
+
+    it.each([
+      [8, 4],
+      [4, 2],
+    ])(
+      "73 caracteres em %i s: 2 telas de ~%i s (de 2 em 2, 'código.' ficava sozinho por menos de 1 s)",
+      (segundos, metade) => {
+        expect(deDoisEmDois(VOCE_MOSTRA).at(-1)).toEqual(["código."]);
+        const cues = segmentsToCues([{ start: 0, end: segundos, text: VOCE_MOSTRA }]);
+        expect(cues).toHaveLength(2);
+        expect(cues.flatMap((c) => c.lines).join(" ")).toBe(VOCE_MOSTRA);
+        for (const c of cues) {
+          expect(c.lines.length).toBeLessThanOrEqual(2);
+          for (const l of c.lines) expect(l.length).toBeLessThanOrEqual(SUBTITLE_MAX_LINE_CHARS);
+          expect(c.end - c.start).toBeCloseTo(metade, 0);
+          expect(c.end - c.start).toBeGreaterThanOrEqual(1);
+        }
+      }
+    );
+
+    it("texto que cabe numa tela sai como antes: 1 linha, ou 2 equilibradas", () => {
+      for (const texto of [
+        "Olá",
+        "Quando você parou de defender o gol?",
+        "Mas você começou a olhar para os números.",
+        "x".repeat(34),
+        "https://exemplo.com/" + "x".repeat(30), // palavra maior que a linha, partida
+      ]) {
+        expect(wrapSubtitleLines(texto).length).toBeLessThanOrEqual(2);
+        expect(splitSubtitleScreens(texto)).toEqual(deDoisEmDois(texto));
+      }
+      expect(splitSubtitleScreens("")).toEqual([]);
+    });
+
+    // Corpus determinístico (gerador congruente linear): frases de 1 a 40
+    // palavras, com palavras curtas, longas e uma URL maior que a linha.
+    const PALAVRAS = [
+      "a", "o", "de", "que", "é", "uma", "vez", "você", "robô", "mãos", "tarefa",
+      "mostra", "código.", "fábricas,", "próprias", "demonstração", "inteligência",
+      "supercalifragilisticoespialidoso", "https://exemplo.com/" + "x".repeat(40),
+    ];
+    const corpus = (() => {
+      let semente = 2026;
+      const proximo = () => (semente = (semente * 1103515245 + 12345) % 2147483648) / 2147483648;
+      return Array.from({ length: 200 }, () =>
+        Array.from(
+          { length: 1 + Math.floor(proximo() * 40) },
+          () => PALAVRAS[Math.floor(proximo() * PALAVRAS.length)]
+        ).join(" ")
+      );
+    })();
+
+    it("nunca pior que de 2 em 2: o mesmo número de telas, o mesmo texto, e a menor tela nunca menor", () => {
+      let melhorou = 0;
+      for (const texto of corpus) {
+        const antes = deDoisEmDois(texto);
+        const agora = splitSubtitleScreens(texto);
+        expect(agora).toHaveLength(antes.length);
+        expect(agora.flat().join(" ")).toBe(antes.flat().join(" "));
+        for (const tela of agora) {
+          expect(tela.length).toBeGreaterThanOrEqual(1);
+          expect(tela.length).toBeLessThanOrEqual(2);
+          for (const l of tela) expect(l.length).toBeLessThanOrEqual(SUBTITLE_MAX_LINE_CHARS);
+        }
+        const menorAntes = Math.min(...antes.map(tamanho));
+        const menorAgora = Math.min(...agora.map(tamanho));
+        expect(menorAgora).toBeGreaterThanOrEqual(menorAntes);
+        if (menorAgora > menorAntes) melhorou++;
+      }
+      // Em metade do corpus a menor tela de antes ficava menor que a de agora.
+      expect(melhorou).toBeGreaterThan(50);
+    });
+
+    /**
+     * Força bruta (até 3 telas): de todas as partições das palavras em telas
+     * que cabem em 2 linhas, a de menor tela maior e, empatando, a de maior
+     * tela menor.
+     */
+    const otimo = (texto: string): { min: number; max: number } => {
+      const linhas = wrapSubtitleLines(texto);
+      const palavras = linhas.join(" ").split(" ").filter(Boolean);
+      let melhor = { min: -1, max: Number.POSITIVE_INFINITY };
+      const percorrer = (inicio: number, faltam: number, min: number, max: number) => {
+        if (faltam === 0) {
+          if (inicio < palavras.length) return;
+          if (min > melhor.min || (min === melhor.min && max < melhor.max)) melhor = { min, max };
+          return;
+        }
+        for (let fim = inicio + 1; fim <= palavras.length - (faltam - 1); fim++) {
+          const tela = palavras.slice(inicio, fim).join(" ");
+          if (wrapSubtitleLines(tela).length > 2) break;
+          percorrer(fim, faltam - 1, Math.min(min, tela.length), Math.max(max, tela.length));
+        }
+      };
+      percorrer(0, Math.ceil(linhas.length / 2), Number.POSITIVE_INFINITY, 0);
+      return melhor;
+    };
+
+    it("é o ótimo: a força bruta não acha tela menor maior nem, empatando, tela maior menor (até 3 telas)", () => {
+      let conferidos = 0;
+      for (const texto of corpus) {
+        const telas = splitSubtitleScreens(texto);
+        if (telas.length < 2 || telas.length > 3) continue;
+        conferidos++;
+        expect({
+          min: Math.min(...telas.map(tamanho)),
+          max: Math.max(...telas.map(tamanho)),
+        }).toEqual(otimo(texto));
+      }
+      // O corpus tem dezenas de casos de 2 e 3 telas (alguns com empate na menor).
+      expect(conferidos).toBeGreaterThan(40);
+    });
+
+    it("cada tela dura a proporção dos caracteres dela, e as telas cobrem o segmento", () => {
+      const text =
+        "Hoje ele já dobra roupa, separa peças e arruma uma bancada inteira, e cada demonstração nova deixa o modelo um pouco melhor na próxima tarefa.";
+      const cues = segmentsToCues([{ start: 27, end: 41, text }]);
+      expect(cues).toHaveLength(splitSubtitleScreens(text).length);
+      const total = cues.reduce((n, c) => n + tamanho(c.lines), 0);
+      expect(cues[0].start).toBe(27);
+      expect(cues[cues.length - 1].end).toBe(41);
+      for (let i = 0; i < cues.length; i++) {
+        if (i > 0) expect(cues[i].start).toBeCloseTo(cues[i - 1].end, 9);
+        expect(cues[i].end - cues[i].start).toBeCloseTo((14 * tamanho(cues[i].lines)) / total, 9);
+      }
+    });
   });
 
   it("respeita o teto do reel (corte no maxSeconds)", () => {

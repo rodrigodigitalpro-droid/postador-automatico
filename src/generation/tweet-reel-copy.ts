@@ -105,6 +105,24 @@ export interface TweetReelCopy {
   hashtags: string[];
 }
 
+/**
+ * Fase 14 (2a) — por que a legenda específica NÃO saiu (o post cai na
+ * determinística):
+ *   • "erro-api" — o modelo não pôde ser consultado: sem chave, sobrecarga ou
+ *     cota que persistiram depois da escada, rede. Tentar de novo mais tarde
+ *     pode resolver;
+ *   • "fora-do-contrato" — não há legenda aproveitável: o modelo respondeu e a
+ *     resposta foi descartada (sem texto/bloqueada, JSON inválido, tamanho,
+ *     slop, nome inventado), ou a entrada veio sem o texto do tweet (nada para
+ *     ancorar).
+ */
+export type TweetReelCopyFailure = "erro-api" | "fora-do-contrato";
+
+/** Fase 14 (2a) — a copy OU o motivo de ela não existir (nunca os dois). */
+export type TweetReelCopyOutcome =
+  | { copy: TweetReelCopy; motivo: null }
+  | { copy: null; motivo: TweetReelCopyFailure; detalhe: string };
+
 // Temperatura moderada: copy de notícia pede fidelidade ao fato (grounding),
 // não a criatividade máxima do gerador de posts autorais (0.95).
 const COPY_TEMPERATURE = 0.7;
@@ -407,20 +425,45 @@ function findInventedNames(caption: string, sourceNames: Set<string>): string[] 
  *   1. O system prompt recebe o addon de MODO LISTA;
  *   2. O prompt do usuário recebe os itens extraídos (formatSourceListForPrompt);
  *   3. parseTweetReelCopy recebe o sourceList para validar nomes deterministicamente.
+ *
+ * Fase 14 (2a) — casca de compatibilidade: a geração mora em
+ * generateTweetReelCopyDetailed, que também diz POR QUE a copy não saiu. Aqui
+ * o contrato de sempre: a copy ou null.
  */
 export async function generateTweetReelCopy(
   input: TweetReelCopyInput
 ): Promise<TweetReelCopy | null> {
+  return (await generateTweetReelCopyDetailed(input)).copy;
+}
+
+/**
+ * Fase 14 (2a) — a mesma geração, devolvendo o MOTIVO quando a copy não sai
+ * ("erro-api" | "fora-do-contrato" — ver TweetReelCopyFailure). NUNCA lança.
+ *
+ * A chamada ao modelo tolera sobrecarga (503): de 24/11 a 01/12/2026 a legenda
+ * do post caiu na determinística em 6 de 13 montagens porque o
+ * gemini-2.5-flash respondeu "This model is currently overloaded" — só o 429
+ * tinha espera e modelo reserva.
+ */
+export async function generateTweetReelCopyDetailed(
+  input: TweetReelCopyInput
+): Promise<TweetReelCopyOutcome> {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
     console.warn(
       "[tweet-reel-copy] GEMINI_API_KEY ausente — legenda específica indisponível"
     );
-    return null;
+    return { copy: null, motivo: "erro-api", detalhe: "GEMINI_API_KEY ausente" };
   }
   // Sem o texto do tweet não há fato pra ancorar (grounding duro) — a legenda
   // específica não faz sentido; o caller segue com a determinística.
-  if (!(input.tweetText ?? "").trim()) return null;
+  if (!(input.tweetText ?? "").trim()) {
+    return {
+      copy: null,
+      motivo: "fora-do-contrato",
+      detalhe: "sem texto do tweet (nada para ancorar)",
+    };
+  }
 
   // M-188 — detecta se a fonte é uma lista enumerada ANTES de chamar o modelo.
   // null → comportamento exatamente igual ao anterior (fonte não é lista).
@@ -435,6 +478,9 @@ export async function generateTweetReelCopy(
   const recentes = input.recentCaptions ?? [];
   const systemInstruction = buildTweetReelSystemInstruction(input, sourceList);
 
+  // Fase 14 (2a) — até o modelo responder, o que falhar é a API; depois, é a
+  // resposta que não serve.
+  let motivoSeFalhar: TweetReelCopyFailure = "erro-api";
   try {
     const genAI = new GoogleGenerativeAI(apiKey);
     const result = await withModelFallback((modelName) =>
@@ -448,15 +494,25 @@ export async function generateTweetReelCopy(
           },
         })
         // M-188 — passa sourceList para o prompt injetar os itens extraídos
-        .generateContent(buildTweetReelCopyPrompt(input, sourceList ?? undefined))
+        .generateContent(buildTweetReelCopyPrompt(input, sourceList ?? undefined)),
+      undefined, // modelo primário padrão (GEMINI_MODEL)
+      undefined, // reserva padrão (GEMINI_FALLBACK_MODEL)
+      // Fase 14 (2a) — tolera 503/sobrecarga: reserva na hora e, se os dois
+      // modelos recusarem, espera 15 s e 45 s antes de desistir.
+      { overload: true }
     );
+    motivoSeFalhar = "fora-do-contrato";
     // M-188 — passa sourceList para validar nomes deterministicamente no parse
     const copy = parseTweetReelCopy(result.response.text(), sourceList ?? undefined);
     if (!copy) {
       console.warn(
         "[tweet-reel-copy] resposta fora do contrato/slop — fallback pra legenda determinística"
       );
-      return null;
+      return {
+        copy: null,
+        motivo: "fora-do-contrato",
+        detalhe: "resposta fora do contrato ou com slop",
+      };
     }
 
     // M-201 — a instrução PEDE, a trava CONFERE. Prompt sozinho é sugestão: o
@@ -486,13 +542,17 @@ export async function generateTweetReelCopy(
     if (ctaCommentModeEnabled()) {
       console.info(`[tweet-reel-copy] M-227 cta=${classifyCta(copy.caption)}`);
     }
-    return copy;
+    return { copy, motivo: null };
   } catch (err) {
+    const mensagem = err instanceof Error ? err.message : String(err);
     console.warn(
-      `[tweet-reel-copy] geração falhou (fallback pra legenda determinística): ${
-        err instanceof Error ? err.message : String(err)
-      }`
+      `[tweet-reel-copy] geração falhou (fallback pra legenda determinística): ${mensagem}`
     );
-    return null;
+    return {
+      copy: null,
+      motivo: motivoSeFalhar,
+      // A mensagem do SDK já traz o modelo da última tentativa (na URL).
+      detalhe: mensagem.slice(0, 300),
+    };
   }
 }

@@ -8,3 +8,8 @@ bgutil-ytdlp-pot-provider>=1.3.1
 # M-152d(4) — distribuição do script solver de n-challenge (o 6º run seguiu
 # avisando "challenge solver script distribution" mesmo com node habilitado).
 yt-dlp-ejs
+# Fase 14 (2b) — detector de fala local do tweet-reel (src/python/detect_speech.py):
+# o Silero VAD roda em ONNX, sem torch. Medido com onnxruntime 1.25.1 e numpy 2.3.5;
+# o piso do onnxruntime é o que o pacote silero-vad 6.3 pede.
+onnxruntime>=1.16.1
+numpy>=1.26.0

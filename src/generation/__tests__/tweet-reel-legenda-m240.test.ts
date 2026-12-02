@@ -169,6 +169,19 @@ describe("M-240 — prepareTweetReelSubtitles tenta 2 vezes antes de concluir fa
     maxSeconds: 300,
     jobId: "t",
     extrair: async () => Buffer.from("audio"),
+    // Fase 14 (2b, revisão) — com o detector de fala ligado por padrão, estes
+    // testes passaram a usar a sonda e o detector de verdade: o "clipe sem áudio
+    // extraível" rodava o ffprobe da máquina em /tmp/x.mp4. Aqui os dois dizem
+    // "não sei", que é quando vale a regra do M-240 — nenhum processo roda e o
+    // resultado não depende do que existe no disco.
+    sondar: async () => ({
+      durationSeconds: null,
+      width: null,
+      height: null,
+      rotation: 0 as const,
+      audio: "erro" as const,
+    }),
+    detectar: async () => null,
   };
 
   it("1ª falha + 2ª OK → legendas, com a pausa entre elas", async () => {
@@ -199,9 +212,17 @@ describe("M-240 — prepareTweetReelSubtitles tenta 2 vezes antes de concluir fa
 
   it("clipe sem áudio extraível → sem-fala", async () => {
     const transcrever = vi.fn();
-    const r = await prepareTweetReelSubtitles({ ...base, extrair: async () => null, transcrever });
+    const sondar = vi.fn(base.sondar);
+    const r = await prepareTweetReelSubtitles({
+      ...base,
+      extrair: async () => null,
+      transcrever,
+      sondar,
+    });
     expect(r).toEqual({ kind: "sem-fala" });
     expect(transcrever).not.toHaveBeenCalled();
+    // quem respondeu foi a sonda injetada, não o ffprobe da máquina
+    expect(sondar).toHaveBeenCalledWith("/tmp/x.mp4");
   });
 
   it("extração que lança → falhou (nunca propaga)", async () => {

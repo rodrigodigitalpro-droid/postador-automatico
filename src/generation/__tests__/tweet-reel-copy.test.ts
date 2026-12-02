@@ -27,6 +27,7 @@ vi.mock("@google/generative-ai", () => ({
 
 import {
   generateTweetReelCopy,
+  generateTweetReelCopyDetailed,
   parseTweetReelCopy,
   buildTweetReelCopyPrompt,
 } from "../tweet-reel-copy.js";
@@ -237,6 +238,99 @@ describe("generateTweetReelCopy (chamada mockada ao Gemini)", () => {
       await generateTweetReelCopy({ ...input(), tweetText: "   " })
     ).toBeNull();
     expect(generateContentMock).not.toHaveBeenCalled();
+  });
+});
+
+// Fase 14 (2a) — generateTweetReelCopyDetailed diz POR QUE a legenda específica
+// não saiu. De 24/11 a 01/12/2026 ela caiu na determinística em 6 de 13
+// montagens por 503 do Gemini; com o motivo separado dá para distinguir "a API
+// não respondeu" de "a resposta não servia". generateTweetReelCopy virou casca
+// (os testes acima seguem valendo para ela, sem mudança).
+describe("fase 14 (2a) — generateTweetReelCopyDetailed devolve o motivo", () => {
+  beforeEach(() => {
+    generateContentMock.mockReset();
+    process.env.GEMINI_API_KEY = "test-key";
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "info").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    delete process.env.GEMINI_API_KEY;
+    vi.restoreAllMocks();
+  });
+
+  it("sucesso → a copy e motivo null", async () => {
+    generateContentMock.mockResolvedValue(geminiResponse(goodJson));
+    const r = await generateTweetReelCopyDetailed(input());
+    expect(r.motivo).toBeNull();
+    expect(r.copy?.caption).toContain("Sora");
+    expect(r.copy?.hashtags).toContain("openai");
+  });
+
+  it("JSON inválido → fora-do-contrato (o modelo respondeu, a resposta não serve)", async () => {
+    generateContentMock.mockResolvedValue(geminiResponse("resposta sem json"));
+    const r = await generateTweetReelCopyDetailed(input());
+    expect(r.copy).toBeNull();
+    expect(r.motivo).toBe("fora-do-contrato");
+  });
+
+  it("caption com link-na-bio → fora-do-contrato (defesa dupla)", async () => {
+    generateContentMock.mockResolvedValue(
+      geminiResponse(
+        JSON.stringify({
+          caption: "O Sora ficou grátis pra todo mundo.\nCorre que o link tá na bio.",
+          hashtags: ["sora"],
+        })
+      )
+    );
+    expect((await generateTweetReelCopyDetailed(input())).motivo).toBe("fora-do-contrato");
+  });
+
+  it("resposta sem texto (bloqueada) → fora-do-contrato: a API respondeu", async () => {
+    generateContentMock.mockResolvedValue({
+      response: {
+        text: () => {
+          throw new Error("Text not available. Response was blocked due to SAFETY");
+        },
+      },
+    });
+    const r = await generateTweetReelCopyDetailed(input());
+    expect(r.copy).toBeNull();
+    expect(r.motivo).toBe("fora-do-contrato");
+  });
+
+  it("erro da API → erro-api, com a mensagem no detalhe; NUNCA lança", async () => {
+    generateContentMock.mockRejectedValue(new Error("boom de rede"));
+    const r = await generateTweetReelCopyDetailed(input());
+    expect(r.copy).toBeNull();
+    expect(r.motivo).toBe("erro-api");
+    if (r.copy === null) expect(r.detalhe).toContain("boom de rede");
+    expect(generateContentMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("sem GEMINI_API_KEY → erro-api SEM chamar a API", async () => {
+    delete process.env.GEMINI_API_KEY;
+    const r = await generateTweetReelCopyDetailed(input());
+    expect(r).toEqual({
+      copy: null,
+      motivo: "erro-api",
+      detalhe: "GEMINI_API_KEY ausente",
+    });
+    expect(generateContentMock).not.toHaveBeenCalled();
+  });
+
+  it("sem texto do tweet → fora-do-contrato SEM chamar a API", async () => {
+    const r = await generateTweetReelCopyDetailed({ ...input(), tweetText: "   " });
+    expect(r.copy).toBeNull();
+    expect(r.motivo).toBe("fora-do-contrato");
+    expect(generateContentMock).not.toHaveBeenCalled();
+  });
+
+  it("a casca generateTweetReelCopy devolve exatamente o campo copy", async () => {
+    generateContentMock.mockResolvedValue(geminiResponse(goodJson));
+    const detalhado = await generateTweetReelCopyDetailed(input());
+    expect(await generateTweetReelCopy(input())).toEqual(detalhado.copy);
+    generateContentMock.mockResolvedValue(geminiResponse("resposta sem json"));
+    expect(await generateTweetReelCopy(input())).toBeNull();
   });
 });
 
