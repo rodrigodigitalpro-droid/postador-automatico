@@ -2457,14 +2457,33 @@ TWEET_OVERLAY_V2_HANDLE = 24
 TWEET_OVERLAY_V2_GAP = 20
 
 
+def _balance_lines(text: str, font, max_width: int, n_lines: int) -> list:
+    """Fase 14 (3b) — as mesmas `n_lines` linhas da quebra gulosa, com larguras
+    parecidas: a menor largura em que a quebra gulosa ainda dá `n_lines` linhas
+    (busca binária). Evita a palavra sozinha na última linha do título ("Jogo
+    de carro / infinito no Claude / Sonnet" vira "Jogo de carro / infinito no
+    / Claude Sonnet"). Nenhuma linha passa de `max_width`."""
+    lines = wrap_text(text, font, max_width)
+    if n_lines < 2 or len(lines) != n_lines:
+        return lines
+    lo, hi = 1, max_width
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if len(wrap_text(text, font, mid)) <= n_lines:
+            hi = mid
+        else:
+            lo = mid + 1
+    return wrap_text(text, font, lo)
+
+
 def _tweet_overlay_v2_phrase(phrase: str, max_width: int, area_h: int, s: float,
                              stroke_w: int) -> tuple:
     """Fase 14 (3b) — fonte e linhas do gancho no título grande. O maior
-    tamanho de 88 a 48 px com até 3 linhas que caiba na faixa; frase mais longa
-    (a manual do /radar) sai de 60 px para baixo, com mais linhas, e segue a
-    régua do 3a: encolhe até TWEET_OVERLAY_V2_MIN_PHRASE e, no limite, as
-    linhas que sobram saem e a última fecha com reticências. Devolve (fonte,
-    linhas, entrelinha, grande)."""
+    tamanho de 88 a 48 px com até 3 linhas que caiba na faixa, com as linhas
+    equilibradas (_balance_lines); frase mais longa (a manual do /radar) sai de
+    60 px para baixo, com mais linhas, e segue a régua do 3a: encolhe até
+    TWEET_OVERLAY_V2_MIN_PHRASE e, no limite, as linhas que sobram saem e a
+    última fecha com reticências. Devolve (fonte, linhas, entrelinha, grande)."""
     bold = lambda sz: load_inter(sz, 700)  # noqa: E731
     font, lines, lh = fit_text(
         phrase, max_width, area_h, int(TWEET_OVERLAY_V2_PHRASE_MAX * s), loader=bold,
@@ -2472,7 +2491,7 @@ def _tweet_overlay_v2_phrase(phrase: str, max_width: int, area_h: int, s: float,
         max_lines=TWEET_OVERLAY_V2_MAX_LINES,
     )
     if len(lines) <= TWEET_OVERLAY_V2_MAX_LINES and lh * len(lines) <= area_h:
-        return font, lines, lh, True
+        return font, _balance_lines(phrase, font, max_width, len(lines)), lh, True
     font, lines, lh = fit_text(
         phrase, max_width, area_h, int(TWEET_OVERLAY_V2_PHRASE_LONG_MAX * s), loader=bold,
         min_size=int(TWEET_OVERLAY_V2_MIN_PHRASE * s), leading=TWEET_OVERLAY_V2_LEADING,

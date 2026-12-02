@@ -233,6 +233,7 @@ describe("fase 14 (3b) — hookPhrasePromptRule leigo (regra 3 do Cérebro Viral
     expect(regra).toContain("segredo que ninguém conta");
     expect(regra).toContain("NUNCA use jargão");
     expect(regra).toContain("Só fatos do post");
+    expect(regra).toContain("Boato continua boato");
     // pedido completo: sem o `alt` e sem a ponta solta da descoberta
     expect(regra).not.toContain("'alt'");
     expect(regra).not.toMatch(/: $/);
@@ -417,6 +418,35 @@ describe("fase 14 (3b) — validateHook (puro)", () => {
       ok: false,
       motivo: "com Cada Palavra Maiúscula",
     });
+  });
+
+  it("boato do post não vira fato na tela (02/12/2026: 'If the RSA rumors are true…')", () => {
+    const rsa = {
+      titulo:
+        "Scott Aaronson warned four weeks ago that AI could break widely used cryptography within a year or two. If the RSA rumors are true, it took weeks, not years. [post citado] If this rumors are true, it would explain why OpenAI and Anthropic are holding back their latest models",
+    };
+    // a 1ª opção real do Gemini afirmava o boato
+    expect(validateHook("OpenAI ou Anthropic quebraram o RSA", rsa)).toEqual({
+      ok: false,
+      motivo: "o post fala em boato e o gancho afirma como fato",
+    });
+    // a 2ª opção real mantinha a dúvida
+    expect(validateHook("IA pode quebrar a criptografia RSA", rsa).ok).toBe(true);
+    expect(validateHook("A IA já quebrou o RSA?", rsa).ok).toBe(true);
+    expect(validateHook("Boato: IA quebrou o RSA", rsa).ok).toBe(true);
+    // outros jeitos de o post dizer que é boato
+    for (const titulo of [
+      "Reportedly, Apple is testing a home robot",
+      "Apple allegedly tests a home robot",
+      "If this is true, Apple has a home robot",
+      "Rumor: Apple tests a home robot",
+      "Dizem que a Apple testa um robô; se for verdade, muda a casa",
+    ]) {
+      expect(validateHook("Apple testa robô para casa", { titulo }).ok, titulo).toBe(false);
+      expect(validateHook("Apple pode ter um robô para casa", { titulo }).ok, titulo).toBe(true);
+    }
+    // post sem boato: o gancho afirmativo passa
+    expect(validateHook("Apple testa robô para casa", { titulo: "Apple tests a home robot" }).ok).toBe(true);
   });
 
   it("devolve os acentos que o modelo tirou (02/12/2026: 'faz video em 4K', 'Crie videos')", () => {

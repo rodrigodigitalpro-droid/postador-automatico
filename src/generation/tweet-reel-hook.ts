@@ -148,7 +148,8 @@ function regraDoGanchoLeigo(max: number): string {
     "NUNCA escreva 'segredo que ninguém conta' nem isca de clique ('você não vai acreditar', " +
     "'chocante', 'mudou tudo'). NUNCA use jargão (benchmark, LLM, API, open source, modelo de " +
     "linguagem, parâmetros, tokens). Só fatos do post: nenhum número, nome ou detalhe que não " +
-    "esteja nele. "
+    "esteja nele. Boato continua boato: se o post fala em rumor ou 'se for verdade', o gancho " +
+    "diz 'pode' ou vira pergunta — nunca afirma como fato. "
   );
 }
 
@@ -273,6 +274,28 @@ const JARGAO: readonly RegExp[] = [
   /\bcuda\b/,
   /\bquantiza/,
 ];
+
+/**
+ * O post (ou a fala) trata o assunto como boato: rumor, "se for verdade",
+ * "supostamente" (texto sem acento, minúsculas). Caso de 02/12/2026: "If the
+ * RSA rumors are true…" virou o gancho "OpenAI ou Anthropic quebraram o RSA".
+ */
+const BOATO_NO_POST: readonly RegExp[] = [
+  /\brumou?rs?\b/,
+  /\brumores?\b/,
+  /\bboatos?\b/,
+  /\ballegedly\b/,
+  /\breportedly\b/,
+  /\bsupostamente\b/,
+  /\bunconfirmed\b/,
+  /\bnao confirmad[oa]s?\b/,
+  /\bif (?:this|these|that|the|it|they)\b[^.!?]{0,60}\b(?:true|real|confirmed|accurate)\b/,
+  /\bse (?:isso )?(?:for|forem) verdade\b/,
+];
+
+/** O gancho mantém a dúvida do post: verbo de possibilidade, "boato" ou pergunta. */
+const DUVIDA_NO_GANCHO =
+  /\b(?:pode|podem|poderia|poderiam|teria|teriam|seria|seriam|sera|boatos?|rumores?|suposto|supostamente|dizem)\b|\?/;
 
 /**
  * Siglas que a pessoa comum conhece e que não precisam estar no post (o resto
@@ -402,9 +425,10 @@ function nomesForaDaFonte(gancho: string, fonte: string): string[] {
  * Maiúscula; abertura com "Esse/Essa/Este/Esta/Isso"; abertura-clichê
  * (isClicheOpener — inclui o "segredo que ninguém conta"); isca de clique;
  * jargão; slop duro (detectHardSlopInText); número que não está no post nem na
- * fala legendada; nome próprio idem. Aprovado, devolve a frase limpa (sem
- * aspas nem ponto final). O chamador usa a frase da descoberta quando nada
- * passa.
+ * fala legendada; nome próprio idem; boato do post afirmado como fato (o post
+ * fala em rumor e o gancho não diz "pode" nem pergunta). Aprovado, devolve a
+ * frase limpa (sem aspas nem ponto final, com os acentos). O chamador usa a
+ * frase da descoberta quando nada passa.
  */
 export function validateHook(
   gancho: string | null | undefined,
@@ -442,6 +466,10 @@ export function validateHook(
   if (numero !== undefined) return falha(`número que não está no post (${numero})`);
   const nome = nomesForaDaFonte(limpo, fonte)[0];
   if (nome) return falha(`nome que não está no post (${nome})`);
+  const fonteSemAcento = semAcento(fonte);
+  if (BOATO_NO_POST.some((re) => re.test(fonteSemAcento)) && !DUVIDA_NO_GANCHO.test(normal)) {
+    return falha("o post fala em boato e o gancho afirma como fato");
+  }
   return { ok: true, gancho: limpo };
 }
 

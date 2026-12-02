@@ -259,6 +259,21 @@ for label, frase in _GANCHOS:
 
 _f, _linhas, _lh, _ = g._tweet_overlay_v2_phrase("Robô dobra roupa sozinho", 776, 306, 1.0, 2)
 check(_f.size == 88 and len(_linhas) == 2, f"gancho curto no alvo: 88 px, 2 linhas ({_f.size} px, {len(_linhas)})")
+
+# Linhas equilibradas: nenhuma palavra sozinha na última linha do título (a
+# conferência visual de 02/12 mostrou "Jogo de carro / infinito no Claude /
+# Sonnet") e nenhuma linha passa da largura útil.
+for _frase in ["Jogo de carro infinito no Claude Sonnet", "Robô dobra roupa sozinho",
+               "Embo capta 110 milhões de dólares para robôs",
+               "Seedance 2.5 faz vídeo em 4K no CapCut"] + [fr for _, fr in _GANCHOS]:
+    _f, _linhas, _lh, _grande = g._tweet_overlay_v2_phrase(_frase, 776, 306, 1.0, 2)
+    check(_grande and len(_linhas[-1].split()) >= 2
+          and max(g.text_width(_f, l) for l in _linhas) <= 776
+          and " ".join(_linhas).split() == _frase.split(),
+          f"título equilibrado, sem palavra sozinha no fim: {_linhas} ({_f.size} px)")
+check(g._balance_lines("uma frase qualquer", g.load_inter(88, 700), 776, 1)
+      == g.wrap_text("uma frase qualquer", g.load_inter(88, 700), 776),
+      "linha única não é mexida pelo equilíbrio")
 _f, _linhas, _lh, _ = g._tweet_overlay_v2_phrase("A Figure ensinou o robô a lavar louça em 2 dias",
                                                  776, 306, 1.0, 2)
 check(_f.size >= 80 and len(_linhas) == 3, f"gancho de 3 linhas na faixa do alvo: {_f.size} px (≥ 80)")
