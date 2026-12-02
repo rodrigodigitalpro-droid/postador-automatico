@@ -210,16 +210,27 @@ function listaDaDescoberta(candidates: readonly PhraseCandidateInput[]): string 
  * quente de IA pelo assunto ("momento de keynote, polêmica de empresa"): o
  * que entrava por ele ficou entre 10 e 60 de alcance. Agora a notícia só vale
  * com prova VISUAL no vídeo.
+ *
+ * Conferido com o Gemini de verdade em 02/12/2026: "produto em uso" como
+ * prova visual e "código" como marca de novidade para programador deixavam o
+ * juiz instável justamente na fronteira. O post do jogo de carro infinito do
+ * Sonnet (1.081 de alcance, modelo de código que CRIOU o jogo) saiu reprovado
+ * como para-desenvolvedor num dos lotes, e "Businesses in ChatGPT" (tela de um
+ * recurso novo, 15 de alcance) saiu aprovado como demo. A régua ficou: vale o
+ * RESULTADO que a IA criou na tela; a tela do produto mostrando um recurso é
+ * anúncio.
  */
 const CRITERIO_D_DA_DESCOBERTA =
   "(d) NOTÍCIA QUENTE de IA COM PROVA VISUAL no próprio vídeo — demo " +
-  "funcionando, tela mostrando o resultado, cena gravada (robô em ação, " +
-  "produto em uso, vazamento filmado). SEM prova visual a notícia NÃO vale, " +
-  "por maior que seja a empresa: anúncio corporativo (comunicado, trailer " +
-  "institucional, keynote ou executivo anunciando sem demo), novidade para " +
-  "programador (API, SDK, biblioteca, código, terminal), benchmark (gráfico, " +
-  "tabela ou ranking de desempenho) e pessoa só falando (entrevista, " +
-  "podcast, palestra, opinião para a câmera) são relevant=false; ";
+  "funcionando, tela mostrando o RESULTADO que a IA criou (o jogo rodando, " +
+  "o mundo 3D, o vídeo gerado), cena gravada (robô em ação, vazamento " +
+  "filmado). SEM prova visual a notícia NÃO vale, por maior que seja a " +
+  "empresa: anúncio corporativo (comunicado, trailer institucional, keynote, " +
+  "executivo anunciando ou a tela do produto mostrando um recurso, sem um " +
+  "resultado que impressione), novidade para programador (API, SDK, " +
+  "biblioteca, código ou terminal na tela), benchmark (gráfico, tabela ou " +
+  "ranking de desempenho) e pessoa só falando (entrevista, podcast, " +
+  "palestra, opinião para a câmera) são relevant=false; ";
 
 /** O que o juiz da descoberta precisa saber do lote: dado delimitado, números, classe e nota. */
 const REGRAS_DA_DESCOBERTA =
@@ -235,13 +246,19 @@ const REGRAS_DA_DESCOBERTA =
   "por hora em post de poucas horas) e para a nota — número alto NÃO torna " +
   "relevante o que os critérios barram. " +
   "Para CADA item devolva também 'classe', UMA destas: demo-visual (a " +
-  "ferramenta, o robô ou o modelo aparece FUNCIONANDO); ima-de-audiencia " +
-  "(critério (e)); interesse-humano (história de gente — reação, emoção, " +
-  "curiosidade — em que a IA é o veículo); noticia-visual (critério (d), " +
-  "com prova visual); anuncio-corporativo; para-desenvolvedor (API, SDK, " +
-  "código, benchmark, paper); pessoa-falando; outro. As classes " +
-  "anuncio-corporativo, para-desenvolvedor e pessoa-falando são SEMPRE " +
-  "relevant=false. " +
+  "ferramenta, o robô ou o modelo aparece FUNCIONANDO, ou o que ele CRIOU " +
+  "aparece pronto na tela — o jogo rodando, o mundo 3D, o vídeo gerado, o " +
+  "robô fazendo a tarefa —, mesmo em post de lançamento de modelo ou de " +
+  "modelo de código); ima-de-audiencia (critério (e)); interesse-humano " +
+  "(história de gente — reação, emoção, curiosidade — em que a IA é o " +
+  "veículo); noticia-visual (critério (d), com prova visual); " +
+  "anuncio-corporativo (empresa apresentando produto, recurso, plano, " +
+  "beta, parceria, programa ou resumo de novidades sem um resultado criado " +
+  "pela IA na tela: a interface do produto e a lista de recursos não são " +
+  "demo); para-desenvolvedor (API, SDK, biblioteca, código ou terminal na " +
+  "tela, benchmark, ficha técnica de modelo, paper); pessoa-falando; " +
+  "outro. As classes anuncio-corporativo, para-desenvolvedor e " +
+  "pessoa-falando são SEMPRE relevant=false. " +
   "E devolva 'nota', inteiro de 0 a 10: quanto uma pessoa LEIGA (que não " +
   "trabalha com tecnologia) pararia para ver este vídeo no feed — 0 = " +
   "passaria direto, 10 = pararia na hora. ";

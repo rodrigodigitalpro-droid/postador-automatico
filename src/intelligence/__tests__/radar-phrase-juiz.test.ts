@@ -321,6 +321,43 @@ describe("Fase 14 (1d) — juiz da descoberta do dono: números, critério (d) a
     )).toBe(true);
   });
 
+  // Conferido com o Gemini de verdade em 02/12/2026 (gemini-2.5-flash, lotes
+  // reais): com a régua anterior o jogo de carro infinito do Sonnet (1.081 de
+  // alcance) saiu reprovado como para-desenvolvedor num lote cheio de
+  // novidades de modelo, e "Businesses in ChatGPT" (tela de recurso novo, 15
+  // de alcance) saiu aprovado como demo-visual nota 8. "Produto em uso" valia
+  // como prova visual e "código" marcava novidade para programador. Com a
+  // régua abaixo, os dois se acertaram e os 3 anúncios de 02/12 seguiram
+  // reprovados.
+  it("a régua da demo: vale o RESULTADO que a IA criou na tela (também em lançamento de modelo de código); a tela do produto mostrando um recurso é anúncio", async () => {
+    const { sistema } = await julgar([DO_X], DESCOBERTA);
+    // Critério (d): a prova visual é o resultado criado — não "produto em uso".
+    expect(sistema).toContain(
+      "tela mostrando o RESULTADO que a IA criou (o jogo rodando, o mundo 3D, o vídeo gerado)"
+    );
+    expect(sistema).not.toContain("produto em uso");
+    expect(sistema).toContain(
+      "executivo anunciando ou a tela do produto mostrando um recurso, sem um resultado que impressione)"
+    );
+    // "Código" só marca novidade para programador quando é o que aparece na tela.
+    expect(sistema).toContain(
+      "novidade para programador (API, SDK, biblioteca, código ou terminal na tela)"
+    );
+    // As classes dizem o mesmo.
+    expect(sistema).toContain(
+      "demo-visual (a ferramenta, o robô ou o modelo aparece FUNCIONANDO, ou o que ele CRIOU aparece pronto na tela"
+    );
+    expect(sistema).toContain("mesmo em post de lançamento de modelo ou de modelo de código)");
+    expect(sistema).toContain(
+      "anuncio-corporativo (empresa apresentando produto, recurso, plano, beta, parceria, programa ou resumo de novidades sem um resultado criado pela IA na tela: a interface do produto e a lista de recursos não são demo)"
+    );
+    expect(sistema).toContain(
+      "para-desenvolvedor (API, SDK, biblioteca, código ou terminal na tela, benchmark, ficha técnica de modelo, paper)"
+    );
+    // O juiz de antes não muda (o hash dele está no primeiro bloco deste arquivo).
+    expect((await julgar([DO_X])).sistema).not.toContain("o que ele CRIOU aparece pronto na tela");
+  });
+
   it("gancho desligado (TWEET_REEL_HOOK_MAX_WORDS=0): o formato perde só a variante curta — classe e nota ficam", async () => {
     vi.stubEnv("TWEET_REEL_HOOK_MAX_WORDS", "0");
     const { sistema } = await julgar([DO_X], DESCOBERTA);
