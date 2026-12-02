@@ -1188,6 +1188,9 @@ describe("fase 14 (2b, revisão) — destinoDaLegendaQueFalhou", () => {
 // Fase 14 (2c) — o extrator de quadros da conferência visual
 // (tweet-reel-keyframes.ts) passou a usar a sonda: é da montagem do tweet-reel
 // e só roda para a conta do dono (guarda própria em visual-qa-radar-clip.test.ts).
+// Fase 14 (3a) — a geometria v2 (tweet-reel-layout.ts) sonda o tamanho do clipe:
+// é da montagem do tweet-reel e só roda para a conta do dono com
+// TWEET_REEL_LAYOUT=v2 (guarda própria em tweet-reel-layout.test.ts).
 describe("fase 14 (2b) — só o caminho do tweet-reel usa o detector de fala", () => {
   const RAIZ = process.cwd();
 
@@ -1223,6 +1226,7 @@ describe("fase 14 (2b) — só o caminho do tweet-reel usa o detector de fala", 
     expect(quemCasa(/["'][^"']*\/media-probe\.js["']/)).toEqual([
       "src/media/speech-check.ts",
       "src/media/tweet-reel-keyframes.ts",
+      "src/media/tweet-reel-layout.ts",
       "src/media/tweet-reel-subtitles.ts",
     ]);
   });

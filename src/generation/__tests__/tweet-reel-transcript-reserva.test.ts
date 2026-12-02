@@ -677,6 +677,54 @@ describe("fase 14 (2d) — segmentos longos da reserva → telas legíveis", () 
     }
   });
 
+  // Fase 14 (3a) — o mesmo teste com o teto da geometria v2 (24 caracteres por
+  // linha, legenda de 58 px abaixo do vídeo): os segmentos longos da reserva
+  // viram mais telas, e nenhuma pisca.
+  it("geometria v2 (3a): com 24 caracteres por linha, as mesmas garantias — e mais telas por segmento", async () => {
+    sdk((model) => (model === RESERVA ? RESPOSTA_DA_RESERVA : sobrecarga()));
+    const veredito = await prepareTweetReelSubtitles({
+      videoPath: "/tmp/clipe-3a.mp4",
+      maxSeconds: 300,
+      jobId: "reserva-3a",
+      maxLineChars: 24,
+      extrair: async () => AUDIO,
+      dormir: async () => {},
+      detectar: async () => null,
+    });
+    expect(chamadas).toEqual([TRANSCRIBE_MODEL, RESERVA]);
+    expect(veredito.kind).toBe("legendas");
+    if (veredito.kind !== "legendas") return;
+
+    const r = classificaRespostaLegenda(RESPOSTA_DA_RESERVA);
+    if (r.kind !== "legendas") throw new Error("fixture fora do contrato");
+    expect(veredito.cues).toEqual(segmentsToCues(r.segments, 300, 24));
+    const de34 = segmentsToCues(r.segments, 300);
+    expect(veredito.cues.length).toBeGreaterThan(de34.length);
+
+    for (const c of veredito.cues) {
+      expect(c.lines.length).toBeGreaterThanOrEqual(1);
+      expect(c.lines.length).toBeLessThanOrEqual(2);
+      for (const linha of c.lines) expect(linha.length).toBeLessThanOrEqual(24);
+    }
+    for (const s of r.segments) {
+      const telas = doSegmento(veredito.cues, s);
+      // 80+ caracteres em telas de até 2 × 24: pelo menos 2 telas (120 → 3)
+      expect(telas.length).toBeGreaterThanOrEqual(Math.ceil(s.text.length / 50));
+      const media = (s.end - s.start) / telas.length;
+      for (const c of telas) {
+        expect(c.end - c.start).toBeGreaterThanOrEqual(1);
+        expect(c.end - c.start).toBeGreaterThanOrEqual(0.75 * media);
+      }
+      expect(telas.flatMap((c) => c.lines).join(" ")).toBe(s.text);
+      expect(telas[0].start).toBe(s.start);
+      expect(telas[telas.length - 1].end).toBe(s.end);
+      const total = telas.reduce((n, c) => n + caracteres(c), 0);
+      for (const c of telas) {
+        expect(c.end - c.start).toBeCloseTo(((s.end - s.start) * caracteres(c)) / total, 9);
+      }
+    }
+  });
+
   // Revisão do 2d — o caso que a fixture acima não pegava: um segmento que passa
   // de 2 linhas por pouco. De 2 em 2 linhas, "código." ficava sozinho na 2ª
   // tela, por 0,78 s (segmento de 8 s, o formato da reserva) ou 0,39 s (4 s).

@@ -53,6 +53,7 @@ import { randomUUID } from "node:crypto";
 import { readFile, unlink, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import ffmpegLib from "fluent-ffmpeg";
+import type { FaixaDoStory } from "./tweet-reel-layout.js";
 
 /**
  * Teto de duração do Story (Meta). Duplicar a constante de multi-publisher.ts
@@ -164,18 +165,33 @@ export function needsTrim(durationSeconds: number | null | undefined): boolean {
  * Sem fonte devolve string vazia: a variante existe PARA carregar a CTA, e
  * sem texto ela seria uma cópia recodificada do reel — desperdício de compute
  * pelo mesmo resultado. O chamador trata isso devolvendo null.
+ *
+ * Fase 14 (3a) — `faixa` vem da geometria v2 do tweet-reel (TWEET_REEL_LAYOUT=v2):
+ * a faixa fica na parte livre entre o título e a legenda, que desceu para
+ * baixo do vídeo — a CTA continua tapando o vídeo, nunca a legenda (o erro da
+ * 1ª tentativa do M-204). As linhas guardam a posição relativa da de sempre.
+ * Ausente, o filtro é o de sempre.
  */
-export function buildStoryFilter(fontPath: string | null, handle?: string | null): string {
+export function buildStoryFilter(
+  fontPath: string | null,
+  handle?: string | null,
+  faixa?: FaixaDoStory | null
+): string {
   if (!fontPath) return "";
   const f = ffEscape(fontPath);
+  const boxY = faixa ? faixa.topo : CTA_BOX_Y;
+  const boxH = faixa ? faixa.altura : CTA_BOX_H;
+  /** Posição dentro da faixa, na proporção da faixa de sempre (400 px). */
+  const naFaixa = (yDeSempre: number) =>
+    faixa ? boxY + Math.round(((yDeSempre - CTA_BOX_Y) * boxH) / CTA_BOX_H) : yDeSempre;
   const partes = [
     // Faixa quase opaca POR CIMA do vídeo em tela cheia. Ela tapa o começo do
     // conteúdo visual de propósito — é a lacuna que leva ao feed.
-    `drawbox=x=0:y=${CTA_BOX_Y}:w=${W}:h=${CTA_BOX_H}:color=${BG}@${CTA_BOX_ALPHA}:t=fill`,
+    `drawbox=x=0:y=${boxY}:w=${W}:h=${boxH}:color=${BG}@${CTA_BOX_ALPHA}:t=fill`,
     `drawtext=fontfile='${f}':text='${ffEscape(STORY_CTA_LINES[0])}':` +
-      `fontcolor=white:fontsize=${CTA_SIZE}:x=(w-text_w)/2:y=${CTA_L1_Y}`,
+      `fontcolor=white:fontsize=${CTA_SIZE}:x=(w-text_w)/2:y=${naFaixa(CTA_L1_Y)}`,
     `drawtext=fontfile='${f}':text='${ffEscape(STORY_CTA_LINES[1])}':` +
-      `fontcolor=${CTA_ACCENT}:fontsize=${CTA_SIZE}:x=(w-text_w)/2:y=${CTA_L2_Y}`,
+      `fontcolor=${CTA_ACCENT}:fontsize=${CTA_SIZE}:x=(w-text_w)/2:y=${naFaixa(CTA_L2_Y)}`,
   ];
   if (handle) {
     // M-204d — a assinatura vai DENTRO da faixa. Na 1ª versão ela caía logo
@@ -184,7 +200,7 @@ export function buildStoryFilter(fontPath: string | null, handle?: string | null
     // que protege a CTA tem de proteger o @ também.
     partes.push(
       `drawtext=fontfile='${f}':text='${ffEscape(handle)}':` +
-        `fontcolor=0x9CA3AF:fontsize=38:x=(w-text_w)/2:y=${CTA_BOX_Y + CTA_BOX_H - 84}`
+        `fontcolor=0x9CA3AF:fontsize=38:x=(w-text_w)/2:y=${naFaixa(CTA_BOX_Y + CTA_BOX_H - 84)}`
     );
   }
   return partes.join(",");
@@ -234,11 +250,13 @@ function resolveFontPath(): string | null {
  * @param videoBuffer     o MP4 do reel montado
  * @param handle          @ da conta, escrito abaixo da CTA (opcional)
  * @param durationSeconds duração medida; decide se corta
+ * @param faixa           fase 14 (3a): a faixa da CTA na geometria v2 (opcional)
  */
 export async function buildStoryVariant(
   videoBuffer: Buffer,
   handle?: string | null,
-  durationSeconds?: number | null
+  durationSeconds?: number | null,
+  faixa?: FaixaDoStory | null
 ): Promise<Buffer | null> {
   const id = randomUUID();
   const inPath = join(tmpdir(), `story-in-${id}.mp4`);
@@ -261,7 +279,7 @@ export async function buildStoryVariant(
       const cmd = ffmpegLib(inPath);
       if (cortar) cmd.duration(STORY_TRIM_SECONDS);
       cmd
-        .videoFilters(buildStoryFilter(fonte, handle))
+        .videoFilters(buildStoryFilter(fonte, handle, faixa))
         // A CTA obriga a recodificar o vídeo (drawtext não sobrevive a
         // -c copy). O áudio é copiado — não há motivo para recodificar.
         // Medido em 09/08: ~32s para um reel de 67s. Desde o M-204b roda em

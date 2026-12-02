@@ -19,6 +19,11 @@
  *
  * Espelha os padrões do anim-reel-builder: ffmpegBin() por env, maxBuffer
  * generoso, dir temp isolado com cleanup no finally.
+ *
+ * Fase 14 (3a) — com a geometria v2 (`geometria`, de tweet-reel-layout.ts) o
+ * vídeo vai para o retângulo que ela calculou (logo abaixo do título) e a
+ * legenda e o card final saem nas faixas dela. Sem a geometria, o comando é o
+ * de antes, byte a byte.
  */
 import { execFile } from "child_process";
 import { promisify } from "util";
@@ -28,6 +33,7 @@ import os from "os";
 import { captionFontClause } from "./video-builder.js";
 import { buildSubtitleDrawtext, type SubtitleCue } from "./tweet-reel-subtitles.js";
 import { buildEndCardDrawtext } from "./tweet-reel-end-card.js";
+import type { LayoutV2 } from "./tweet-reel-layout.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -151,6 +157,12 @@ export interface BuildTweetReelParams {
    * TWEET_REEL_END_CARD on). Ausente/null = reel idêntico ao de antes.
    */
   endCardQuestion?: string | null;
+  /**
+   * Fase 14 (3a) — geometria v2 (geometriaDoTweetReel: flag TWEET_REEL_LAYOUT=v2
+   * e conta do dono). As telas de legenda já devem vir quebradas no teto dela
+   * (legenda.maxChars). Ausente/null = reel idêntico ao de antes.
+   */
+  geometria?: LayoutV2 | null;
 }
 
 /**
@@ -197,6 +209,8 @@ export function buildTweetReelArgs(opts: {
   subtitlesFilter?: string | null;
   /** M-237 — drawtext do card final; vazio/ausente = comando de antes. */
   endCardFilter?: string | null;
+  /** Fase 14 (3a) — geometria v2; ausente/null = comando de antes. */
+  geometria?: LayoutV2 | null;
 }): string[] {
   const { videoPath, audioPath, overlayPath, out, hasEmbeddedAudio, maxSeconds } =
     opts;
@@ -258,10 +272,21 @@ export function buildTweetReelArgs(opts: {
   // TOP_RESERVED (defesa: clipe nunca invade o texto). x centraliza clipe
   // vertical (barras laterais pretas — o canvas já é preto).
   const yExpr = `max(${TOP_RESERVED}\\,${TOP_RESERVED}+(${AVAIL_H}-h)/2)`;
-  const vfilter =
+  let vfilter =
     `[1:v]scale=${W}:${AVAIL_H}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos[clip];` +
     `[0:v][clip]overlay=x='(${W}-w)/2':y='${yExpr}':shortest=1[bg];` +
     `[bg][2:v]overlay=x=0:y=0${sub}[v]`;
+  if (opts.geometria) {
+    // Fase 14 (3a) — o retângulo da geometria v2 (logo abaixo do título; na
+    // fonte horizontal, acima da faixa da legenda). O contain continua: se o
+    // clipe não tiver o tamanho que a sonda mediu, ele encolhe e fica centrado
+    // DENTRO do retângulo — nunca deformado, nunca em cima da legenda.
+    const v = opts.geometria.video;
+    vfilter =
+      `[1:v]scale=${v.largura}:${v.altura}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos[clip];` +
+      `[0:v][clip]overlay=x='${v.x}+(${v.largura}-w)/2':y='${v.y}+(${v.altura}-h)/2':shortest=1[bg];` +
+      `[bg][2:v]overlay=x=0:y=0${sub}[v]`;
+  }
 
   if (hasAnyAudio) {
     // loudnorm no áudio (-14 LUFS/-1 dBTP): sai no MESMO volume competitivo do
@@ -324,6 +349,8 @@ export async function buildTweetReel(
 ): Promise<TweetReelResult> {
   const { videoPath, audioPath, overlayPng, jobId, subtitles, endCardQuestion } =
     params;
+  // Fase 14 (3a) — null = geometria v1 (o reel de antes).
+  const geometria = params.geometria ?? null;
   const MAX_SECONDS = maxSeconds();
   const MIN_SECONDS = minSeconds();
   const sourceSeconds = await probeDurationSeconds(videoPath);
@@ -358,9 +385,10 @@ export async function buildTweetReel(
       ? false
       : await hasAudioStream(videoPath);
     // M-235 — legenda PT-BR da fala (só quando o caller mandou telas).
+    // Fase 14 (3a) — com a geometria v2, na faixa dela (abaixo do vídeo).
     const subtitlesFilter =
       subtitles && subtitles.length > 0
-        ? buildSubtitleDrawtext(subtitles, captionFontClause())
+        ? buildSubtitleDrawtext(subtitles, captionFontClause(), geometria?.legenda)
         : "";
     // M-237 — card final com a pergunta da legenda. A duração do reel é a do
     // fonte limitada ao teto; probe null → sem card (sem medida não há como
@@ -368,7 +396,12 @@ export async function buildTweetReel(
     const reelSeconds =
       sourceSeconds === null ? null : Math.min(sourceSeconds, MAX_SECONDS);
     const endCardFilter = endCardQuestion
-      ? buildEndCardDrawtext(endCardQuestion, reelSeconds, captionFontClause())
+      ? buildEndCardDrawtext(
+          endCardQuestion,
+          reelSeconds,
+          captionFontClause(),
+          geometria?.cardFinal
+        )
       : "";
     const args = buildTweetReelArgs({
       videoPath,
@@ -379,6 +412,7 @@ export async function buildTweetReel(
       maxSeconds: MAX_SECONDS,
       subtitlesFilter,
       endCardFilter,
+      geometria,
     });
 
     await execFileAsync(ffmpegBin(), args, { maxBuffer: 256 * 1024 * 1024 });

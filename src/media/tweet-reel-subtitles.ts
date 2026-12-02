@@ -38,6 +38,12 @@
  * motivo (fila automática) ou monta o reel pendente com um aviso (clique manual
  * do /radar, que antes do 2b já montava).
  *
+ * Fase 14 (3a) — com a geometria v2 (TWEET_REEL_LAYOUT=v2, tweet-reel-layout.ts)
+ * a legenda sai abaixo do vídeo, em 58 px e até 24 caracteres por linha: o
+ * teto da geometria chega ao splitSubtitleScreens (segmentsToCues e
+ * prepareTweetReelSubtitles recebem `maxChars`) e o buildSubtitleDrawtext
+ * recebe a faixa dela. Sem a geometria, tudo sai como antes, byte a byte.
+ *
  * Flag TWEET_REEL_SUBTITLES (default ON desde 2026-11-22, amostra aprovada pelo dono; =off desliga).
  */
 import { execFile } from "child_process";
@@ -63,6 +69,7 @@ import {
   type SpeechClass,
   type SpeechMeasure,
 } from "./speech-check.js";
+import { telaDaLegendaV2, type LegendaV2 } from "./tweet-reel-layout.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -397,14 +404,18 @@ export function splitSubtitleScreens(
  * mais de uma, o tempo é repartido pela proporção de caracteres (a fala de
  * texto maior dura mais). Telas que começam depois de `maxSeconds` (o reel foi
  * cortado no teto) somem; a que atravessa o teto é encurtada.
+ *
+ * Fase 14 (3a) — `maxChars` é o teto de caracteres por linha: o da geometria
+ * v2 (24); ausente, o de sempre (SUBTITLE_MAX_LINE_CHARS).
  */
 export function segmentsToCues(
   segments: readonly SubtitleSegment[],
-  maxSeconds: number = Number.POSITIVE_INFINITY
+  maxSeconds: number = Number.POSITIVE_INFINITY,
+  maxChars: number = SUBTITLE_MAX_LINE_CHARS
 ): SubtitleCue[] {
   const cues: SubtitleCue[] = [];
   for (const seg of segments) {
-    const groups = splitSubtitleScreens(seg.text);
+    const groups = splitSubtitleScreens(seg.text, maxChars);
     if (groups.length === 0 || !(seg.end > seg.start)) continue;
     const total = groups.reduce((n, g) => n + g.join(" ").length, 0) || 1;
     const dur = seg.end - seg.start;
@@ -491,11 +502,18 @@ function sec(n: number): string {
  * PURA — filtros drawtext (separados por vírgula) das telas de legenda; "" se
  * não houver tela. Texto branco sobre caixa preta semitransparente, uma caixa
  * por linha, centralizado na área entre SAFE_LEFT e SAFE_RIGHT.
+ *
+ * Fase 14 (3a) — com `legendaV2` (a faixa da geometria v2), cada tela é
+ * posicionada pelo telaDaLegendaV2: 58 px, caixa a 80% e a LINHA DE BASE fixa
+ * (y = base − ascent; no v1 o y é o topo da tinta, e a linha sobe ou desce
+ * conforme as letras da tela). Sem ela, o filtro é o de sempre.
  */
 export function buildSubtitleDrawtext(
   cues: readonly SubtitleCue[],
-  fontClause: string
+  fontClause: string,
+  legendaV2?: LegendaV2 | null
 ): string {
+  if (legendaV2) return buildSubtitleDrawtextV2(cues, fontClause, legendaV2);
   const filters: string[] = [];
   const center = SAFE_LEFT + SAFE_RIGHT;
   for (const cue of cues) {
@@ -509,6 +527,34 @@ export function buildSubtitleDrawtext(
           `enable='between(t\\,${sec(cue.start)}\\,${sec(cue.end)})'`
       );
     });
+  }
+  return filters.join(",");
+}
+
+/**
+ * Fase 14 (3a) — os drawtext da geometria v2. Centraliza na largura útil da
+ * faixa (de `esquerda` a `direita`, não no canvas inteiro: a direita é dos
+ * botões do Instagram) e nunca começa antes da margem.
+ */
+function buildSubtitleDrawtextV2(
+  cues: readonly SubtitleCue[],
+  fontClause: string,
+  legenda: LegendaV2
+): string {
+  const filters: string[] = [];
+  const dobroDoCentro = legenda.esquerda + legenda.direita;
+  for (const cue of cues) {
+    const tela = telaDaLegendaV2(cue.lines, legenda);
+    for (const linha of tela.linhas) {
+      filters.push(
+        `drawtext=${fontClause}text='${escapeSubtitleText(linha.texto)}':expansion=none:` +
+          `fontsize=${tela.fontSize}:fontcolor=white:` +
+          `box=1:boxcolor=${legenda.caixa}:boxborderw=${legenda.pad}:` +
+          `x='max(${legenda.esquerda + legenda.pad}\\,(${dobroDoCentro}-text_w)/2)':` +
+          `y=${linha.linhaDeBase}-ascent:` +
+          `enable='between(t\\,${sec(cue.start)}\\,${sec(cue.end)})'`
+      );
+    }
   }
   return filters.join(",");
 }
@@ -672,11 +718,16 @@ type RespostaDaLegenda =
 /**
  * Resposta do Gemini → resposta da legenda. Regra do M-240: segmentos que não
  * viram nenhuma tela (tudo depois do corte do reel) contam como "sem fala".
+ * `maxChars` ausente = o teto de sempre (fase 14, 3a).
  */
-function paraResposta(r: TranscricaoResultado, maxSeconds: number): RespostaDaLegenda {
+function paraResposta(
+  r: TranscricaoResultado,
+  maxSeconds: number,
+  maxChars?: number
+): RespostaDaLegenda {
   if (r.kind === "falhou") return { kind: "falhou", motivo: r.motivo };
   if (r.kind === "sem-fala") return { kind: "sem-fala" };
-  const cues = segmentsToCues(r.segments, maxSeconds);
+  const cues = segmentsToCues(r.segments, maxSeconds, maxChars);
   return cues.length > 0 ? { kind: "legendas", cues } : { kind: "sem-fala" };
 }
 
@@ -715,12 +766,16 @@ async function medirFala(
  *
  * `transcrever`, `dormir`, `extrair`, `sondar` e `detectar` são injetáveis para
  * teste.
+ *
+ * Fase 14 (3a) — `maxLineChars` é o teto de caracteres por linha da geometria
+ * v2 (legenda.maxChars, 24); ausente, as telas saem como antes (34).
  */
 export async function prepareTweetReelSubtitles(params: {
   videoPath: string;
   audioPath?: string | null;
   maxSeconds: number;
   jobId: string;
+  maxLineChars?: number;
   transcrever?: (
     audio: Buffer,
     mime: string,
@@ -859,7 +914,7 @@ export async function prepareTweetReelSubtitles(params: {
       } else {
         r = await transcrever(audio, "audio/flac");
       }
-      respostas.push(paraResposta(r, params.maxSeconds));
+      respostas.push(paraResposta(r, params.maxSeconds, params.maxLineChars));
     }
   } catch (err) {
     return {

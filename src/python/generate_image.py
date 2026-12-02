@@ -2250,6 +2250,10 @@ def render_tweet_overlay(args: dict, width: int, height: int, palette: dict) -> 
       show_read_caption  (bool)     desenha "Leia a legenda" discreto na base
       tweet_card         (bool)     True = card de tweet (default); False = frase
                                     pura estilo modocaverna (sem avatar/nome)
+      title_bottom       (int|null) Fase 14 (3a): base da faixa do título na
+                                    geometria v2 (px do canvas 1080x1920). A
+                                    frase cabe acima dela; ausente = régua de
+                                    antes (o clipe começa em 0.40*H)
     """
     s = width / 1080.0
     # M-113 — mesmo nome limpo do gabarito em todo card com identidade.
@@ -2332,6 +2336,14 @@ def render_tweet_overlay(args: dict, width: int, height: int, palette: dict) -> 
     rc_pad_x, rc_pad_y = int(26 * s), int(14 * s)
     rc_block_h = (line_metrics(rc_font) + 2 * rc_pad_y + int(18 * s)) if rc_font else 0
     phrase_area_h = max(int(height * 0.14), phrase_top_limit - y - rc_block_h)
+    # Fase 14 (3a) — geometria v2 (TWEET_REEL_LAYOUT=v2): a legenda desceu para
+    # baixo do vídeo, o vídeo subiu e começa logo abaixo da faixa do título, que
+    # o builder manda pronta. A frase (e o chip) cabem acima dela — sem o piso
+    # de 14% da altura, que empurraria a frase para cima do vídeo.
+    title_bottom = args.get("title_bottom")
+    if title_bottom is not None:
+        phrase_top_limit = int(float(title_bottom) * s)
+        phrase_area_h = max(1, phrase_top_limit - y - rc_block_h)
     base = int(66 * s) if tweet_card else int(76 * s)
     phrase_font, phrase_lines, lh = fit_text(
         phrase, inner_w, phrase_area_h, base, loader=lambda sz: load_inter(sz, 700)

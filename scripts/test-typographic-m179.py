@@ -140,6 +140,42 @@ for label, extra in [
               and x1 <= 1080 - g.TWEET_OVERLAY_SAFE_RIGHT_FREE and x0 >= 0,
               f"overlay '{label}' dentro da área segura (bbox={bb})")
 
+
+# ── Fase 14 (3a) — geometria v2 (TWEET_REEL_LAYOUT=v2): a legenda desceu para
+# baixo do vídeo e o vídeo começa logo abaixo da faixa do título, que termina
+# em title_bottom (TITULO_BASE_V2 de src/media/tweet-reel-layout.ts). Toda a
+# tinta do overlay fica acima dela e dentro da área segura; a montagem v2 manda
+# show_read_caption=False.
+TITULO_BASE_V2 = 612
+for label, extra in [
+    ("v2: card + gancho curto", {"phrase": "Isso foi 100% feito por IA", "tweet_card": True}),
+    ("v2: card + gancho de 9 palavras",
+     {"phrase": "Robô humanoide dobra roupa sozinho em demonstração ao vivo", "tweet_card": True}),
+    ("v2: card + frase longa", {"phrase": _longa, "tweet_card": True}),
+    ("v2: frase pura", {"phrase": "Ninguém percebeu que era IA", "tweet_card": False}),
+    ("v2: com o chip", {"phrase": "Isso foi 100% feito por IA", "tweet_card": True,
+                        "show_read_caption": True}),
+]:
+    args = {"author_name": "Rodrigo Felix", "instagram_handle": "postador.ai",
+            "avatar_path": None, "show_read_caption": False, "title_bottom": TITULO_BASE_V2}
+    args.update(extra)
+    bb = _ink_bbox(args)
+    check(bb is not None, f"overlay '{label}' tem tinta")
+    if bb is not None:
+        x0, y0, x1, y1 = bb
+        check(y0 >= g.TWEET_OVERLAY_SAFE_TOP and y1 <= TITULO_BASE_V2
+              and x1 <= 1080 - g.TWEET_OVERLAY_SAFE_RIGHT_FREE and x0 >= 0,
+              f"overlay '{label}' acima da base do título v2 ({TITULO_BASE_V2}) e na área segura (bbox={bb})")
+
+# Sem title_bottom (o default, TWEET_REEL_LAYOUT=v1), o overlay é o de antes:
+# a chave ausente e a chave nula dão o MESMO PNG.
+_v1 = {"author_name": "Rodrigo Felix", "instagram_handle": "postador.ai", "avatar_path": None,
+       "show_read_caption": True, "phrase": _longa, "tweet_card": True}
+_paleta = g.select_palette("inteligencia artificial")
+check(g.render_tweet_overlay(_v1, 1080, 1920, _paleta).tobytes()
+      == g.render_tweet_overlay(dict(_v1, title_bottom=None), 1080, 1920, _paleta).tobytes(),
+      "overlay sem title_bottom = o de antes (chave ausente ou nula, mesmo PNG)")
+
 if failures:
     print(f"\n{len(failures)} FALHA(S)")
     sys.exit(1)

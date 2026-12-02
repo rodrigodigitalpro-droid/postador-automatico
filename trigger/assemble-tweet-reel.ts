@@ -43,6 +43,8 @@ import {
   buildTweetReel,
   maxSeconds as tweetReelMaxSeconds,
 } from "../src/media/tweet-reel-builder.js";
+// Fase 14 (3a) — geometria v2 (legenda embaixo do vídeo), flag TWEET_REEL_LAYOUT.
+import { geometriaDoTweetReel } from "../src/media/tweet-reel-layout.js";
 // M-235 — legenda PT-BR queimada da fala do clipe (flag TWEET_REEL_SUBTITLES).
 import {
   prepareTweetReelSubtitles,
@@ -192,6 +194,8 @@ async function renderTweetOverlay(input: {
   phrase: string;
   niche?: string;
   showReadCaption: boolean;
+  /** Fase 14 (3a) — base da faixa do título na geometria v2; ausente = a de sempre. */
+  tituloBase?: number;
 }): Promise<Buffer> {
   const args = {
     tweet_overlay: true,
@@ -204,6 +208,7 @@ async function renderTweetOverlay(input: {
     phrase: input.phrase,
     show_read_caption: input.showReadCaption,
     tweet_card: true,
+    ...(input.tituloBase !== undefined ? { title_bottom: input.tituloBase } : {}),
   };
   const result = await python.runScript("./src/python/generate_image.py", [
     JSON.stringify(args),
@@ -466,6 +471,13 @@ export const assembleTweetReel = task({
         }
       }
 
+      // Fase 14 (3a) — geometria v2 (flag TWEET_REEL_LAYOUT=v2, só a conta do
+      // dono): título no topo, vídeo logo abaixo e a legenda embaixo do vídeo.
+      // null = a geometria de sempre (v1); a sonda do clipe só roda na v2.
+      const geometria = await geometriaDoTweetReel(videoPath, {
+        dono: isOwnerAccount(userId),
+      });
+
       // Montagem pedida pelo painel /radar: o payload vem sem requestedStatus
       // (o piloto automático sempre manda o status e o horário do slot).
       const manual = payload.requestedStatus === undefined;
@@ -518,7 +530,12 @@ export const assembleTweetReel = task({
           avatarPath,
           phrase,
           niche,
-          showReadCaption: true, // a legenda sempre traz crédito/contexto extra
+          // A legenda sempre traz crédito/contexto extra. Fase 14 (3a) — na
+          // geometria v2 a faixa do título é mais baixa: sem o chip "Leia a
+          // legenda" (o overlay v2 do item 3b também o tira), a frase cabe
+          // acima do vídeo sem encolher demais.
+          showReadCaption: !geometria,
+          tituloBase: geometria?.titulo.base,
         });
       };
       let conferencia: RadarClipOutcome | null = null;
@@ -546,6 +563,8 @@ export const assembleTweetReel = task({
               audioPath: audioPath ?? null,
               maxSeconds: tweetReelMaxSeconds(),
               jobId: candidateId,
+              // Fase 14 (3a) — telas quebradas no teto da geometria v2 (24).
+              ...(geometria ? { maxLineChars: geometria.legenda.maxChars } : {}),
             })
           : null;
       } finally {
@@ -733,6 +752,7 @@ export const assembleTweetReel = task({
         jobId: candidateId,
         subtitles,
         endCardQuestion,
+        geometria,
       });
       const mp4 = reelResult.buffer;
       // M-164 — corte NUNCA mais é surpresa no ar (caso real: final da copa
@@ -816,7 +836,8 @@ export const assembleTweetReel = task({
         // O handle assina a faixa da CTA. Ausente (perfil não resolvido) →
         // a CTA sai sozinha; nunca inventamos um @.
         const assinatura = instagramHandle ? `@${instagramHandle.replace(/^@/, "")}` : null;
-        const storyMp4 = await buildStoryVariant(mp4, assinatura, reelSeconds);
+        // Fase 14 (3a) — na geometria v2, a faixa da CTA entre o título e a legenda.
+        const storyMp4 = await buildStoryVariant(mp4, assinatura, reelSeconds, geometria?.story);
         if (storyMp4) {
           try {
             storyMediaUrl = await uploadToR2(
