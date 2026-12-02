@@ -630,7 +630,9 @@ describe("Integração das Etapas 1 e 2 — a conferência visual vai para os si
     const gravado = String(banco.sinais.get(ID_A)?.clip_check);
     expect(gravado).toBe(resumoDaConferenciaParaOsSinais((torto as { review: RadarClipReview }).review));
     expect(gravado.length).toBeLessThanOrEqual(RADAR_CLIP_RESUMO_MAX_CHARS);
-    expect(() => JSON.parse(gravado)).not.toThrow();
+    const lido = JSON.parse(gravado);
+    // Nenhuma metade de par substituto no motivo gravado (o emoji não partiu).
+    expect(lido.motivo).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
   });
 });
 
@@ -684,8 +686,13 @@ describe("resumoDaConferenciaParaOsSinais — JSON curto, cortado com segurança
     expect(json.length).toBeLessThanOrEqual(RADAR_CLIP_RESUMO_MAX_CHARS);
     expect(json).not.toMatch(PAR_PARTIDO);
     const lido = JSON.parse(json);
-    // O que ficou do motivo é um começo dele, ponto de código por ponto de código.
+    // O que ficou do motivo é um começo dele, ponto de código por ponto de código:
+    // o JSON.stringify esconde a metade solta de um par como "\ud83d" (texto
+    // ASCII), então quem prova que nada foi partido é o motivo já lido.
     expect(lido.motivo.length).toBeGreaterThan(0);
+    expect(lido.motivo).not.toMatch(PAR_PARTIDO);
+    // Par inteiro sai como o próprio emoji; "\udXXX" no JSON é sempre metade solta.
+    expect(json).not.toMatch(/\\ud[89a-f][0-9a-f]{2}/i);
     expect(review.motivo.startsWith(lido.motivo)).toBe(true);
     expect(lido.modelo).toBe("\u0002".repeat(80));
     // Sem nada para cortar, nada muda.
