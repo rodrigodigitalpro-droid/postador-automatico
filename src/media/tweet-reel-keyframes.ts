@@ -427,6 +427,11 @@ export async function extractClipKeyframes(params: {
  * não tem faixa de áudio nem há faixa separada (o DASH do Reddit). Aí o juiz é
  * avisado de que não há fala nem legenda; nos outros casos não recebe a linha.
  *
+ * `umaTentativa` (revisão do 2c) vai até o juiz: UMA requisição ao modelo da
+ * conferência, sem reserva e sem a escada de sobrecarga do item 2a. A montagem
+ * liga com a flag em "shadow" (o resultado só vai para o log) e o backtest
+ * sempre; com a flag em "on" vale a escada.
+ *
  * `extrair` e `julgar` são injetáveis para teste.
  */
 export async function conferirClipeDoRadar(params: {
@@ -438,6 +443,8 @@ export async function conferirClipeDoRadar(params: {
   maxSeconds: number;
   /** Texto do post original — dado de terceiros (ver buildRadarClipPrompt). */
   titulo: string | null | undefined;
+  /** Uma requisição só ao juiz, sem reserva nem escada (ausente = escada). */
+  umaTentativa?: boolean;
   extrair?: typeof extractClipKeyframes;
   julgar?: typeof reviewRadarClipDetailed;
 }): Promise<RadarClipOutcome> {
@@ -461,11 +468,15 @@ export async function conferirClipeDoRadar(params: {
 
   try {
     const semAudio = quadros.sonda.audio === "nao" && !params.temAudioSeparado;
-    const { review, motivo } = await julgar(quadros.frames, {
-      titulo: params.titulo,
-      temFala: semAudio ? false : null,
-      temLegenda: semAudio ? false : null,
-    });
+    const { review, motivo } = await julgar(
+      quadros.frames,
+      {
+        titulo: params.titulo,
+        temFala: semAudio ? false : null,
+        temLegenda: semAudio ? false : null,
+      },
+      { umaTentativa: params.umaTentativa === true }
+    );
     if (!review) {
       // A chamada falhou (API ou cota do dia) → passageiro. O Gemini respondeu
       // sem veredito → repete igual.

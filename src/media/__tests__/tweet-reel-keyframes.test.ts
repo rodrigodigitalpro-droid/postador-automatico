@@ -647,12 +647,22 @@ describe("fase 14 (2c) — conferirClipeDoRadar: do clipe ao que a conferência 
     const r = await conferirClipeDoRadar({ ...BASE, extrair, julgar });
     expect(r).toEqual({ kind: "conferido", review: REVIEW, resultadoEmSegundos: 12 });
     expect(extrair).toHaveBeenCalledWith({ videoPath: "/tmp/clipe.mp4", jobId: "cand-2c", maxSeconds: 300 });
-    // o título (texto de terceiros) segue como DADO, no campo próprio
-    expect(julgar).toHaveBeenCalledWith(QUADROS.frames, {
-      titulo: BASE.titulo,
-      temFala: null,
-      temLegenda: null,
-    });
+    // o título (texto de terceiros) segue como DADO, no campo próprio; sem
+    // `umaTentativa` vale a escada do item 2a (flag em "on")
+    expect(julgar).toHaveBeenCalledWith(
+      QUADROS.frames,
+      { titulo: BASE.titulo, temFala: null, temLegenda: null },
+      { umaTentativa: false }
+    );
+  });
+
+  it("umaTentativa (flag em shadow, backtest) chega ao juiz: uma requisição só, sem reserva nem escada", async () => {
+    await conferirClipeDoRadar({ ...BASE, umaTentativa: true, extrair, julgar });
+    expect(julgar).toHaveBeenCalledTimes(1);
+    expect(julgar.mock.calls[0][2]).toEqual({ umaTentativa: true });
+
+    await conferirClipeDoRadar({ ...BASE, umaTentativa: false, extrair, julgar });
+    expect(julgar.mock.calls[1][2]).toEqual({ umaTentativa: false });
   });
 
   it("o juiz não apontou quadro, ou o quadro não tem tempo → instante null", async () => {

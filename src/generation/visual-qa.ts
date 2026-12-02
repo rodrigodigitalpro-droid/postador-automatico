@@ -424,6 +424,13 @@ interface RadarJudgeOptions {
   model: string;
   /** Modelo reserva; undefined = o padrão do withModelFallback. */
   fallbackModel: string | undefined;
+  /**
+   * Fase 14 (2c, revisão) — true = UMA requisição ao `model`: sem reserva, sem a
+   * escada de sobrecarga do item 2a e sem as esperas de cota. É a conferência em
+   * "shadow" (o resultado só vai para o log) e a medida do backtest (a resposta
+   * tem de ser do modelo medido).
+   */
+  umaTentativa: boolean;
   /** As regras do juiz vão aqui; o pedido leva só os dados (quadros e post). */
   systemInstruction: string;
   /** Teto de cada chamada HTTP ao Gemini, em ms. */
@@ -462,6 +469,61 @@ function ehCotaDiariaEsgotada(err: unknown): boolean {
 type VisualJudgeRun<T> = { ok: true; value: T } | { ok: false; motivo: VisualJudgeFailure };
 
 /**
+ * Fase 14 (2c, revisão) — o Gemini RECUSOU o pedido (HTTP 400, 403 ou 404)?
+ * Devolve o status, ou null. É o que ele responde a um modelo com nome errado,
+ * aposentado ou sem acesso, e a um recurso que o modelo não aceita — erro de
+ * configuração, que repetir a mesma chamada não conserta. Lê o `status`
+ * numérico do erro do SDK (GoogleGenerativeAIFetchError) por duck typing, como
+ * o isOverloadError do item 2a.
+ */
+function statusDeRecusa(err: unknown): 400 | 403 | 404 | null {
+  const status = (err as { status?: unknown } | null | undefined)?.status;
+  return status === 400 || status === 403 || status === 404 ? status : null;
+}
+
+/** A escada do item 2a no ramo do radar — o único lugar deste arquivo que a liga. */
+const ESCADA_DO_RADAR = { overload: true, primaryFirst: true } as const;
+
+/**
+ * Fase 14 (2c, revisão) — a chamada da conferência do clipe do radar:
+ *   • `umaTentativa` (flag em "shadow" e backtest): UMA requisição ao modelo da
+ *     conferência — sem reserva, sem escada, sem espera. Em "shadow" o
+ *     resultado só vai para o log: a escada gastaria até 4 requisições (2
+ *     delas na cota diária do gemini-2.5-flash, a da legenda queimada) e 60 s
+ *     de espera pagos na large-1x;
+ *   • senão (flag em "on"): a escada do item 2a e, quando o Gemini RECUSA o
+ *     modelo da conferência (statusDeRecusa), UMA tentativa na reserva. Sem
+ *     isso, um RADAR_CLIP_CHECK_MODEL com nome errado ou aposentado viraria
+ *     "erro-api" em toda montagem e devolveria à fila, a cada rodada, todo
+ *     candidato do dono — sem nada publicado e sem alerta.
+ * A recusa do modelo vai para o log como ERRO nos dois modos: é configuração,
+ * e só um humano conserta. Recusa da reserva (o modelo da conferência já sem
+ * cota hoje) não ganha outra tentativa.
+ */
+async function chamarJuizDoRadar(
+  run: (modelName: string) => Promise<GenerateContentResult>,
+  radar: RadarJudgeOptions,
+  ultimoModelo: () => string | null
+): Promise<GenerateContentResult> {
+  try {
+    return radar.umaTentativa
+      ? await run(radar.model)
+      : await withModelFallback(run, radar.model, radar.fallbackModel, ESCADA_DO_RADAR);
+  } catch (err) {
+    const status = statusDeRecusa(err);
+    if (status === null || ultimoModelo() !== radar.model) throw err;
+    const reserva = radar.umaTentativa ? "" : (radar.fallbackModel ?? GEMINI_FALLBACK_MODEL);
+    const tentaReserva = !!reserva && reserva !== radar.model;
+    console.error(
+      `[visual-qa] conferência do clipe do radar: o Gemini recusou o modelo ${radar.model} (HTTP ${status}) — confira RADAR_CLIP_CHECK_MODEL` +
+        (tentaReserva ? `; tentando a reserva ${reserva} uma vez` : "")
+    );
+    if (!tentaReserva) throw err;
+    return run(reserva);
+  }
+}
+
+/**
  * M-127 — NÚCLEO compartilhado da chamada multimodal (extraído do
  * reviewRenderedPost pra variante de reel reusar 1:1): monta prompt + imagens
  * inline, roda com withModelFallback e parseia o veredito. NUNCA lança: em
@@ -475,7 +537,8 @@ type VisualJudgeRun<T> = { ok: true; value: T } | { ok: false; motivo: VisualJud
  * tolerância a 503/sobrecarga do Gemini (item 2a — reserva na hora, depois
  * esperas de 15 s e 45 s), o modelo da conferência sempre com a 1ª tentativa,
  * as regras em systemInstruction e um teto por chamada (a montagem roda em
- * large-1x).
+ * large-1x). Revisão do 2c: com `umaTentativa` (flag em "shadow", backtest) é
+ * uma requisição só — ver chamarJuizDoRadar.
  */
 async function runVisualJudgeDetailed<T>(
   prompt: string,
@@ -501,6 +564,8 @@ async function runVisualJudgeDetailed<T>(
   };
 
   let result: GenerateContentResult;
+  // Fase 14 (2c, revisão) — o último modelo chamado: é dele o erro que sobrar.
+  const chamada: { ultimoModelo: string | null } = { ultimoModelo: null };
   try {
     const genAI = new GoogleGenerativeAI(apiKey);
     const generationConfig = {
@@ -508,6 +573,7 @@ async function runVisualJudgeDetailed<T>(
       temperature: 0, // veredito consistente entre execuções
     };
     const run = (modelName: string) => {
+      chamada.ultimoModelo = modelName;
       radar?.onModel(modelName);
       const model = radar
         ? genAI.getGenerativeModel(
@@ -523,10 +589,7 @@ async function runVisualJudgeDetailed<T>(
       ]);
     };
     result = radar
-      ? await withModelFallback(run, radar.model, radar.fallbackModel, {
-          overload: true,
-          primaryFirst: true,
-        })
+      ? await chamarJuizDoRadar(run, radar, () => chamada.ultimoModelo)
       : await withModelFallback(run, VISUAL_QA_MODEL);
   } catch (err) {
     avisar(err);
@@ -778,13 +841,21 @@ export type RadarClipCheckMode = "off" | "shadow" | "on";
  * 01/12/2026 (scripts/backtest-clip-check.mjs — os 16 tweet-reels mais recentes
  * com alcance medido e 2 extras acima de 1.000) não fechou o critério "barrar
  * os anúncios corporativos e as novidades para programador que ficaram entre 10
- * e 60 de alcance e aprovar os que passaram de 1.000":
- *   • rodada 1 (gemini-2.5-flash): barrou 4 dos 5 e DISPENSOU o único reel da
- *     amostra acima de 1.000;
- *   • rodada 2 (gemini-2.5-flash-lite, pedido ajustado — o que está neste
- *     arquivo): aprovou o de 1.000 e barrou 4 dos 5 (deixou passar outro);
+ * e 60 de alcance e aprovar os que passaram de 1.000". A amostra tinha 3 dos 5
+ * tweet-reels do dono acima de 1.000 (57673c98, a9943aa0, 1159a6c5; ficaram de
+ * fora o ac369dd5 e o f67bd855):
+ *   • rodada 1 (gemini-2.5-flash, pedido v1): aprovou o 57673c98 e o a9943aa0
+ *     (este respondido pela RESERVA, o flash-lite), DISPENSOU o 1159a6c5
+ *     (1.081) e barrou 4 dos 5 anúncios e novidades de 10 a 60;
+ *   • rodada 2 (gemini-2.5-flash-lite, pedido v2 — o que está neste arquivo):
+ *     aprovou o 1159a6c5, barrou 4 dos 5 e ficou SEM COTA no 57673c98 e no
+ *     a9943aa0 — com esta configuração, só 1 dos 5 acima de 1.000 foi avaliado.
+ *     O pedido v2 foi ajustado em cima dos erros da rodada 1 nos mesmos vídeos:
+ *     a rodada 2 é medida dentro da amostra e tende a sair otimista;
  *   • a 3ª rodada não rodou: a cota gratuita do dia acabou nos dois modelos.
- * Ligar só depois de uma rodada que feche o critério.
+ * Ligar só com o protocolo da especificação (fase 14, item 2c): duas rodadas
+ * em dias diferentes, com o mesmo modelo e o mesmo pedido, cobrindo todos os
+ * reels acima de 1.000 — o script os inclui sozinho — e aprovando todos.
  */
 export function radarClipCheckMode(): RadarClipCheckMode {
   return envEnum("RADAR_CLIP_CHECK", ["off", "shadow", "on"] as const, "shadow");
@@ -839,19 +910,31 @@ function mmss(segundos: number): string {
 }
 
 /**
+ * PURA — os primeiros `max` caracteres do texto, contados por ponto de código:
+ * nunca parte um emoji ao meio. O `slice` de string corta em unidades UTF-16 e
+ * pode deixar meio par substituto no fim (revisão do 2c: um post com emoji na
+ * posição 600 ia para o corpo JSON do pedido com um "\ud83d" solto).
+ */
+function cortaSemPartir(texto: string, max: number): string {
+  // Até `max` unidades UTF-16 também são até `max` pontos de código: nada a cortar.
+  return texto.length <= max ? texto : Array.from(texto).slice(0, max).join("");
+}
+
+/**
  * PURA — o texto do post, pronto para entrar no pedido como DADO: sem quebras
  * de linha nem caracteres de controle, sem as marcas que delimitam o bloco (um
  * post não consegue "fechar" o bloco e escrever fora dele) e com teto de
- * tamanho.
+ * tamanho (sem partir emoji).
  */
 export function sanitizeRadarClipTitle(titulo: string | null | undefined): string {
-  const limpo = String(titulo ?? "")
-    .replace(/\p{Cc}+/gu, " ")
-    .replace(/<{2,}|>{2,}/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, RADAR_CLIP_TITLE_MAX_CHARS)
-    .trim();
+  const limpo = cortaSemPartir(
+    String(titulo ?? "")
+      .replace(/\p{Cc}+/gu, " ")
+      .replace(/<{2,}|>{2,}/g, " ")
+      .replace(/\s+/g, " ")
+      .trim(),
+    RADAR_CLIP_TITLE_MAX_CHARS
+  ).trim();
   return limpo || "(sem texto)";
 }
 
@@ -1043,7 +1126,7 @@ export function parseRadarClipReview(raw: string, frameCount: number): RadarClip
     apelo_visual,
     classe,
     quadro_do_resultado,
-    motivo: (r.motivo ?? "").replace(/\s+/g, " ").trim().slice(0, RADAR_CLIP_REASON_MAX_CHARS),
+    motivo: cortaSemPartir((r.motivo ?? "").replace(/\s+/g, " ").trim(), RADAR_CLIP_REASON_MAX_CHARS),
   };
 }
 
@@ -1073,10 +1156,16 @@ export type RadarClipReviewResult =
  * tolerância, cada 503 do primário (visto em 6 de 13 montagens entre 24/11 e
  * 01/12/2026) devolveria o candidato à fila. O título do post viaja como dado
  * delimitado (buildRadarClipPrompt).
+ *
+ * Revisão do 2c — `opcoes.umaTentativa` (a montagem passa com a flag em
+ * "shadow"; o backtest sempre): UMA requisição ao modelo da conferência, sem
+ * reserva, sem a escada e sem espera — ver chamarJuizDoRadar. Sem a opção vale
+ * a escada (flag em "on").
  */
 export async function reviewRadarClipDetailed(
   frames: ReadonlyArray<RadarClipFrame>,
-  contexto: RadarClipContext
+  contexto: RadarClipContext,
+  opcoes: { umaTentativa?: boolean } = {}
 ): Promise<RadarClipReviewResult> {
   const usados = (frames ?? [])
     .filter((f) => f?.jpeg && f.jpeg.length > 0)
@@ -1108,6 +1197,7 @@ export async function reviewRadarClipDetailed(
     {
       model: RADAR_CLIP_MODEL,
       fallbackModel: radarClipFallbackModel(),
+      umaTentativa: opcoes.umaTentativa === true,
       systemInstruction: system,
       timeoutMs: RADAR_CLIP_REQUEST_TIMEOUT_MS,
       onModel: (nome) => {

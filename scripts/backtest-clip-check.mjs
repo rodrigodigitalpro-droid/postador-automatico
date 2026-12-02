@@ -11,6 +11,19 @@
 // corporativos e as novidades para programador que ficaram entre 10 e 60 de
 // alcance e aprovar os vídeos que passaram de 1.000.
 //
+// Revisão do 2c — o que a rodada de 01/12/2026 ensinou:
+//   • todo tweet-reel do dono com alcance de 1.000 ou mais entra SEMPRE (são a
+//     referência do critério; na de 01/12 ficaram de fora 2 dos 5) e é
+//     conferido PRIMEIRO — se a cota acabar no meio, falta um recente, não um
+//     deles;
+//   • o juiz faz UMA requisição por vídeo, só ao modelo medido (sem reserva e
+//     sem a escada de sobrecarga): a resposta é sempre dele, e a falta de cota
+//     aparece como "sem-cota" em vez de gastar a cota do outro modelo;
+//   • o critério (src/generation/radar-clip-backtest.ts) conta vídeo sem
+//     veredito como NÃO aprovado e diz no fim se a rodada FECHOU. Ligar a flag
+//     pede duas rodadas que fechem, em dias diferentes, com o mesmo modelo e o
+//     mesmo pedido (ver .planning/phases/14-…/14-ESPEC.md, item 2c).
+//
 // SOMENTE LEITURA: no banco só roda SELECT, dentro de uma transação READ ONLY;
 // não grava em tabela nenhuma, não publica, não mexe em candidato. Os vídeos,
 // os quadros e as respostas do juiz ficam numa pasta FORA do repositório
@@ -18,12 +31,13 @@
 //
 // CUSTO: 1 chamada ao Gemini por vídeo, na MESMA cota gratuita da produção —
 // medido em 01/12/2026: 20 requisições por DIA por modelo (a cota volta à
-// meia-noite do Pacífico, 05h de Brasília). Uma rodada de 16 a 18 vídeos gasta
-// quase a cota inteira do modelo escolhido: rode logo depois das 05h e nunca
-// duas rodadas no mesmo dia com o mesmo modelo. A resposta fica guardada por
-// rodada: rodar de novo com a mesma --rodada não gasta chamada. O total de
-// requisições HTTP feitas ao Gemini é impresso no fim e somado em
-// <pasta>/chamadas.json.
+// meia-noite do Pacífico, 05h de Brasília). A produção também gasta dessa cota
+// (a conferência em shadow faz 1 requisição por montagem do dono): rode logo
+// depois das 05h, mantenha a rodada em ~15 vídeos (referências + --extras +
+// --limite) e nunca duas rodadas no mesmo dia com o mesmo modelo. A resposta
+// fica guardada por rodada: rodar de novo com a mesma --rodada não gasta
+// chamada (e completa o que faltou). O total de requisições HTTP feitas ao
+// Gemini é impresso no fim e somado em <pasta>/chamadas.json.
 //
 // Uso (na raiz do repositório; Node 24 — os módulos .ts do motor são importados
 // direto, sem compilar):
@@ -32,10 +46,11 @@
 // Opções:
 //   --db-env=<arquivo>      de onde ler DATABASE_URL (padrão: a variável de ambiente)
 //   --gemini-env=<arquivo>  de onde ler GEMINI_API_KEY (padrão: a variável de ambiente)
-//   --limite=16             quantos reels recentes com alcance medido
+//   --limite=10             quantos reels recentes com alcance medido (além das referências)
 //   --idade-min-h=48        só reels publicados há pelo menos tantas horas
-//   --extras=a1b2,c3d4      começo do id de publicações a incluir além das recentes
-//                           (ex.: as que passaram de 1.000 de alcance)
+//   --extras=a1b2,c3d4      começo do id de publicações a incluir além das recentes e
+//                           das de alcance 1.000 ou mais, que entram sempre (ex.: as de
+//                           alcance 10 a 60 que não entraram no ajuste do pedido)
 //   --dono=<user id>        padrão: VIRAL_RADAR_USER_ID; sem isso, o usuário com
 //                           mais tweet-reels do X publicados
 //   --pasta=<dir>           onde guardar vídeos, quadros e respostas
@@ -66,7 +81,7 @@ const numero = (nome, padrao) => {
   if (!Number.isFinite(n) || n < 0) throw new Error(`--${nome} inválido`);
   return n;
 };
-const LIMITE = Math.floor(numero("limite", 16));
+const LIMITE = Math.floor(numero("limite", 10));
 const IDADE_MIN_H = numero("idade-min-h", 48);
 const EXTRAS = (args.get("extras") ?? "")
   .split(",")
@@ -123,6 +138,9 @@ const { conferirClipeDoRadar, extractClipKeyframes } = await import(
 );
 const { reviewRadarClipDetailed, decideRadarClip, radarClipCheckMode, RADAR_CLIP_MODEL } =
   await import("../src/generation/visual-qa.ts");
+const { criterioDoBacktest, ALCANCE_DE_REFERENCIA } = await import(
+  "../src/generation/radar-clip-backtest.ts"
+);
 const { default: postgres } = await import("postgres");
 
 // ── Contador de chamadas reais ao Gemini ────────────────────────────────────
@@ -164,6 +182,16 @@ async function lerReels() {
         console.log("dono: inferido (o usuário com mais tweet-reels do X publicados)");
       }
       if (!dono) return [];
+      // Revisão do 2c — as REFERÊNCIAS entram sempre e vêm primeiro: todo
+      // tweet-reel do dono com alcance de 1.000 ou mais (o critério manda aprovar
+      // todos) e as publicações de --extras. Com a cota acabando no meio da
+      // rodada, falta um recente, não uma referência.
+      const referencias = await tx.unsafe(
+        `SELECT ${COLUNAS} ${DE_ONDE}
+           AND (p.reach >= $2::int OR p.id LIKE ANY($3::text[]))
+         ORDER BY p.reach DESC`,
+        [dono, ALCANCE_DE_REFERENCIA, EXTRAS.map((prefixo) => `${prefixo}%`)]
+      );
       const recentes = await tx.unsafe(
         `SELECT ${COLUNAS} ${DE_ONDE}
            AND p.published_at < now() - make_interval(hours => $2::int)
@@ -171,18 +199,10 @@ async function lerReels() {
          LIMIT $3::int`,
         [dono, Math.floor(IDADE_MIN_H), LIMITE]
       );
-      const extras = EXTRAS.length
-        ? await tx.unsafe(
-            `SELECT ${COLUNAS} ${DE_ONDE}
-               AND p.id LIKE ANY($2::text[])
-             ORDER BY p.published_at DESC`,
-            [dono, EXTRAS.map((prefixo) => `${prefixo}%`)]
-          )
-        : [];
-      const vistos = new Set(recentes.map((r) => r.id));
+      const vistos = new Set(referencias.map((r) => r.id));
       return [
-        ...recentes.map((r) => ({ ...r, extra: false })),
-        ...extras.filter((r) => !vistos.has(r.id)).map((r) => ({ ...r, extra: true })),
+        ...referencias.map((r) => ({ ...r, extra: true })),
+        ...recentes.filter((r) => !vistos.has(r.id)).map((r) => ({ ...r, extra: false })),
       ];
     });
   } finally {
@@ -251,7 +271,9 @@ async function conferir(reel) {
       const espera = ultimaChamada + PAUSA_S * 1000 - Date.now();
       if (espera > 0) await new Promise((r) => setTimeout(r, espera));
       ultimaChamada = Date.now();
-      const resposta = await reviewRadarClipDetailed(frames, contexto);
+      // UMA requisição, só ao modelo medido (revisão do 2c): sem reserva, a
+      // resposta é sempre dele e a falta de cota não gasta a do outro modelo.
+      const resposta = await reviewRadarClipDetailed(frames, contexto, { umaTentativa: true });
       juizMs = Date.now() - ultimaChamada;
       if (resposta.review) writeFileSync(guardada, JSON.stringify(resposta.review, null, 2));
       return resposta;
@@ -263,7 +285,7 @@ async function conferir(reel) {
 // ── Execução ────────────────────────────────────────────────────────────────
 const reels = await lerReels();
 console.log(
-  `${reels.length} tweet-reels com alcance medido (${reels.filter((r) => r.extra).length} extras) — rodada "${RODADA}", ` +
+  `${reels.length} tweet-reels com alcance medido (${reels.filter((r) => r.extra).length} de referência ou extras) — rodada "${RODADA}", ` +
     `juiz ${RADAR_CLIP_MODEL}, flag RADAR_CLIP_CHECK=${radarClipCheckMode()}${SEM_JUIZ ? ", SEM juiz" : ""}`
 );
 console.log(`pasta de trabalho (fora do repositório): ${PASTA}\n`);
@@ -309,7 +331,7 @@ for (const l of [...linhas].sort((a, b) => b.reel.reach - a.reel.reach)) {
   const r = l.review;
   console.log(
     `| ${[
-      `${l.curto}${l.reel.extra ? " (extra)" : ""}`,
+      `${l.curto}${l.reel.extra ? " (ref.)" : ""}`,
       l.reel.reach,
       r?.classe,
       r?.texto_na_tela,
@@ -332,23 +354,20 @@ for (const l of [...linhas].sort((a, b) => b.reel.reach - a.reel.reach)) {
 }
 
 // ── Critério ────────────────────────────────────────────────────────────────
-const conferidos = linhas.filter((l) => l.review);
-const acimaDeMil = conferidos.filter((l) => l.reel.reach >= 1000);
-const faixaBaixa = conferidos.filter((l) => l.reel.reach >= 10 && l.reel.reach <= 60);
-const lista = (grupo) => grupo.map((l) => `${l.curto} (${l.reel.reach}, ${l.review.classe})`).join(", ") || "—";
+// Revisão do 2c — vídeo sem veredito (sem cota, juiz fora do ar) ou respondido
+// por outro modelo NÃO some da conta: o critério diz quais faltam e se fechou.
+const criterio = criterioDoBacktest(
+  linhas.map((l) => ({
+    curto: l.curto,
+    alcance: Number(l.reel.reach),
+    review: l.review ? { classe: l.review.classe, modelo: l.review.modelo } : null,
+    aprova: l.aprova === true,
+    semVeredito: l.review ? undefined : l.veredito,
+  })),
+  RADAR_CLIP_MODEL
+);
 console.log("\nCritério da especificação (item 2c):");
-console.log(
-  `- alcance acima de 1.000: ${acimaDeMil.filter((l) => l.aprova).length} de ${acimaDeMil.length} aprovados` +
-    ` — dispensados: ${lista(acimaDeMil.filter((l) => !l.aprova))}`
-);
-console.log(
-  `- alcance de 10 a 60: ${faixaBaixa.filter((l) => !l.aprova).length} de ${faixaBaixa.length} dispensados` +
-    ` — aprovados: ${lista(faixaBaixa.filter((l) => l.aprova))}`
-);
-const resto = conferidos.filter((l) => !acimaDeMil.includes(l) && !faixaBaixa.includes(l));
-console.log(
-  `- os outros ${resto.length} (alcance entre 61 e 999): ${resto.filter((l) => l.aprova).length} aprovados, ${resto.filter((l) => !l.aprova).length} dispensados`
-);
+for (const linha of criterio.linhas) console.log(linha);
 
 // ── Chamadas ────────────────────────────────────────────────────────────────
 const arquivoDeChamadas = join(PASTA, "chamadas.json");

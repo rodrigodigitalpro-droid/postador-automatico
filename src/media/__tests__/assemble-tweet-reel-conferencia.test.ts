@@ -340,6 +340,8 @@ describe("fase 14 (2c) — dono, fila automática: o clipe aprovado segue e leva
       jobId: "cand-2c",
       maxSeconds: 300,
       titulo: banco.candidato.title,
+      // flag em "on": vale a escada do item 2a (reserva e esperas)
+      umaTentativa: false,
     });
     // o mesmo arquivo que a legenda e a montagem usam
     expect(mockPrepare.mock.calls[0][0].videoPath).toBe(params.videoPath);
@@ -692,6 +694,23 @@ describe("fase 14 (2c) — RADAR_CLIP_CHECK=shadow: confere, registra e não mud
     expect(r).toEqual({ ok: false, reason: "Pillow ausente" });
     expect(mockPrepare).not.toHaveBeenCalled();
     expect(banco.candidato.status).toBe("failed");
+  });
+
+  // Revisão do 2c — em shadow o resultado só vai para o log: a escada gastaria
+  // até 4 requisições (2 delas na cota diária do gemini-2.5-flash, a da legenda
+  // queimada) e 60 s de espera pagos no timer da large-1x.
+  it.each([
+    ["sem a variável (default)", undefined, true],
+    ["flag em shadow", "shadow", true],
+    ["flag em on", "on", false],
+  ] as const)("%s: uma tentativa só em shadow, a escada só em on", async (_nome, flag, umaTentativa) => {
+    if (flag) process.env.RADAR_CLIP_CHECK = flag;
+    else delete process.env.RADAR_CLIP_CHECK;
+
+    await run(AUTOMATICO);
+
+    expect(mockConferir).toHaveBeenCalledTimes(1);
+    expect(mockConferir.mock.calls[0][0].umaTentativa).toBe(umaTentativa);
   });
 
   it("com a flag em 'on' o log não fala em shadow", async () => {

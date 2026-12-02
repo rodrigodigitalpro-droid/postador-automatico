@@ -493,6 +493,12 @@ export const assembleTweetReel = task({
               maxSeconds: tweetReelMaxSeconds(),
               // Texto de terceiros: entra no pedido como DADO delimitado.
               titulo: candidate.title,
+              // Revisão do 2c — em shadow o resultado só vai para o log: UMA
+              // requisição ao modelo da conferência, sem a reserva (o
+              // gemini-2.5-flash, cuja cota diária é a da legenda queimada) e
+              // sem as esperas de 15 s e 45 s da escada, que esta task pagaria
+              // no timer. Com a flag em "on" vale a escada do item 2a.
+              umaTentativa: modoDaConferencia === "shadow",
             });
 
       // ── Overlay do tweet (card + frase) ───────────────────────────────────

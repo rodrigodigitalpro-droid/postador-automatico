@@ -199,7 +199,26 @@ describe("fase 14 (2c) — o texto do post não consegue sair do bloco de dados"
       "TACA-TACA GANG👵🏻🔥 — ação & reação: 100%!"
     );
   });
+
+  // Revisão do 2c — o corte em unidades UTF-16 deixava meio emoji no fim e o
+  // corpo JSON do pedido levava um "\ud83d" solto.
+  it("o corte dos 600 caracteres nunca parte um emoji ao meio", () => {
+    const limpo = sanitizeRadarClipTitle("a".repeat(599) + "🚀 lançamento");
+    expect(limpo).toBe("a".repeat(599) + "🚀");
+    expect(Array.from(limpo)).toHaveLength(600);
+    expect(semSubstitutoSolto(limpo)).toBe(true);
+    expect(JSON.stringify(limpo)).not.toMatch(/\\ud[89a-f]/i);
+    // o pedido inteiro também sai bem formado
+    const pedido = buildRadarClipPrompt({ titulo: "b".repeat(599) + "🔥🔥", tempos: [0] });
+    expect(semSubstitutoSolto(pedido.user)).toBe(true);
+    expect(pedido.user).toContain("b".repeat(599) + "🔥\nPOST>>>");
+  });
 });
+
+/** Nenhuma metade de par substituto solta (o que o JSON.stringify escaparia como "\udXXX"). */
+function semSubstitutoSolto(s: string): boolean {
+  return !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(s);
+}
 
 // ════════════════════════════════════════════════════════════════════════════
 // 2. A leitura da resposta
@@ -317,6 +336,12 @@ describe("fase 14 (2c) — parseRadarClipReview: leitura tolerante", () => {
     );
     expect(parseRadarClipReview(comoJson({ ...DEMO, motivo: "m".repeat(900) }), 8)?.motivo).toHaveLength(240);
     expect(parseRadarClipReview(comoJson({ ...DEMO, motivo: null }), 8)?.motivo).toBe("");
+  });
+
+  it("motivo cortado nos 240 caracteres sem partir emoji (vai para fail_reason e para o card)", () => {
+    const motivo = parseRadarClipReview(comoJson({ ...DEMO, motivo: "m".repeat(239) + "🤖 robô" }), 8)?.motivo;
+    expect(motivo).toBe("m".repeat(239) + "🤖");
+    expect(semSubstitutoSolto(motivo ?? "")).toBe(true);
   });
 
   it.each([
@@ -898,6 +923,147 @@ describe("fase 14 (2c) — reviewRadarClip: a chamada ao juiz", () => {
       motivo: "erro-api",
     });
     expect(pedidos).toHaveLength(1);
+  });
+
+  // ── Revisão do 2c: o Gemini RECUSA o modelo da conferência ────────────────
+  /** Recusa do Gemini com o `status` do SDK (o formato do GoogleGenerativeAIFetchError). */
+  function recusa(status: 400 | 403 | 404): Error {
+    const detalhe = {
+      400: "[400 Bad Request] Developer instruction is not enabled for models/gemma-3-27b-it",
+      403: "[403 Forbidden] Permission denied on resource project",
+      404: "[404 Not Found] models/gemini-2.5-flash-lite is not found for API version v1beta, or is not supported for generateContent.",
+    }[status];
+    const err = new Error(
+      `[GoogleGenerativeAI Error]: Error fetching from https://generativelanguage.googleapis.com/v1beta/models/x:generateContent: ${detalhe}`
+    ) as Error & { status: number };
+    err.status = status;
+    return err;
+  }
+
+  it.each([404, 403, 400] as const)(
+    "HTTP %s no modelo da conferência (nome errado, aposentado, sem acesso) → UMA tentativa na reserva, com ERRO no log",
+    async (status) => {
+      const erro = vi.spyOn(console, "error").mockImplementation(() => {});
+      sdk((modelo) => (modelo === MODELO_DA_CONFERENCIA ? recusa(status) : comoJson(DEMO)));
+
+      // Antes: "erro-api" na hora → em "on", todo candidato do dono voltava à
+      // fila a cada rodada, sem nada publicado e sem alerta.
+      expect(await reviewRadarClipDetailed(quadros(3), CONTEXTO)).toEqual({
+        review: { ...DEMO, modelo: RESERVA_DA_CONFERENCIA },
+        motivo: null,
+      });
+      expect(pedidos.map((p) => p.modelo)).toEqual([MODELO_DA_CONFERENCIA, RESERVA_DA_CONFERENCIA]);
+      // a mesma requisição, só com o outro modelo
+      expect(pedidos[1].config.systemInstruction).toBe(pedidos[0].config.systemInstruction);
+      expect(pedidos[1].opcoes).toEqual({ timeout: RADAR_CLIP_REQUEST_TIMEOUT_MS });
+      expect(pedidos[1].partes).toEqual(pedidos[0].partes);
+      expect(sleeper).not.toHaveBeenCalled();
+      const erros = erro.mock.calls.map((c) => String(c[0]));
+      expect(erros).toEqual([
+        `[visual-qa] conferência do clipe do radar: o Gemini recusou o modelo ${MODELO_DA_CONFERENCIA} (HTTP ${status}) — confira RADAR_CLIP_CHECK_MODEL; tentando a reserva ${RESERVA_DA_CONFERENCIA} uma vez`,
+      ]);
+    }
+  );
+
+  it("a reserva também recusa → 'erro-api' depois de 2 chamadas, sem espera", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    sdk(() => recusa(404));
+    expect(await reviewRadarClipDetailed(quadros(2), CONTEXTO)).toEqual({ review: null, motivo: "erro-api" });
+    expect(pedidos.map((p) => p.modelo)).toEqual([MODELO_DA_CONFERENCIA, RESERVA_DA_CONFERENCIA]);
+    expect(sleeper).not.toHaveBeenCalled();
+  });
+
+  it("a reserva sem cota do dia depois da recusa → 'sem-cota' (a falta de cota não é do candidato)", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    sdk((modelo) => (modelo === MODELO_DA_CONFERENCIA ? recusa(404) : cotaDiaria()));
+    expect(await reviewRadarClipDetailed(quadros(2), CONTEXTO)).toEqual({ review: null, motivo: "sem-cota" });
+    expect(pedidos).toHaveLength(2);
+  });
+
+  it("recusa da RESERVA (o modelo da conferência já sem cota hoje) não ganha outra tentativa", async () => {
+    const erro = vi.spyOn(console, "error").mockImplementation(() => {});
+    sdk((modelo) => (modelo === MODELO_DA_CONFERENCIA ? cotaDiaria() : recusa(404)));
+    expect(await reviewRadarClipDetailed(quadros(2), CONTEXTO)).toEqual({ review: null, motivo: "erro-api" });
+    expect(pedidos.map((p) => p.modelo)).toEqual([MODELO_DA_CONFERENCIA, RESERVA_DA_CONFERENCIA]);
+    expect(erro).not.toHaveBeenCalled();
+  });
+
+  it("erro com cara de 404 mas sem o status do SDK não chega a este ramo (1 chamada, sem ERRO no log)", async () => {
+    const erro = vi.spyOn(console, "error").mockImplementation(() => {});
+    sdk(() => new Error("[404 Not Found] sem o status do SDK"));
+    expect(await reviewRadarClipDetailed(quadros(2), CONTEXTO)).toEqual({ review: null, motivo: "erro-api" });
+    expect(pedidos).toHaveLength(1);
+    expect(erro).not.toHaveBeenCalled();
+  });
+
+  // ── Revisão do 2c: uma tentativa só (flag em "shadow" e backtest) ─────────
+  describe("umaTentativa: UMA requisição, só ao modelo da conferência", () => {
+    const UMA = { umaTentativa: true } as const;
+
+    it("veredito: 1 chamada ao modelo da conferência, com a requisição de sempre", async () => {
+      sdk(() => comoJson(DEMO));
+      expect(await reviewRadarClipDetailed(quadros(3), CONTEXTO, UMA)).toEqual({
+        review: { ...DEMO, modelo: MODELO_DA_CONFERENCIA },
+        motivo: null,
+      });
+      expect(pedidos).toHaveLength(1);
+      const esperado = buildRadarClipPrompt({ ...CONTEXTO, tempos: [0, 9, 18] });
+      expect(pedidos[0].config).toEqual({
+        model: MODELO_DA_CONFERENCIA,
+        systemInstruction: esperado.system,
+        generationConfig: { responseMimeType: "application/json", temperature: 0 },
+      });
+      expect(pedidos[0].opcoes).toEqual({ timeout: RADAR_CLIP_REQUEST_TIMEOUT_MS });
+    });
+
+    it("503: nem reserva nem espera → 'erro-api' (a escada gastaria até 4 requisições e 60 s)", async () => {
+      sdk((modelo) => (modelo === RESERVA_DA_CONFERENCIA ? comoJson(DEMO) : sobrecarga()));
+      expect(await reviewRadarClipDetailed(quadros(2), CONTEXTO, UMA)).toEqual({
+        review: null,
+        motivo: "erro-api",
+      });
+      expect(pedidos.map((p) => p.modelo)).toEqual([MODELO_DA_CONFERENCIA]);
+      expect(sleeper).not.toHaveBeenCalled();
+    });
+
+    it("cota DIÁRIA do modelo da conferência → 'sem-cota', sem gastar a cota da reserva", async () => {
+      sdk((modelo) => (modelo === RESERVA_DA_CONFERENCIA ? comoJson(DEMO) : cotaDiaria()));
+      expect(await reviewRadarClipDetailed(quadros(2), CONTEXTO, UMA)).toEqual({
+        review: null,
+        motivo: "sem-cota",
+      });
+      expect(pedidos.map((p) => p.modelo)).toEqual([MODELO_DA_CONFERENCIA]);
+    });
+
+    it("429 por minuto → 'erro-api' sem esperar os 45 s", async () => {
+      sdk(() => new Error("[GoogleGenerativeAI Error]: [429 Too Many Requests] quota exceeded"));
+      expect(await reviewRadarClipDetailed(quadros(2), CONTEXTO, UMA)).toEqual({
+        review: null,
+        motivo: "erro-api",
+      });
+      expect(pedidos).toHaveLength(1);
+      expect(sleeper).not.toHaveBeenCalled();
+    });
+
+    it("HTTP 404: o ERRO pedindo para conferir RADAR_CLIP_CHECK_MODEL sai no log, sem tentar a reserva", async () => {
+      const erro = vi.spyOn(console, "error").mockImplementation(() => {});
+      sdk((modelo) => (modelo === MODELO_DA_CONFERENCIA ? recusa(404) : comoJson(DEMO)));
+      expect(await reviewRadarClipDetailed(quadros(2), CONTEXTO, UMA)).toEqual({
+        review: null,
+        motivo: "erro-api",
+      });
+      expect(pedidos.map((p) => p.modelo)).toEqual([MODELO_DA_CONFERENCIA]);
+      expect(erro.mock.calls.map((c) => String(c[0]))).toEqual([
+        `[visual-qa] conferência do clipe do radar: o Gemini recusou o modelo ${MODELO_DA_CONFERENCIA} (HTTP 404) — confira RADAR_CLIP_CHECK_MODEL`,
+      ]);
+    });
+
+    it("umaTentativa: false é a escada (o mesmo 503 chega à reserva)", async () => {
+      sdk((modelo) => (modelo === RESERVA_DA_CONFERENCIA ? comoJson(DEMO) : sobrecarga()));
+      const r = await reviewRadarClipDetailed(quadros(2), CONTEXTO, { umaTentativa: false });
+      expect(r.review?.modelo).toBe(RESERVA_DA_CONFERENCIA);
+      expect(pedidos.map((p) => p.modelo)).toEqual([MODELO_DA_CONFERENCIA, RESERVA_DA_CONFERENCIA]);
+    });
   });
 });
 
