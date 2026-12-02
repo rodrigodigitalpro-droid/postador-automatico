@@ -12,7 +12,8 @@
 //
 // Revisão do 2a — na legenda queimada, "sem fala" dito pela reserva no lugar do
 // primário sobrecarregado NÃO libera o reel: a transcrição de áudio foi medida
-// no modelo primário (M-240) e o "sem fala" da reserva nunca foi medido.
+// no modelo primário (M-240) e o "sem fala" da reserva nunca foi medido. Desde a
+// revisão do 2d, nem no lugar do primário sem cota.
 //
 // Fase 14 (2d) — a reserva da legenda queimada é a PRÓPRIA dela
 // (GEMINI_TRANSCRIBE_FALLBACK_MODEL, default gemini-3.1-flash-lite); os outros
@@ -239,7 +240,8 @@ describe("fase 14 (2a) — o caminho do radar tolera 503 do Gemini", () => {
   // sincronia, em clipes com fala). Com a tolerância, a reserva responde na
   // hora a cada 503 do primário; se ela disser "sem fala" para um clipe com
   // fala em inglês, o reel iria ao ar sem legenda. Antes do 2a esse mesmo 503
-  // dava "falhou" e o reel ficava segurado.
+  // dava "falhou" e o reel ficava segurado. Revisão do 2d: vale também quando
+  // a reserva responde por COTA do primário.
   describe("legenda queimada: 'sem fala' só vale vindo do modelo medido", () => {
     const SEM_FALA = JSON.stringify({ segments: [] });
     const esperas = () => sleeper.mock.calls.map(([ms]) => ms);
@@ -328,26 +330,45 @@ describe("fase 14 (2a) — o caminho do radar tolera 503 do Gemini", () => {
       expect(esperas()).toEqual([15_000]);
     });
 
-    it("reserva alcançada por COTA (caminho que já existia): o 'sem fala' dela continua valendo", async () => {
+    // Revisão do 2d — a regra vale também quando quem tirou o primário foi a
+    // COTA: com a reserva da legenda em pool próprio (2d), ela responde nesse
+    // caminho, e o "sem fala" dela continua sem medida.
+    it("reserva alcançada por COTA: o 'sem fala' dela também não vale (revisão do 2d)", async () => {
       sdk((model) => (model === RESERVA_DA_LEGENDA ? SEM_FALA : cota()));
-      expect(await transcreverFalaDoClipe(AUDIO, "audio/flac")).toEqual({ kind: "sem-fala" });
+      const r = await transcreverFalaDoClipe(AUDIO, "audio/flac");
+      expect(r.kind).toBe("falhou");
+      if (r.kind === "falhou") {
+        expect(r.motivo).toContain(RESERVA_DA_LEGENDA);
+        expect(r.motivo).toContain("sem cota");
+      }
       expect(chamadas).toEqual([TRANSCRIBE_MODEL, TRANSCRIBE_MODEL, RESERVA_DA_LEGENDA]);
       expect(esperas()).toEqual([45_000]);
     });
 
-    it("primário sem cota hoje + reserva com um soluço de sobrecarga: o 'sem fala' da reserva vale (quem tirou o primário foi a cota)", async () => {
+    it("primário sem cota hoje + reserva com um soluço de sobrecarga: o 'sem fala' da reserva também não vale (revisão do 2d)", async () => {
       let recusasDaReserva = 1;
       sdk((model) => {
         if (model !== RESERVA_DA_LEGENDA) return cotaDiaria();
         return recusasDaReserva-- > 0 ? sobrecarga() : SEM_FALA;
       });
-      expect(await transcreverFalaDoClipe(AUDIO, "audio/flac")).toEqual({ kind: "sem-fala" });
+      expect((await transcreverFalaDoClipe(AUDIO, "audio/flac")).kind).toBe("falhou");
       expect(chamadas).toEqual([
         TRANSCRIBE_MODEL,
         RESERVA_DA_LEGENDA,
         RESERVA_DA_LEGENDA,
       ]);
       expect(esperas()).toEqual([15_000]);
+    });
+
+    it("montagem com o primário sem cota o dia todo: a reserva diz 'sem fala' nas 2 tentativas → reel SEGURADO e o candidato volta à fila (revisão do 2d)", async () => {
+      sdk((model) => (model === RESERVA_DA_LEGENDA ? SEM_FALA : cotaDiaria()));
+      const veredito = await legendaDaMontagem();
+      expect(veredito.kind).toBe("falhou");
+      expect(deveSegurarSemLegenda(veredito, true)).toBe(true);
+      // Sem `causa`: falha passageira (o primário volta a ter cota amanhã).
+      expect(veredito.kind === "falhou" && veredito.causa).toBeFalsy();
+      // A 2ª tentativa vai direto à reserva: o primário está no disjuntor do M-222.
+      expect(chamadas).toEqual([TRANSCRIBE_MODEL, RESERVA_DA_LEGENDA, RESERVA_DA_LEGENDA]);
     });
 
     it("cota e DEPOIS sobrecarga no primário: o 'sem fala' da reserva não vale", async () => {

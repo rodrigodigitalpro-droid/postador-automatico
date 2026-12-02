@@ -4,9 +4,10 @@
  * Texto na tela do que é FALADO no clipe do X (sem narração — decisão do dono).
  * A tradução vem de UMA chamada Gemini (src/generation/tweet-reel-transcript.ts);
  * aqui fica o resto, quase tudo PURO e testável:
- *   • wrapSubtitleLines / segmentsToCues — quebra em linhas de ≤ 34 caracteres
- *     e no máximo 2 linhas por tela (texto maior vira telas consecutivas, com o
- *     tempo dividido pela proporção de caracteres);
+ *   • wrapSubtitleLines / splitSubtitleScreens / segmentsToCues — quebra em
+ *     linhas de ≤ 34 caracteres e no máximo 2 linhas por tela (texto maior vira
+ *     telas consecutivas, com as palavras repartidas por igual e o tempo
+ *     dividido pela proporção de caracteres);
  *   • subtitleLayout — posição dentro da ÁREA SEGURA do Reels 1080x1920
  *     (nada acima de y=230 nem abaixo de y=1440; 230 px livres à direita para
  *     os botões do Instagram), sempre abaixo do card/frase do topo;
@@ -249,8 +250,8 @@ const BOTTOM_MARGIN = 8;
 
 /**
  * PURA — quebra o texto em linhas de no máximo `maxChars` (por palavra;
- * palavra maior que a linha é partida). Devolve TODAS as linhas — quem agrupa
- * em telas de 2 é o segmentsToCues.
+ * palavra maior que a linha é partida). Devolve TODAS as linhas — quem reparte
+ * em telas de 2 é o splitSubtitleScreens.
  */
 export function wrapSubtitleLines(
   text: string,
@@ -304,10 +305,95 @@ export function balanceTwoLines(
   return best;
 }
 
+/** As linhas de uma tela: 2 linhas são equilibradas (balanceTwoLines). */
+function screenLines(lines: string[], maxChars: number): string[] {
+  return lines.length === 2 ? balanceTwoLines(lines, maxChars) : lines;
+}
+
+/**
+ * PURA — o texto de um segmento repartido em telas de até SUBTITLE_MAX_LINES
+ * linhas de no máximo `maxChars` (devolve as linhas de cada tela).
+ *
+ * Texto que cabe numa tela sai como sempre: 1 linha, ou 2 equilibradas. Texto
+ * maior vira o MESMO número de telas da quebra gulosa (as linhas de 2 em 2), mas
+ * com as palavras repartidas por igual: a menor tela fica com o máximo de
+ * caracteres possível (empate: a maior com o mínimo). Revisão do 2d — de 2 em 2,
+ * um número ímpar de linhas deixava a última tela com 1 linha, às vezes 1
+ * palavra, e o tempo pela proporção de caracteres a fazia piscar: 73 caracteres
+ * em 8 s davam 7,2 s para 65 caracteres e 0,8 s para "código." (0,4 s num
+ * segmento de 4 s). A reserva da legenda (gemini-3.1-flash-lite) devolve
+ * segmentos de até 11 s e acima de 80 caracteres, e o primário passa de 2
+ * linhas a partir de ~69 caracteres.
+ */
+export function splitSubtitleScreens(
+  text: string,
+  maxChars: number = SUBTITLE_MAX_LINE_CHARS
+): string[][] {
+  const lines = wrapSubtitleLines(text, maxChars);
+  const telas = Math.ceil(lines.length / SUBTITLE_MAX_LINES);
+  if (telas <= 1) return lines.length === 0 ? [] : [screenLines(lines, maxChars)];
+
+  // As palavras da quebra gulosa (palavra maior que a linha já veio partida).
+  const words = lines.join(" ").split(" ").filter(Boolean);
+  const m = words.length;
+  const acc = [0];
+  for (const w of words) acc.push(acc[acc.length - 1] + w.length);
+  /** Caracteres das palavras [i, j), com os espaços. */
+  const chars = (i: number, j: number) => acc[j] - acc[i] + (j - i - 1);
+  const cabe = (i: number, j: number) =>
+    chars(i, j) <= SUBTITLE_MAX_LINES * (maxChars + 1) &&
+    wrapSubtitleLines(words.slice(i, j).join(" "), maxChars).length <= SUBTITLE_MAX_LINES;
+
+  // melhor[k][j]: as j primeiras palavras em k telas — menor e maior tela, e
+  // onde começa a última. A quebra gulosa é uma das partições possíveis, então
+  // sempre há resposta e a menor tela nunca fica menor que a dela.
+  type Melhor = { min: number; max: number; inicio: number };
+  const melhor: (Melhor | null)[][] = Array.from({ length: telas + 1 }, () =>
+    new Array<Melhor | null>(m + 1).fill(null)
+  );
+  melhor[0][0] = { min: Number.POSITIVE_INFINITY, max: 0, inicio: 0 };
+  for (let k = 1; k <= telas; k++) {
+    for (let j = k; j <= m; j++) {
+      for (let i = k - 1; i < j; i++) {
+        const antes = melhor[k - 1][i];
+        if (!antes || !cabe(i, j)) continue;
+        const c = chars(i, j);
+        const cand = { min: Math.min(antes.min, c), max: Math.max(antes.max, c), inicio: i };
+        const atual = melhor[k][j];
+        if (!atual || cand.min > atual.min || (cand.min === atual.min && cand.max < atual.max)) {
+          melhor[k][j] = cand;
+        }
+      }
+    }
+  }
+
+  const fins: number[] = [];
+  for (let k = telas, j = m; k > 0; k--) {
+    const passo = melhor[k][j];
+    if (!passo) {
+      // Inalcançável (a quebra gulosa sempre serve); por garantia, ela mesma.
+      const pares: string[][] = [];
+      for (let i = 0; i < lines.length; i += SUBTITLE_MAX_LINES) {
+        pares.push(screenLines(lines.slice(i, i + SUBTITLE_MAX_LINES), maxChars));
+      }
+      return pares;
+    }
+    fins.unshift(j);
+    j = passo.inicio;
+  }
+  let inicio = 0;
+  return fins.map((fim) => {
+    const tela = screenLines(wrapSubtitleLines(words.slice(inicio, fim).join(" "), maxChars), maxChars);
+    inicio = fim;
+    return tela;
+  });
+}
+
 /**
  * PURA — segmentos do Gemini → telas de legenda.
  *
- * Cada segmento vira 1+ telas de até SUBTITLE_MAX_LINES linhas; quando vira
+ * Cada segmento vira 1+ telas de até SUBTITLE_MAX_LINES linhas
+ * (splitSubtitleScreens, com as palavras repartidas por igual); quando vira
  * mais de uma, o tempo é repartido pela proporção de caracteres (a fala de
  * texto maior dura mais). Telas que começam depois de `maxSeconds` (o reel foi
  * cortado no teto) somem; a que atravessa o teto é encurtada.
@@ -318,13 +404,8 @@ export function segmentsToCues(
 ): SubtitleCue[] {
   const cues: SubtitleCue[] = [];
   for (const seg of segments) {
-    const lines = wrapSubtitleLines(seg.text);
-    if (lines.length === 0 || !(seg.end > seg.start)) continue;
-    const groups: string[][] = [];
-    for (let i = 0; i < lines.length; i += SUBTITLE_MAX_LINES) {
-      const g = lines.slice(i, i + SUBTITLE_MAX_LINES);
-      groups.push(g.length === 2 ? balanceTwoLines(g) : g);
-    }
+    const groups = splitSubtitleScreens(seg.text);
+    if (groups.length === 0 || !(seg.end > seg.start)) continue;
     const total = groups.reduce((n, g) => n + g.join(" ").length, 0) || 1;
     const dur = seg.end - seg.start;
     let t = seg.start;

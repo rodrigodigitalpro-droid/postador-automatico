@@ -19,13 +19,16 @@
 // O que este arquivo trava:
 //   1. a legenda queimada usa a reserva PRÓPRIA (GEMINI_TRANSCRIBE_FALLBACK_MODEL,
 //      default gemini-3.1-flash-lite) nos dois caminhos que chegam à reserva:
-//      sobrecarga (2a) e cota (M-222); a regra do "sem fala" do 2a continua
-//      (o primaryFirst e o resto da regra estão em gemini-overload-callers);
+//      sobrecarga (2a) e cota (M-222); a regra do "sem fala" do 2a continua e,
+//      desde a revisão do 2d, vale também no caminho de cota (o primaryFirst e
+//      o resto da regra estão em gemini-overload-callers);
 //   2. a env: outro modelo, volta ao comportamento de antes e "" (sem reserva);
 //   3. ninguém mais muda de reserva: legenda do post, juiz da descoberta,
 //      conferência visual do clipe, transcrição do talking-head e geração de
 //      clientes;
-//   4. os segmentos longos da reserva viram telas legíveis (segmentsToCues).
+//   4. os segmentos longos da reserva viram telas legíveis (segmentsToCues);
+//   5. revisão do 2d: a reserva que o Gemini RECUSA (400/403/404) sai no log
+//      como erro e não deixa a legenda pior que sem reserva.
 //
 // SDK do Gemini mockado (padrão do gemini-overload-callers): nenhuma chamada
 // real, nenhum ffmpeg, nenhum Python.
@@ -94,6 +97,24 @@ function cotaDiaria(): Error {
       violations: [{ quotaId: "GenerateRequestsPerDayPerProjectPerModel-FreeTier" }],
     },
   ];
+  return err;
+}
+
+/**
+ * Recusa do Gemini (revisão do 2d), no formato do GoogleGenerativeAIFetchError:
+ * `status` numérico e a mensagem da API — 404 é o que volta para um modelo com
+ * nome errado ou aposentado.
+ */
+function recusa(status: 400 | 403 | 404, modelo: string = MODELO_RESERVA_DA_LEGENDA_PADRAO): Error {
+  const textos = {
+    400: "[400 Bad Request] Request contains an invalid argument.",
+    403: "[403 Forbidden] The caller does not have permission",
+    404: `[404 Not Found] models/${modelo} is not found for API version v1beta, or is not supported for generateContent. Call ListModels to see the list of available models and their supported methods.`,
+  };
+  const err = new Error(
+    `[GoogleGenerativeAI Error]: Error fetching from https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent: ${textos[status]}`
+  ) as Error & { status: number };
+  err.status = status;
   return err;
 }
 
@@ -235,11 +256,28 @@ describe("fase 14 (2d) — a legenda queimada tem reserva própria", () => {
     expect(chamadas).toEqual([TRANSCRIBE_MODEL, RESERVA]);
   });
 
-  it("regra do 2a: a reserva alcançada pela cota continua valendo com 'sem fala' (M-222, como antes)", async () => {
-    sdk((model) => (model === RESERVA ? SEM_FALA : cotaDiaria()));
-    expect(await transcreverFalaDoClipe(AUDIO, "audio/flac")).toEqual({ kind: "sem-fala" });
-    expect(chamadas).toEqual([TRANSCRIBE_MODEL, RESERVA]);
-  });
+  // Revisão do 2d — antes, a reserva da cota era a geral, cuja cota diária a
+  // geração de clientes também gasta: sem cota nela, a legenda falhava e o
+  // candidato voltava à fila. Com o pool próprio, ela responde, e o "sem fala"
+  // dela (nunca medido) liberava o reel ou encerrava o candidato.
+  it.each([
+    ["cota diária", cotaDiaria, [TRANSCRIBE_MODEL, RESERVA], []],
+    ["cota por minuto", cota, [TRANSCRIBE_MODEL, TRANSCRIBE_MODEL, RESERVA], [45_000]],
+  ] as const)(
+    "revisão do 2d: a reserva alcançada pela %s também não libera o reel com 'sem fala' → 'falhou'",
+    async (_nome, erro, sequencia, esperado) => {
+      sdk((model) => (model === RESERVA ? SEM_FALA : erro()));
+      const r = await transcreverFalaDoClipe(AUDIO, "audio/flac");
+      expect(r).toEqual({
+        kind: "falhou",
+        motivo:
+          `${RESERVA} respondeu "sem fala" no lugar do ${TRANSCRIBE_MODEL}, que estava sem cota — ` +
+          'o "sem fala" da reserva não foi medido; veredito não confirmado',
+      });
+      expect(chamadas).toEqual(sequencia);
+      expect(esperas()).toEqual(esperado);
+    }
+  );
 });
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -544,14 +582,21 @@ describe("fase 14 (2d) — segmentos longos da reserva → telas legíveis", () 
       expect(c.lines.length).toBeGreaterThanOrEqual(1);
       expect(c.lines.length).toBeLessThanOrEqual(2);
       for (const linha of c.lines) expect(linha.length).toBeLessThanOrEqual(SUBTITLE_MAX_LINE_CHARS);
-      // Nenhuma tela pisca: fica pelo menos 1 s.
-      expect(c.end - c.start).toBeGreaterThanOrEqual(1);
     }
 
     for (const s of r.segments) {
       const telas = doSegmento(veredito.cues, s);
       // Segmento acima de 80 caracteres não cabe numa tela de 2 linhas.
       expect(telas.length).toBeGreaterThanOrEqual(2);
+      // Nenhuma tela pisca (revisão do 2d): as palavras são repartidas por
+      // igual entre as telas, então cada uma fica perto da média do segmento —
+      // aqui, de 3,3 s a 5,7 s. De 2 em 2 linhas, sobraria 1 linha na última
+      // tela sempre que o número de linhas fosse ímpar.
+      const media = (s.end - s.start) / telas.length;
+      for (const c of telas) {
+        expect(c.end - c.start).toBeGreaterThanOrEqual(1);
+        expect(c.end - c.start).toBeGreaterThanOrEqual(0.75 * media);
+      }
       // O texto inteiro, na ordem, sem cortar nem repetir.
       expect(telas.flatMap((c) => c.lines).join(" ")).toBe(s.text);
       // As telas cobrem o segmento de ponta a ponta, uma emendada na outra.
@@ -568,6 +613,32 @@ describe("fase 14 (2d) — segmentos longos da reserva → telas legíveis", () 
     }
   });
 
+  // Revisão do 2d — o caso que a fixture acima não pegava: um segmento que passa
+  // de 2 linhas por pouco. De 2 em 2 linhas, "código." ficava sozinho na 2ª
+  // tela, por 0,78 s (segmento de 8 s, o formato da reserva) ou 0,39 s (4 s).
+  it.each([
+    ["00:08", 8],
+    ["00:04", 4],
+  ] as const)(
+    "segmento que passa de 2 linhas por pouco (73 caracteres até %s): 2 telas parecidas, nenhuma pisca",
+    async (fim, segundos) => {
+      const texto = "Você mostra a tarefa uma vez e o robô consegue repetir sem nenhum código.";
+      const resposta = JSON.stringify({ segments: [{ start: "00:00", end: fim, text: texto }] });
+      sdk((model) => (model === RESERVA ? resposta : sobrecarga()));
+      const veredito = await legendaDaMontagem();
+      expect(veredito.kind).toBe("legendas");
+      if (veredito.kind !== "legendas") return;
+      expect(veredito.cues).toHaveLength(2);
+      expect(veredito.cues.flatMap((c) => c.lines).join(" ")).toBe(texto);
+      for (const c of veredito.cues) {
+        expect(c.lines.length).toBeLessThanOrEqual(2);
+        expect(c.end - c.start).toBeGreaterThanOrEqual(1);
+        expect(c.end - c.start).toBeGreaterThanOrEqual(0.4 * segundos);
+      }
+      expect(veredito.cues[1].lines).not.toEqual(["código."]);
+    }
+  );
+
   it("o corte do reel no meio de um segmento longo: some o que passa do teto e a tela que atravessa termina nele", async () => {
     sdk((model) => (model === RESERVA ? RESPOSTA_DA_RESERVA : sobrecarga()));
     const inteiro = await legendaDaMontagem(300);
@@ -576,11 +647,134 @@ describe("fase 14 (2d) — segmentos longos da reserva → telas legíveis", () 
     expect(veredito.kind).toBe("legendas");
     if (inteiro.kind !== "legendas" || veredito.kind !== "legendas") return;
     const antesDoCorte = inteiro.cues.filter((c) => c.start < 30);
-    // O corte cai no meio de uma tela (a 1ª do último segmento, de 27 s a ~32,8 s).
+    // O corte cai no meio de uma tela (a 1ª do último segmento, de 27 s a ~31,6 s).
     expect(antesDoCorte[antesDoCorte.length - 1].end).toBeGreaterThan(30);
     expect(veredito.cues).toHaveLength(antesDoCorte.length);
     expect(veredito.cues.every((c) => c.start < 30 && c.end <= 30)).toBe(true);
     expect(veredito.cues[veredito.cues.length - 1].end).toBe(30);
     expect(veredito.cues.slice(0, -1)).toEqual(antesDoCorte.slice(0, -1));
+  });
+});
+
+// ════════════════════════════════════════════════════════════════════════════
+// 5. Revisão do 2d — a reserva que o Gemini RECUSA (400/403/404)
+// ════════════════════════════════════════════════════════════════════════════
+// O default novo só foi conferido com a chave local. Se a API recusar o nome no
+// Trigger.dev (modelo aposentado ou renomeado, sem acesso), a escada do 2a
+// propaga a recusa na hora: com o primário sobrecarregado, a legenda ficava
+// PIOR que sem reserva (sem reserva, o primário tem a vez de novo depois de
+// 15 s e de 45 s) — e nenhum erro no log apontava a env.
+describe("revisão do 2d — reserva recusada pelo Gemini", () => {
+  /** O console.error da recusa (o beforeEach do arquivo já o silencia). */
+  const errosNoLog = () =>
+    vi.mocked(console.error).mock.calls.map((args) => args.map(String).join(" "));
+
+  /** O primário recusa por sobrecarga as N primeiras vezes e depois responde `depois`. */
+  const primarioRecusa = (vezes: number, depois: string) => {
+    let faltam = vezes;
+    return () => (faltam-- > 0 ? sobrecarga() : depois);
+  };
+
+  it.each([400, 403, 404] as const)(
+    "primário 503 → reserva HTTP %i → erro no log pedindo a env → o primário de novo → legendas",
+    async (status) => {
+      const primario = primarioRecusa(1, LEGENDAS);
+      sdk((model) => (model === RESERVA ? recusa(status) : primario()));
+      expect(await transcreverFalaDoClipe(AUDIO, "audio/flac")).toEqual(LEGENDADO);
+      expect(chamadas).toEqual([TRANSCRIBE_MODEL, RESERVA, TRANSCRIBE_MODEL]);
+      expect(errosNoLog()).toEqual([
+        `[tweet-reel-transcript] o Gemini recusou a reserva da legenda ${RESERVA} (HTTP ${status}) — confira GEMINI_TRANSCRIBE_FALLBACK_MODEL; tentando de novo só o ${TRANSCRIBE_MODEL}, com as esperas de 15 s e 45 s`,
+      ]);
+    }
+  );
+
+  it("primário 503 → reserva 404 → primário 503 → 15 s → o primário responde → legendas", async () => {
+    const primario = primarioRecusa(2, LEGENDAS);
+    sdk((model) => (model === RESERVA ? recusa(404) : primario()));
+    expect(await transcreverFalaDoClipe(AUDIO, "audio/flac")).toEqual(LEGENDADO);
+    expect(chamadas).toEqual([TRANSCRIBE_MODEL, RESERVA, TRANSCRIBE_MODEL, TRANSCRIBE_MODEL]);
+    expect(esperas()).toEqual([15_000]);
+  });
+
+  it("primário sempre 503 + reserva 404: as esperas de 15 s e 45 s no primário, e só então 'falhou' com o erro dele", async () => {
+    sdk((model) => (model === RESERVA ? recusa(404) : sobrecarga()));
+    const r = await transcreverFalaDoClipe(AUDIO, "audio/flac");
+    expect(r.kind).toBe("falhou");
+    if (r.kind === "falhou") {
+      expect(r.motivo.startsWith(`${TRANSCRIBE_MODEL}: `)).toBe(true);
+      expect(r.motivo).toContain("503");
+    }
+    expect(chamadas).toEqual([
+      TRANSCRIBE_MODEL,
+      RESERVA,
+      TRANSCRIBE_MODEL,
+      TRANSCRIBE_MODEL,
+      TRANSCRIBE_MODEL,
+    ]);
+    expect(esperas()).toEqual([15_000, 45_000]);
+  });
+
+  it("reserva quebrada nunca fica pior que sem reserva: com o mesmo 503 passageiro no primário, as duas saem com legendas", async () => {
+    // A medição da revisão: sem reserva → [primário, 15 s, primário] e legendas;
+    // com a reserva quebrada, antes da correção → [primário, reserva] e "falhou".
+    process.env.GEMINI_TRANSCRIBE_FALLBACK_MODEL = "";
+    let primario = primarioRecusa(1, LEGENDAS);
+    sdk((model) => (model === RESERVA ? recusa(404) : primario()));
+    expect(await transcreverFalaDoClipe(AUDIO, "audio/flac")).toEqual(LEGENDADO);
+    expect(chamadas).toEqual([TRANSCRIBE_MODEL, TRANSCRIBE_MODEL]);
+
+    chamadas = [];
+    resetQuotaCircuit();
+    delete process.env.GEMINI_TRANSCRIBE_FALLBACK_MODEL;
+    primario = primarioRecusa(1, LEGENDAS);
+    expect(await transcreverFalaDoClipe(AUDIO, "audio/flac")).toEqual(LEGENDADO);
+    expect(chamadas).toEqual([TRANSCRIBE_MODEL, RESERVA, TRANSCRIBE_MODEL]);
+  });
+
+  it("'sem fala' do primário, depois da recusa da reserva, vale", async () => {
+    const primario = primarioRecusa(1, SEM_FALA);
+    sdk((model) => (model === RESERVA ? recusa(404) : primario()));
+    expect(await transcreverFalaDoClipe(AUDIO, "audio/flac")).toEqual({ kind: "sem-fala" });
+    expect(chamadas).toEqual([TRANSCRIBE_MODEL, RESERVA, TRANSCRIBE_MODEL]);
+  });
+
+  it("outro modelo na env, recusado: o erro no log é o dele", async () => {
+    const OUTRA = "gemini-que-nao-existe";
+    process.env.GEMINI_TRANSCRIBE_FALLBACK_MODEL = OUTRA;
+    const primario = primarioRecusa(1, LEGENDAS);
+    sdk((model) => (model === OUTRA ? recusa(404, OUTRA) : primario()));
+    expect(await transcreverFalaDoClipe(AUDIO, "audio/flac")).toEqual(LEGENDADO);
+    expect(chamadas).toEqual([TRANSCRIBE_MODEL, OUTRA, TRANSCRIBE_MODEL]);
+    expect(errosNoLog()).toHaveLength(1);
+    expect(errosNoLog()[0]).toContain(`reserva da legenda ${OUTRA} (HTTP 404)`);
+  });
+
+  it("caminho de cota: a recusa sai no log, sem refazer — sem reserva a chamada também falharia", async () => {
+    sdk((model) => (model === RESERVA ? recusa(404) : cotaDiaria()));
+    const r = await transcreverFalaDoClipe(AUDIO, "audio/flac");
+    expect(r.kind).toBe("falhou");
+    if (r.kind === "falhou") expect(r.motivo).toContain(`${RESERVA}: `);
+    expect(chamadas).toEqual([TRANSCRIBE_MODEL, RESERVA]);
+    expect(sleeper).not.toHaveBeenCalled();
+    expect(errosNoLog()).toEqual([
+      `[tweet-reel-transcript] o Gemini recusou a reserva da legenda ${RESERVA} (HTTP 404) — confira GEMINI_TRANSCRIBE_FALLBACK_MODEL`,
+    ]);
+  });
+
+  it("erro da reserva que não é recusa (sem status HTTP) continua propagando na hora, sem erro no log (regra do 2a)", async () => {
+    sdk((model) =>
+      model === RESERVA ? new Error("resposta cortada no meio do JSON") : sobrecarga()
+    );
+    expect((await transcreverFalaDoClipe(AUDIO, "audio/flac")).kind).toBe("falhou");
+    expect(chamadas).toEqual([TRANSCRIBE_MODEL, RESERVA]);
+    expect(sleeper).not.toHaveBeenCalled();
+    expect(errosNoLog()).toEqual([]);
+  });
+
+  it("primário recusado (o GEMINI_TRANSCRIBE_MODEL errado) não é caso da reserva: 'falhou' na hora, sem erro da reserva no log", async () => {
+    sdk((model) => (model === RESERVA ? LEGENDAS : recusa(404, TRANSCRIBE_MODEL)));
+    expect((await transcreverFalaDoClipe(AUDIO, "audio/flac")).kind).toBe("falhou");
+    expect(chamadas).toEqual([TRANSCRIBE_MODEL]);
+    expect(errosNoLog()).toEqual([]);
   });
 });

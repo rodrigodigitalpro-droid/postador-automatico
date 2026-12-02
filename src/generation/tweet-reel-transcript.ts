@@ -43,10 +43,21 @@
 // geral do motor (gemini-2.5-flash-lite) foi medida contra o Whisper local e
 // atrasava a legenda até ~8 s; a nova fica no tempo do primário.
 //
+// Revisão do 2d — com pool próprio, a reserva passou a responder também no
+// caminho de COTA, e o "sem fala" dela continua sem medida: agora ele não libera
+// o reel em caminho nenhum. E a reserva que o Gemini RECUSA (400/403/404: nome
+// errado, modelo aposentado, sem acesso) não pode deixar a legenda pior que sem
+// reserva — ver transcreverFalaDoClipe.
+//
 // Nunca lança: todo erro vira { kind: "falhou", motivo }.
-import { GoogleGenerativeAI } from "@google/generative-ai";
+import { GoogleGenerativeAI, type GenerateContentResult } from "@google/generative-ai";
 import { z } from "zod";
-import { isOverloadError, withModelFallback } from "./model-fallback.js";
+import {
+  isOverloadError,
+  isQuotaError,
+  withModelFallback,
+  type ModelFallbackOptions,
+} from "./model-fallback.js";
 
 /** Um trecho de fala já traduzido, em SEGUNDOS relativos ao início do clipe. */
 export interface SubtitleSegment {
@@ -288,10 +299,30 @@ export const MODELO_RESERVA_DA_LEGENDA_PADRAO = "gemini-3.1-flash-lite";
  * conferência visual do clipe e a geração de clientes seguem com a reserva
  * geral (GEMINI_FALLBACK_MODEL); a transcrição do talking-head (gemini-client)
  * segue sem reserva. "" = sem reserva (só o primário, com as esperas); com o
- * valor da reserva geral (gemini-2.5-flash-lite), a chamada é a de antes do 2d.
+ * valor da reserva geral (gemini-2.5-flash-lite), a sequência de chamadas e
+ * esperas é a de antes do 2d (o "sem fala" da reserva, desde a revisão do 2d,
+ * não libera o reel em caminho nenhum — ver transcreverFalaDoClipe).
  */
 export function modeloReservaDaLegenda(): string {
   return (process.env.GEMINI_TRANSCRIBE_FALLBACK_MODEL ?? MODELO_RESERVA_DA_LEGENDA_PADRAO).trim();
+}
+
+/** A escada do item 2a na legenda queimada (o primário sempre com a 1ª tentativa). */
+const ESCADA_DA_LEGENDA: ModelFallbackOptions = { overload: true, primaryFirst: true };
+
+/**
+ * Fase 14 (2d, revisão) — o Gemini RECUSOU o pedido (HTTP 400, 403 ou 404) e o
+ * withModelFallback o tratou como erro comum (nem cota nem sobrecarga, que têm
+ * escada própria)? Devolve o status, ou null. É o que ele responde a um modelo
+ * com nome errado, aposentado ou sem acesso, e a um recurso que o modelo não
+ * aceita: configuração, que repetir a mesma chamada não conserta. Mesma régua
+ * da conferência visual do clipe (statusDeRecusa em visual-qa.ts, revisão do
+ * 2c): lê o `status` numérico do erro do SDK por duck typing.
+ */
+function statusDeRecusa(err: unknown): 400 | 403 | 404 | null {
+  if (isQuotaError(err) || isOverloadError(err)) return null;
+  const status = (err as { status?: unknown } | null | undefined)?.status;
+  return status === 400 || status === 403 || status === 404 ? status : null;
 }
 
 /**
@@ -309,13 +340,32 @@ export function modeloReservaDaLegenda(): string {
  * primário (`primaryFirst`): se ele confirmar "sem fala", o reel segue sem
  * legenda; se não, fica segurado.
  *
- * Não muda: legendas vindas da reserva continuam valendo, e a reserva
- * alcançada por COTA (429 persistente, caminho que já existia) também.
+ * Não muda: legendas vindas da reserva continuam valendo.
  *
  * Fase 14 (2d) — a reserva é a da legenda (modeloReservaDaLegenda), escolhida
  * pela SINCRONIA medida contra o Whisper local; a reserva geral atrasava a
  * legenda até ~8 s. A medição usou só clipes com fala: o "sem fala" da reserva
  * continua sem medida, e a regra acima continua.
+ *
+ * Revisão do 2d — a regra vale também para a reserva alcançada por COTA (429
+ * persistente ou primário sem cota hoje). Antes, nesse caminho, a reserva era a
+ * geral, cuja cota diária a geração de clientes também gasta: sem cota nela, a
+ * chamada falhava e o candidato voltava à fila. Com o pool próprio, a reserva
+ * responde, e o "sem fala" dela liberava o reel ou, na classe "fala" do
+ * detector, encerrava o candidato. Agora vira "falhou": o candidato volta à fila
+ * para o primário, e só a medida "sem-fala" do detector local libera o reel sem
+ * legenda (matriz do 2b).
+ *
+ * Revisão do 2d — reserva RECUSADA pelo Gemini (statusDeRecusa: nome errado,
+ * modelo aposentado, sem acesso). A escada do 2a propaga esse erro na hora;
+ * com o primário sobrecarregado, a legenda ficava PIOR que sem reserva (sem
+ * reserva, o primário ganha de novo a vez depois de 15 s e de 45 s). Então: a
+ * recusa sai no log como ERRO pedindo para conferir
+ * GEMINI_TRANSCRIBE_FALLBACK_MODEL e, se o primário tinha recusado por
+ * sobrecarga, a chamada recomeça SEM reserva — o primário na hora e, se ele
+ * ainda recusar, as esperas de sempre nele mesmo (como o desvio do disjuntor no
+ * withModelFallback). No caminho de cota não há o que refazer: sem reserva, a
+ * chamada também falharia.
  *
  * Fase 14 (2b) — o detector de fala local passou a medir a fala sem depender
  * do modelo (src/media/speech-check.ts). A regra do "sem fala" da reserva
@@ -348,19 +398,12 @@ export async function transcreverFalaDoClipe(
   const reserva = modeloReservaDaLegenda();
   let usedModel = primary;
   // Fase 14 (2a, revisão) — o primário recusou por sobrecarga NESTA chamada?
-  // É o que diz se a reserva respondeu no lugar dele por causa do 503 (caminho
-  // novo) ou por cota (caminho que já existia).
+  // Diz se a reserva respondeu no lugar dele por causa do 503 ou por cota (o
+  // motivo do "falhou" e, na revisão do 2d, se vale refazer sem a reserva).
   let primarioSobrecarregado = false;
   try {
     const genAI = new GoogleGenerativeAI(apiKey);
-    // Fase 14 (2a) — o último argumento liga a tolerância a sobrecarga: o 503
-    // "model is currently overloaded" deixava o reel sem legenda queimada
-    // (medido de 24/11 a 01/12/2026). Agora troca de modelo na hora e, se os
-    // dois recusarem, espera 15 s e 45 s antes de desistir. Fase 14 (2d): a
-    // reserva é a da legenda (modeloReservaDaLegenda), na sobrecarga e na
-    // cota. `primaryFirst`: o modelo primário sempre tem a 1ª tentativa — o
-    // disjuntor curto não desvia a transcrição para a reserva.
-    const result = await withModelFallback(async (modelName) => {
+    const chamar = async (modelName: string): Promise<GenerateContentResult> => {
       usedModel = modelName;
       try {
         return await genAI
@@ -379,19 +422,46 @@ export async function transcreverFalaDoClipe(
         if (modelName === primary && isOverloadError(err)) primarioSobrecarregado = true;
         throw err;
       }
-    }, primary, reserva, { overload: true, primaryFirst: true });
+    };
+    // Fase 14 (2a) — a escada liga a tolerância a sobrecarga: o 503 "model is
+    // currently overloaded" deixava o reel sem legenda queimada (medido de
+    // 24/11 a 01/12/2026). Agora troca de modelo na hora e, se os dois
+    // recusarem, espera 15 s e 45 s antes de desistir. Fase 14 (2d): a reserva
+    // é a da legenda (modeloReservaDaLegenda), na sobrecarga e na cota.
+    // `primaryFirst`: o modelo primário sempre tem a 1ª tentativa — o disjuntor
+    // curto não desvia a transcrição para a reserva.
+    let result: GenerateContentResult;
+    try {
+      result = await withModelFallback(chamar, primary, reserva, ESCADA_DA_LEGENDA);
+    } catch (err) {
+      // Revisão do 2d — a reserva recusada pelo Gemini (ver o comentário da
+      // função): erro no log e, com o primário sobrecarregado, tudo de novo sem
+      // a reserva. Qualquer outro erro segue para o "falhou" de sempre.
+      const status = reserva !== primary && usedModel === reserva ? statusDeRecusa(err) : null;
+      if (status === null) throw err;
+      console.error(
+        `[tweet-reel-transcript] o Gemini recusou a reserva da legenda ${reserva} (HTTP ${status}) — confira GEMINI_TRANSCRIBE_FALLBACK_MODEL` +
+          (primarioSobrecarregado
+            ? `; tentando de novo só o ${primary}, com as esperas de 15 s e 45 s`
+            : "")
+      );
+      if (!primarioSobrecarregado) throw err;
+      result = await withModelFallback(chamar, primary, "", ESCADA_DA_LEGENDA);
+    }
     // Tag `gemini-quota` (grep do watchdog/dashboard): custo por reel visível.
     console.log(
       `[tweet-reel-transcript] gemini-quota: legenda do tweet-reel (M-235) — 1 chamada (${usedModel})`
     );
     const veredito = classificaRespostaLegenda(result.response.text());
-    if (veredito.kind === "sem-fala" && primarioSobrecarregado && usedModel !== primary) {
-      // "Sem fala" dito pela reserva no lugar do primário sobrecarregado: não
-      // libera o reel (ver o comentário da função).
+    if (veredito.kind === "sem-fala" && usedModel !== primary) {
+      // "Sem fala" dito pela reserva no lugar do primário — por sobrecarga ou,
+      // desde a revisão do 2d, por cota: não libera o reel (ver o comentário da
+      // função).
       return {
         kind: "falhou",
         motivo:
-          `${usedModel} respondeu "sem fala" no lugar do ${primary}, que recusou por sobrecarga — ` +
+          `${usedModel} respondeu "sem fala" no lugar do ${primary}, que ` +
+          `${primarioSobrecarregado ? "recusou por sobrecarga" : "estava sem cota"} — ` +
           'o "sem fala" da reserva não foi medido; veredito não confirmado',
       };
     }
