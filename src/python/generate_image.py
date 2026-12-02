@@ -348,8 +348,16 @@ def draw_richtext(draw, lines: list, x: int, y: int, lh: int, font_reg, font_bol
     return lh * len(lines)
 
 
+def _lines_fit_width(lines: list, font, max_width: int) -> bool:
+    """Fase 14 (revisão do 3b) — nenhuma linha passa de `max_width`, medida até
+    a borda direita da TINTA (desenhada com anchor "la" a partir do x da
+    linha). O wrap_text deixa sozinha numa linha a palavra mais larga que ela."""
+    return all(font.getbbox(line)[2] <= max_width for line in lines)
+
+
 def fit_text(text: str, max_width: int, max_height: int, base_size: int, loader=load_font,
-             min_size: int = 30, leading: float = 1.28, max_lines: int = 0) -> tuple:
+             min_size: int = 30, leading: float = 1.28, max_lines: int = 0,
+             fit_width: bool = False) -> tuple:
     """
     Auto-ajuste: encontra o maior tamanho de fonte (a partir de base_size)
     em que o texto, com wrap, caiba em (max_width, max_height).
@@ -358,14 +366,18 @@ def fit_text(text: str, max_width: int, max_height: int, base_size: int, loader=
     frase do overlay v2 do tweet-reel desce abaixo dele). Fase 14 (3b):
     `leading` é a entrelinha do line_metrics (1.28 em todo modo; o título
     grande do overlay v2 usa a de título) e `max_lines` > 0 também exige no
-    máximo essa quantidade de linhas (0 = sem limite, o de sempre).
+    máximo essa quantidade de linhas (0 = sem limite, o de sempre). Revisão do
+    3b: `fit_width` também exige que nenhuma linha passe da largura
+    (_lines_fit_width) — a palavra mais larga que a linha faz a fonte descer;
+    False = o de sempre (só o título grande do overlay v2 liga).
     """
     size = base_size
     while size >= min_size:
         font = loader(size)
         lines = wrap_text(text, font, max_width)
         lh = line_metrics(font, leading)
-        if lh * len(lines) <= max_height and (max_lines <= 0 or len(lines) <= max_lines):
+        if (lh * len(lines) <= max_height and (max_lines <= 0 or len(lines) <= max_lines)
+                and (not fit_width or _lines_fit_width(lines, font, max_width))):
             return font, lines, lh
         size -= 4
     font = loader(min_size)
@@ -2462,7 +2474,14 @@ def _balance_lines(text: str, font, max_width: int, n_lines: int) -> list:
     parecidas: a menor largura em que a quebra gulosa ainda dá `n_lines` linhas
     (busca binária). Evita a palavra sozinha na última linha do título ("Jogo
     de carro / infinito no Claude / Sonnet" vira "Jogo de carro / infinito no
-    / Claude Sonnet"). Nenhuma linha passa de `max_width`."""
+    / Claude Sonnet"). Nenhuma linha passa de `max_width`.
+
+    Revisão do 3b — a menor largura não garante isso: quando a palavra mais
+    larga é a última, ou uma do meio cabe sozinha ("IA cria música / a partir
+    de / relâmpagos", "Gemini 4 Neon / criou / fliperama retrô"), entre todas
+    as quebras em `n_lines` linhas que cabem fica a com menos linhas de uma
+    palavra só; empatando, a de linha mais larga menor e, depois, a de larguras
+    mais parecidas."""
     lines = wrap_text(text, font, max_width)
     if n_lines < 2 or len(lines) != n_lines:
         return lines
@@ -2473,7 +2492,35 @@ def _balance_lines(text: str, font, max_width: int, n_lines: int) -> list:
             hi = mid
         else:
             lo = mid + 1
-    return wrap_text(text, font, lo)
+    balanced = wrap_text(text, font, lo)
+    if not _lines_fit_width(balanced, font, max_width):
+        balanced = lines
+    words = text.split()
+    if len(words) <= n_lines or all(len(line.split()) >= 2 for line in balanced):
+        return balanced
+    from itertools import combinations
+    best, best_cost = balanced, None
+    for cuts in combinations(range(1, len(words)), n_lines - 1):
+        bounds = (0,) + cuts + (len(words),)
+        cand = [" ".join(words[a:b]) for a, b in zip(bounds, bounds[1:])]
+        widths = [font.getbbox(line)[2] for line in cand]
+        if max(widths) > max_width:
+            continue
+        cost = (sum(1 for a, b in zip(bounds, bounds[1:]) if b - a == 1),
+                max(widths), sum((max(widths) - w) ** 2 for w in widths))
+        if best_cost is None or cost < best_cost:
+            best, best_cost = cand, cost
+    return best
+
+
+def _cut_wide_line(line: str, font, max_width: int) -> str:
+    """Revisão do 3b — a linha que passa de `max_width` (_lines_fit_width)
+    perde letras do fim e fecha com reticências; a que cabe sai como está."""
+    if _lines_fit_width([line], font, max_width):
+        return line
+    while len(line) > 1 and not _lines_fit_width([line + "…"], font, max_width):
+        line = line[:-1]
+    return line.rstrip() + "…"
 
 
 def _tweet_overlay_v2_phrase(phrase: str, max_width: int, area_h: int, s: float,
@@ -2483,22 +2530,30 @@ def _tweet_overlay_v2_phrase(phrase: str, max_width: int, area_h: int, s: float,
     equilibradas (_balance_lines); frase mais longa (a manual do /radar) sai de
     60 px para baixo, com mais linhas, e segue a régua do 3a: encolhe até
     TWEET_OVERLAY_V2_MIN_PHRASE e, no limite, as linhas que sobram saem e a
-    última fecha com reticências. Devolve (fonte, linhas, entrelinha, grande)."""
+    última fecha com reticências. Devolve (fonte, linhas, entrelinha, grande).
+
+    Revisão do 3b — nos dois caminhos um tamanho só vale se nenhuma linha
+    passar da largura útil (fit_width): a palavra longa ("neurodegenerativas"
+    em 80 px tem 794 px) ficava sozinha numa linha e a tinta passava de x=850.
+    Ela faz a fonte descer de 4 em 4 px até caber. A palavra que nem no piso
+    cabe (um link colado na frase manual) fecha com reticências."""
     bold = lambda sz: load_inter(sz, 700)  # noqa: E731
     font, lines, lh = fit_text(
         phrase, max_width, area_h, int(TWEET_OVERLAY_V2_PHRASE_MAX * s), loader=bold,
         min_size=int(TWEET_OVERLAY_V2_PHRASE_BIG_MIN * s), leading=TWEET_OVERLAY_V2_LEADING,
-        max_lines=TWEET_OVERLAY_V2_MAX_LINES,
+        max_lines=TWEET_OVERLAY_V2_MAX_LINES, fit_width=True,
     )
-    if len(lines) <= TWEET_OVERLAY_V2_MAX_LINES and lh * len(lines) <= area_h:
+    if (len(lines) <= TWEET_OVERLAY_V2_MAX_LINES and lh * len(lines) <= area_h
+            and _lines_fit_width(lines, font, max_width)):
         return font, _balance_lines(phrase, font, max_width, len(lines)), lh, True
     font, lines, lh = fit_text(
         phrase, max_width, area_h, int(TWEET_OVERLAY_V2_PHRASE_LONG_MAX * s), loader=bold,
         min_size=int(TWEET_OVERLAY_V2_MIN_PHRASE * s), leading=TWEET_OVERLAY_V2_LEADING,
+        fit_width=True,
     )
     if _ink_bottom(lines, font, lh, stroke_w) > area_h:
         lines = _cut_lines_with_ellipsis(lines, font, max_width, area_h // max(1, lh))
-    return font, lines, lh, False
+    return font, [_cut_wide_line(line, font, max_width) for line in lines], lh, False
 
 
 def render_tweet_overlay_v2(args: dict, width: int, height: int, palette: dict) -> tuple:
@@ -2563,11 +2618,18 @@ def render_tweet_overlay_v2(args: dict, width: int, height: int, palette: dict) 
             return txt.rstrip() + "…"
 
         # Nome e @ empilhados na altura do avatar (anchor "ls": linha de base).
-        draw.text((text_x, y + int(av * 0.46)), _fit_line(author_name, name_font),
+        # Revisão do 3b — a maiúscula acentuada ("Ângela Ávila"), com o
+        # contorno, subia até y=226, acima da área segura: os dois descem o que
+        # faltar para a tinta do nome começar no topo (sem acento, nada muda).
+        name_line = _fit_line(author_name, name_font)
+        name_base = y + int(av * 0.46)
+        desce = max(0, top - (name_base + name_font.getbbox(
+            name_line, anchor="ls", stroke_width=stroke_w)[1]))
+        draw.text((text_x, name_base + desce), name_line,
                   font=name_font, fill=white, stroke_width=stroke_w, stroke_fill=shadow,
                   anchor="ls")
         if handle:
-            draw.text((text_x, y + int(av * 0.92)), _fit_line(f"@{handle}", handle_font),
+            draw.text((text_x, y + int(av * 0.92) + desce), _fit_line(f"@{handle}", handle_font),
                       font=handle_font, fill=muted, stroke_width=stroke_w, stroke_fill=shadow,
                       anchor="ls")
         block_bottom = y + av

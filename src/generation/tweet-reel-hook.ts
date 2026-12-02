@@ -27,6 +27,7 @@
 // O validateHook usa a trava anti-slop da casa (anti-slop-guard): nenhuma
 // chamada de rede, só leitura de texto.
 import { envEnum, envInt } from "../config/env.js";
+import { TECHNICAL_DOMAIN_TERMS } from "../intelligence/viral-radar.js";
 import { countEmojis, detectHardSlopInText, isClicheOpener } from "./anti-slop-guard.js";
 
 /** Piso de palavras — alinhado ao isUsablePhrase (radar-autopilot). */
@@ -192,6 +193,12 @@ export interface FontesDoGancho {
   titulo: string | null | undefined;
   /** A fala do clipe, já legendada em português, quando houve legenda. */
   transcricao?: string | null;
+  /**
+   * Revisão do 3b — o autor do post (o `author` do candidato, "@Figure_robot"):
+   * a marca que só aparece no @ também é do post. Vale só para os nomes; a
+   * busca já ignora o "@" e o "_".
+   */
+  autor?: string | null;
 }
 
 export type VereditoDoGancho = { ok: true; gancho: string } | { ok: false; motivo: string };
@@ -209,7 +216,10 @@ const ABERTURA_PROIBIDA = /^(ess[ea]s?|est[ea]s?|isso|isto|this|these)(?![\p{L}\
  */
 const ISCAS_DE_CLIQUE: readonly RegExp[] = [
   /\bnao vai acreditar\b/,
-  /\binacreditave(?:l|is)\b/,
+  /\binacreditave(?:l|is|lmente)\b/,
+  /\bincrive(?:l|is)\b/,
+  /\bimpressionantes?\b/,
+  /\bmorreu\b/,
   /\bchocante?s?\b/,
   /\bchocou\b/,
   /\bbizarr[oa]s?\b/,
@@ -238,6 +248,11 @@ const JARGAO: readonly RegExp[] = [
   /\bbenchmarks?\b/,
   /\bllms?\b/,
   /\bmodelos? de linguagem\b/,
+  // Revisão do 3b: a rodada real aprovou "Conheça o novo modelo aberto da Amazon".
+  /\bmodelos? (?:abertos?|fechados?|de ia)\b/,
+  /\bprompts?\b/,
+  /\bagentes?\b/,
+  /\bagi\b/,
   /\bopen[\s-]?source\b/,
   /\bcodigo aberto\b/,
   /\bopen[\s-]?weights?\b/,
@@ -328,19 +343,57 @@ function numeroCanonico(bruto: string): string {
   return decimal ? `${inteiro}.${decimal}` : inteiro;
 }
 
-function numerosDe(texto: string): string[] {
-  return (texto.match(/\d+(?:[.,]\d+)*/g) ?? []).map(numeroCanonico);
+/**
+ * Revisão do 3b — número por extenso também é número: "em dois dias", com o
+ * post dizendo "in 5 days", passava. Texto sem acento, minúsculas. Ficam de
+ * fora "um", "uma" e "one" (quase sempre artigo ou pronome) e "mil", "milhão",
+ * "bilhão", "hundred", "thousand", "million" e "billion" (multiplicam o número
+ * de antes: "110 milhões").
+ */
+const POR_EXTENSO_PT: ReadonlyArray<readonly [string, string]> = [
+  ["dois", "2"], ["duas", "2"], ["tres", "3"], ["quatro", "4"], ["cinco", "5"], ["seis", "6"],
+  ["sete", "7"], ["oito", "8"], ["nove", "9"], ["dez", "10"], ["onze", "11"], ["doze", "12"],
+  ["treze", "13"], ["catorze", "14"], ["quatorze", "14"], ["quinze", "15"], ["dezesseis", "16"],
+  ["dezessete", "17"], ["dezoito", "18"], ["dezenove", "19"], ["vinte", "20"], ["trinta", "30"],
+  ["quarenta", "40"], ["cinquenta", "50"], ["sessenta", "60"], ["setenta", "70"],
+  ["oitenta", "80"], ["noventa", "90"], ["cem", "100"],
+];
+/** O gancho é em português; o post também pode escrever em inglês ("two days"). */
+const NUMEROS_DO_GANCHO = new Map(POR_EXTENSO_PT);
+const NUMEROS_DA_FONTE = new Map([
+  ...POR_EXTENSO_PT,
+  ...([
+    ["two", "2"], ["three", "3"], ["four", "4"], ["five", "5"], ["six", "6"], ["seven", "7"],
+    ["eight", "8"], ["nine", "9"], ["ten", "10"], ["eleven", "11"], ["twelve", "12"],
+    ["thirteen", "13"], ["fourteen", "14"], ["fifteen", "15"], ["sixteen", "16"],
+    ["seventeen", "17"], ["eighteen", "18"], ["nineteen", "19"], ["twenty", "20"],
+    ["thirty", "30"], ["forty", "40"], ["fifty", "50"], ["sixty", "60"], ["seventy", "70"],
+    ["eighty", "80"], ["ninety", "90"],
+  ] as const),
+]);
+
+/** Os números do texto na forma canônica, com os escritos por extenso (`porExtenso`). */
+function numerosDe(texto: string, porExtenso: ReadonlyMap<string, string>): string[] {
+  const numeros = (texto.match(/\d+(?:[.,]\d+)*/g) ?? []).map(numeroCanonico);
+  for (const palavra of semAcento(texto).match(/\p{L}+/gu) ?? []) {
+    const numero = porExtenso.get(palavra);
+    if (numero !== undefined) numeros.push(numero);
+  }
+  return numeros;
 }
 
 /**
  * Palavras que não existem em português sem o acento (o modelo às vezes devolve
  * o texto sem acentos: "faz video em 4K", medido em 02/12/2026). Só entram as
- * sem forma válida sem acento — "esta", "e", "publico" e "numero" ficam de fora.
+ * sem forma válida sem acento — "esta", "e", "publico" e "numero" ficam de fora,
+ * e também "pratico", "anuncio", "maquina" e "musica" (revisão do 3b: "eu
+ * pratico", "eu anuncio", "ele maquina", "ele musica" viravam "eu prático"…).
+ * Os plurais "maquinas" e "musicas" ficam: como verbo, são a forma do "tu".
  */
 const SEM_ACENTO: Readonly<Record<string, string>> = {
   video: "vídeo", videos: "vídeos", voce: "você", voces: "vocês", nao: "não",
   tambem: "também", ate: "até", ja: "já", robo: "robô", robos: "robôs",
-  maquina: "máquina", maquinas: "máquinas", musica: "música", musicas: "músicas",
+  maquinas: "máquinas", musicas: "músicas",
   fisica: "física", codigo: "código", codigos: "códigos", facil: "fácil",
   dificil: "difícil", possivel: "possível", rapido: "rápido", rapida: "rápida",
   camera: "câmera", cameras: "câmeras", audio: "áudio", inteligencia: "inteligência",
@@ -349,9 +402,12 @@ const SEM_ACENTO: Readonly<Record<string, string>> = {
   grafico: "gráfico", agua: "água", ninguem: "ninguém", alguem: "alguém",
   porem: "porém", entao: "então", sao: "são", estao: "estão", cerebro: "cérebro",
   dolar: "dólar", dolares: "dólares", milhoes: "milhões", bilhoes: "bilhões",
-  memoria: "memória", anuncio: "anúncio", pratico: "prático", aviao: "avião",
+  memoria: "memória", aviao: "avião",
   acao: "ação", acoes: "ações",
 };
+
+/** Palavras de fora que terminam em "-cao" ou "-sao" sem ser o "-ção"/"-são" ("Cacao"). */
+const SEM_TIL = new Set(["cacao", "macao"]);
 
 /**
  * Fase 14 (3b) — PURA: devolve o acento às palavras da lista e às terminações
@@ -368,8 +424,9 @@ export function corrigirAcentosDoGancho(texto: string): string {
     const minuscula = palavra.toLowerCase();
     const capitalizada = palavra === minuscula.charAt(0).toUpperCase() + minuscula.slice(1);
     if (palavra !== minuscula && !(ehPrimeira && capitalizada)) return palavra;
-    let certa = SEM_ACENTO[minuscula];
-    if (!certa && /^[a-z]{2,}(?:cao|coes|sao)$/.test(minuscula)) {
+    // Object.hasOwn: "constructor" não é chave do mapa (viria a função do protótipo).
+    let certa = Object.hasOwn(SEM_ACENTO, minuscula) ? SEM_ACENTO[minuscula] : undefined;
+    if (!certa && /^[a-z]{2,}(?:cao|coes|sao)$/.test(minuscula) && !SEM_TIL.has(minuscula)) {
       certa = minuscula.replace(/cao$/, "ção").replace(/coes$/, "ções").replace(/sao$/, "são");
     }
     if (!certa) return palavra;
@@ -394,11 +451,25 @@ function limparGancho(gancho: string | null | undefined): string {
 }
 
 /**
+ * Revisão do 3b — marcas que o gancho põe no COMEÇO da frase (a 1ª palavra ou a
+ * que vem depois de ":"), onde a maiúscula é a da frase e não diz se é nome.
+ * Na amostra real de 8 posts, 5 das 1ªs opções começaram pela marca (Embo,
+ * Seedance, Gemini, Claude, Amazon), e "Gemini cria mundos jogáveis" passava
+ * com o post do Genie. São os nomes de uma palavra do vocabulário técnico do
+ * radar (TECHNICAL_DOMAIN_TERMS) e as empresas que o nicho mais cita.
+ */
+const MARCAS_NO_COMECO: ReadonlySet<string> = new Set([
+  ...TECHNICAL_DOMAIN_TERMS.filter((termo) => /^[a-z]+$/.test(termo)),
+  "tesla", "meta", "apple", "google", "amazon", "microsoft", "nvidia", "figure",
+]);
+
+/**
  * Os nomes próprios do gancho que NÃO estão no post nem na fala legendada. É
  * nome a palavra com maiúscula depois da 1ª letra (ChatGPT, OpenAI, iPhone,
  * GPT), com letra e dígito (GPT-5, Veo3) ou com inicial maiúscula fora do
- * começo da frase. A 1ª palavra só conta com os dois primeiros sinais: a
- * maiúscula do começo é a da frase.
+ * começo da frase. No começo da frase (a 1ª palavra e a que vem depois de
+ * ":"), a maiúscula é a da frase: ali só contam os dois primeiros sinais e as
+ * marcas conhecidas (MARCAS_NO_COMECO).
  */
 function nomesForaDaFonte(gancho: string, fonte: string): string[] {
   const busca = paraBusca(fonte);
@@ -411,7 +482,8 @@ function nomesForaDaFonte(gancho: string, fonte: string): string[] {
     const nome =
       /\p{Lu}/u.test(token.slice(1)) ||
       /\d/.test(token) ||
-      (/^\p{Lu}/u.test(token) && !comecoDeFrase);
+      (/^\p{Lu}/u.test(token) && !comecoDeFrase) ||
+      (comecoDeFrase && MARCAS_NO_COMECO.has(semAcento(token)));
     if (!nome || SIGLAS_COMUNS.has(token.toUpperCase())) return;
     if (!busca.includes(paraBusca(token).trimEnd())) fora.push(token);
   });
@@ -425,7 +497,8 @@ function nomesForaDaFonte(gancho: string, fonte: string): string[] {
  * Maiúscula; abertura com "Esse/Essa/Este/Esta/Isso"; abertura-clichê
  * (isClicheOpener — inclui o "segredo que ninguém conta"); isca de clique;
  * jargão; slop duro (detectHardSlopInText); número que não está no post nem na
- * fala legendada; nome próprio idem; boato do post afirmado como fato (o post
+ * fala legendada (também o escrito por extenso: "dois dias"); nome próprio
+ * idem, ou no @ do autor; boato do post afirmado como fato (o post
  * fala em rumor e o gancho não diz "pode" nem pergunta). Aprovado, devolve a
  * frase limpa (sem aspas nem ponto final, com os acentos). O chamador usa a
  * frase da descoberta quando nada passa.
@@ -461,10 +534,10 @@ export function validateHook(
   const slop = detectHardSlopInText(limpo);
   if (slop.length > 0) return falha(`slop (${slop.join(", ")})`);
   const fonte = `${fontes.titulo ?? ""}\n${fontes.transcricao ?? ""}`;
-  const numerosDaFonte = new Set(numerosDe(fonte));
-  const numero = numerosDe(limpo).find((n) => !numerosDaFonte.has(n));
+  const numerosDaFonte = new Set(numerosDe(fonte, NUMEROS_DA_FONTE));
+  const numero = numerosDe(limpo, NUMEROS_DO_GANCHO).find((n) => !numerosDaFonte.has(n));
   if (numero !== undefined) return falha(`número que não está no post (${numero})`);
-  const nome = nomesForaDaFonte(limpo, fonte)[0];
+  const nome = nomesForaDaFonte(limpo, `${fonte}\n${fontes.autor ?? ""}`)[0];
   if (nome) return falha(`nome que não está no post (${nome})`);
   const fonteSemAcento = semAcento(fonte);
   if (BOATO_NO_POST.some((re) => re.test(fonteSemAcento)) && !DUVIDA_NO_GANCHO.test(normal)) {

@@ -338,6 +338,19 @@ describe("fase 14 (3b) — TWEET_REEL_HOOK_STYLE=leigo na fila automática do do
     expect(pedidosAoPython()[0].phrase).toBe("A Figure ensinou o robô em 2 dias");
   });
 
+  it("marca no começo do gancho: tem de estar no post ou no @ do autor (revisão do 3b)", async () => {
+    // "Figure" só no @Figure_robot do autor; "Tesla" em lugar nenhum
+    banco.candidato.title = "Our robot now folds laundry on its own.";
+    mockCopy.mockResolvedValue({
+      caption: CAPTION,
+      hashtags: [],
+      ganchos: ["Tesla mostra robô que dobra roupa", "Figure ensina robô a dobrar roupa"],
+    });
+    await run(AUTOMATICO);
+    expect(pedidosAoPython()[0].phrase).toBe("Figure ensina robô a dobrar roupa");
+    expect(logsInfo().some((l) => l.includes("nome que não está no post (Tesla)"))).toBe(true);
+  });
+
   it("nenhuma opção passa: a frase da descoberta, com os motivos no log", async () => {
     mockCopy.mockResolvedValue({
       caption: CAPTION,

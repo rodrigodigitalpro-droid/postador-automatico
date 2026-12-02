@@ -338,6 +338,12 @@ describe("fase 14 (3b) — validateHook (puro)", () => {
     ["Robô que revoluciona a lavanderia", "revolucion"],
     ["Atenção: robô dobra roupa sozinho", "atencao"],
     ["Assista até o fim: robô dobra roupa", "ate o fim"],
+    // revisão do 3b
+    ["Robô incrível dobra roupa sozinho", "incrivel"],
+    ["Robôs incríveis dobram roupa sozinhos", "incriveis"],
+    ["Inacreditavelmente rápido robô dobra roupa", "inacreditavelmente"],
+    ["Robô impressionante dobra roupa sozinho", "impressionante"],
+    ["O Photoshop morreu de vez", "morreu"],
   ])("isca de clique: %s", (gancho, trecho) => {
     expect(validateHook(gancho, FIGURE)).toEqual({ ok: false, motivo: `isca de clique (${trecho})` });
   });
@@ -350,6 +356,13 @@ describe("fase 14 (3b) — validateHook (puro)", () => {
     ["API nova faz robô dobrar roupa", "api"],
     ["Robô com 7 bilhões de parâmetros", "parametros"],
     ["Robô dobra roupa direto do GitHub", "github"],
+    // revisão do 3b: a rodada real aprovou "Conheça o novo modelo aberto da Amazon"
+    ["Conheça o novo modelo aberto da Amazon", "modelo aberto"],
+    ["Modelos fechados dobram roupa melhor", "modelos fechados"],
+    ["Novo modelo de IA dobra roupa", "modelo de ia"],
+    ["Escreva prompts melhores para o robô", "prompts"],
+    ["Agentes de IA dobram roupa sozinhos", "agentes"],
+    ["A AGI vai dobrar sua roupa", "agi"],
   ])("jargão: %s", (gancho, trecho) => {
     expect(validateHook(gancho, { titulo: "Figure robot folding laundry, 7 billion" })).toEqual({
       ok: false,
@@ -403,6 +416,78 @@ describe("fase 14 (3b) — validateHook (puro)", () => {
     expect(validateHook("A Tesla ensinou o robô a dobrar roupa", { ...FIGURE, transcricao: "Na Tesla ele dobra roupa." }).ok).toBe(true);
     // sigla comum não precisa estar no post
     expect(validateHook("Robô com IA dobra roupa", FIGURE).ok).toBe(true);
+  });
+
+  it("marca no começo da frase também é conferida (revisão do 3b: 'Tesla mostra…', 'Gemini cria…')", () => {
+    const louca = { titulo: "A robot washing dishes autonomously" };
+    const genie = { titulo: "Introducing Genie 4: generate playable worlds from a single image" };
+    expect(validateHook("Tesla mostra robô que lava louça", louca)).toEqual({
+      ok: false,
+      motivo: "nome que não está no post (Tesla)",
+    });
+    expect(validateHook("Gemini cria mundos jogáveis sozinho", genie)).toEqual({
+      ok: false,
+      motivo: "nome que não está no post (Gemini)",
+    });
+    // depois de ":" também é começo de frase
+    expect(validateHook("Novidade: Gemini cria mundos jogáveis", genie)).toEqual({
+      ok: false,
+      motivo: "nome que não está no post (Gemini)",
+    });
+    expect(validateHook("Amazon lança robô que lava louça", louca)).toEqual({
+      ok: false,
+      motivo: "nome que não está no post (Amazon)",
+    });
+    // com a marca no post, passa
+    const gemini = { titulo: "Gemini now builds playable worlds from one image" };
+    expect(validateHook("Gemini cria mundos jogáveis sozinho", gemini).ok).toBe(true);
+    expect(validateHook("Novidade: Gemini cria mundos jogáveis", gemini).ok).toBe(true);
+    expect(validateHook("Tesla mostra robô que lava louça", { titulo: "Tesla Optimus washing dishes" }).ok).toBe(true);
+    // palavra comum no começo da frase (ou depois de ":") continua livre
+    expect(validateHook("Robô lava louça sozinho", louca).ok).toBe(true);
+    expect(validateHook("Pare de lavar louça: Robô faz", louca).ok).toBe(true);
+  });
+
+  it("a marca que só aparece no @ do autor também é do post (revisão do 3b)", () => {
+    const post = { titulo: "Our robot now folds laundry on its own.", autor: "@Figure_robot" };
+    expect(validateHook("Figure ensina robô a dobrar roupa", post)).toEqual({
+      ok: true,
+      gancho: "Figure ensina robô a dobrar roupa",
+    });
+    expect(validateHook("O robô da Figure dobra roupa sozinho", post).ok).toBe(true);
+    // sem o autor, a marca não está no post
+    expect(validateHook("Figure ensina robô a dobrar roupa", { titulo: post.titulo })).toEqual({
+      ok: false,
+      motivo: "nome que não está no post (Figure)",
+    });
+    // o @ do autor não vale para número
+    expect(validateHook("Robô dobra roupa em 2 dias", { titulo: "Robot folds laundry", autor: "@robo_2" })).toEqual({
+      ok: false,
+      motivo: "número que não está no post (2)",
+    });
+  });
+
+  it("número por extenso também é conferido (revisão do 3b: 'em dois dias' com o post 'in 5 days')", () => {
+    expect(validateHook("Robô aprende a dobrar roupa em dois dias", { titulo: "Robot learns to fold laundry in 5 days" })).toEqual({
+      ok: false,
+      motivo: "número que não está no post (2)",
+    });
+    expect(validateHook("Robô aprende em dez minutos", FIGURE)).toEqual({
+      ok: false,
+      motivo: "número que não está no post (10)",
+    });
+    expect(validateHook("Robô dobra três peças de roupa", FIGURE)).toEqual({
+      ok: false,
+      motivo: "número que não está no post (3)",
+    });
+    // o número do post, em dígito ou por extenso, em inglês ou na fala legendada
+    expect(validateHook("Robô aprende em dez minutos", { titulo: "Robot learns in 10 minutes" }).ok).toBe(true);
+    expect(validateHook("Robô aprende em dez minutos", { titulo: "Robot learns in ten minutes" }).ok).toBe(true);
+    expect(validateHook("Robô aprende em 2 dias", { titulo: "Robot learns in two days" }).ok).toBe(true);
+    expect(validateHook("Robô aprende em três dias", { titulo: "New robot", transcricao: "Ele aprendeu em três dias." }).ok).toBe(true);
+    // "um"/"uma" são artigo e "milhões" multiplica o número de antes: não contam
+    expect(validateHook("Você deixaria um robô dobrar sua roupa?", FIGURE).ok).toBe(true);
+    expect(validateHook("Embo capta 110 milhões de dólares", { titulo: "Embo raises $110M for home robots" }).ok).toBe(true);
   });
 
   it("emoji, arroba, hashtag, link, tudo em maiúsculas e Cada Palavra Maiúscula: recusados", () => {
@@ -490,6 +575,19 @@ describe("fase 14 (3b) — corrigirAcentosDoGancho (puro)", () => {
     expect(corrigirAcentosDoGancho("ROBO DOBRA ROUPA")).toBe("ROBO DOBRA ROUPA");
     // texto já acentuado fica igual
     expect(corrigirAcentosDoGancho("Você já viu um robô assim?")).toBe("Você já viu um robô assim?");
+  });
+
+  it("não acentua verbo comum, palavra de fora nem chave do protótipo (revisão do 3b)", () => {
+    expect(corrigirAcentosDoGancho("Eu pratico com IA")).toBe("Eu pratico com IA");
+    expect(corrigirAcentosDoGancho("Pratico inglês com o robo")).toBe("Pratico inglês com o robô");
+    expect(corrigirAcentosDoGancho("eu anuncio o robo")).toBe("eu anuncio o robô");
+    expect(corrigirAcentosDoGancho("ele maquina e musica")).toBe("ele maquina e musica");
+    expect(corrigirAcentosDoGancho("Cacao vira chocolate com IA")).toBe("Cacao vira chocolate com IA");
+    expect(corrigirAcentosDoGancho("o macao do robo")).toBe("o macao do robô");
+    expect(corrigirAcentosDoGancho("constructor de robo")).toBe("constructor de robô");
+    // os plurais e o "-ção" seguem corrigidos
+    expect(corrigirAcentosDoGancho("Robo faz musicas e maquinas")).toBe("Robô faz músicas e máquinas");
+    expect(corrigirAcentosDoGancho("nacao e visao")).toBe("nação e visão");
   });
 });
 

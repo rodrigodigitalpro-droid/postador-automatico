@@ -775,6 +775,7 @@ export const assembleTweetReel = task({
           fontes: {
             titulo: candidate.title,
             transcricao: subtitles?.map((tela) => tela.lines.join(" ")).join(" ") ?? null,
+            autor: candidate.author,
           },
           maxPalavras: ganchoLeigoMaxPalavras(),
         });

@@ -262,15 +262,28 @@ check(_f.size == 88 and len(_linhas) == 2, f"gancho curto no alvo: 88 px, 2 linh
 
 # Linhas equilibradas: nenhuma palavra sozinha na última linha do título (a
 # conferência visual de 02/12 mostrou "Jogo de carro / infinito no Claude /
-# Sonnet") e nenhuma linha passa da largura útil.
+# Sonnet") e nenhuma linha passa da largura útil. Revisão do 3b: nem no meio
+# nem no fim — a menor largura deixava "IA cria música / a partir de /
+# relâmpagos" e "Gemini 4 Neon / criou / fliperama retrô" (gancho real do
+# e316969e); a largura é a da tinta.
 for _frase in ["Jogo de carro infinito no Claude Sonnet", "Robô dobra roupa sozinho",
                "Embo capta 110 milhões de dólares para robôs",
-               "Seedance 2.5 faz vídeo em 4K no CapCut"] + [fr for _, fr in _GANCHOS]:
+               "Seedance 2.5 faz vídeo em 4K no CapCut",
+               "IA cria música a partir de relâmpagos",
+               "Gemini 4 Neon criou fliperama retrô"] + [fr for _, fr in _GANCHOS]:
     _f, _linhas, _lh, _grande = g._tweet_overlay_v2_phrase(_frase, 776, 306, 1.0, 2)
-    check(_grande and len(_linhas[-1].split()) >= 2
-          and max(g.text_width(_f, l) for l in _linhas) <= 776
+    check(_grande and all(len(l.split()) >= 2 for l in _linhas)
+          and max(_f.getbbox(l)[2] for l in _linhas) <= 776
           and " ".join(_linhas).split() == _frase.split(),
-          f"título equilibrado, sem palavra sozinha no fim: {_linhas} ({_f.size} px)")
+          f"título equilibrado, sem palavra sozinha em linha nenhuma: {_linhas} ({_f.size} px)")
+_f80 = g.load_inter(80, 700)
+_linhas = g._balance_lines("IA cria música a partir de relâmpagos", _f80, 776, 3)
+check(_linhas == ["IA cria música", "a partir", "de relâmpagos"],
+      f"equilíbrio com a última palavra mais larga: {_linhas}")
+# Palavra que só cabe sozinha continua sozinha (sem passar da largura).
+_f, _linhas, _lh, _ = g._tweet_overlay_v2_phrase("Robô computacionalmente esperto", 776, 306, 1.0, 2)
+check(len(_linhas) == 3 and max(_f.getbbox(l)[2] for l in _linhas) <= 776,
+      f"palavra que só cabe sozinha fica sozinha, dentro da largura: {_linhas} ({_f.size} px)")
 check(g._balance_lines("uma frase qualquer", g.load_inter(88, 700), 776, 1)
       == g.wrap_text("uma frase qualquer", g.load_inter(88, 700), 776),
       "linha única não é mexida pelo equilíbrio")
@@ -300,6 +313,49 @@ for label, extra in [
 bb, _ = _v2({"phrase": "Robô dobra roupa sozinho", "tweet_card": False})
 check(bb is not None and abs((bb[0] + bb[2]) / 2 - (72 + 848) / 2) <= 6,
       f"frase pura centrada na largura útil (bbox={bb})")
+# Revisão do 3b — palavra longa: um tamanho só vale se nenhuma linha passar da
+# largura útil. "neurodegenerativas" (de uma frase real da descoberta, a do
+# GPT-Rosalind) em 80 px tinha 794 px e a tinta ia até x=865; "Inacreditavelmente"
+# em 88 px, até x=905. O link colado na frase manual (nem no piso cabe) fecha
+# com reticências.
+_ROSALIND = ("OpenAI revela como sua ferramenta GPT-Rosalind impulsiona a descoberta de "
+             "medicamentos, oferecendo novas pistas para tratar doenças neurodegenerativas em minutos.")
+_LINK = "Veja em https://exemplo.com/" + "a" * 90
+for label, frase in [
+    ("neurodegenerativas", "IA acha remédio para doenças neurodegenerativas"),
+    ("computacionalmente", "Robô computacionalmente esperto"),
+    ("inacreditavelmente", "Inacreditavelmente rápido robô"),
+    ("frase real da descoberta", _ROSALIND),
+    ("link sem espaço", _LINK),
+]:
+    for card in [True, False]:
+        bb, base = _v2({"phrase": frase, "tweet_card": card})
+        check(bb is not None and bb[2] <= 1080 - g.TWEET_OVERLAY_SAFE_RIGHT_FREE
+              and 230 <= bb[1] and bb[3] <= base <= TITULO_BASE_V2 and bb[0] >= 0,
+              f"palavra longa '{label}' ({'card' if card else 'frase pura'}): tinta à esquerda de "
+              f"x=850 e dentro da faixa (bbox={bb}, base={base})")
+for frase in ["IA acha remédio para doenças neurodegenerativas", "Inacreditavelmente rápido robô"]:
+    _f, _linhas, _lh, _grande = g._tweet_overlay_v2_phrase(frase, 776, 306, 1.0, 2)
+    check(_grande and max(_f.getbbox(l)[2] for l in _linhas) <= 776
+          and " ".join(_linhas).split() == frase.split(),
+          f"palavra longa no título grande: a fonte desce até caber ({_linhas}, {_f.size} px)")
+_f, _linhas, _lh, _ = g._tweet_overlay_v2_phrase(_LINK, 776, 306, 1.0, 2)
+check(_linhas[-1].endswith("…") and max(_f.getbbox(l)[2] for l in _linhas) <= 776,
+      f"link que nem no piso cabe fecha com reticências ({_linhas[-1][-12:]!r}, {_f.size} px)")
+# O fit_text de sempre (sem fit_width) continua medindo só altura e linhas.
+_args_fit = ("IA acha remédio para doenças neurodegenerativas", 776, 306, 88)
+_fit_kw = dict(loader=lambda sz: g.load_inter(sz, 700), min_size=48, leading=1.08, max_lines=3)
+check(g.fit_text(*_args_fit, **_fit_kw)[0].size == 80
+      and g.fit_text(*_args_fit, fit_width=True, **_fit_kw)[0].size == 76,
+      "fit_text sem fit_width é o de sempre (80 px); com fit_width, desce até caber (76 px)")
+
+# Revisão do 3b — nome com maiúscula acentuada: a tinta do cabeçalho começava em
+# y=226 ("Ângela Ávila"), acima da área segura; agora começa no topo.
+for _nome in ["Ângela Ávila", "Érico Ítalo Ômega", "ÁÂÃÉÊÍÓÔÕÚ"]:
+    bb, base = _v2({"phrase": "Robô dobra roupa sozinho", "author_name": _nome})
+    check(bb is not None and bb[1] >= 230 and bb[2] <= 1080 - g.TWEET_OVERLAY_SAFE_RIGHT_FREE,
+          f"nome com maiúscula acentuada '{_nome}': tinta a partir de y=230 (bbox={bb})")
+
 # Sem frase, a base é a do cabeçalho (o avatar termina em y=286).
 _, base = _v2({"phrase": ""})
 check(base == 286, f"sem frase, a base é a do cabeçalho ({base})")
