@@ -31,6 +31,8 @@ export const GEMINI_PRIMARY_MODEL =
 // muito maior — em vez de derrubar o post do cliente. Sem dinheiro pra API paga,
 // é a diferença entre "autopilot vivo" e "autopilot morto". Desligar com "" ou
 // igualando ao primário. Ver withModelFallback.
+// Fase 14 (2d) — a legenda queimada do tweet-reel não usa esta reserva: tem a
+// própria, medida (GEMINI_TRANSCRIBE_FALLBACK_MODEL, em tweet-reel-transcript.ts).
 export const GEMINI_FALLBACK_MODEL =
   process.env.GEMINI_FALLBACK_MODEL ?? "gemini-2.5-flash-lite";
 
@@ -312,9 +314,10 @@ export interface ModelFallbackOptions {
    * segue na hora quando o primário recusa.
    *
    * Para o chamador que só mediu o primário — a legenda queimada do
-   * tweet-reel: a transcrição de áudio só foi medida no gemini-2.5-flash
-   * (M-240) e um "sem fala" dito pela reserva não libera o reel, então a 2ª
-   * tentativa precisa chegar ao primário. Custa uma chamada que falha rápido
+   * tweet-reel: a transcrição de áudio foi medida no gemini-2.5-flash (M-240)
+   * e, na reserva da legenda (item 2d), só a sincronia; um "sem fala" dito
+   * pela reserva não libera o reel, então a 2ª tentativa precisa chegar ao
+   * primário. Custa uma chamada que falha rápido
    * enquanto a sobrecarga durar. Sem `overload` não faz nada.
    */
   primaryFirst?: boolean;

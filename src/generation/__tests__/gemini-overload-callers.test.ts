@@ -11,8 +11,13 @@
 // chamada, sem espera, e o erro segue o caminho de antes.
 //
 // Revisão do 2a — na legenda queimada, "sem fala" dito pela reserva no lugar do
-// primário sobrecarregado NÃO libera o reel: a transcrição de áudio só foi
-// medida no modelo primário (M-240).
+// primário sobrecarregado NÃO libera o reel: a transcrição de áudio foi medida
+// no modelo primário (M-240) e o "sem fala" da reserva nunca foi medido.
+//
+// Fase 14 (2d) — a reserva da legenda queimada é a PRÓPRIA dela
+// (GEMINI_TRANSCRIBE_FALLBACK_MODEL, default gemini-3.1-flash-lite); os outros
+// chamadores seguem com a reserva geral (GEMINI_FALLBACK_MODEL). O detalhe da
+// reserva nova está em tweet-reel-transcript-reserva.test.ts.
 //
 // SDK do Gemini mockado (padrão do judge-thinking.test): nenhuma chamada real.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
@@ -37,7 +42,10 @@ import {
   resetQuotaCircuit,
   setQuotaSleeper,
 } from "../model-fallback.js";
-import { transcreverFalaDoClipe } from "../tweet-reel-transcript.js";
+import {
+  MODELO_RESERVA_DA_LEGENDA_PADRAO,
+  transcreverFalaDoClipe,
+} from "../tweet-reel-transcript.js";
 import {
   generateTweetReelCopy,
   generateTweetReelCopyDetailed,
@@ -102,9 +110,17 @@ function sdk(responder: (model: string) => string | Error): void {
   }));
 }
 
-/** O primário recusa por sobrecarga; só a reserva responde. */
-const soAReservaResponde = (texto: string) => (model: string) =>
-  model === GEMINI_FALLBACK_MODEL ? texto : sobrecarga();
+/**
+ * O primário recusa por sobrecarga; só a reserva responde. Fase 14 (2d): a
+ * legenda queimada tem reserva própria — passe-a em `reserva`.
+ */
+const soAReservaResponde =
+  (texto: string, reserva: string = GEMINI_FALLBACK_MODEL) =>
+  (model: string) =>
+    model === reserva ? texto : sobrecarga();
+
+/** Fase 14 (2d) — reserva da legenda queimada (env ausente: o default medido). */
+const RESERVA_DA_LEGENDA = MODELO_RESERVA_DA_LEGENDA_PADRAO;
 
 const ENV_ORIGINAL = { ...process.env };
 
@@ -116,6 +132,7 @@ beforeEach(() => {
   setQuotaSleeper(sleeper);
   process.env.GEMINI_API_KEY = "chave-de-teste";
   delete process.env.GEMINI_OVERLOAD_RETRY;
+  delete process.env.GEMINI_TRANSCRIBE_FALLBACK_MODEL;
   vi.spyOn(console, "warn").mockImplementation(() => {});
   vi.spyOn(console, "log").mockImplementation(() => {});
   vi.spyOn(console, "info").mockImplementation(() => {});
@@ -151,14 +168,14 @@ describe("fase 14 (2a) — o caminho do radar tolera 503 do Gemini", () => {
   };
   const CANDIDATO = [{ sourcePlatform: "x", title: "Sora is now free", author: "@openai" }];
 
-  it("legenda queimada: primário 503 → reserva na hora → legendas (antes: reel sem legenda)", async () => {
-    sdk(soAReservaResponde(LEGENDAS));
+  it("legenda queimada: primário 503 → reserva DA LEGENDA na hora → legendas (antes: reel sem legenda)", async () => {
+    sdk(soAReservaResponde(LEGENDAS, RESERVA_DA_LEGENDA));
     const r = await transcreverFalaDoClipe(AUDIO, "audio/flac");
     expect(r).toEqual({
       kind: "legendas",
       segments: [{ start: 0, end: 2, text: "Isso é incrível" }],
     });
-    expect(chamadas).toEqual([TRANSCRIBE_MODEL, GEMINI_FALLBACK_MODEL]);
+    expect(chamadas).toEqual([TRANSCRIBE_MODEL, RESERVA_DA_LEGENDA]);
     expect(sleeper).not.toHaveBeenCalled();
   });
 
@@ -200,10 +217,15 @@ describe("fase 14 (2a) — o caminho do radar tolera 503 do Gemini", () => {
     const r = await transcreverFalaDoClipe(AUDIO, "audio/flac");
     expect(r.kind).toBe("falhou");
     if (r.kind === "falhou") {
-      expect(r.motivo).toContain(GEMINI_FALLBACK_MODEL);
+      expect(r.motivo).toContain(RESERVA_DA_LEGENDA);
       expect(r.motivo).toContain("503");
     }
-    expect(chamadas).toHaveLength(4);
+    expect(chamadas).toEqual([
+      TRANSCRIBE_MODEL,
+      RESERVA_DA_LEGENDA,
+      TRANSCRIBE_MODEL,
+      RESERVA_DA_LEGENDA,
+    ]);
   });
 
   it("os dois modelos recusando: o juiz continua LANÇANDO (o chamador trata)", async () => {
@@ -213,10 +235,11 @@ describe("fase 14 (2a) — o caminho do radar tolera 503 do Gemini", () => {
   });
 
   // ── Revisão do 2a — "sem fala" dito pela reserva não libera o reel ────────
-  // A transcrição de áudio só foi medida no modelo primário (M-240). Com a
-  // tolerância, a reserva responde na hora a cada 503 do primário; se ela
-  // disser "sem fala" para um clipe com fala em inglês, o reel iria ao ar sem
-  // legenda. Antes do 2a esse mesmo 503 dava "falhou" e o reel ficava segurado.
+  // O "sem fala" da reserva nunca foi medido (o M-240 e o 2d mediram a
+  // sincronia, em clipes com fala). Com a tolerância, a reserva responde na
+  // hora a cada 503 do primário; se ela disser "sem fala" para um clipe com
+  // fala em inglês, o reel iria ao ar sem legenda. Antes do 2a esse mesmo 503
+  // dava "falhou" e o reel ficava segurado.
   describe("legenda queimada: 'sem fala' só vale vindo do modelo medido", () => {
     const SEM_FALA = JSON.stringify({ segments: [] });
     const esperas = () => sleeper.mock.calls.map(([ms]) => ms);
@@ -233,25 +256,25 @@ describe("fase 14 (2a) — o caminho do radar tolera 503 do Gemini", () => {
     const primarioRecusa = (vezes: number, depois: string) => {
       let faltam = vezes;
       return (model: string) => {
-        if (model === GEMINI_FALLBACK_MODEL) return SEM_FALA;
+        if (model === RESERVA_DA_LEGENDA) return SEM_FALA;
         return faltam-- > 0 ? sobrecarga() : depois;
       };
     };
 
     it("primário 503 → a reserva diz 'sem fala' → 'falhou', com o motivo", async () => {
-      sdk(soAReservaResponde(SEM_FALA));
+      sdk(soAReservaResponde(SEM_FALA, RESERVA_DA_LEGENDA));
       const r = await transcreverFalaDoClipe(AUDIO, "audio/flac");
       expect(r.kind).toBe("falhou");
       if (r.kind === "falhou") {
-        expect(r.motivo).toContain(GEMINI_FALLBACK_MODEL);
+        expect(r.motivo).toContain(RESERVA_DA_LEGENDA);
         expect(r.motivo).toContain("sem fala");
         expect(r.motivo).toContain("sobrecarga");
       }
-      expect(chamadas).toEqual([TRANSCRIBE_MODEL, GEMINI_FALLBACK_MODEL]);
+      expect(chamadas).toEqual([TRANSCRIBE_MODEL, RESERVA_DA_LEGENDA]);
     });
 
     it("montagem: primário sobrecarregado nas 2 tentativas → reel SEGURADO, e a 2ª tentativa começa no primário", async () => {
-      sdk(soAReservaResponde(SEM_FALA));
+      sdk(soAReservaResponde(SEM_FALA, RESERVA_DA_LEGENDA));
       const veredito = await legendaDaMontagem();
       expect(veredito.kind).toBe("falhou");
       expect(deveSegurarSemLegenda(veredito, true)).toBe(true);
@@ -259,9 +282,9 @@ describe("fase 14 (2a) — o caminho do radar tolera 503 do Gemini", () => {
       // "sem fala" dela passaria sem o primário ter sido consultado.
       expect(chamadas).toEqual([
         TRANSCRIBE_MODEL,
-        GEMINI_FALLBACK_MODEL,
+        RESERVA_DA_LEGENDA,
         TRANSCRIBE_MODEL,
-        GEMINI_FALLBACK_MODEL,
+        RESERVA_DA_LEGENDA,
       ]);
     });
 
@@ -270,14 +293,14 @@ describe("fase 14 (2a) — o caminho do radar tolera 503 do Gemini", () => {
       const veredito = await legendaDaMontagem();
       expect(veredito).toEqual({ kind: "sem-fala" });
       expect(deveSegurarSemLegenda(veredito, true)).toBe(false);
-      expect(chamadas).toEqual([TRANSCRIBE_MODEL, GEMINI_FALLBACK_MODEL, TRANSCRIBE_MODEL]);
+      expect(chamadas).toEqual([TRANSCRIBE_MODEL, RESERVA_DA_LEGENDA, TRANSCRIBE_MODEL]);
     });
 
     it("montagem: o primário volta na 2ª tentativa e ACHA fala → legendas (a reserva tinha errado o 'sem fala')", async () => {
       sdk(primarioRecusa(1, LEGENDAS));
       const veredito = await legendaDaMontagem();
       expect(veredito.kind).toBe("legendas");
-      expect(chamadas).toEqual([TRANSCRIBE_MODEL, GEMINI_FALLBACK_MODEL, TRANSCRIBE_MODEL]);
+      expect(chamadas).toEqual([TRANSCRIBE_MODEL, RESERVA_DA_LEGENDA, TRANSCRIBE_MODEL]);
     });
 
     it("disjuntor marcado por OUTRA chamada do processo (legenda do post) não desvia a transcrição", async () => {
@@ -287,7 +310,7 @@ describe("fase 14 (2a) — o caminho do radar tolera 503 do Gemini", () => {
 
       // O primário voltou. A reserva, se fosse consultada primeiro, diria "sem
       // fala" — e, sem recusa do primário nesta chamada, a resposta passaria.
-      sdk((model) => (model === GEMINI_FALLBACK_MODEL ? SEM_FALA : LEGENDAS));
+      sdk((model) => (model === RESERVA_DA_LEGENDA ? SEM_FALA : LEGENDAS));
       const r = await transcreverFalaDoClipe(AUDIO, "audio/flac");
       expect(r.kind).toBe("legendas");
       expect(chamadas).toEqual([TRANSCRIBE_MODEL]);
@@ -297,32 +320,32 @@ describe("fase 14 (2a) — o caminho do radar tolera 503 do Gemini", () => {
       // Primário 503 → reserva 503 → 15 s → o primário responde "sem fala".
       let recusas = 1;
       sdk((model) => {
-        if (model === GEMINI_FALLBACK_MODEL) return sobrecarga();
+        if (model === RESERVA_DA_LEGENDA) return sobrecarga();
         return recusas-- > 0 ? sobrecarga() : SEM_FALA;
       });
       expect(await transcreverFalaDoClipe(AUDIO, "audio/flac")).toEqual({ kind: "sem-fala" });
-      expect(chamadas).toEqual([TRANSCRIBE_MODEL, GEMINI_FALLBACK_MODEL, TRANSCRIBE_MODEL]);
+      expect(chamadas).toEqual([TRANSCRIBE_MODEL, RESERVA_DA_LEGENDA, TRANSCRIBE_MODEL]);
       expect(esperas()).toEqual([15_000]);
     });
 
     it("reserva alcançada por COTA (caminho que já existia): o 'sem fala' dela continua valendo", async () => {
-      sdk((model) => (model === GEMINI_FALLBACK_MODEL ? SEM_FALA : cota()));
+      sdk((model) => (model === RESERVA_DA_LEGENDA ? SEM_FALA : cota()));
       expect(await transcreverFalaDoClipe(AUDIO, "audio/flac")).toEqual({ kind: "sem-fala" });
-      expect(chamadas).toEqual([TRANSCRIBE_MODEL, TRANSCRIBE_MODEL, GEMINI_FALLBACK_MODEL]);
+      expect(chamadas).toEqual([TRANSCRIBE_MODEL, TRANSCRIBE_MODEL, RESERVA_DA_LEGENDA]);
       expect(esperas()).toEqual([45_000]);
     });
 
     it("primário sem cota hoje + reserva com um soluço de sobrecarga: o 'sem fala' da reserva vale (quem tirou o primário foi a cota)", async () => {
       let recusasDaReserva = 1;
       sdk((model) => {
-        if (model !== GEMINI_FALLBACK_MODEL) return cotaDiaria();
+        if (model !== RESERVA_DA_LEGENDA) return cotaDiaria();
         return recusasDaReserva-- > 0 ? sobrecarga() : SEM_FALA;
       });
       expect(await transcreverFalaDoClipe(AUDIO, "audio/flac")).toEqual({ kind: "sem-fala" });
       expect(chamadas).toEqual([
         TRANSCRIBE_MODEL,
-        GEMINI_FALLBACK_MODEL,
-        GEMINI_FALLBACK_MODEL,
+        RESERVA_DA_LEGENDA,
+        RESERVA_DA_LEGENDA,
       ]);
       expect(esperas()).toEqual([15_000]);
     });
@@ -331,11 +354,11 @@ describe("fase 14 (2a) — o caminho do radar tolera 503 do Gemini", () => {
       // 429 → 45 s → 503 no retry do primário → reserva na hora → "sem fala".
       let chamadasAoPrimario = 0;
       sdk((model) => {
-        if (model === GEMINI_FALLBACK_MODEL) return SEM_FALA;
+        if (model === RESERVA_DA_LEGENDA) return SEM_FALA;
         return chamadasAoPrimario++ === 0 ? cota() : sobrecarga();
       });
       expect((await transcreverFalaDoClipe(AUDIO, "audio/flac")).kind).toBe("falhou");
-      expect(chamadas).toEqual([TRANSCRIBE_MODEL, TRANSCRIBE_MODEL, GEMINI_FALLBACK_MODEL]);
+      expect(chamadas).toEqual([TRANSCRIBE_MODEL, TRANSCRIBE_MODEL, RESERVA_DA_LEGENDA]);
       expect(esperas()).toEqual([45_000]);
     });
   });
