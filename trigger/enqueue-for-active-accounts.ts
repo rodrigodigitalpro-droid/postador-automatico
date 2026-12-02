@@ -1,8 +1,15 @@
 // trigger/enqueue-for-active-accounts.ts
 import { schedules, task, logger } from "@trigger.dev/sdk";
-import { and, eq, gte, ne, desc, inArray, isNotNull } from "drizzle-orm";
+import { and, eq, gte, lt, ne, desc, inArray, isNotNull, sql } from "drizzle-orm";
 import { db } from "../src/db/client.js";
-import { publications, socialAccounts, subscriptions } from "../src/db/schema.js";
+import {
+  enqueueRuns,
+  enqueueRunSlots,
+  publications,
+  socialAccounts,
+  subscriptions,
+  viralCandidates,
+} from "../src/db/schema.js";
 import { hasActiveAccess } from "../src/billing/access.js";
 import { envEnum, envFlag, envInt } from "../src/config/env.js";
 import { allowedFormatsForPlan } from "../src/billing/plan-formats.js";
@@ -13,6 +20,8 @@ import {
   planPublishTimes,
   // (M-174 usa junto: loadLearnedWindows + windowsForNiche p/ fallback)
   parseDefaultPlatforms,
+  // Fase 14 (1f) — o dia de Brasília dos "posts de hoje" da reposição (M-138).
+  startOfBrtDayUtc,
 } from "../src/scheduling/schedule-plan.js";
 // M-174 — janelas adaptativas por conta (fallback: picos do nicho).
 import {
@@ -50,11 +59,24 @@ import {
   // M-185 — carrega legendas recentes da conta pra detectar colisão de assunto
   // antes de escolher o candidato do radar (trava determinística, sem IA).
   loadRecentCaptionsForAccount,
+  // Fase 14 (1e→1f) — o que as regras do 1e tiraram da fila do dono vai para
+  // o motivo do slot vazio (mesma linha do log do suprimento).
+  linhaForaDaFila,
+  type ForaDaFilaDoDono,
+  type RegrasDaFilaDoDono,
 } from "../src/intelligence/radar-autopilot.js";
 import {
   xTrendsOnlyFor,
   xTrendsSkipLine,
 } from "../src/orchestration/x-trends-only.js";
+// Fase 14 (1f) — as regras PURAS da reposição do mesmo dia (quanto falta,
+// que janela está reservada por candidato em montagem).
+import {
+  slotsParaRepor,
+  janelasReservadasPorMontagem,
+  MOTIVO_JANELA_EM_MONTAGEM,
+  type RegistroDeSlot,
+} from "../src/orchestration/daily-guard-core.js";
 import { enqueueContentTask } from "./enqueue-content.js";
 import { assembleTweetReel } from "./assemble-tweet-reel.js";
 import { assembleTweetPrint } from "./assemble-tweet-print.js";
@@ -141,10 +163,82 @@ const FORMAT_ROTATION_ON = !["off", "0", "false"].includes(
 // SEGURO POR CONSTRUÇÃO: o enqueue já pula slot ocupado (M-138, `slotTaken`),
 // então rodar de novo no mesmo dia preenche só os buracos — não duplica.
 // ============================================================
+
+/**
+ * Fase 14 (1f) — payload opcional do planejamento. Sem payload (o cron das
+ * 09:00 UTC e a guarda da manhã) é o planejamento de sempre, para todas as
+ * contas, sem mudança nenhuma.
+ */
+export interface EnqueueForActiveAccountsPayload {
+  /**
+   * REPOSIÇÃO DO MESMO DIA, só das contas deste usuário. Vale para o dono do
+   * radar no regime X_TRENDS_ONLY (xTrendsOnlyFor) — é quem as varreduras do
+   * dia e o fechamento da guarda mandam. Qualquer outro usuário, ou o dono
+   * fora do regime: a task não lê conta nenhuma e retorna (não há
+   * comportamento novo para conta de cliente).
+   *
+   * Na reposição o planejamento põe no dia só o que falta (slotsParaRepor:
+   * postsPerDay − posts de hoje − candidatos em montagem), nas janelas de pico
+   * que ainda não passaram e que nenhum post nem montagem ocupa, e espera a
+   * própria telemetria ser gravada — é por ela que a reposição seguinte sabe
+   * em que janela está cada montagem.
+   */
+  somenteUserId?: string;
+}
+
+/** O motivo do slot vazio do dono sob X_TRENDS_ONLY (M-239). */
+const MOTIVO_SEM_TWEET_REEL_DO_X = "X_TRENDS_ONLY: sem tweet-reel do X de IA (M-239)";
+
+/**
+ * Revisão do 1e → Fase 14 (1f) — PURA: o motivo do slot vazio do dono com o
+ * que as regras do 1e tiraram da fila automática (idade real acima do teto,
+ * falhas de legenda, duração). O /radar segue listando esses cards como 'new';
+ * sem os números o slot vazio "com material no painel" não tem explicação.
+ */
+export function motivoDoSlotVazioDoDono(
+  fora: ForaDaFilaDoDono,
+  regras: RegrasDaFilaDoDono
+): string {
+  const contagem = linhaForaDaFila(fora, regras, "suprimento").replace(
+    /^\[radar-autopilot\] /,
+    ""
+  );
+  return `${MOTIVO_SEM_TWEET_REEL_DO_X} — ${contagem}`;
+}
+
 export const enqueueForActiveAccountsRunTask = task({
   id: "enqueue-for-active-accounts-run",
   maxDuration: 900,
-  run: async () => {
+  // Fase 14 (1f) — UM PLANEJAMENTO POR VEZ. Além do cron das 09:00 UTC e da
+  // guarda, as varreduras do dia e o fechamento da guarda pedem a reposição do
+  // dono — e duas reposições quase juntas (a da varredura das 22:30 e a do
+  // fechamento das 23:00, ou duas varreduras em fila) leriam o mesmo dia antes
+  // de qualquer montagem e poriam dois posts na mesma janela. Em fila, a
+  // segunda começa depois que a primeira reivindicou os candidatos e gravou a
+  // telemetria. (Mesmo recurso da varredura e do enqueue-content.)
+  queue: { concurrencyLimit: 1 },
+  run: async (payload?: EnqueueForActiveAccountsPayload) => {
+    // Fase 14 (1f) — pedido de REPOSIÇÃO (só o dono, no regime X_TRENDS_ONLY).
+    // Qualquer outra conta: nada é lido e nada muda — retorna aqui.
+    let reposicao: { userId: string } | null = null;
+    if (payload?.somenteUserId !== undefined) {
+      const pedido =
+        typeof payload.somenteUserId === "string" ? payload.somenteUserId.trim() : "";
+      if (!xTrendsOnlyFor(pedido)) {
+        logger.info(
+          "enqueue-for-active-accounts: Fase 14 (1f) — reposição recusada: a conta pedida não é a do dono no regime X_TRENDS_ONLY (nenhuma conta lida)"
+        );
+        return {
+          accountsProcessed: 0,
+          enqueued: 0,
+          skipped: 0,
+          skippedNoPlan: 0,
+          reposicao: "recusada" as const,
+        };
+      }
+      reposicao = { userId: pedido };
+    }
+
     // v4.2: só contas INSTAGRAM geram conteúdo (a publicação multiplataforma
     // acontece no fan-out do publish-approved; conexões threads/youtube são
     // DESTINOS, não fontes de geração).
@@ -154,7 +248,11 @@ export const enqueueForActiveAccountsRunTask = task({
       .where(
         and(
           eq(socialAccounts.isActive, true),
-          eq(socialAccounts.platform, "instagram")
+          eq(socialAccounts.platform, "instagram"),
+          // Fase 14 (1f) — na reposição, só as contas do dono: nenhuma outra
+          // conta é lida (sem reposição o filtro não existe e a consulta é a
+          // de sempre).
+          reposicao ? eq(socialAccounts.userId, reposicao.userId) : undefined
         )
       );
 
@@ -354,9 +452,77 @@ export const enqueueForActiveAccountsRunTask = task({
         // M-239 — conta do dono sob X_TRENDS_ONLY: só tweet-reel do X de IA.
         // Calculado UMA vez por conta; contas de clientes → false (nada muda).
         const xOnly = xTrendsOnlyFor(account.userId);
+
+        // ── Fase 14 (1f) — REPOSIÇÃO DO MESMO DIA: quanto o dia comporta ──
+        // Só no pedido de reposição do dono (a consulta de contas já trouxe só
+        // as dele). Medido ANTES do suprimento: dia completo sai daqui sem ler
+        // mais nada. Sem medir não há como garantir o teto do dia — falha da
+        // medição pula a conta nesta reposição (a próxima tenta de novo).
+        const repondo = reposicao !== null && xOnly;
+        let postsDeHoje = 0;
+        let emMontagem = 0;
+        let vagas = 0;
+        if (repondo) {
+          try {
+            ({ postsDeHoje, emMontagem } = await medirDiaDaConta(
+              account.id,
+              account.userId,
+              new Date()
+            ));
+          } catch (err) {
+            skipped++;
+            const erro = err instanceof Error ? err.message : String(err);
+            logger.warn(
+              "enqueue-for-active-accounts: Fase 14 (1f) — reposição pulada: falha ao medir o dia",
+              { socialAccountId: account.id, error: erro }
+            );
+            await recordEnqueueRun({
+              socialAccountId: account.id,
+              userId: account.userId,
+              slots: [],
+              skipReason: `Fase 14 (1f): reposição pulada — falha ao medir o dia (${erro})`,
+            });
+            continue;
+          }
+          vagas = slotsParaRepor({
+            postsPerDay: account.postsPerDay,
+            postsDeHoje,
+            emMontagem,
+          });
+          logger.info("enqueue-for-active-accounts: Fase 14 (1f) — reposição do dono", {
+            socialAccountId: account.id,
+            postsPerDay: account.postsPerDay ?? 1,
+            postsDeHoje,
+            emMontagem,
+            vagas,
+          });
+          if (vagas === 0) {
+            await recordEnqueueRun({
+              socialAccountId: account.id,
+              userId: account.userId,
+              slots: [],
+              skipReason:
+                `Fase 14 (1f): reposição sem vaga — o dia já tem ${postsDeHoje} post(s)` +
+                ` e ${emMontagem} em montagem (${account.postsPerDay ?? 1} por dia)`,
+            });
+            continue;
+          }
+        }
+
+        // Revisão do 1e → Fase 14 (1f) — o slot vazio do dono diz o que as
+        // regras do 1e tiraram da fila (a mesma contagem da linha de log do
+        // suprimento). Cliente: o suprimento nem recebe o pedido.
+        let motivoVazioDoDono = MOTIVO_SEM_TWEET_REEL_DO_X;
         const radarSupply = await loadRadarSupply(
           account.userId,
-          xOnly ? { xTrendsOnly: true } : undefined
+          xOnly
+            ? {
+                xTrendsOnly: true,
+                aoContarForaDaFila: (fora, regras) => {
+                  motivoVazioDoDono = motivoDoSlotVazioDoDono(fora, regras);
+                },
+              }
+            : undefined
         );
         const producibleFormats = producibleFromAllowed(allowedFormats, radarSupply);
         if (producibleFormats.length < allowedFormats.length) {
@@ -416,7 +582,9 @@ export const enqueueForActiveAccountsRunTask = task({
           const noTimesReason = nicheKnown
             ? "todas as janelas do dia já passaram ou agenda vazia"
             : `nicho '${niche || "(vazio)"}' não reconhecido — perfil default e todas as janelas já passaram / agenda vazia`;
-          logger.warn(
+          // Fase 14 (1f) — na reposição do fim do dia (varredura das 22:30 de
+          // Brasília) é o esperado: as janelas de hoje já passaram. Só informa.
+          logger[repondo ? "info" : "warn"](
             "enqueue-for-active-accounts: conta SEM horários de publicação — nenhum post será gerado hoje",
             {
               socialAccountId: account.id,
@@ -484,6 +652,28 @@ export const enqueueForActiveAccountsRunTask = task({
           1,
           envInt("RADAR_MAX_REELS_PER_RUN", 3)
         );
+        // Fase 14 (1f) — na reposição o teto vale por EXECUÇÃO e o limite do
+        // dia é o que falta: nunca passa do postsPerDay, por mais reposições
+        // que o dia tenha. Fora da reposição, o teto de sempre.
+        const limiteDeReels = repondo
+          ? Math.min(RADAR_MAX_REELS, vagas)
+          : RADAR_MAX_REELS;
+        // Fase 14 (1f) — janelas livres (sem post) em que um candidato do dia
+        // está em montagem: a publicação dele ainda não existe, e a reposição
+        // não pode pôr outro post ali. Só existe com montagem em andamento.
+        let reservadas: ReadonlySet<Date> = new Set<Date>();
+        if (repondo && emMontagem > 0) {
+          const livres = publishTimes.filter(
+            (t) => !occupied.some((o) => Math.abs(o.getTime() - t.getTime()) < SLOT_GAP_MS)
+          );
+          reservadas = new Set(
+            janelasReservadasPorMontagem({
+              janelasLivres: livres,
+              registros: await lerTelemetriaDoDia(account.id, new Date()),
+              emMontagem,
+            })
+          );
+        }
         let radarReelsUsed = 0;
         let radarPrintsUsed = 0;
 
@@ -522,6 +712,8 @@ export const enqueueForActiveAccountsRunTask = task({
         }
 
         for (const scheduledFor of publishTimes) {
+          // Fase 14 (1f) — reposição: o que faltava no dia já foi posto.
+          if (repondo && radarReelsUsed >= limiteDeReels) break;
           // review M-138 — janela já ocupada (ex.: reel do radar agendado) →
           // pula o slot; a vaga do dia está servida.
           const slotTaken = occupied.some(
@@ -541,6 +733,26 @@ export const enqueueForActiveAccountsRunTask = task({
               scheduledFor,
               laneUsed: "slot-ocupado",
               emptyReason: "janela já ocupada por post agendado (M-138)",
+            });
+            continue;
+          }
+          // Fase 14 (1f) — reposição: janela de um candidato em montagem (a
+          // publicação dele ainda não existe). Fora da reposição o conjunto é
+          // vazio e nada muda.
+          if (reservadas.has(scheduledFor)) {
+            logger.info(
+              "enqueue-for-active-accounts: Fase 14 (1f) — janela reservada por candidato em montagem — pulando",
+              {
+                socialAccountId: account.id,
+                scheduledFor: scheduledFor.toISOString(),
+              }
+            );
+            slotRecords.push({
+              scheduledFor,
+              laneUsed: "slot-ocupado",
+              // A reserva segue valendo na reposição seguinte enquanto a
+              // montagem não termina (ver MOTIVO_JANELA_EM_MONTAGEM).
+              emptyReason: MOTIVO_JANELA_EM_MONTAGEM,
             });
             continue;
           }
@@ -569,7 +781,8 @@ export const enqueueForActiveAccountsRunTask = task({
             materialFirst,
             comVideo: radarSupply.comVideo,
             reelsUsed: radarReelsUsed,
-            maxReels: RADAR_MAX_REELS,
+            // Fase 14 (1f) — na reposição, o que falta no dia (ver acima).
+            maxReels: limiteDeReels,
             xTextComFrase: radarSupply.xTextComFrase,
             printsUsed: radarPrintsUsed,
             allowed: allowedFormats,
@@ -603,7 +816,7 @@ export const enqueueForActiveAccountsRunTask = task({
           // um reel pro rodízio. Curadoria manual em /radar segue existindo.
           if (
             forceFormat === "video" &&
-            radarReelsUsed < RADAR_MAX_REELS &&
+            radarReelsUsed < limiteDeReels &&
             envFlag("RADAR_AUTOPILOT", true) &&
             account.radarAutopilotEnabled !== false
           ) {
@@ -613,7 +826,12 @@ export const enqueueForActiveAccountsRunTask = task({
               autoPublishMode: account.autoPublishMode,
               scheduledFor,
               // M-208 — índice REAL do slot de reel neste run (0 = exploração).
-              slotIndex: radarReelsUsed,
+              // Fase 14 (1f) — na reposição o run não é o primeiro do dia: o
+              // índice conta os posts de hoje e as montagens em andamento, e
+              // o slot de exploração continua sendo só o 1º do dia.
+              slotIndex: repondo
+                ? postsDeHoje + emMontagem + radarReelsUsed
+                : radarReelsUsed,
               recentCaptions: [...radarRecentCaptions, ...assuntosDesteRun],
               registraAssunto: (t) => {
                 if (t) assuntosDesteRun.push(t);
@@ -629,6 +847,11 @@ export const enqueueForActiveAccountsRunTask = task({
                 formatPicked: forceFormat,
                 laneUsed: "tweet-reel",
               });
+              // Fase 14 (1f) — reposição: a janela que acabou de ser servida
+              // passa a contar como ocupada, e a seguinte desta execução fica
+              // a 30 min ou mais dela (a folga do M-138) — a reposição nunca
+              // despeja dois posts juntos.
+              if (repondo) occupied.push(scheduledFor);
               continue;
             }
           }
@@ -649,7 +872,9 @@ export const enqueueForActiveAccountsRunTask = task({
               scheduledFor,
               formatPicked: forceFormat,
               laneUsed: "vazio",
-              emptyReason: "X_TRENDS_ONLY: sem tweet-reel do X de IA (M-239)",
+              // Revisão do 1e → Fase 14 (1f) — com o que as regras do 1e
+              // tiraram da fila (idade real, falhas de legenda, duração).
+              emptyReason: motivoVazioDoDono,
             });
             continue;
           }
@@ -792,13 +1017,19 @@ export const enqueueForActiveAccountsRunTask = task({
 
         // M-192 — telemetria: grava o run completo da conta ao sair do loop de
         // slots. best-effort: recordEnqueueRun NUNCA lança (internamente captura
-        // todas as exceções e loga como warn). O `void` descarta a Promise —
-        // o cron não precisa aguardar a gravação para avançar para a próxima conta.
-        void recordEnqueueRun({
+        // todas as exceções e loga como warn). Sem esperar — o cron não precisa
+        // aguardar a gravação para avançar para a próxima conta.
+        const gravacao = recordEnqueueRun({
           socialAccountId: account.id,
           userId: account.userId,
           slots: slotRecords,
         });
+        // Fase 14 (1f) — a REPOSIÇÃO espera: é por esta telemetria que a
+        // reposição seguinte sabe em que janela está cada montagem (ver
+        // janelasReservadasPorMontagem). Sem esperar, o run pode acabar antes
+        // de as linhas dos slots chegarem ao banco — em produção, 5 dos 9 runs
+        // de 24/11 a 02/12 gravaram o cabeçalho sem os slots.
+        if (repondo) await gravacao;
       } catch (error) {
         skipped++;
         logger.error("enqueue-for-active-accounts: falha ao processar conta", {
@@ -822,10 +1053,84 @@ export const enqueueForActiveAccountsRunTask = task({
       skipped,
       skippedNoPlan,
     };
-    logger.info("enqueue-for-active-accounts: concluído", result);
-    return result;
+    logger.info("enqueue-for-active-accounts: concluído", {
+      ...result,
+      ...(reposicao ? { reposicao: "dono" } : {}),
+    });
+    // Fase 14 (1f) — a reposição se identifica no resultado; o planejamento
+    // de sempre devolve exatamente o que devolvia.
+    return reposicao ? { ...result, reposicao: "dono" as const } : result;
   },
 });
+
+/**
+ * Fase 14 (1f) — os posts de HOJE da conta e os candidatos do usuário em
+ * montagem. "Posts de hoje" no padrão do M-138 (assemble-tweet-reel): pending,
+ * approved, publishing e published, agendados do início ao fim do dia de
+ * Brasília. Texto puro do Threads não conta (é outra lane, de alta cadência —
+ * a mesma exclusão do histórico do rodízio). Lança se o banco falhar: quem
+ * chama pula a reposição da conta.
+ */
+async function medirDiaDaConta(
+  socialAccountId: string,
+  userId: string,
+  agora: Date
+): Promise<{ postsDeHoje: number; emMontagem: number }> {
+  const [posts] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(publications)
+    .where(
+      and(
+        eq(publications.socialAccountId, socialAccountId),
+        inArray(publications.status, ["pending", "approved", "publishing", "published"]),
+        ne(publications.format, "text"),
+        gte(publications.scheduledFor, startOfBrtDayUtc(agora, 0)),
+        lt(publications.scheduledFor, startOfBrtDayUtc(agora, 1))
+      )
+    );
+  const [montagem] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(viralCandidates)
+    .where(and(eq(viralCandidates.userId, userId), eq(viralCandidates.status, "building")));
+  return { postsDeHoje: Number(posts?.n ?? 0), emMontagem: Number(montagem?.n ?? 0) };
+}
+
+/**
+ * Fase 14 (1f) — a telemetria do planejamento das janelas de HOJE da conta
+ * (enqueue_run_slots, todas as execuções do dia). Sem unicidade por janela:
+ * quem lê usa o último estado de cada janela (janelasReservadasPorMontagem).
+ * Falha de leitura → lista vazia: as montagens em andamento reservam as
+ * primeiras janelas livres, e a reposição segue.
+ */
+async function lerTelemetriaDoDia(
+  socialAccountId: string,
+  agora: Date
+): Promise<RegistroDeSlot[]> {
+  try {
+    return await db
+      .select({
+        scheduledFor: enqueueRunSlots.scheduledFor,
+        laneUsed: enqueueRunSlots.laneUsed,
+        emptyReason: enqueueRunSlots.emptyReason,
+        createdAt: enqueueRunSlots.createdAt,
+      })
+      .from(enqueueRunSlots)
+      .innerJoin(enqueueRuns, eq(enqueueRuns.id, enqueueRunSlots.runId))
+      .where(
+        and(
+          eq(enqueueRuns.socialAccountId, socialAccountId),
+          gte(enqueueRunSlots.scheduledFor, startOfBrtDayUtc(agora, 0)),
+          lt(enqueueRunSlots.scheduledFor, startOfBrtDayUtc(agora, 1))
+        )
+      );
+  } catch (err) {
+    logger.warn(
+      "enqueue-for-active-accounts: Fase 14 (1f) — telemetria do dia indisponível; as montagens em andamento reservam as primeiras janelas livres",
+      { socialAccountId, error: err instanceof Error ? err.message : String(err) }
+    );
+    return [];
+  }
+}
 
 /**
  * M-167 — tenta preencher UM slot de IMAGEM do autopilot com um post de TEXTO
@@ -1160,6 +1465,8 @@ export const enqueueForActiveAccountsTask = schedules.task({
   id: "enqueue-for-active-accounts",
   cron: "0 9 * * *", // 06:00 BRT
   run: async () => {
-    return await enqueueForActiveAccountsRunTask.triggerAndWait().unwrap();
+    // Fase 14 (1f) — payload vazio = o planejamento de sempre, para todas as
+    // contas (a reposição só existe com `somenteUserId`).
+    return await enqueueForActiveAccountsRunTask.triggerAndWait({}).unwrap();
   },
 });

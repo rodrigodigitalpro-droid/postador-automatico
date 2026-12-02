@@ -1918,7 +1918,15 @@ export function summarizeRadarSupply(
 export async function loadRadarSupply(
   userId: string,
   /** M-239 — conta do dono sob X_TRENDS_ONLY: conta só isXTrendCandidate. */
-  options?: { xTrendsOnly?: boolean }
+  options?: {
+    xTrendsOnly?: boolean;
+    /**
+     * Fase 14 (1f) — só na fila do dono: recebe a contagem do que as regras do
+     * 1e tiraram do estoque (a mesma da linha de log), para o planejamento
+     * levá-la ao motivo do slot vazio. Conta de cliente: nunca é chamada.
+     */
+    aoContarForaDaFila?: (fora: ForaDaFilaDoDono, regras: RegrasDaFilaDoDono) => void;
+  }
 ): Promise<RadarSupply> {
   try {
     const rows = await db
@@ -1957,6 +1965,12 @@ export async function loadRadarSupply(
     const regras = regrasDaFilaDoDono();
     const fora = contarForaDaFila(vivos, { xTrendsOnly: true, sinais, agora, regras });
     console.log(linhaForaDaFila(fora, regras, "suprimento"));
+    // A contagem é só informação: quem a recebe não pode derrubar o suprimento.
+    try {
+      options.aoContarForaDaFila?.(fora, regras);
+    } catch {
+      // segue: o suprimento vale do mesmo jeito
+    }
     return summarizeRadarSupply(vivos, { ...options, sinais, agora });
   } catch (err) {
     console.warn(

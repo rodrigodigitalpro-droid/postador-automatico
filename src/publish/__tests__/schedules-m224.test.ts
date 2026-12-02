@@ -52,6 +52,19 @@ describe("M-224 — orçamento de schedules (plano free: 10)", () => {
     expect(ids, `schedules: ${ids.join(", ")}`).toHaveLength(9);
   });
 
+  // Fase 14 (1f) — a guarda diária ganhou o FECHAMENTO (20:00 de Brasília)
+  // sem gastar schedule: as duas horas cabem no mesmo cron. Continuam 9.
+  it("a guarda diária roda às 11:00 e às 23:00 UTC num schedule só — o total continua 9", () => {
+    const src = ler("daily-guard.ts");
+    expect(src.match(/schedules\.task\(\{/g)).toHaveLength(1);
+    expect(src).toMatch(/schedules\.task\(\{\s*id: "daily-guard",\s*cron: "0 11,23 \* \* \*",/);
+    // O cron de uma hora só (11:00 UTC) saiu: não ficou um segundo agendamento.
+    expect(src).not.toContain('cron: "0 11 * * *"');
+    const ids = agendadas();
+    expect(ids.filter((id) => id.startsWith("daily-guard"))).toEqual(["daily-guard"]);
+    expect(ids, `schedules: ${ids.join(", ")}`).toHaveLength(9);
+  });
+
   it("reply-comments NÃO é agendada, mas segue existindo como task normal", () => {
     expect(agendadas()).not.toContain("reply-comments");
     const src = ler("reply-comments.ts");

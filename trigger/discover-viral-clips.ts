@@ -1,7 +1,7 @@
 // trigger/discover-viral-clips.ts
 // M-205 — `task` além de `schedules`: o trabalho da varredura virou task
 // NORMAL (disparável por API/painel) e o cron ficou como casca que a invoca.
-import { schedules, task, logger } from "@trigger.dev/sdk";
+import { schedules, task, tasks, logger } from "@trigger.dev/sdk";
 import { and, eq, desc } from "drizzle-orm";
 import { db } from "../src/db/client.js";
 import { socialAccounts, viralCandidates, radarRuns } from "../src/db/schema.js";
@@ -82,6 +82,10 @@ import {
 // M-182b — a pauta de comentários não tem cron próprio (teto de 10 schedules
 // do plano); é disparada no fim deste run. Ver o comentário no passo 6.
 import { mountCommentAgendaTask } from "./mount-comment-agenda.js";
+// Fase 14 (1f) — a reposição do dono no fim da varredura (passo 7) é disparada
+// pelo id da task: o import é só de tipo, para a varredura não carregar o
+// planejamento inteiro (montagens, geração) só para pedir um disparo.
+import type { enqueueForActiveAccountsRunTask } from "./enqueue-for-active-accounts.js";
 
 /** Score mínimo do Reddit (upvotes) pra um post entrar no radar. Env sobrepõe. */
 const REDDIT_MIN_SCORE = Number(process.env.VIRAL_REDDIT_MIN_SCORE ?? "150");
@@ -654,6 +658,45 @@ export const discoverViralClipsRunTask = task({
       );
     }
 
+    // ── 7. Fase 14 (1f) — REPOSIÇÃO DO DONO NO MESMO DIA ──
+    // O material que esta varredura trouxe ficava parado até o planejamento
+    // do dia seguinte. Agora, no fim de cada varredura que NÃO é a das 08:30
+    // UTC (o planejamento de todas as contas roda às 09:00 logo depois) nem a
+    // da guarda (que replaneja ela mesma em seguida), o planejamento roda SÓ
+    // para a conta do dono e repõe o que falta hoje: horas extras do cron e
+    // "Vasculhar agora". Só no regime X_TRENDS_ONLY do dono (a conta desta
+    // varredura É o dono) e com RADAR_REPLAN_ROUNDS ligada.
+    //
+    // Dispara e ESQUECE (sem triggerAndWait): esta task roda uma por vez, e
+    // esperar o planejamento aqui seguraria a fila das varreduras. O
+    // planejamento também roda um por vez — duas reposições seguidas não
+    // montam a mesma janela. Falha do disparo só loga: a descoberta já está
+    // gravada e o retorno abaixo segue honesto.
+    let reposicaoRunId: string | null = null;
+    if (
+      (gatilho === "manual" || rodadaExtra) &&
+      xOnly &&
+      envFlag("RADAR_REPLAN_ROUNDS", true)
+    ) {
+      try {
+        const handle = await tasks.trigger<typeof enqueueForActiveAccountsRunTask>(
+          "enqueue-for-active-accounts-run",
+          { somenteUserId: userId }
+        );
+        reposicaoRunId = handle.id;
+        logger.info("discover-viral-clips: Fase 14 (1f) — reposição do dono disparada", {
+          runId: handle.id,
+          gatilho,
+          rodada: payload?.rodada ?? null,
+        });
+      } catch (err) {
+        logger.warn(
+          "discover-viral-clips: Fase 14 (1f) — disparo da reposição do dono falhou (a varredura segue OK)",
+          { error: err instanceof Error ? err.message : String(err) }
+        );
+      }
+    }
+
     const result = {
       enabled: true,
       redditFound: reddit.length,
@@ -666,6 +709,8 @@ export const discoverViralClipsRunTask = task({
       // Fase 14 (1d) — reprovados pelo juiz gravados como dispensados.
       rejectedPersisted,
       commentAgendaRunId,
+      // Fase 14 (1f) — o planejamento só do dono, quando esta varredura o pediu.
+      reposicaoRunId,
     };
     // M-213 — TELEMETRIA: uma linha por varredura (cron / guarda / manual).
     // Separa "rodou e achou 0" de "não rodou" — em 9 de 22 dias o radar

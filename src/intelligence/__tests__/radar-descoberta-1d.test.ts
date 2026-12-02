@@ -42,12 +42,14 @@ import {
   RADAR_ROUND_UTC_HOURS,
 } from "../viral-radar.js";
 
-const { executar, mockJuiz, mockPauta, mockLogger, mockTriggerAndWait } = vi.hoisted(() => ({
+const { executar, mockJuiz, mockPauta, mockLogger, mockTriggerAndWait, mockReposicao } = vi.hoisted(() => ({
   executar: vi.fn(),
   mockJuiz: vi.fn(),
   mockPauta: vi.fn(),
   mockLogger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
   mockTriggerAndWait: vi.fn(),
+  // Fase 14 (1f) — a reposição do dono que a varredura dispara pelo id da task.
+  mockReposicao: vi.fn(),
 }));
 
 vi.mock("../../db/client.js", async () => {
@@ -65,6 +67,7 @@ vi.mock("../../db/client.js", async () => {
 vi.mock("@trigger.dev/sdk", () => ({
   task: (config: Record<string, unknown>) => ({ ...config, triggerAndWait: mockTriggerAndWait }),
   schedules: { task: (config: unknown) => config },
+  tasks: { trigger: mockReposicao },
   logger: mockLogger,
 }));
 vi.mock("../radar-phrase.js", () => ({ judgeAndPhraseBatch: mockJuiz }));
@@ -372,6 +375,7 @@ const opcoesDoJuiz = () => mockJuiz.mock.calls[0][1] as unknown;
  */
 const ENVS = [
   "RADAR_ROUNDS",
+  "RADAR_REPLAN_ROUNDS",
   "RADAR_PERSIST_REJECTED",
   "RADAR_JUDGE_V2",
   "RADAR_SIGNALS",
@@ -418,6 +422,8 @@ beforeEach(() => {
   );
   mockPauta.mockReset();
   mockPauta.mockResolvedValue({ id: "run_pauta" });
+  mockReposicao.mockReset();
+  mockReposicao.mockResolvedValue({ id: "run_reposicao" });
   mockTriggerAndWait.mockReset();
   mockTriggerAndWait.mockResolvedValue({ ok: true, id: "run_varredura", output: { enabled: true } });
   for (const fn of Object.values(mockLogger)) fn.mockReset();
@@ -1230,9 +1236,15 @@ describe("Fase 14 (1d) — o cron da descoberta: 6 horas num schedule só, com a
     expect(ler("web/app/(dashboard)/radar/actions.ts")).toContain(
       "triggerTask('discover-viral-clips-run', {})"
     );
-    // A reposição do dono no fim da varredura é do item 1f: aqui nada a dispara
-    // (a task de planejamento ainda rodaria para TODAS as contas).
-    expect(src).not.toMatch(/enqueue-for-active-accounts|enqueueForActiveAccounts/);
+    // Fase 14 (1f) — a reposição do dono no fim da varredura: o planejamento é
+    // disparado SÓ com `somenteUserId` (nunca o de todas as contas) e sem
+    // esperar (esta task roda uma por vez). O comportamento está em
+    // src/orchestration/__tests__/reposicao-1f.test.ts.
+    expect(src).toMatch(
+      /tasks\.trigger<typeof enqueueForActiveAccountsRunTask>\(\s*"enqueue-for-active-accounts-run",\s*\{ somenteUserId: userId \}\s*\)/
+    );
+    expect(src.match(/"enqueue-for-active-accounts-run"/g)).toHaveLength(1);
+    expect(src).not.toMatch(/enqueueForActiveAccountsRunTask\.trigger(?:AndWait)?\(|triggerAndWait<typeof enqueueForActiveAccountsRunTask>/);
   });
 
   it(".env.example documenta as duas flags com o default (só nome e valor)", () => {
@@ -1422,5 +1434,80 @@ describe("Fase 14 (1d) — a ponte Agent-Reach: para o dono, o caminho da varred
     expect(codigo("trigger/ingest-external-candidates.ts")).not.toMatch(
       /RADAR_ROUNDS|mount-comment-agenda|radarRoundOf/
     );
+  });
+});
+
+// ═════════════════════════════════════════════════════════════════════════
+// Fase 14 (1f) — a reposição do dono no fim da varredura
+// ═════════════════════════════════════════════════════════════════════════
+
+describe("Fase 14 (1f) — no fim da varredura que não é a das 08:30 nem a da guarda, a reposição do dono", { timeout: 60_000 }, () => {
+  beforeEach(() => {
+    vi.stubEnv("VIRAL_X_WATCHLIST", "OpenAI");
+    vi.stubGlobal("fetch", fxFalso({ paginas: { OpenAI: pagina(post({ n: 1, autor: "OpenAI" })) } }));
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ["hora extra do cron", { trigger: "cron", rodada: "extra" }],
+    ["'Vasculhar agora' do painel (payload vazio)", {}],
+    ["'Vasculhar agora' (gatilho manual explícito)", { trigger: "manual" }],
+  ])("%s: dispara o planejamento SÓ do dono, sem esperar, depois de gravar o que achou", async (_caso, payload) => {
+    const resultado = await rodarVarredura(payload);
+    expect(resultado).toMatchObject({ enabled: true, inserted: 1, reposicaoRunId: "run_reposicao" });
+    expect(mockReposicao).toHaveBeenCalledTimes(1);
+    expect(mockReposicao).toHaveBeenCalledWith("enqueue-for-active-accounts-run", { somenteUserId: DONO });
+    // O candidato novo já está no banco quando a reposição é pedida.
+    const insert = executar.mock.calls.findIndex(([sql]) => String(sql).startsWith('insert into "viral_candidates" '));
+    expect(insert).toBeGreaterThan(-1);
+    expect(executar.mock.invocationCallOrder[insert]).toBeLessThan(mockReposicao.mock.invocationCallOrder[0]);
+    // A varredura nunca espera o planejamento (ela roda uma por vez).
+    expect(mockTriggerAndWait).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, Record<string, unknown>]>([
+    ["rodada principal (08:30 UTC — o planejamento de todas as contas roda às 09:00)", { trigger: "cron", rodada: "principal" }],
+    ["varredura de resgate da guarda (a guarda replaneja ela mesma)", { trigger: "guard", seedOffset: 1 }],
+    ["gatilho do cron sem rodada (na dúvida, não repõe)", { trigger: "cron" }],
+  ])("%s: não dispara a reposição", async (_caso, payload) => {
+    const resultado = await rodarVarredura(payload);
+    expect(resultado).toMatchObject({ enabled: true, inserted: 1, reposicaoRunId: null });
+    expect(mockReposicao).not.toHaveBeenCalled();
+  });
+
+  it("RADAR_REPLAN_ROUNDS=off: nem a hora extra nem o painel disparam a reposição", async () => {
+    vi.stubEnv("RADAR_REPLAN_ROUNDS", "off");
+    await rodarVarredura({ trigger: "cron", rodada: "extra" });
+    vi.resetModules();
+    await rodarVarredura({});
+    expect(mockReposicao).not.toHaveBeenCalled();
+  });
+
+  it("X_TRENDS_ONLY=off: a varredura é a de antes — sem reposição (o dono fora do regime não ganha comportamento novo)", async () => {
+    regimeDesligado();
+    const resultado = await rodarVarredura({});
+    expect(resultado).toMatchObject({ enabled: true, reposicaoRunId: null });
+    expect(mockReposicao).not.toHaveBeenCalled();
+  });
+
+  it("sem dono do radar: a varredura sai cedo e nada é disparado", async () => {
+    vi.stubEnv("VIRAL_RADAR_USER_ID", "");
+    await rodarVarredura({});
+    expect(mockReposicao).not.toHaveBeenCalled();
+  });
+
+  it("falha no disparo da reposição não derruba a varredura: avisa e segue até a telemetria", async () => {
+    mockReposicao.mockRejectedValue(new Error("fila cheia"));
+    const resultado = await rodarVarredura({ trigger: "cron", rodada: "extra" });
+    expect(resultado).toMatchObject({ enabled: true, inserted: 1, reposicaoRunId: null });
+    expect(comecamCom('insert into "radar_runs" ')).toHaveLength(1);
+    expect(mockLogger.warn).toHaveBeenCalledWith(
+      "discover-viral-clips: Fase 14 (1f) — disparo da reposição do dono falhou (a varredura segue OK)",
+      { error: "fila cheia" }
+    );
+  });
+
+  it(".env.example documenta a flag com o default", () => {
+    expect(ler(".env.example")).toMatch(/^# RADAR_REPLAN_ROUNDS=on\s/m);
   });
 });
