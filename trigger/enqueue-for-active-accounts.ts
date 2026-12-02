@@ -239,6 +239,20 @@ export const enqueueForActiveAccountsRunTask = task({
       reposicao = { userId: pedido };
     }
 
+    // M-192 — grava a telemetria da conta (best-effort: recordEnqueueRun nunca
+    // lança). Revisão do 1f — a REPOSIÇÃO espera a gravação em toda saída,
+    // também nas antecipadas (sem horários, fora dos dias da agenda, config
+    // inválida, erro inesperado): a reposição das 22:30 de Brasília cai todo
+    // dia em "todas as janelas do dia já passaram" e o run termina logo
+    // depois — sem esperar, o registro se perde (como em 5 dos 9 runs de
+    // produção de 24/11 a 02/12). O planejamento de sempre segue sem esperar.
+    const gravarTelemetria = async (
+      registro: Parameters<typeof recordEnqueueRun>[0]
+    ): Promise<void> => {
+      const gravacao = recordEnqueueRun(registro);
+      if (reposicao) await gravacao;
+    };
+
     // v4.2: só contas INSTAGRAM geram conteúdo (a publicação multiplataforma
     // acontece no fan-out do publish-approved; conexões threads/youtube são
     // DESTINOS, não fontes de geração).
@@ -351,7 +365,7 @@ export const enqueueForActiveAccountsRunTask = task({
             socialAccountId: account.id,
           });
           // M-192 — telemetria: conta pulada por ausência de plano ativo.
-          void recordEnqueueRun({
+          await gravarTelemetria({
             socialAccountId: account.id,
             userId: account.userId,
             slots: [],
@@ -367,7 +381,7 @@ export const enqueueForActiveAccountsRunTask = task({
             socialAccountId: account.id,
           });
           // M-192 — telemetria: conta pulada por não ser dia de publicação.
-          void recordEnqueueRun({
+          await gravarTelemetria({
             socialAccountId: account.id,
             userId: account.userId,
             slots: [],
@@ -385,7 +399,7 @@ export const enqueueForActiveAccountsRunTask = task({
             reason: skipReason,
           });
           // M-192 — telemetria: conta pulada por erro de configuração (ClientConfig).
-          void recordEnqueueRun({
+          await gravarTelemetria({
             socialAccountId: account.id,
             userId: account.userId,
             slots: [],
@@ -406,7 +420,7 @@ export const enqueueForActiveAccountsRunTask = task({
             }
           );
           // M-192 — telemetria: conta pulada por schema inválido.
-          void recordEnqueueRun({
+          await gravarTelemetria({
             socialAccountId: account.id,
             userId: account.userId,
             slots: [],
@@ -594,7 +608,8 @@ export const enqueueForActiveAccountsRunTask = task({
             }
           );
           // M-192 — telemetria: conta pulada por ausência de horários de publicação.
-          void recordEnqueueRun({
+          // (Revisão do 1f: na reposição, esperada — ver gravarTelemetria.)
+          await gravarTelemetria({
             socialAccountId: account.id,
             userId: account.userId,
             slots: [],
@@ -1038,7 +1053,7 @@ export const enqueueForActiveAccountsRunTask = task({
         });
         // M-192 — telemetria: grava o run como falha catastrófica (erro não
         // antecipado no processamento da conta — raro, mas auditável).
-        void recordEnqueueRun({
+        await gravarTelemetria({
           socialAccountId: account.id,
           userId: account.userId,
           slots: [],
@@ -1070,12 +1085,23 @@ export const enqueueForActiveAccountsRunTask = task({
  * Brasília. Texto puro do Threads não conta (é outra lane, de alta cadência —
  * a mesma exclusão do histórico do rodízio). Lança se o banco falhar: quem
  * chama pula a reposição da conta.
+ *
+ * Revisão do 1f — as montagens são contadas ANTES dos posts. A montagem grava
+ * a publicação e só depois tira o candidato de 'building'; se as duas escritas
+ * caíssem entre as duas contagens na ordem inversa, o post não entraria em
+ * nenhuma delas e a reposição abriria uma vaga a mais. Nesta ordem a corrida
+ * só pode contá-lo duas vezes — o lado seguro (a vaga volta na rodada
+ * seguinte).
  */
 async function medirDiaDaConta(
   socialAccountId: string,
   userId: string,
   agora: Date
 ): Promise<{ postsDeHoje: number; emMontagem: number }> {
+  const [montagem] = await db
+    .select({ n: sql<number>`count(*)::int` })
+    .from(viralCandidates)
+    .where(and(eq(viralCandidates.userId, userId), eq(viralCandidates.status, "building")));
   const [posts] = await db
     .select({ n: sql<number>`count(*)::int` })
     .from(publications)
@@ -1088,10 +1114,6 @@ async function medirDiaDaConta(
         lt(publications.scheduledFor, startOfBrtDayUtc(agora, 1))
       )
     );
-  const [montagem] = await db
-    .select({ n: sql<number>`count(*)::int` })
-    .from(viralCandidates)
-    .where(and(eq(viralCandidates.userId, userId), eq(viralCandidates.status, "building")));
   return { postsDeHoje: Number(posts?.n ?? 0), emMontagem: Number(montagem?.n ?? 0) };
 }
 

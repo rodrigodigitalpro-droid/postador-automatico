@@ -181,6 +181,15 @@ export const dailyGuardRunTask = task({
         .where(gte(viralCandidates.discoveredAt, de));
       return linhas.filter(candidatoUtilizavel).length;
     };
+    // Revisão do 1f — candidatos do usuário em montagem ('building'): viram
+    // post em ~1 min e ainda não estão em publications (o fechamento os espera).
+    const contarEmMontagem = async (userId: string) => {
+      const r = await db
+        .select({ n: raw<number>`count(*)::int` })
+        .from(viralCandidates)
+        .where(and(eq(viralCandidates.userId, userId), eq(viralCandidates.status, "building")));
+      return r[0]?.n ?? 0;
+    };
     // M-211 — resumo POR REDE dos alvos dos posts do dia. O TikTok ficou 11
     // dias com 0/32 e ninguém soube: a publicação-mãe vira 'published' se
     // qualquer rede publicou, e nada olhava publication_targets. O join por
@@ -210,10 +219,19 @@ export const dailyGuardRunTask = task({
     // varreu e replanejou, e as varreduras da tarde já repuseram o que
     // acharam; aqui sobra a última janela de pico (21h) e a conta do dia.
     if (fase === "fechamento") {
+      const dono = radarOwnerId();
+      // Revisão do 1f — montagens do dono de OUTRA origem em andamento às
+      // 20:00 (a reposição de um "Vasculhar agora" das 19:57, um card montado
+      // à mão no /radar, a varredura das 22:30 UTC atrasada na fila): elas
+      // tiram a vaga da reposição do fechamento e o post delas só aparece
+      // depois — medir sem esperá-las dava o falso alarme que o M-213 tinha
+      // corrigido. Contadas ANTES dos posts: a montagem grava o post e só
+      // depois sai de 'building'; nesta ordem a corrida só conta o post duas
+      // vezes, e a espera, no pior caso, vai até o teto (sem cobrança).
+      const emMontagem = dono ? await contarEmMontagem(dono) : 0;
       const postsAntes = await contarPostsDoDia();
       let tentouReposicao = false;
       let repostos = 0;
-      const dono = radarOwnerId();
       if (dono && xTrendsOnlyFor(dono)) {
         tentouReposicao = true;
         try {
@@ -229,22 +247,23 @@ export const dailyGuardRunTask = task({
             error: err instanceof Error ? err.message : String(err),
           });
         }
-        if (repostos > 0) {
-          // M-213 — a montagem grava o post 60-90 s depois do disparo: medir
-          // na hora dava falso alarme. Espera os posts repostos aparecerem (ou
-          // 8 min) COM CHECKPOINT — o run fica suspenso e não cobra.
-          try {
-            const esperado = Math.min(ALVO_POSTS_DIA, postsAntes + repostos);
-            const fechou = await esperaAteQue(
-              async () => (await contarPostsDoDia()) >= esperado,
-              { ...ESPERA_DAS_MONTAGENS, sleep: esperaSemCobrar }
-            );
-            logger.info("daily-guard: espera pelas montagens", { fechou });
-          } catch (err) {
-            logger.warn("daily-guard: espera pelas montagens falhou — mede assim mesmo", {
-              error: err instanceof Error ? err.message : String(err),
-            });
-          }
+      }
+      // M-213 — a montagem grava o post 60-90 s depois do disparo: medir na
+      // hora dava falso alarme. Espera os posts repostos e os das montagens
+      // que já estavam em andamento aparecerem (ou 8 min) COM CHECKPOINT — o
+      // run fica suspenso e não cobra.
+      if (repostos + emMontagem > 0) {
+        try {
+          const esperado = Math.min(ALVO_POSTS_DIA, postsAntes + repostos + emMontagem);
+          const fechou = await esperaAteQue(
+            async () => (await contarPostsDoDia()) >= esperado,
+            { ...ESPERA_DAS_MONTAGENS, sleep: esperaSemCobrar }
+          );
+          logger.info("daily-guard: espera pelas montagens", { fechou, repostos, emMontagem });
+        } catch (err) {
+          logger.warn("daily-guard: espera pelas montagens falhou — mede assim mesmo", {
+            error: err instanceof Error ? err.message : String(err),
+          });
         }
       }
 
@@ -259,6 +278,7 @@ export const dailyGuardRunTask = task({
         descobertosHoje,
         tentouReposicao,
         repostos,
+        emMontagem,
         ...diag,
       });
       if (!guardaDeveAvisar(diag, { fase, fechamentoLigado })) {
@@ -269,6 +289,7 @@ export const dailyGuardRunTask = task({
           estoqueVideo,
           tentouEnqueue: tentouReposicao,
           repostos,
+          emMontagem,
           avisou: false,
         };
       }
@@ -303,6 +324,7 @@ export const dailyGuardRunTask = task({
         estoqueVideo,
         tentouEnqueue: tentouReposicao,
         repostos,
+        emMontagem,
         avisou: alerta.entregue,
         alertaId: alerta.id,
         redesQuebradas: diag.redesQuebradas.map((r) => r.platform),

@@ -20,7 +20,9 @@
 //       as regras do 1e tiraram da fila.
 // Mais as regras puras (daily-guard-core.ts) e os efeitos que a especificação
 // manda tratar: telemetria sem unicidade por janela, montagem como reserva e
-// RADAR_MAX_REELS_PER_RUN por execução.
+// RADAR_MAX_REELS_PER_RUN por execução. Da revisão do 1f: a medida do dia
+// conta as montagens antes dos posts (a montagem que termina no meio nunca
+// some das duas contas) e a reposição espera a telemetria em toda saída.
 //
 // SEM BANCO DE DADOS: o client é o driver "pg-proxy" do Drizzle — a consulta
 // é montada pelo Drizzle de verdade e chega aqui como SQL + parâmetros, e um
@@ -173,7 +175,22 @@ const mundo = {
   falhaNaTelemetria: false,
   /** Muda a cada teste: gravação atrasada de um teste não cai no seguinte. */
   geracao: 0,
+  /**
+   * Revisão do 1f — o que acontece no banco logo depois da PRIMEIRA das duas
+   * contagens do dia (posts de hoje e candidatos em montagem). Roda uma vez.
+   */
+  entreAsContagens: null as (() => void) | null,
+  /** Revisão do 1f — os cabeçalhos de execução que CHEGARAM ao banco (com o motivo da saída). */
+  cabecalhos: [] as Array<{ socialAccountId: string; skipReason: string | null }>,
 };
+
+/** Revisão do 1f — a primeira contagem do dia já respondeu: o banco muda (uma vez). */
+function depoisDaContagem<T>(resposta: T): T {
+  const mudanca = mundo.entreAsContagens;
+  mundo.entreAsContagens = null;
+  mudanca?.();
+  return resposta;
+}
 /** Consultas que nenhum roteiro esperava (o teste reprova se houver). */
 let inesperadas: string[] = [];
 /** O que o planejamento mandou montar, na ordem. */
@@ -227,14 +244,14 @@ function responder(sql: string, params: unknown[]): { rows: unknown[][] } {
         p.scheduledFor.getTime() >= new Date(inicio).getTime() &&
         p.scheduledFor.getTime() < new Date(fim).getTime()
     ).length;
-    return { rows: [[n]] };
+    return depoisDaContagem({ rows: [[n]] });
   }
   // Fase 14 (1f) — candidatos do usuário em montagem.
   if (sql.startsWith('select count(*)::int from "viral_candidates" ')) {
     const [usuario, status] = params;
-    return {
+    return depoisDaContagem({
       rows: [[mundo.candidatos.filter((c) => c.userId === usuario && c.status === status).length]],
-    };
+    });
   }
   // Fase 14 (1f) — a telemetria do dia da conta.
   if (sql.includes(' from "enqueue_run_slots" inner join "enqueue_runs" ')) {
@@ -357,6 +374,8 @@ beforeEach(() => {
   mundo.gravaTelemetria = true;
   mundo.falhaNaMedicao = false;
   mundo.falhaNaTelemetria = false;
+  mundo.entreAsContagens = null;
+  mundo.cabecalhos = [];
   mundo.geracao++;
   inesperadas = [];
   montagens = [];
@@ -415,12 +434,13 @@ beforeEach(() => {
   mockFetchPrint.mockResolvedValue(null);
   mockFetchCarousel.mockResolvedValue(null);
   mockTelemetria.mockImplementation(
-    async (r: { socialAccountId: string; slots: SlotRecord[] }) => {
+    async (r: { socialAccountId: string; slots: SlotRecord[]; skipReason?: string }) => {
       // A gravação leva um tempo (é o banco): só chega antes do fim do run o
       // que a task ESPERA — o resto pode se perder quando o run termina.
       const geracao = mundo.geracao;
       await new Promise((resolve) => setTimeout(resolve, 5));
       if (!mundo.gravaTelemetria || geracao !== mundo.geracao) return;
+      mundo.cabecalhos.push({ socialAccountId: r.socialAccountId, skipReason: r.skipReason ?? null });
       for (const s of r.slots) {
         mundo.telemetria.push({
           socialAccountId: r.socialAccountId,
@@ -995,5 +1015,59 @@ describe("Fase 14 (1f) — (e) sem candidato nada é montado e o motivo fica gra
       "X_TRENDS_ONLY: sem tweet-reel do X de IA (M-239) — Fase 14 (1e) fora da fila automática (suprimento): " +
         "0 acima do teto de idade (sem teto), 0 com 3 ou mais falhas de legenda, 1 acima de 180 s"
     );
+  });
+});
+
+describe("Fase 14 (revisão do 1f) — medida do dia sem brecha e telemetria esperada em toda saída", () => {
+  it("a montagem que termina ENTRE as duas contagens nunca some das duas: a reposição não passa de postsPerDay", async () => {
+    // Um post manual das 10h (conta no dia, mas não ocupa janela de pico) e
+    // "a" montando para as 15h. A montagem de "a" grava o post e sai de
+    // 'building' bem entre as duas contagens da reposição.
+    mundo.candidatos = [{ id: "a", userId: DONO, status: "building" }, ...candidatos("b", "c")];
+    mundo.posts = [post(brt(10), { status: "published" })];
+    mundo.entreAsContagens = () => {
+      mundo.posts.push(post(J15));
+      mundo.candidatos.find((c) => c.id === "a")!.status = "used";
+    };
+    await repor();
+    // Contando a montagem antes dos posts, "a" entra nas duas contas (o lado
+    // seguro): nenhuma vaga nesta rodada. Na ordem inversa ele sumia das duas
+    // e a reposição punha 18h e 21h — 4 posts num dia de 3.
+    expect(mundo.posts.length + montagens.length).toBeLessThanOrEqual(3);
+    expect(montagens).toEqual([]);
+    // A vaga volta na rodada seguinte, já com a conta certa.
+    vi.setSystemTime(brt(13, 31));
+    await repor();
+    expect(horarios()).toEqual(["18:00"]);
+    expect(mundo.posts.length + montagens.length).toBe(3);
+  });
+
+  it.each<[string, () => void, string]>([
+    [
+      "22:30 de Brasília (varredura das 01:30 UTC): as janelas de hoje já passaram",
+      () => vi.setSystemTime(brt(22, 30)),
+      "todas as janelas do dia já passaram ou agenda vazia",
+    ],
+    [
+      "fora dos dias da agenda (só fim de semana; 02/12/2026 é quarta)",
+      () => {
+        mundo.contas = [contaDoDono({ scheduleDays: JSON.stringify([0, 6]) })];
+      },
+      "fora dos dias da agenda",
+    ],
+  ])("saída antecipada da reposição — %s: o registro chega ao banco antes de o run terminar", async (_caso, preparar, motivo) => {
+    preparar();
+    mundo.candidatos = candidatos("a");
+    await repor();
+    expect(montagens).toEqual([]);
+    expect(mundo.cabecalhos).toEqual([{ socialAccountId: CONTA_DONO, skipReason: motivo }]);
+  });
+
+  it("o planejamento de sempre (sem payload) segue sem esperar a gravação — nada muda para ele", async () => {
+    vi.setSystemTime(brt(22, 30));
+    await planejar();
+    expect(telemetrias()[0].skipReason).toBe("todas as janelas do dia já passaram ou agenda vazia");
+    // Disparada e não esperada: o run terminou antes de ela chegar ao banco.
+    expect(mundo.cabecalhos).toEqual([]);
   });
 });

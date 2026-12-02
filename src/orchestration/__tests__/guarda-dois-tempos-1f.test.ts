@@ -11,7 +11,10 @@
 //   • o FECHAMENTO (20:00 de Brasília) faz a última reposição do dono, espera
 //     as montagens com checkpoint (wait.for — sem cobrança), mede e avisa;
 //   • relatório semanal só na manhã; DAILY_GUARD_CLOSING=off devolve à manhã o
-//     aviso dos posts (com a espera de checkpoint, nunca o setTimeout).
+//     aviso dos posts (com a espera de checkpoint, nunca o setTimeout);
+//   • revisão do 1f: o fechamento espera também as montagens do dono que já
+//     estavam em andamento (outra origem: "Vasculhar agora", card do /radar),
+//     contadas antes dos posts — sem o falso alarme do M-213.
 //
 // SEM BANCO DE DADOS: o client é o driver "pg-proxy" do Drizzle e um estado de
 // mentira responde às quatro medidas da guarda. As tasks que ela chama
@@ -102,12 +105,18 @@ const estado = {
   descobertos: [["new", null], ["new", null], ["used", null]] as Array<[string, string | null]>,
   /** Resumo por rede: [plataforma, falhas, publicados, motivo]. */
   redes: [] as Array<[string, number, number, string | null]>,
+  /** Revisão do 1f — candidatos do dono em montagem ('building') quando o fechamento começa. */
+  emMontagem: 0,
 };
 let inesperadas: string[] = [];
 
-function responder(sql: string): { rows: unknown[][] } {
+function responder(sql: string, params: unknown[] = []): { rows: unknown[][] } {
   if (sql.startsWith('select count(*)::int from "publications" ')) return { rows: [[estado.postsDoDia]] };
-  if (sql.startsWith('select count(*)::int from "viral_candidates" ')) return { rows: [[estado.estoque]] };
+  if (sql.startsWith('select count(*)::int from "viral_candidates" ')) {
+    // Revisão do 1f — as montagens do dono em andamento (o fechamento as espera).
+    if (params.includes("building")) return { rows: [[estado.emMontagem]] };
+    return { rows: [[estado.estoque]] };
+  }
   if (sql.startsWith('select "status", "fail_reason" from "viral_candidates" ')) {
     return { rows: estado.descobertos };
   }
@@ -136,8 +145,9 @@ beforeEach(() => {
   estado.estoque = 5;
   estado.descobertos = [["new", null], ["new", null], ["used", null]];
   estado.redes = [];
+  estado.emMontagem = 0;
   inesperadas = [];
-  executar.mockImplementation(async (sql: string) => responder(sql));
+  executar.mockImplementation(async (sql: string, params: unknown[]) => responder(sql, params));
   // A espera com checkpoint: o relógio anda o tempo pedido e as montagens terminam.
   mockWaitFor.mockImplementation(async ({ seconds }: { seconds: number }) => {
     vi.setSystemTime(Date.now() + seconds * 1000);
@@ -440,6 +450,62 @@ describe("Fase 14 (1f) — fechamento (20:00 de Brasília): última reposição 
     expect(await guarda({ fase: "fechamento" })).toEqual({ ok: true, fase: "fechamento", skipped: true });
     expect(executar).not.toHaveBeenCalled();
     expect(mockPlanejamento).not.toHaveBeenCalled();
+  });
+
+  // Revisão do 1f — a montagem de OUTRA origem em andamento às 20:00 (a
+  // reposição de um "Vasculhar agora" das 19:57, um card montado à mão no
+  // /radar) tira a vaga da reposição do fechamento (nada reposto) e só vira
+  // post depois. Sem esperá-la, saía o aviso "2 de 3" com o 3º a caminho.
+  it("montagem de outra origem em andamento (nada reposto): espera o post dela antes de medir — sem falso alarme", async () => {
+    estado.postsDoDia = 2;
+    estado.emMontagem = 1;
+    estado.postsDepoisDaEspera = 3;
+    const resultado = await guarda({ fase: "fechamento" });
+    expect(mockPlanejamento).toHaveBeenCalledWith({ somenteUserId: DONO });
+    expect(mockWaitFor).toHaveBeenCalledTimes(1);
+    expect(mockWaitFor).toHaveBeenCalledWith({ seconds: 30 });
+    semEsperaCobrada();
+    expect(mockAlerta).not.toHaveBeenCalled();
+    expect(resultado).toMatchObject({ ok: true, repostos: 0, emMontagem: 1, avisou: false });
+    // As montagens do dono são contadas ANTES dos posts (a montagem grava o
+    // post e só depois sai de 'building': nesta ordem nunca some das duas).
+    const feitas = executar.mock.calls.map(([s, p]) => ({ sql: String(s), params: p as unknown[] }));
+    const montagens = feitas.findIndex((c) => c.params.includes("building"));
+    const posts = feitas.findIndex((c) => c.sql.startsWith('select count(*)::int from "publications" '));
+    expect(montagens).toBeGreaterThan(-1);
+    expect(montagens).toBeLessThan(posts);
+    expect(feitas[montagens].params).toEqual([DONO, "building"]);
+  });
+
+  it("montagem de outra origem que não termina: espera no máximo 8 min (de checkpoint) e avisa do que existe", async () => {
+    estado.postsDoDia = 2;
+    estado.emMontagem = 1;
+    expect(await guarda({ fase: "fechamento" })).toMatchObject({ ok: false, emMontagem: 1, avisou: true });
+    expect(mockWaitFor).toHaveBeenCalledTimes(16);
+    semEsperaCobrada();
+    expect(aviso()?.subject).toBe("Postador: o dia está com 2 de 3 posts");
+  });
+
+  it("reposição E montagem de fora: espera as duas (até o alvo do dia)", async () => {
+    estado.postsDoDia = 1;
+    estado.emMontagem = 1;
+    mockPlanejamento.mockReturnValue({ unwrap: async () => ({ enqueued: 1 }) });
+    // Primeira espera: só um dos dois chegou — ainda não basta.
+    let esperas = 0;
+    mockWaitFor.mockImplementation(async ({ seconds }: { seconds: number }) => {
+      vi.setSystemTime(Date.now() + seconds * 1000);
+      estado.postsDoDia = ++esperas === 1 ? 2 : 3;
+    });
+    expect(await guarda({ fase: "fechamento" })).toMatchObject({ ok: true, repostos: 1, emMontagem: 1, avisou: false });
+    expect(mockWaitFor).toHaveBeenCalledTimes(2);
+  });
+
+  it("sem dono do radar: nenhuma consulta de montagens (nada é do dono)", async () => {
+    vi.stubEnv("VIRAL_RADAR_USER_ID", "");
+    estado.postsDoDia = 3;
+    await guarda({ fase: "fechamento" });
+    expect(executar.mock.calls.some(([, p]) => (p as unknown[]).includes("building"))).toBe(false);
+    expect(mockWaitFor).not.toHaveBeenCalled();
   });
 });
 

@@ -85,6 +85,11 @@ import { parseDefaultPlatforms } from "../src/scheduling/schedule-plan.js";
 // M-174 — janelas adaptativas por conta no slot do radar.
 import { loadLearnedWindows } from "../src/scheduling/adaptive-windows.js";
 import { windowsForNiche } from "../src/scheduling/optimal-time.js";
+// Fase 14 (revisão do 1f) — a falha de legenda do candidato do DONO é contada
+// nos sinais do radar (só dentro da guarda do dono: contrato de escopo em
+// src/intelligence/__tests__/radar-signals.test.ts).
+import { bumpLegendFailure } from "../src/intelligence/radar-signals.js";
+import { isOwnerAccount } from "../src/orchestration/x-trends-only.js";
 
 /** Teto de download do clipe (anti-abuso; DASH/mp4 de reels/short cabem folgados). */
 const MAX_VIDEO_BYTES = 200 * 1024 * 1024;
@@ -769,6 +774,25 @@ export const assembleTweetReel = task({
       // M-240 — legenda indisponível NÃO queima o candidato (o vídeo pode ser
       // bom; a falha foi do Gemini): volta a 'new' para outra tentativa.
       if (e instanceof LegendaIndisponivelError) {
+        // Fase 14 (revisão do 1f) — A FALHA É CONTADA, só na conta do dono.
+        // Com as reposições do mesmo dia (1f), o candidato devolvido voltava
+        // à montagem em toda rodada — segue o 1º da fila — e, com uma vaga
+        // só, tomava a janela de quem tem legenda (cada tentativa paga
+        // download, overlay, duas chamadas ao Gemini e a espera de 20 s). A
+        // regra é do picker (1e): 2 falhas = metade da prioridade; 3 = fora
+        // da fila automática (o clique no /radar continua podendo). Contada
+        // ANTES da volta a 'new': a reposição seguinte nunca o vê de volta
+        // sem a falha somada. Sem a tabela de apoio (migration 0024) ou com
+        // a flag dos sinais desligada nada é contado e a devolução é a de
+        // antes. Cliente: nada muda.
+        if (isOwnerAccount(userId)) {
+          const falhas = await bumpLegendFailure(candidateId);
+          if (falhas !== null) {
+            console.warn(
+              `[assemble-tweet-reel] Fase 14: candidato ${candidateId} com ${falhas} falha(s) de legenda (com 3 ou mais sai da fila automática)`
+            );
+          }
+        }
         console.warn(
           `[assemble-tweet-reel] M-240: candidato ${candidateId} devolvido à fila — fala sem legenda não publica (${e.message})`
         );

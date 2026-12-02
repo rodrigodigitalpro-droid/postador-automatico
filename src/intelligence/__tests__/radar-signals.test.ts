@@ -1513,13 +1513,16 @@ describe("Fase 14 (1c) — escopo: os sinais não chegam a conta de cliente", ()
    * em radar-descoberta-1d.test.ts —, e o link colado no painel (revisão do
    * 1e: enrich-radar-candidate.ts apaga o veredito da descoberta dentro de
    * `if (enriched && isOwnerAccount(userId))` — conta de cliente em
-   * radar-revivido-1e.test.ts). É por aqui que entram também a releitura
-   * do post e a falha de legenda na montagem (itens 1g e 2b, em
-   * assemble-tweet-reel.ts). Estar na lista não basta: o teste confere que
+   * radar-revivido-1e.test.ts), e a montagem do tweet-reel (revisão do 1f:
+   * assemble-tweet-reel.ts conta a falha de legenda dentro de
+   * `if (isOwnerAccount(userId))` — conta de cliente em
+   * radar-legenda-1f.test.ts). É pelo mesmo arquivo da montagem que entra a
+   * releitura do post (item 1g). Estar na lista não basta: o teste confere que
    * CADA uso do que a task importa do módulo está dentro do `if` da guarda do
    * dono (usosSemGuardaDoDono).
    */
   const SO_ATRAS_DA_GUARDA_DO_DONO: readonly string[] = [
+    "assemble-tweet-reel.ts",
     "enrich-radar-candidate.ts",
     "ingest-external-candidates.ts",
   ];
