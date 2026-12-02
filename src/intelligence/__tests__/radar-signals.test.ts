@@ -11,8 +11,11 @@
 //     candidato até a gravação — feita pela task da varredura, logo depois de
 //     inserir o candidato — e faz a conta que rende por repost virar "quente"
 //     no rodízio;
+//   • views que a fonte não mandou: ficam vazias na gravação, não zeradas;
 //   • o que NÃO pode mudar: sem a tabela, ou com RADAR_SIGNALS=off, tudo se
-//     comporta como antes; e conta de cliente não é tocada.
+//     comporta como antes; e conta de cliente não é tocada. O contrato de
+//     escopo lê as tasks com o parser do TypeScript (o `typescript` que o
+//     projeto já usa no typecheck): ele não roda o código, só o lê.
 //
 // SEM BANCO DE DADOS: o client de mentira é o driver "pg-proxy" do próprio
 // Drizzle. A consulta é montada pelo Drizzle de verdade e chega aqui como SQL
@@ -26,6 +29,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
+import ts from "typescript";
 import { getTableColumns } from "drizzle-orm";
 import { viralCandidateSignals } from "../../db/schema.js";
 import { passesHeuristicQuality, dedupeCandidates } from "../viral-radar.js";
@@ -255,6 +259,8 @@ function post(o: {
   video?: boolean;
   repostadoPor?: string;
   texto?: string;
+  /** Views do post; null = o fxtwitter respondeu `views: null`. Ausente: 60 mil. */
+  views?: number | null;
 }) {
   return {
     id: o.id,
@@ -262,7 +268,7 @@ function post(o: {
     text: o.texto ?? TEXTO,
     author: { screen_name: o.autor, followers: 250_000 },
     created_timestamp: Math.floor((NOW_MS - (o.horas ?? 3) * HORA_MS) / 1000),
-    views: 60_000,
+    views: o.views === undefined ? 60_000 : o.views,
     likes: 900,
     reposts: 120,
     replying_to: null,
@@ -995,10 +1001,130 @@ describe("Fase 14 (1c) — a conta LIDA viaja no candidato em memória até a gr
 });
 
 // ─────────────────────────────────────────────────────────────────────────
+// Views que a fonte não mandou: desconhecidas, não zero
+// ─────────────────────────────────────────────────────────────────────────
+
+// Revisão do 1c. O fxtwitter às vezes responde `views: null` (ou sem o campo).
+// A leitura segue com 0 — o post ainda passa a régua pelas curtidas —, mas
+// esse 0 é "não sei", não uma medida. Gravado, diria que o post foi lido com
+// zero views, velocidade 0 e pré-nota 0; e a 1ª leitura não é reescrita.
+describe("Fase 14 (1c) — views que a fonte não mandou ficam VAZIAS na gravação, não zeradas", () => {
+  const ID_DO_POST = "2127474840118702005";
+  const { views: _foraDaResposta, ...SEM_O_CAMPO } = post({ id: ID_DO_POST, autor: "_akhaliq" });
+  /** O mesmo vídeo em três respostas da fonte. */
+  const SEM_VIEWS: Array<[string, unknown]> = [
+    ["views: null", post({ id: ID_DO_POST, autor: "_akhaliq", views: null })],
+    ["sem o campo views", SEM_O_CAMPO],
+    ["views: 0", post({ id: ID_DO_POST, autor: "_akhaliq", views: 0 })],
+  ];
+  const POSTADO = new Date(NOW_MS - 3 * HORA_MS);
+  const LIDO = new Date(NOW_MS);
+
+  it.each(SEM_VIEWS)(
+    "%s — o post passa a régua pelas curtidas, e a entrada da gravação sai sem as views e sem o que se calcula delas",
+    async (_resposta, t) => {
+      const { mapFxTimeline } = await leitorDoX();
+      const { signalsFromCandidate } = await sinaisDoRadar();
+      const out = mapFxTimeline(pagina(t), "_akhaliq", { nowMs: NOW_MS });
+      expect(out).toHaveLength(1);
+      // Em memória nada muda: a régua e a varredura seguem contando com 0.
+      expect(out[0]).toMatchObject({ sourcePlatform: "x", score: 0 });
+      expect(out[0].sinais).toMatchObject({ views: 0, likes: 900, viewsPorHora: 0, preScore: 0 });
+      // Para o banco de dados, só vai o que foi medido.
+      expect(signalsFromCandidate(out[0])).toEqual({
+        sourceHandle: "_akhaliq",
+        postedAt: POSTADO,
+        durationS: 48.6,
+        authorFollowers: 250_000,
+        sample: { views: null, likes: 900, at: LIDO },
+      });
+    }
+  );
+
+  it("no banco de dados: views, velocidade, razão do autor e pré-nota ficam vazias; data, duração, seguidores e curtidas são gravados", async () => {
+    const { mapFxTimeline } = await leitorDoX();
+    const { signalsFromCandidate, saveSignals } = await sinaisDoRadar();
+    const [c] = mapFxTimeline(pagina(SEM_VIEWS[0][1]), "_akhaliq", { nowMs: NOW_MS });
+    expect(await saveSignals(ID_A, signalsFromCandidate(c))).toBe(true);
+
+    const [q] = consultas();
+    // Nenhum zero: views_first, views_last, vph, author_ratio e pre_score nem
+    // vão como parâmetro (ficam com o default da coluna: vazio).
+    expect(gravado(q)).toEqual({
+      candidate_id: ID_A,
+      source_handle: "_akhaliq",
+      posted_at: POSTADO.toISOString(),
+      duration_s: 48.6,
+      author_followers: 250_000,
+      likes_first: 900,
+      sampled_first_at: LIDO.toISOString(),
+      likes_last: 900,
+      sampled_last_at: LIDO.toISOString(),
+    });
+    // Velocidade, razão do autor e pré-nota também ficam fora do SET: se o
+    // candidato já tiver linha, a gravação não apaga o que estava medido.
+    expect(lerUpsert(q.sql).set).toEqual([
+      ficaODaDescoberta("source_handle"),
+      troca("posted_at"),
+      troca("duration_s"),
+      troca("author_followers"),
+      ficaODaPrimeiraLeitura("views_first"),
+      ficaODaPrimeiraLeitura("likes_first"),
+      ficaODaDescoberta("sampled_first_at"),
+      troca("views_last"),
+      troca("likes_last"),
+      troca("sampled_last_at"),
+      CARIMBO,
+    ]);
+  });
+
+  it("a razão do autor tirada de views desconhecidas (bate no piso, 0,25) não é gravada; com views medidas, segue como antes", async () => {
+    const { mapFxTimeline } = await leitorDoX();
+    const { signalsFromCandidate } = await sinaisDoRadar();
+    // Cinco posts MADUROS do mesmo autor: fora da janela de 48 h não viram
+    // candidato, mas são a régua com que o post novo é comparado.
+    const maduros = [1, 2, 3, 4, 5].map((n) =>
+      post({ id: `212747484011870201${n}`, autor: "_akhaliq", horas: 60 + n, video: false })
+    );
+    const lerPagina = (views: number | null) =>
+      mapFxTimeline(
+        pagina(post({ id: ID_DO_POST, autor: "_akhaliq", views }), ...maduros),
+        "_akhaliq",
+        { nowMs: NOW_MS }
+      );
+
+    const semViews = lerPagina(null);
+    expect(semViews).toHaveLength(1);
+    // Em memória a conta sai "1/4 do que o autor costuma render"…
+    expect(semViews[0].sinais?.razaoAutor).toBe(0.25);
+    // …e não é isso que foi medido.
+    const entrada = signalsFromCandidate(semViews[0]);
+    expect(entrada.authorRatio).toBeUndefined();
+    expect(entrada.vph).toBeUndefined();
+    expect(entrada.preScore).toBeUndefined();
+
+    const comViews = lerPagina(60_000);
+    expect(comViews).toHaveLength(1);
+    const razao = comViews[0].sinais?.razaoAutor ?? 0;
+    expect(razao).toBeGreaterThan(1);
+    expect(signalsFromCandidate(comViews[0])).toMatchObject({
+      sample: { views: 60_000, likes: 900, at: LIDO },
+      vph: 20_000,
+      authorRatio: razao,
+      preScore: comViews[0].sinais?.preScore,
+    });
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────
 // A task da varredura: é ela que grava
 // ─────────────────────────────────────────────────────────────────────────
 
-describe("Fase 14 (1c) — a varredura grava os sinais e a conta LIDA do candidato que acabou de entrar", () => {
+// TEMPO PRÓPRIO: cada teste daqui carrega a task com o grafo inteiro de módulos
+// dela, e a 1ª carga ainda os transforma. Com o disco ocupado isso já passou
+// dos 5 s padrão do Vitest — e o teste seguinte recebia, no mesmo banco de
+// dados de mentira, as consultas da varredura que seguia rodando no anterior.
+describe("Fase 14 (1c) — a varredura grava os sinais e a conta LIDA do candidato que acabou de entrar", { timeout: 30_000 }, () => {
   const URL_DO_POST = "https://x.com/outrolab/status/2127474840118702003";
   /** A watchlist do teste: duas contas, e o vídeo chega pelo REPOST da segunda. */
   const PAGINAS = {
@@ -1067,6 +1193,40 @@ describe("Fase 14 (1c) — a varredura grava os sinais e a conta LIDA do candida
       pre_score: expect.closeTo(Math.log10(20_001), 9),
     });
     expect(aviso).not.toHaveBeenCalled();
+  });
+
+  it("vídeo que a fonte mandou SEM views: o candidato entra pelas curtidas, e os sinais dele vão sem views, sem velocidade e sem pré-nota", async () => {
+    vi.stubGlobal(
+      "fetch",
+      fxFalso({
+        OpenAI: pagina(),
+        _akhaliq: pagina(
+          post({
+            id: "2127474840118702003",
+            autor: "outrolab",
+            repostadoPor: "_akhaliq",
+            views: null,
+          })
+        ),
+      }).fetchFn
+    );
+    const resultado = await rodarVarredura();
+    expect(resultado).toMatchObject({ enabled: true, xWatchlistFound: 1, inserted: 1 });
+
+    expect(dosSinais()).toHaveLength(1);
+    // Nenhuma coluna de views nem das medidas que saem delas: ficam vazias,
+    // em vez de dizer "zero views, velocidade 0, pré-nota 0" para sempre.
+    expect(gravado(dosSinais()[0])).toEqual({
+      candidate_id: ID_A,
+      source_handle: "_akhaliq",
+      posted_at: new Date(NOW_MS - 3 * HORA_MS).toISOString(),
+      duration_s: 48.6,
+      author_followers: 250_000,
+      likes_first: 900,
+      sampled_first_at: new Date(NOW_MS).toISOString(),
+      likes_last: 900,
+      sampled_last_at: new Date(NOW_MS).toISOString(),
+    });
   });
 
   it("o candidato já existia (o INSERT não devolve linha): nada é gravado — os sinais da descoberta ficam como estão", async () => {
@@ -1250,14 +1410,27 @@ describe("Fase 14 (1c) — contas quentes: quem rende por repost entra na lista"
 // O contrato abaixo é ESTÁTICO (lê os arquivos de verdade, no padrão do 1a e
 // do 1b): se alguém ligar os sinais num caminho de cliente sem a guarda do
 // dono, ou acessar a tabela por fora do módulo, o teste reprova.
+//
+// Revisão do 1c — o contrato das tasks de cliente comparava só a POSIÇÃO no
+// texto da primeira guarda com a da primeira chamada, e aprovava guarda de
+// outra coisa, guarda em outra função e guarda negada. Agora a task é lida
+// com o parser do TypeScript e vale CADA uso, que tem de estar dentro do `if`
+// da guarda. E quem importa o módulo virou lista fechada, src/ incluído.
 describe("Fase 14 (1c) — escopo: os sinais não chegam a conta de cliente", () => {
-  const IMPORTA_OS_SINAIS = /intelligence\/radar-signals\.js/;
+  /**
+   * O módulo dos sinais como aparece num import, de qualquer pasta:
+   * "./radar-signals.js", "../src/intelligence/radar-signals.js"…
+   */
+  const IMPORTA_OS_SINAIS = /["'](?:[^"'\n]*\/)?radar-signals\.js["']/;
+  const ehOModuloDosSinais = (especificador: string) =>
+    IMPORTA_OS_SINAIS.test(`"${especificador}"`);
   const A_TABELA = /viralCandidateSignals|viral_candidate_signals/;
   const USA_OS_SINAIS = new RegExp(
     `${IMPORTA_OS_SINAIS.source}|\\bRADAR_SIGNALS\\b|${A_TABELA.source}`
   );
-  /** Guarda da conta do dono (src/orchestration/x-trends-only.ts). */
-  const GUARDA_DO_DONO = /\b(?:isOwnerAccount|xTrendsOnlyFor)\(/;
+  /** Guarda da conta do dono: as duas funções, e o módulo de onde têm de vir. */
+  const FUNCOES_DA_GUARDA = ["isOwnerAccount", "xTrendsOnlyFor"];
+  const MODULO_DA_GUARDA = /(?:^|\/)orchestration\/x-trends-only\.js$/;
 
   /** Tasks que rodam para QUALQUER conta (clientes do SaaS e o painel). */
   const TASKS_DE_CLIENTE = [
@@ -1272,32 +1445,138 @@ describe("Fase 14 (1c) — escopo: os sinais não chegam a conta de cliente", ()
   ];
 
   /**
+   * Tasks que usam os sinais e rodam SÓ para o dono do radar (a conta delas é
+   * VIRAL_RADAR_USER_ID). Quem entra aqui prova, como a varredura mais abaixo,
+   * que sai antes de qualquer gravação quando não há dono.
+   */
+  const TASKS_SO_DO_DONO: readonly string[] = ["discover-viral-clips.ts"];
+
+  /**
    * EXCEÇÃO EXPLÍCITA — task de cliente que usa os sinais, só atrás da guarda
    * do dono. Vazia hoje. É por aqui que entram a releitura do post e a falha
    * de legenda na montagem (itens 1g e 2b, em assemble-tweet-reel.ts). Estar
-   * na lista não basta: o teste confere que toda função importada do módulo
-   * só é chamada DEPOIS da guarda no arquivo.
+   * na lista não basta: o teste confere que CADA uso do que a task importa do
+   * módulo está dentro do `if` da guarda do dono (usosSemGuardaDoDono).
    */
   const SO_ATRAS_DA_GUARDA_DO_DONO: readonly string[] = [];
 
-  /** Funções importadas de radar-signals.js chamadas sem a guarda do dono ANTES. */
-  function chamadasSemGuardaDoDono(src: string): string[] {
-    const guarda = src.search(GUARDA_DO_DONO);
-    const importadas = [
-      ...src.matchAll(
-        new RegExp(`import \\{([^}]+)\\} from "[^"]*${IMPORTA_OS_SINAIS.source}"`, "g")
-      ),
-    ].flatMap((m) =>
-      m[1]
-        .split(",")
-        // `a as b` é chamada como `b`; `type T` não é chamada.
-        .map((nome) => nome.trim().split(/\s+as\s+/).pop() ?? "")
-        .filter((nome) => /^[A-Za-z_$][\w$]*$/.test(nome))
+  /**
+   * Módulos de src/ que importam os sinais — LISTA FECHADA. Um módulo de src/
+   * pode ser chamado por task de cliente sem que task nenhuma importe os
+   * sinais (o piloto automático, no item 1e), e aí o contrato das tasks não o
+   * enxerga. Quem entra aqui usa os sinais só no caminho do dono e traz teste
+   * com conta de cliente. Hoje: o leitor do X (contas quentes), com o teste
+   * "conta de cliente: lê só as próprias linhas…" mais acima.
+   */
+  const IMPORTAM_OS_SINAIS_EM_SRC: readonly string[] = ["src/intelligence/x-watchlist.ts"];
+
+  /** O que usosSemGuardaDoDono devolve quando o módulo aparece fora de um import estático. */
+  const FORA_DE_IMPORT_ESTATICO = "módulo dos sinais fora de import estático";
+
+  /**
+   * A condição de um `if` GARANTE a conta do dono? Só a chamada direta de uma
+   * guarda (`guardas`: os nomes que o arquivo importa de x-trends-only.js),
+   * sozinha ou somada a outras exigências com `&&`. Negada (`!`), como
+   * alternativa (`||`) ou guardada antes numa variável, não é garantia que
+   * este contrato saiba provar — e o que ele não prova, reprova.
+   */
+  function garanteODono(condicao: ts.Expression, guardas: ReadonlySet<string>): boolean {
+    if (ts.isParenthesizedExpression(condicao)) {
+      return garanteODono(condicao.expression, guardas);
+    }
+    if (ts.isBinaryExpression(condicao)) {
+      return (
+        condicao.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken &&
+        (garanteODono(condicao.left, guardas) || garanteODono(condicao.right, guardas))
+      );
+    }
+    return (
+      ts.isCallExpression(condicao) &&
+      ts.isIdentifier(condicao.expression) &&
+      guardas.has(condicao.expression.text)
     );
-    return importadas.filter((nome) => {
-      const chamada = src.search(new RegExp(`\\b${nome.replace(/\$/g, "\\$")}\\(`));
-      return chamada > -1 && (guarda === -1 || chamada < guarda);
-    });
+  }
+
+  /**
+   * O que a task importa do módulo dos sinais e usa SEM a guarda do dono
+   * (cada nome uma vez, na ordem em que aparece). Lista vazia = aprovada.
+   *
+   * Vale CADA uso do nome importado — chamada, cópia para outra variável,
+   * passagem como argumento —, e "atrás da guarda" é estar DENTRO do `if` cuja
+   * condição garante o dono (garanteODono). No `else`, depois do `if` ou em
+   * outra função, não vale. Import só de tipo não conta. O módulo citado fora
+   * de um import estático (import dinâmico, reexportação) também reprova: o
+   * contrato não teria como seguir os nomes.
+   *
+   * O que o contrato NÃO prova é o argumento da guarda (se a conta conferida é
+   * a do post): isso fica com o teste de conta de cliente de cada item.
+   */
+  function usosSemGuardaDoDono(src: string): string[] {
+    const arvore = ts.createSourceFile("task.ts", src, ts.ScriptTarget.Latest, true);
+    /** Nomes, NESTE arquivo, do que vem do módulo dos sinais e das guardas do dono. */
+    const dosSinais = new Set<string>();
+    const guardas = new Set<string>();
+    for (const declaracao of arvore.statements) {
+      if (!ts.isImportDeclaration(declaracao)) continue;
+      if (!ts.isStringLiteral(declaracao.moduleSpecifier)) continue;
+      const modulo = declaracao.moduleSpecifier.text;
+      const clausula = declaracao.importClause;
+      // `import type { … }` não traz nada que rode.
+      if (!clausula || clausula.phaseModifier === ts.SyntaxKind.TypeKeyword) continue;
+      /** [nome neste arquivo, nome no módulo] de cada import de valor. */
+      const nomes: Array<[string, string]> = [];
+      if (clausula.name) nomes.push([clausula.name.text, "default"]);
+      const lista = clausula.namedBindings;
+      if (lista && ts.isNamespaceImport(lista)) nomes.push([lista.name.text, "*"]);
+      if (lista && ts.isNamedImports(lista)) {
+        for (const item of lista.elements) {
+          // `a as b` é usado como `b`; `type T` não roda.
+          if (!item.isTypeOnly) nomes.push([item.name.text, (item.propertyName ?? item.name).text]);
+        }
+      }
+      for (const [local, original] of nomes) {
+        if (ehOModuloDosSinais(modulo)) dosSinais.add(local);
+        else if (MODULO_DA_GUARDA.test(modulo) && FUNCOES_DA_GUARDA.includes(original)) {
+          guardas.add(local);
+        }
+      }
+    }
+
+    /** O nó está dentro do `if` (no bloco do "então") de uma guarda do dono? */
+    const atrasDaGuarda = (no: ts.Node): boolean => {
+      for (let filho = no, pai = no.parent; pai; filho = pai, pai = pai.parent) {
+        if (
+          ts.isIfStatement(pai) &&
+          pai.thenStatement === filho &&
+          garanteODono(pai.expression, guardas)
+        ) {
+          return true;
+        }
+      }
+      return false;
+    };
+    /** `obj.nome` e `{ nome: valor }` só têm o mesmo nome: não são uso do import. */
+    const ehSoNomeDePropriedade = (id: ts.Identifier): boolean =>
+      (ts.isPropertyAccessExpression(id.parent) || ts.isPropertyAssignment(id.parent)) &&
+      id.parent.name === id;
+
+    const achados: string[] = [];
+    const visitar = (no: ts.Node): void => {
+      if (ts.isImportDeclaration(no)) return; // o import em si não é uso
+      if (ts.isStringLiteralLike(no) && ehOModuloDosSinais(no.text)) {
+        achados.push(FORA_DE_IMPORT_ESTATICO);
+      } else if (
+        ts.isIdentifier(no) &&
+        dosSinais.has(no.text) &&
+        !ehSoNomeDePropriedade(no) &&
+        !atrasDaGuarda(no)
+      ) {
+        achados.push(no.text);
+      }
+      ts.forEachChild(no, visitar);
+    };
+    visitar(arvore);
+    return [...new Set(achados)];
   }
 
   /** Arquivos .ts de src/ e trigger/ (fora os testes) cujo CÓDIGO casa com o padrão. */
@@ -1329,14 +1608,29 @@ describe("Fase 14 (1c) — escopo: os sinais não chegam a conta de cliente", ()
     expect(arquivosQueUsam(/\bRADAR_SIGNALS\b/)).toEqual(["src/intelligence/radar-signals.ts"]);
   });
 
+  it("quem importa o módulo dos sinais é uma lista FECHADA, em src/ e em trigger/", () => {
+    expect(
+      arquivosQueUsam(IMPORTA_OS_SINAIS),
+      "arquivo novo importando os sinais do radar. Em trigger/: a task roda só para o dono " +
+        "(VIRAL_RADAR_USER_ID) e entra em TASKS_SO_DO_DONO, ou usa os sinais atrás da guarda do " +
+        "dono e entra em SO_ATRAS_DA_GUARDA_DO_DONO. Em src/: o módulo usa os sinais só no " +
+        "caminho do dono, traz teste com conta de cliente e entra em IMPORTAM_OS_SINAIS_EM_SRC"
+    ).toEqual(
+      [
+        ...IMPORTAM_OS_SINAIS_EM_SRC,
+        ...[...TASKS_SO_DO_DONO, ...SO_ATRAS_DA_GUARDA_DO_DONO].map((f) => `trigger/${f}`),
+      ].sort()
+    );
+  });
+
   it("nas tasks, só a varredura do dono usa os sinais — e ela sai cedo quando não há dono", () => {
     const importam = readdirSync(join(RAIZ, "trigger"))
       .filter((f) => f.endsWith(".ts") && IMPORTA_OS_SINAIS.test(codigo(`trigger/${f}`)))
       .sort();
     expect(
       importam,
-      "task nova usando os sinais do radar: ela tem de rodar só para o dono (VIRAL_RADAR_USER_ID) — ou chamar atrás da guarda do dono e entrar em SO_ATRAS_DA_GUARDA_DO_DONO — e ser incluída aqui"
-    ).toEqual(["discover-viral-clips.ts", ...SO_ATRAS_DA_GUARDA_DO_DONO].sort());
+      "task nova usando os sinais do radar: ela tem de rodar só para o dono (VIRAL_RADAR_USER_ID) e entrar em TASKS_SO_DO_DONO — ou chamar atrás da guarda do dono e entrar em SO_ATRAS_DA_GUARDA_DO_DONO"
+    ).toEqual([...TASKS_SO_DO_DONO, ...SO_ATRAS_DA_GUARDA_DO_DONO].sort());
 
     // A conta da varredura É o dono do radar, e sem dono ela sai antes de
     // qualquer gravação (o teste de comportamento disso está mais acima).
@@ -1351,50 +1645,250 @@ describe("Fase 14 (1c) — escopo: os sinais não chegam a conta de cliente", ()
   });
 
   it("geração/publicação de clientes e posts manuais do painel não usam os sinais — só atrás da guarda do dono", () => {
-    for (const f of TASKS_DE_CLIENTE) {
-      const src = codigo(`trigger/${f}`);
-      if (SO_ATRAS_DA_GUARDA_DO_DONO.includes(f)) {
-        expect(src, `${f}: a tabela e a flag são do módulo dos sinais`).not.toMatch(
-          new RegExp(`\\bRADAR_SIGNALS\\b|${A_TABELA.source}`)
-        );
-        expect(
-          chamadasSemGuardaDoDono(src),
-          `${f}: sinais do radar chamados sem a guarda do dono antes (isOwnerAccount / xTrendsOnlyFor)`
-        ).toEqual([]);
-        continue;
-      }
+    // Quem está na exceção é conferido uso a uso — esteja ou não entre as
+    // tasks de cliente listadas acima.
+    for (const f of SO_ATRAS_DA_GUARDA_DO_DONO) {
+      expect(codigo(`trigger/${f}`), `${f}: a tabela e a flag são do módulo dos sinais`).not.toMatch(
+        new RegExp(`\\bRADAR_SIGNALS\\b|${A_TABELA.source}`)
+      );
       expect(
-        src,
+        // O arquivo inteiro, com os comentários: quem lê é o parser.
+        usosSemGuardaDoDono(ler(`trigger/${f}`)),
+        `${f}: sinais do radar usados fora da guarda do dono — cada uso tem de ficar DENTRO de ` +
+          "`if (isOwnerAccount(…))` ou `if (xTrendsOnlyFor(…))`: a guarda chamada na própria " +
+          "condição (variável não vale), sem negação e sem `||`"
+      ).toEqual([]);
+    }
+    for (const f of TASKS_DE_CLIENTE) {
+      if (SO_ATRAS_DA_GUARDA_DO_DONO.includes(f)) continue;
+      expect(
+        codigo(`trigger/${f}`),
         `${f} roda para clientes: os sinais do radar só podem entrar aqui atrás de guarda do dono (e o arquivo vai para SO_ATRAS_DA_GUARDA_DO_DONO)`
       ).not.toMatch(USA_OS_SINAIS);
     }
   });
 
-  it("o contrato enxerga a chamada, e a exceção só vale com a guarda do dono ANTES dela", () => {
-    const SINAIS =
-      'import { bumpLegendFailure, saveSignals as gravar, type RadarSignals } from "../src/intelligence/radar-signals.js";';
-    const DONO_IMPORT = 'import { isOwnerAccount } from "../src/orchestration/x-trends-only.js";';
-    const semGuarda = [SINAIS, "await bumpLegendFailure(candidateId);"].join("\n");
-    const comGuarda = [
-      SINAIS,
-      DONO_IMPORT,
-      "if (isOwnerAccount(userId)) {",
-      "  await bumpLegendFailure(candidateId);",
-      "  await gravar(candidateId, { sample });",
-      "}",
-    ].join("\n");
-    const guardaTarde = [
-      SINAIS,
-      DONO_IMPORT,
-      "await gravar(candidateId, { sample });",
-      "if (isOwnerAccount(userId)) await bumpLegendFailure(candidateId);",
-    ].join("\n");
+  // ── O contrato das tasks de cliente, posto à prova com tasks de mentira ──
+  const SINAIS =
+    'import { bumpLegendFailure, saveSignals as gravar, type RadarSignals } from "../src/intelligence/radar-signals.js";';
+  const TUDO_DOS_SINAIS = 'import * as sinais from "../src/intelligence/radar-signals.js";';
+  const GUARDA =
+    'import { isOwnerAccount, xTrendsOnlyFor } from "../src/orchestration/x-trends-only.js";';
+  /** Task de mentira: importa os sinais e a guarda do dono, e segue com as linhas dadas. */
+  const taskDeMentira = (...linhas: string[]) => [SINAIS, GUARDA, ...linhas].join("\n");
 
-    expect(semGuarda).toMatch(USA_OS_SINAIS);
+  it("o contrato enxerga o import dos sinais, de qualquer pasta — e só ele", () => {
+    expect(taskDeMentira()).toMatch(USA_OS_SINAIS);
+    expect('import { loadSignals } from "./radar-signals.js";').toMatch(USA_OS_SINAIS);
     expect('import { db } from "../src/db/client.js";').not.toMatch(USA_OS_SINAIS);
-    expect(chamadasSemGuardaDoDono(semGuarda)).toEqual(["bumpLegendFailure"]);
-    expect(chamadasSemGuardaDoDono(guardaTarde)).toEqual(["gravar"]);
-    expect(chamadasSemGuardaDoDono(comGuarda)).toEqual([]);
+    expect('import { x } from "../src/intelligence/outro-radar-signals.js";').not.toMatch(
+      USA_OS_SINAIS
+    );
+  });
+
+  it.each<[string, string, string[]]>([
+    [
+      "sem guarda nenhuma",
+      [SINAIS, "await bumpLegendFailure(candidateId);"].join("\n"),
+      ["bumpLegendFailure"],
+    ],
+    [
+      "a guarda vem DEPOIS do uso",
+      taskDeMentira(
+        "await gravar(candidateId, { sample });",
+        "if (isOwnerAccount(userId)) await bumpLegendFailure(candidateId);"
+      ),
+      ["gravar"],
+    ],
+    [
+      "a guarda está no arquivo, mas para outra coisa",
+      taskDeMentira(
+        "const xOnly = xTrendsOnlyFor(account.userId);",
+        "if (xTrendsOnlyFor(account.userId)) logger.info('conta do dono');",
+        "await bumpLegendFailure(candidateId);"
+      ),
+      ["bumpLegendFailure"],
+    ],
+    [
+      "a guarda está numa função e o uso em outra",
+      taskDeMentira(
+        "function conferir(userId: string) {",
+        "  if (isOwnerAccount(userId)) logger.info('conta do dono');",
+        "}",
+        "async function montar(candidateId: string) {",
+        "  await bumpLegendFailure(candidateId);",
+        "}"
+      ),
+      ["bumpLegendFailure"],
+    ],
+    [
+      "a guarda está NEGADA (grava justamente para o cliente)",
+      taskDeMentira("if (!isOwnerAccount(userId)) {", "  await gravar(candidateId, {});", "}"),
+      ["gravar"],
+    ],
+    [
+      "o uso está no else da guarda",
+      taskDeMentira(
+        "if (isOwnerAccount(userId)) {",
+        "  logger.info('conta do dono');",
+        "} else {",
+        "  await gravar(candidateId, {});",
+        "}"
+      ),
+      ["gravar"],
+    ],
+    [
+      "a guarda é só uma alternativa (||)",
+      taskDeMentira("if (isOwnerAccount(userId) || forcar) await gravar(candidateId, {});"),
+      ["gravar"],
+    ],
+    [
+      "um uso atrás da guarda e OUTRO solto",
+      taskDeMentira(
+        "if (isOwnerAccount(userId)) await bumpLegendFailure(candidateId);",
+        "await bumpLegendFailure(outroCandidato);"
+      ),
+      ["bumpLegendFailure"],
+    ],
+    [
+      "a guarda foi parar numa variável (o contrato não segue variável)",
+      taskDeMentira(
+        "const dono = isOwnerAccount(userId);",
+        "if (dono) await bumpLegendFailure(candidateId);"
+      ),
+      ["bumpLegendFailure"],
+    ],
+    [
+      "a função dos sinais sai da guarda com outro nome",
+      taskDeMentira(
+        "const contar = bumpLegendFailure;",
+        "if (isOwnerAccount(userId)) await contar(candidateId);"
+      ),
+      ["bumpLegendFailure"],
+    ],
+    [
+      "a guarda não é a de x-trends-only.js (função local com o mesmo nome)",
+      [
+        SINAIS,
+        "const isOwnerAccount = (_id: string) => true;",
+        "if (isOwnerAccount(userId)) await bumpLegendFailure(candidateId);",
+      ].join("\n"),
+      ["bumpLegendFailure"],
+    ],
+    [
+      "o módulo inteiro importado (import * as) e usado fora da guarda",
+      [TUDO_DOS_SINAIS, GUARDA, "await sinais.bumpLegendFailure(candidateId);"].join("\n"),
+      ["sinais"],
+    ],
+    [
+      "import dinâmico do módulo (nem dentro da guarda: o contrato só segue import estático)",
+      [
+        GUARDA,
+        "if (isOwnerAccount(userId)) {",
+        '  const { saveSignals } = await import("../src/intelligence/radar-signals.js");',
+        "  await saveSignals(candidateId, {});",
+        "}",
+      ].join("\n"),
+      [FORA_DE_IMPORT_ESTATICO],
+    ],
+    [
+      "reexportação do módulo",
+      'export { saveSignals } from "../src/intelligence/radar-signals.js";',
+      [FORA_DE_IMPORT_ESTATICO],
+    ],
+  ])("o contrato REPROVA: %s", (_caso, src, esperado) => {
+    expect(usosSemGuardaDoDono(src)).toEqual(esperado);
+  });
+
+  it.each<[string, string]>([
+    [
+      "cada uso dentro do bloco do `if` da guarda",
+      taskDeMentira(
+        "if (isOwnerAccount(userId)) {",
+        "  await bumpLegendFailure(candidateId);",
+        "  await gravar(candidateId, { sample });",
+        "}"
+      ),
+    ],
+    [
+      "`if` de uma linha só, com xTrendsOnlyFor",
+      taskDeMentira("if (xTrendsOnlyFor(userId)) await bumpLegendFailure(candidateId);"),
+    ],
+    [
+      "guarda somada a outras exigências (&&), com try e laço por dentro",
+      taskDeMentira(
+        "if (linha && isOwnerAccount(userId) && precheckLigado) {",
+        "  try {",
+        "    for (const id of ids) await gravar(id, { sample });",
+        "  } catch (err) {",
+        "    logger.warn('releitura falhou', { err });",
+        "  }",
+        "}"
+      ),
+    ],
+    [
+      "guarda importada de x-trends-only.js com outro nome",
+      [
+        SINAIS,
+        'import { isOwnerAccount as ehDono } from "../src/orchestration/x-trends-only.js";',
+        "if (ehDono(userId)) await bumpLegendFailure(candidateId);",
+      ].join("\n"),
+    ],
+    [
+      "o módulo inteiro importado (import * as), usado dentro da guarda",
+      [
+        TUDO_DOS_SINAIS,
+        GUARDA,
+        "if (isOwnerAccount(userId)) await sinais.bumpLegendFailure(candidateId);",
+      ].join("\n"),
+    ],
+    [
+      "só o TIPO importado (não roda nada)",
+      [
+        'import type { RadarSignals } from "../src/intelligence/radar-signals.js";',
+        "const lidos: RadarSignals[] = [];",
+      ].join("\n"),
+    ],
+    [
+      "tipo importado junto das funções (`type T`), usado fora da guarda",
+      taskDeMentira(
+        "const lidos: RadarSignals[] = [];",
+        "if (isOwnerAccount(userId)) await bumpLegendFailure(candidateId);"
+      ),
+    ],
+    [
+      "nome igual em propriedade de outro objeto não é uso",
+      taskDeMentira(
+        "logger.info('montagem', { gravar: true, falhas: resultado.bumpLegendFailure });"
+      ),
+    ],
+  ])("o contrato APROVA: %s", (_caso, src) => {
+    expect(usosSemGuardaDoDono(src)).toEqual([]);
+  });
+
+  it("o contrato REPROVA a chamada solta numa task de VERDADE que já usa a guarda para outra coisa", () => {
+    // Caso da revisão do 1c: o rodízio de formatos (M-239) chama xTrendsOnlyFor
+    // nesta task. Pela posição no texto, qualquer chamada dos sinais escrita
+    // depois dessa linha passava por "atrás da guarda".
+    const TASK = "trigger/enqueue-for-active-accounts.ts";
+    expect(codigo(TASK), "a task deixou de usar a guarda: troque o arquivo deste caso").toMatch(
+      /\bxTrendsOnlyFor\(/
+    );
+    // O arquivo inteiro, com os comentários: quem lê é o parser.
+    const real = ler(TASK);
+    // Como está hoje, sem os sinais, a task passa…
+    expect(usosSemGuardaDoDono(real)).toEqual([]);
+    // …com os sinais importados e UMA chamada fora do `if` da guarda, reprova…
+    const IMPORT = 'import { bumpLegendFailure } from "../src/intelligence/radar-signals.js";';
+    const comChamadaSolta = [IMPORT, real, "await bumpLegendFailure(candidateId);"].join("\n");
+    expect(usosSemGuardaDoDono(comChamadaSolta)).toEqual(["bumpLegendFailure"]);
+    // …e a mesma chamada dentro do `if` da guarda que a task já importa, passa.
+    const comChamadaGuardada = [
+      IMPORT,
+      real,
+      "if (xTrendsOnlyFor(userId)) await bumpLegendFailure(candidateId);",
+    ].join("\n");
+    expect(usosSemGuardaDoDono(comChamadaGuardada)).toEqual([]);
   });
 
   it(".env.example documenta a flag com o default (só nome e valor)", () => {

@@ -26,7 +26,8 @@
 // a conta do dono do radar. Hoje são dois: a varredura
 // (trigger/discover-viral-clips.ts grava os sinais e a conta lida de cada
 // candidato que insere) e o leitor do X (contas quentes do rodízio). Task que
-// atende cliente só pode chamar daqui atrás da guarda do dono (contrato
+// atende cliente só pode usar o módulo DENTRO de um `if (isOwnerAccount(…))`
+// ou `if (xTrendsOnlyFor(…))`, e quem o importa é lista fechada (contrato
 // estático em __tests__/radar-signals.test.ts). Kill-switch: com
 // RADAR_SIGNALS=off nada é lido nem gravado, e tudo se comporta como antes
 // desta tabela.
@@ -438,6 +439,18 @@ export async function bumpLegendFailure(
  * Candidato de fonte que não mede sinais (YouTube, Reddit, Bluesky…) devolve
  * um objeto vazio — e saveSignals, sem nada para gravar, não toca o banco de
  * dados.
+ *
+ * VIEWS QUE A FONTE NÃO MANDOU (revisão do 1c): o fxtwitter às vezes responde
+ * `views: null`, ou sem o campo. A leitura segue com 0 — o post ainda passa a
+ * régua pelas curtidas — e as contas da pré-nota saem zeradas. Esse 0 é "não
+ * sei", não uma medida: post curtido o bastante para passar a régua não tem
+ * zero views. Gravado, ele diria que o post foi lido com zero views,
+ * velocidade 0 e pré-nota 0, e ficaria assim (a 1ª leitura não é reescrita).
+ * Por isso, com views 0, a leitura vai SEM as views e sem as três medidas que
+ * saem delas — views por hora, razão do autor e pré-nota: as colunas ficam
+ * vazias. Para quem ordena a fila, vph vazio é velocidade DESCONHECIDA (o
+ * candidato cai no critério antigo), nunca velocidade mínima. Data do post,
+ * duração, seguidores e curtidas são gravados do mesmo jeito.
  */
 export function signalsFromCandidate(
   c: Pick<RadarCandidate, "sinais" | "contaLida">
@@ -446,14 +459,20 @@ export function signalsFromCandidate(
   if (c.contaLida) out.sourceHandle = c.contaLida;
   const s = c.sinais;
   if (!s) return out;
+  // Views 0 = a fonte não mandou as views (ver acima): não vão como medida.
+  const viewsMedidas = s.views > 0;
   return {
     ...out,
     postedAt: new Date(s.postadoEmMs),
     durationS: s.duracaoS,
     authorFollowers: s.seguidoresAutor,
-    sample: { views: s.views, likes: s.likes, at: new Date(s.lidoEmMs) },
-    vph: s.viewsPorHora,
-    authorRatio: s.razaoAutor,
-    preScore: s.preScore,
+    sample: {
+      views: viewsMedidas ? s.views : null,
+      likes: s.likes,
+      at: new Date(s.lidoEmMs),
+    },
+    ...(viewsMedidas
+      ? { vph: s.viewsPorHora, authorRatio: s.razaoAutor, preScore: s.preScore }
+      : {}),
   };
 }
