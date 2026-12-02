@@ -23,12 +23,15 @@
 // antigo.
 //
 // ESCOPO: o módulo não sabe de quem é o candidato — quem chama é que roda para
-// a conta do dono do radar. Hoje são três: a varredura
+// a conta do dono do radar. Hoje são cinco: a varredura
 // (trigger/discover-viral-clips.ts grava os sinais, a conta lida e — desde o
 // item 1d — a classe e a nota do juiz de cada candidato que insere, aprovado
-// ou reprovado), o leitor do X (contas quentes do rodízio) e a ponte
+// ou reprovado), o leitor do X (contas quentes do rodízio), a ponte
 // Agent-Reach (trigger/ingest-external-candidates.ts, só quando a conta é a
-// do dono). Task que
+// do dono), o piloto automático (item 1e: lê os sinais só na fila do dono) e
+// o link colado no painel (trigger/enrich-radar-candidate.ts, revisão do 1e:
+// apaga o veredito da descoberta quando o juiz do painel aprova o link do
+// dono). Task que
 // atende cliente só pode usar o módulo DENTRO de um `if (isOwnerAccount(…))`
 // ou `if (xTrendsOnlyFor(…))`, e quem o importa é lista fechada (contrato
 // estático em __tests__/radar-signals.test.ts). Kill-switch: com
@@ -37,7 +40,7 @@
 //
 // O banco de dados entra com import LAZY (mesmo padrão de media-usage.ts e
 // x-watchlist.ts): o módulo segue testável sem DATABASE_URL.
-import { inArray, sql, type SQL } from "drizzle-orm";
+import { eq, inArray, sql, type SQL } from "drizzle-orm";
 import { envFlag } from "../config/env.js";
 import type { RadarCandidate } from "./viral-radar.js";
 import type {
@@ -238,7 +241,7 @@ function montarLinha(input: RadarSignalsInput): {
 /** Código do Postgres para "a tabela não existe" (undefined_table). */
 const PG_UNDEFINED_TABLE = "42P01";
 
-type Operacao = "gravação" | "leitura" | "contador de legenda";
+type Operacao = "gravação" | "leitura" | "contador de legenda" | "limpeza do veredito";
 
 /**
  * Avisos já dados NESTE PROCESSO, um por chave. Sem a tabela, a varredura
@@ -424,6 +427,42 @@ export async function bumpLegendFailure(
   } catch (err) {
     avisarFalha("contador de legenda", err);
     return null;
+  }
+}
+
+/**
+ * Revisão do 1e — apaga a classe e a nota do juiz da DESCOBERTA de um
+ * candidato (judge_class e judge_score voltam a vazio); o resto dos sinais
+ * — leitura, duração, falhas de legenda, conferência visual — fica.
+ *
+ * PARA QUE: o reprovado pelo juiz da descoberta é gravado como dispensado com
+ * a classe e a nota (item 1d). Se o dono cola o mesmo link no /radar, o
+ * painel revive a linha como 'new' (M-131: colar de novo é INTENÇÃO) e o juiz
+ * do painel (trigger/enrich-radar-candidate.ts) julga de novo. Aprovado ali, o
+ * veredito da descoberta é opinião do passado — como a judge_note que o
+ * revive limpa (M-159) —, mas a nota dele continuaria ordenando a fila do
+ * piloto automático (item 1e), quase sempre em último. Sem classe e sem nota,
+ * o candidato entra na fila pelo caminho antigo.
+ *
+ * saveSignals não serve aqui: gravação parcial não apaga campo (vazio = "não
+ * sei", não "apague"). Devolve true quando a consulta rodou (o candidato sem
+ * linha de sinais não tem o que apagar e também volta true); false com
+ * RADAR_SIGNALS=off, com id que não é uuid, ou quando a consulta falha —
+ * tabela ausente, banco de dados fora do ar. Nunca lança.
+ */
+export async function clearJudgeVerdict(candidateId: string): Promise<boolean> {
+  if (!radarSignalsEnabled() || !ehUuid(candidateId)) return false;
+  try {
+    const { db } = await import("../db/client.js");
+    const { viralCandidateSignals: t } = await import("../db/schema.js");
+    await db
+      .update(t)
+      .set({ judgeClass: null, judgeScore: null, updatedAt: sql`now()` })
+      .where(eq(t.candidateId, candidateId));
+    return true;
+  } catch (err) {
+    avisarFalha("limpeza do veredito", err);
+    return false;
   }
 }
 

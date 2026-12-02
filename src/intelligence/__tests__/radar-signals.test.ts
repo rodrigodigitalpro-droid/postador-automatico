@@ -151,6 +151,8 @@ interface Banco {
   gravacao?: Error;
   /** Total que o contador de legenda devolve — ou o erro dele. */
   contador?: number | Error;
+  /** Erro da limpeza do veredito da descoberta (clearJudgeVerdict). */
+  limpeza?: Error;
   /**
    * Na task da varredura: o id que o INSERT em viral_candidates devolve. null =
    * o candidato já existia (ON CONFLICT DO NOTHING não devolve linha).
@@ -188,6 +190,10 @@ function banco(o: Banco = {}) {
         return { rows: [[o.contador ?? 1]] };
       }
       if (o.gravacao) throw o.gravacao;
+      return { rows: [] };
+    }
+    if (sql.startsWith(`update ${T} `)) {
+      if (o.limpeza) throw o.limpeza;
       return { rows: [] };
     }
     throw new Error(`consulta inesperada: ${sql}`);
@@ -780,6 +786,54 @@ describe("Fase 14 (1c) — bumpLegendFailure: conta a montagem que falhou por fa
     expect(aviso).toHaveBeenCalledWith(
       expect.stringContaining("contador de legenda em viral_candidate_signals falhou")
     );
+  });
+});
+
+describe("Fase 14 (revisão do 1e) — clearJudgeVerdict: o veredito da descoberta sai quando o painel aprova o link de novo", () => {
+  it("apaga SÓ a classe e a nota do juiz, numa consulta, na linha do candidato — o resto dos sinais fica", async () => {
+    const { clearJudgeVerdict } = await sinaisDoRadar();
+    expect(await clearJudgeVerdict(ID_A)).toBe(true);
+    expect(consultas()).toHaveLength(1);
+    const [c] = consultas();
+    expect(c.sql).toBe(
+      `update ${T} set "judge_class" = $1, "judge_score" = $2, "updated_at" = now() ` +
+        `where ${T}."candidate_id" = $3`
+    );
+    expect(c.params).toEqual([null, null, ID_A]);
+  });
+
+  it("RADAR_SIGNALS=off ou id que não é uuid: false e nenhuma consulta", async () => {
+    const { clearJudgeVerdict } = await sinaisDoRadar();
+    for (const id of ["", "123", `${ID_A} `, undefined, null]) {
+      expect(await clearJudgeVerdict(id as string), String(id)).toBe(false);
+    }
+    vi.stubEnv("RADAR_SIGNALS", "off");
+    expect(await clearJudgeVerdict(ID_A)).toBe(false);
+    expect(executar).not.toHaveBeenCalled();
+  });
+
+  it("sem a tabela (migration 0024 não aplicada): false, não lança — e o aviso de tabela ausente é o mesmo, um só", async () => {
+    const aviso = vi.spyOn(console, "warn").mockImplementation(() => {});
+    banco({ limpeza: semTabela(), sinais: semTabela() });
+    const { clearJudgeVerdict, loadSignals } = await sinaisDoRadar();
+    expect(await clearJudgeVerdict(ID_A)).toBe(false);
+    expect(await clearJudgeVerdict(ID_B)).toBe(false);
+    expect((await loadSignals([ID_A])).size).toBe(0);
+    expect(aviso).toHaveBeenCalledTimes(1);
+    expect(String(aviso.mock.calls[0][0])).toContain("tabela viral_candidate_signals ausente");
+  });
+
+  it("outra falha avisa com o motivo, uma vez — nunca lança", async () => {
+    const aviso = vi.spyOn(console, "warn").mockImplementation(() => {});
+    banco({ limpeza: new Error("connect ECONNREFUSED 127.0.0.1:5432") });
+    const { clearJudgeVerdict } = await sinaisDoRadar();
+    expect(await clearJudgeVerdict(ID_A)).toBe(false);
+    expect(await clearJudgeVerdict(ID_B)).toBe(false);
+    expect(aviso).toHaveBeenCalledTimes(1);
+    expect(String(aviso.mock.calls[0][0])).toContain(
+      "limpeza do veredito em viral_candidate_signals falhou"
+    );
+    expect(String(aviso.mock.calls[0][0])).toContain("ECONNREFUSED");
   });
 });
 
@@ -1456,13 +1510,19 @@ describe("Fase 14 (1c) — escopo: os sinais não chegam a conta de cliente", ()
    * atrás da guarda do dono. Hoje: a ponte Agent-Reach (item 1d), que aceita
    * `payload.userId` e grava os sinais do candidato dentro de
    * `if (isOwnerAccount(userId))` — o comportamento com conta de cliente está
-   * em radar-descoberta-1d.test.ts. É por aqui que entram também a releitura
+   * em radar-descoberta-1d.test.ts —, e o link colado no painel (revisão do
+   * 1e: enrich-radar-candidate.ts apaga o veredito da descoberta dentro de
+   * `if (enriched && isOwnerAccount(userId))` — conta de cliente em
+   * radar-revivido-1e.test.ts). É por aqui que entram também a releitura
    * do post e a falha de legenda na montagem (itens 1g e 2b, em
    * assemble-tweet-reel.ts). Estar na lista não basta: o teste confere que
    * CADA uso do que a task importa do módulo está dentro do `if` da guarda do
    * dono (usosSemGuardaDoDono).
    */
-  const SO_ATRAS_DA_GUARDA_DO_DONO: readonly string[] = ["ingest-external-candidates.ts"];
+  const SO_ATRAS_DA_GUARDA_DO_DONO: readonly string[] = [
+    "enrich-radar-candidate.ts",
+    "ingest-external-candidates.ts",
+  ];
 
   /**
    * Módulos de src/ que importam os sinais — LISTA FECHADA. Um módulo de src/

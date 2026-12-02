@@ -20,7 +20,13 @@ const { mockJudge } = vi.hoisted(() => ({ mockJudge: vi.fn() }));
 // O módulo importa o client Drizzle (que LANÇA no import sem DATABASE_URL) —
 // mock inerte: os testes daqui só exercitam as funções puras + resolveRadarPhrase.
 vi.mock("../../db/client.js", () => ({ db: {} }));
-vi.mock("../radar-phrase.js", () => ({ judgeAndPhraseBatch: mockJudge }));
+// O juiz (Gemini) é de mentira; o resto do módulo — as classes que o juiz da
+// descoberta sempre reprova, que a fila do dono lê (revisão do 1e) — é o de
+// verdade.
+vi.mock("../radar-phrase.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../radar-phrase.js")>()),
+  judgeAndPhraseBatch: mockJudge,
+}));
 
 import {
   pickAutoRadarCandidate,
@@ -42,9 +48,13 @@ import {
   pesoDaClasse,
   entradaDaOrdemNova,
   rankDaOrdemNova,
-  fatorDeEscala,
+  escalaPelaPosicao,
   linhaDaOrdemNova,
   regrasDaFilaDoDono,
+  // Revisão do 1e — o motivo de cada exclusão e a linha de log delas.
+  motivoForaDaFilaAutomatica,
+  contarForaDaFila,
+  linhaForaDaFila,
   type SinaisDaFila,
 } from "../radar-autopilot.js";
 // M-203 — a afinidade com o nicho entrou como terceiro fator do ranking.
@@ -1083,17 +1093,52 @@ describe("Fase 14 (1e) — peças puras da ordem nova", () => {
     expect(entradaDaOrdemNova({ ...completo, judgeScore: 0, vph: 0 }, 5)).not.toBeNull();
   });
 
-  it("fatorDeEscala: mediana de novo/antigo, só razões positivas e finitas; sem par → null", () => {
-    expect(fatorDeEscala([])).toBeNull();
-    expect(fatorDeEscala([{ novo: 2, antigo: 1 }])).toBe(2);
+  it("revisão do 1e — nota de classe BARRADA é a da reprovação: sem nota (o link colado de novo no painel)", () => {
+    const sinais = (judgeClass: string | null) =>
+      gravados({ judgeScore: 3, vph: 8_000, durationS: 30, judgeClass });
+    for (const barrada of ["anuncio-corporativo", "para-desenvolvedor", "pessoa-falando"]) {
+      expect(entradaDaOrdemNova(sinais(barrada), 5), barrada).toBeNull();
+    }
+    // As outras classes, e a classe vazia, seguem com a nota gravada.
+    for (const classe of ["demo-visual", "ima-de-audiencia", "interesse-humano", "noticia-visual", "outro", null]) {
+      expect(entradaDaOrdemNova(sinais(classe), 5)?.notaJuiz, String(classe)).toBe(3);
+    }
+  });
+
+  it("escalaPelaPosicao: o sem sinais fica, entre os que têm, na posição que a régua antiga lhe dá", () => {
+    expect(escalaPelaPosicao([])).toBeNull();
+    // Só pares positivos e finitos contam.
     expect(
-      fatorDeEscala([{ novo: 10, antigo: 1 }, { novo: 1, antigo: 1 }, { novo: 3, antigo: 1 }])
-    ).toBe(3);
-    expect(fatorDeEscala([{ novo: 1, antigo: 1 }, { novo: 3, antigo: 1 }])).toBe(2);
-    expect(
-      fatorDeEscala([{ novo: 0, antigo: 1 }, { novo: 1, antigo: 0 }, { novo: Number.NaN, antigo: 1 }])
+      escalaPelaPosicao([{ novo: 0, antigo: 1 }, { novo: 1, antigo: 0 }, { novo: Number.NaN, antigo: 1 }])
     ).toBeNull();
-    expect(fatorDeEscala([{ novo: 0, antigo: 1 }, { novo: 4, antigo: 2 }])).toBe(2);
+    // Um par só: a proporção dele — decide a régua antiga.
+    const umPar = escalaPelaPosicao([{ novo: 0.5, antigo: 0.1 }])!;
+    expect(umPar(0.2)).toBeCloseTo(1, 12);
+    expect(umPar(0.05)).toBeCloseTo(0.25, 12);
+    // Antigos 0,01 / 0,1 / 0,2 e novos 0,5 / 0,6 / 0,9, cada lista em ordem
+    // (o par de cada candidato não importa: a posição é que conta).
+    const escala = escalaPelaPosicao([
+      { novo: 0.9, antigo: 0.01 },
+      { novo: 0.5, antigo: 0.2 },
+      { novo: 0.6, antigo: 0.1 },
+    ])!;
+    // Nos pontos: o valor novo da mesma posição.
+    expect(escala(0.01)).toBeCloseTo(0.5, 12);
+    expect(escala(0.1)).toBeCloseTo(0.6, 12);
+    expect(escala(0.2)).toBeCloseTo(0.9, 12);
+    // Entre dois: a mesma fração do caminho, em escala logarítmica
+    // (√(0,01 × 0,1) fica no meio → √(0,5 × 0,6)).
+    expect(escala(Math.sqrt(0.01 * 0.1))).toBeCloseTo(Math.sqrt(0.5 * 0.6), 12);
+    // Abaixo do menor e acima do maior: a proporção da ponta.
+    expect(escala(0.005)).toBeCloseTo(0.25, 12);
+    expect(escala(0.4)).toBeCloseTo(1.8, 12);
+    // Relevância 0 (abaixo do piso da régua antiga): o fim da fila.
+    expect(escala(0)).toBe(0);
+    expect(escala(Number.NaN)).toBe(0);
+    // Nunca inverte a régua antiga.
+    const antigos = [0.001, 0.005, 0.01, 0.03, 0.1, 0.15, 0.2, 0.5];
+    const valores = antigos.map(escala);
+    expect([...valores].sort((a, b) => a - b)).toEqual(valores);
   });
 });
 
@@ -1287,23 +1332,128 @@ describe("Fase 14 (1e) — ordem nova na fila do dono", () => {
       expect(escolhaDoDono([menor, S], sinais).candidate?.id).toBe(S.id);
     });
 
-    it("vários com sinais: a ordem nova ordena os que têm sinais e o sem sinais entra pela mediana", () => {
-      // Mesmas views (101 mil); notas e velocidades diferentes:
-      //   S1 nota 5, 100/h (0,50) → 0,25·f · S2 nota 8, 1 mil/h (0,75) → 0,60·f · S3 nota 9, 100 mil/h → 0,90·f.
-      // Fator = razão do S2 (a mediana); o sem sinais vale régua(views)/régua(101 mil) × 0,60·f:
-      //   121 mil → 0,72·f (entre S2 e S3) · 161 mil → 0,96·f (acima do S3).
-      const [S1, s1] = comSinais(70, 101_000, { judgeScore: 5, vph: 100, durationS: 30 });
-      const [S2, s2] = comSinais(71, 101_000, { judgeScore: 8, vph: 1_000, durationS: 30 });
-      const [S3, s3] = comSinais(72, 101_000, { judgeScore: 9, vph: 100_000, durationS: 30 });
+    it("vários com sinais: a ordem nova ordena os que têm sinais, e o sem sinais fica entre eles na POSIÇÃO que a régua antiga lhe dá", () => {
+      // Todos de 4 h, 30 s, velocidade no teto (10 mil views/h ou mais):
+      //   S1 300 mil, nota 5 → 0,50·f · S2 120 mil, nota 8 → 0,80·f · S3 40 mil, nota 9 → 0,90·f.
+      // A régua antiga diz S1 > S2 > S3; a nova, S3 > S2 > S1. O sem sinais de
+      // 200 mil fica, na régua antiga, entre S1 e S2 — acima de 2 dos 3 com
+      // sinais. Na ordem nova ele fica na mesma posição: abaixo do S3, acima do
+      // S2 e do S1 (0,85·f, entre os valores 0,80 e 0,90).
+      const [S1, s1] = comSinais(70, 300_000, { judgeScore: 5, vph: 75_000, durationS: 30 });
+      const [S2, s2] = comSinais(71, 120_000, { judgeScore: 8, vph: 30_000, durationS: 30 });
+      const [S3, s3] = comSinais(72, 40_000, { judgeScore: 9, vph: 10_000, durationS: 30 });
       const sinais = mapaDe([S1, s1], [S2, s2], [S3, s3]);
-      const medio = semSinais(73, 121_000);
-      const forte = semSinais(74, 161_000);
-      expect(escolhaDoDono([medio, S1, S2, S3], sinais).candidate?.id).toBe(S3.id);
-      expect(escolhaDoDono([S1, S2, S3, forte], sinais).candidate?.id).toBe(forte.id);
-      // Com o S3 pela metade (2 falhas de legenda: 0,45·f) o sem sinais de 121
-      // mil passa na frente do S2 — está no MEIO da fila, não numa ponta.
+      const X = semSinais(73, 200_000);
+      expect(escolhaDoDono([S1, S2, S3], sinais).candidate?.id).toBe(S3.id);
+      // O sem sinais não fura a fila do S3 só por não ter sinais. Com o fator
+      // único da 1ª versão (a razão mediana, a do S2) ele valia
+      // 0,80 × 199/119 ≈ 1,34·f — régua antiga de 200 mil sobre a de 120 mil
+      // — e passava.
+      expect(escolhaDoDono([X, S1, S2, S3], sinais).candidate?.id).toBe(S3.id);
+      expect(escolhaDoDono([S1, S2, S3, X], sinais).candidate?.id).toBe(S3.id);
+      // Com o S3 pela metade (2 falhas de legenda: 0,45·f) o sem sinais vem
+      // antes do S2: está no MEIO da fila, não numa ponta.
       const s3PelaMetade = mapaDe([S1, s1], [S2, s2], [S3, { ...s3, legendFailures: 2 }]);
-      expect(escolhaDoDono([S1, S2, S3, medio], s3PelaMetade).candidate?.id).toBe(medio.id);
+      expect(escolhaDoDono([S1, S2, S3, X], s3PelaMetade).candidate?.id).toBe(X.id);
+      // Acima de todos na régua antiga, acima de todos na nova.
+      expect(escolhaDoDono([S1, S2, S3, semSinais(74, 400_000)], sinais).candidate?.id).toBe(
+        uuid(74)
+      );
+    });
+
+    describe("revisão do 1e — views DISPERSAS: o sem sinais sai onde sairia com sinais típicos", () => {
+      // A régua antiga é LINEAR nas views (5 mil valem 0,008 e 100 mil, 0,2) e
+      // a nova comprime (velocidade em log, que satura em 10 mil views/h): a
+      // razão entre as duas varia com o inverso das views, e nenhum fator único
+      // as alinha. As filas da revisão — todos postados há 20 h, nota 8,5, 30 s
+      // e views/h = views ÷ 20. Com o fator único da 1ª versão (a mediana das
+      // razões; com número par, a média das duas do meio) o sem sinais caía
+      // nas pontas: o de 15 mil saía antes do de 100 mil.
+      const de20h = (n: number, views: number) =>
+        videoDoX({ n, views, postadoHa: 20, descobertoHa: 1 });
+      const tipicos = (views: number) =>
+        gravados({ judgeScore: 8.5, vph: views / 20, durationS: 30 });
+
+      /** Slot a slot: o escolhido sai da fila (vai para a montagem), os outros ficam. */
+      function slotASlot(fila: readonly VideoDoX[], sinais: ReadonlyMap<string, SinaisDaFila>) {
+        const restantes = [...fila];
+        const saidas: number[] = [];
+        for (;;) {
+          const escolhido = escolhaDoDono(restantes, sinais).candidate;
+          if (!escolhido) return saidas;
+          saidas.push(escolhido.score);
+          restantes.splice(restantes.indexOf(escolhido), 1);
+        }
+      }
+
+      it.each([
+        { comSinais: [100_000, 6_000], semSinais: 15_000, saidas: [100_000, 15_000, 6_000] },
+        {
+          comSinais: [40_000, 12_000, 9_000, 6_000],
+          semSinais: 25_000,
+          saidas: [40_000, 25_000, 12_000, 9_000, 6_000],
+        },
+        // 300 mil e 200 mil empatam na ordem nova (velocidade no teto): sai
+        // primeiro o que chegou antes, como em todo empate do picker.
+        {
+          comSinais: [300_000, 200_000, 8_000],
+          semSinais: 30_000,
+          saidas: [300_000, 200_000, 30_000, 8_000],
+        },
+      ])(
+        "com sinais $comSinais e sem sinais $semSinais",
+        ({ comSinais, semSinais, saidas }) => {
+          const comOsSinais = comSinais.map((views, i) => de20h(110 + i, views));
+          const X = de20h(119, semSinais);
+          const fila = [...comOsSinais, X];
+          const sinaisDaFila = new Map<string, SinaisDaFila>(
+            comOsSinais.map((c) => [c.id, tipicos(c.score)])
+          );
+          expect(slotASlot(fila, sinaisDaFila)).toEqual(saidas);
+          // O oráculo: o mesmo X com os sinais típicos da fila.
+          const comXTipico = new Map(sinaisDaFila).set(X.id, tipicos(semSinais));
+          expect(slotASlot(fila, comXTipico)).toEqual(saidas);
+          // E a régua antiga também põe o X ali (o sem sinais não ganha nem perde lugar).
+          vi.stubEnv("RADAR_RANK_V2", "off");
+          expect(slotASlot(fila, sinaisDaFila)).toEqual(saidas);
+        }
+      );
+    });
+
+    it("revisão do 1e — o REVIVIDO pelo painel não é ordenado pela nota que o reprovou", () => {
+      // R: o dono colou de novo no /radar o link de um post que o juiz da
+      // descoberta tinha reprovado (M-131 o revive como 'new'). Os sinais da
+      // descoberta seguem gravados: classe anuncio-corporativo, nota 3. A
+      // nota é a da REPROVAÇÃO — numa fila de aprovados, classe barrada só
+      // aparece assim. R: 80 mil views, postado há 10 h; A1 e A2 aprovados
+      // (nota 8,5), 30 mil e 20 mil, postados há 20 h.
+      const R = videoDoX({ n: 130, views: 80_000, postadoHa: 10, descobertoHa: 9 });
+      const A1 = videoDoX({ n: 131, views: 30_000, postadoHa: 20, descobertoHa: 2 });
+      const A2 = videoDoX({ n: 132, views: 20_000, postadoHa: 20, descobertoHa: 2 });
+      const aprovados: Array<[VideoDoX, SinaisDaFila]> = [
+        [A1, gravados({ judgeScore: 8.5, vph: 1_500, durationS: 30, judgeClass: "demo-visual" })],
+        [A2, gravados({ judgeScore: 8.5, vph: 1_000, durationS: 30, judgeClass: "demo-visual" })],
+      ];
+      const fila = [A1, A2, R];
+      for (const classe of ["anuncio-corporativo", "para-desenvolvedor", "pessoa-falando"]) {
+        const reprovacao = gravados({ judgeScore: 3, vph: 8_000, durationS: 30, judgeClass: classe });
+        const r = escolhaDoDono(fila, mapaDe(...aprovados, [R, reprovacao]));
+        // Sem nota (caminho antigo): R entra pela posição da régua antiga — à
+        // frente dos dois, como com a ordem nova desligada. Pela nota 3 ele
+        // ficaria em ÚLTIMO.
+        expect(r.candidate?.id, classe).toBe(R.id);
+        expect(r.ordem?.comSinais, classe).toBe(2);
+      }
+      vi.stubEnv("RADAR_RANK_V2", "off");
+      const reprovacao = gravados({ judgeScore: 3, vph: 8_000, durationS: 30, judgeClass: "anuncio-corporativo" });
+      expect(escolhaDoDono(fila, mapaDe(...aprovados, [R, reprovacao])).candidate?.id).toBe(R.id);
+      vi.stubEnv("RADAR_RANK_V2", "");
+      // Depois que o juiz do painel aprova, a classe e a nota da descoberta
+      // saem da tabela de apoio (clearJudgeVerdict, no enrich-radar-candidate):
+      // sem nota, o mesmo caminho antigo — inclusive na reprovação por
+      // relevant=false com classe que não é barrada.
+      const semVeredito = gravados({ judgeScore: null, vph: 8_000, durationS: 30, judgeClass: null });
+      expect(escolhaDoDono(fila, mapaDe(...aprovados, [R, semVeredito])).candidate?.id).toBe(R.id);
     });
 
     it("nota vazia ou velocidade vazia = SEM sinais: régua antiga, não nota 0 nem velocidade mínima", () => {
@@ -1425,6 +1575,60 @@ describe("Fase 14 (1e) — UM predicado: o que a contagem conta é o que o picke
     );
     expect(contados).toEqual([1, 1, 0, 0, 0, 0, 0, 0, 0]);
   });
+
+  it("revisão do 1e — o MOTIVO de cada exclusão sai da mesma pergunta, para o dono e para o cliente", () => {
+    const motivos = (xTrendsOnly: boolean) =>
+      casos.map(([, c, s]) =>
+        motivoForaDaFilaAutomatica(c, { xTrendsOnly, sinais: sinaisDo(c, s), agora: AGORA_1E })
+      );
+    expect(motivos(true)).toEqual([
+      null,
+      null,
+      "idade",
+      "idade",
+      "falhas-de-legenda",
+      "duracao",
+      "juiz-reprovou",
+      "fora-do-tema",
+      "fora-do-tema",
+    ]);
+    expect(motivos(false)).toEqual([null, null, null, null, null, null, "juiz-reprovou", null, null]);
+    // As regras de antes valem para todos.
+    for (const xTrendsOnly of [true, false]) {
+      const contexto = { xTrendsOnly, agora: AGORA_1E };
+      expect(motivoForaDaFilaAutomatica(base(108, { status: "building" }), contexto)).toBe("status");
+      expect(motivoForaDaFilaAutomatica(base(109, { videoUrl: null }), contexto)).toBe("sem-material");
+    }
+  });
+
+  it("revisão do 1e — a contagem do que as regras NOVAS tiraram da fila do dono, e a linha de log dela", () => {
+    const fila = casos.map(([, c]) => c);
+    const sinais = new Map<string, SinaisDaFila>(
+      casos.flatMap(([, c, s]): Array<[string, SinaisDaFila]> => (s ? [[c.id, s]] : []))
+    );
+    const contexto = { xTrendsOnly: true, sinais, agora: AGORA_1E };
+    // Juiz, tema e YouTube são regras de antes: não entram na conta.
+    expect(contarForaDaFila(fila, contexto)).toEqual({ idade: 2, legenda: 1, duracao: 1 });
+    expect(linhaForaDaFila(contarForaDaFila(fila, contexto), regrasDaFilaDoDono(), "suprimento")).toBe(
+      "[radar-autopilot] Fase 14 (1e) fora da fila automática (suprimento): " +
+        "2 acima de 72 h de idade real, 1 com 3 ou mais falhas de legenda, 1 acima de 180 s"
+    );
+    // Cliente: nada é das regras novas.
+    expect(contarForaDaFila(fila, { ...contexto, xTrendsOnly: false })).toEqual({
+      idade: 0,
+      legenda: 0,
+      duracao: 0,
+    });
+    // A duração é regra da ordem nova decidindo; sem a idade real, não há teto.
+    vi.stubEnv("RADAR_RANK_V2", "shadow");
+    expect(contarForaDaFila(fila, contexto)).toEqual({ idade: 2, legenda: 1, duracao: 0 });
+    vi.stubEnv("RADAR_REAL_AGE", "off");
+    expect(contarForaDaFila(fila, contexto)).toEqual({ idade: 0, legenda: 1, duracao: 0 });
+    expect(linhaForaDaFila({ idade: 0, legenda: 1, duracao: 0 }, regrasDaFilaDoDono(), "escolha")).toBe(
+      "[radar-autopilot] Fase 14 (1e) fora da fila automática (escolha): " +
+        "0 acima do teto de idade (sem teto), 1 com 3 ou mais falhas de legenda, 0 acima de 180 s"
+    );
+  });
 });
 
 describe("Fase 14 (1e) — fetch e suprimento: o dono lê os sinais; o cliente não consulta nada novo", () => {
@@ -1466,7 +1670,9 @@ describe("Fase 14 (1e) — fetch e suprimento: o dono lê os sinais; o cliente n
     new Error('relation "viral_candidate_signals" does not exist'),
     { code: "42P01" }
   );
-  const linhasDaOrdem = () => logs.filter((l) => l.includes("Fase 14 (1e)"));
+  const linhasDaOrdem = () => logs.filter((l) => l.includes("Fase 14 (1e) ordem da fila"));
+  /** Revisão do 1e — a linha do que as regras novas tiraram da fila do dono. */
+  const linhasForaDaFila = () => logs.filter((l) => l.includes("Fase 14 (1e) fora da fila automática"));
 
   beforeEach(() => {
     flagsNoDefault();
@@ -1493,6 +1699,7 @@ describe("Fase 14 (1e) — fetch e suprimento: o dono lê os sinais; o cliente n
     expect(r).toEqual(pickAutoRadarCandidate([GRANDE_LENTO, RAPIDO, VELHO_LONGO], [], 0, AGORA_1E));
     expect(r.candidate?.id).toBe(VELHO_LONGO.id);
     expect(linhasDaOrdem()).toEqual([]);
+    expect(linhasForaDaFila()).toEqual([]);
     // A única diferença no SELECT é a coluna do link (sourceUrl), pedida pela especificação.
     expect(colunasDosCandidatos[0]).toEqual(
       [
@@ -1519,6 +1726,10 @@ describe("Fase 14 (1e) — fetch e suprimento: o dono lê os sinais; o cliente n
     expect(linhasDaOrdem()).toEqual([
       linhaDaOrdemNova({ modo: "on", antiga: GRANDE_LENTO, nova: RAPIDO, fila: 2, comSinais: 2 }),
     ]);
+    // Revisão do 1e — e UMA linha do que ficou de fora: VELHO_LONGO, pelas 80 h.
+    expect(linhasForaDaFila()).toEqual([
+      linhaForaDaFila({ idade: 1, legenda: 0, duracao: 0 }, regrasDaFilaDoDono(), "escolha"),
+    ]);
   });
 
   it("DONO em shadow decide a antiga e loga as duas; em off não loga", async () => {
@@ -1535,6 +1746,10 @@ describe("Fase 14 (1e) — fetch e suprimento: o dono lê os sinais; o cliente n
     const desligada = await fetchAutoRadarCandidateWithTrack("dono", [], 0, undefined, { xTrendsOnly: true });
     expect(desligada.candidate?.id).toBe(GRANDE_LENTO.id);
     expect(linhasDaOrdem()).toEqual([]);
+    // O teto de idade vale em qualquer modo da ordem: o rastro dele também.
+    expect(linhasForaDaFila()).toEqual([
+      linhaForaDaFila({ idade: 1, legenda: 0, duracao: 0 }, regrasDaFilaDoDono(), "escolha"),
+    ]);
   });
 
   it("DONO sem a tabela de apoio (migration 0024 não aplicada): não lança e segue pela ordem antiga, com a idade real", async () => {
@@ -1566,13 +1781,23 @@ describe("Fase 14 (1e) — fetch e suprimento: o dono lê os sinais; o cliente n
     // Dono: VELHO_LONGO (80 h, 200 s) e tresFalhas não são material.
     expect(await loadRadarSupply("dono", { xTrendsOnly: true })).toEqual({ comVideo: 2, xTextComFrase: 0 });
     expect(consultas).toEqual(["candidatos", "sinais"]);
-    // Cliente: a contagem de antes, sem consulta aos sinais.
+    // Revisão do 1e — UMA linha por leitura, com o motivo de cada exclusão
+    // (VELHO_LONGO sai pela idade, antes de chegar à duração).
+    expect(linhasForaDaFila()).toEqual([
+      linhaForaDaFila({ idade: 1, legenda: 1, duracao: 0 }, regrasDaFilaDoDono(), "suprimento"),
+    ]);
+    // Cliente: a contagem de antes, sem consulta aos sinais e sem a linha.
+    logs = [];
     bancoFalso({ candidatos, sinais: linhasDe(sinais) });
     expect(await loadRadarSupply("cliente-1")).toEqual({ comVideo: 4, xTextComFrase: 0 });
     expect(consultas).toEqual(["candidatos"]);
+    expect(linhasForaDaFila()).toEqual([]);
     // Dono sem a tabela: conta sem os sinais (o teto de idade real segue, pelo link).
     bancoFalso({ candidatos, sinais: SEM_TABELA });
     expect(await loadRadarSupply("dono", { xTrendsOnly: true })).toEqual({ comVideo: 3, xTextComFrase: 0 });
+    expect(linhasForaDaFila()).toEqual([
+      linhaForaDaFila({ idade: 1, legenda: 0, duracao: 0 }, regrasDaFilaDoDono(), "suprimento"),
+    ]);
   });
 });
 

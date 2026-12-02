@@ -17,6 +17,9 @@
 //   • o UPDATE reconfere status='new' no WHERE (não sobrescrever candidato que
 //     entrou em montagem entre o SELECT e o UPDATE);
 //   • FALHA GRACIOSA: quota/JSON/sem chave → loga e sai; o campo fica vazio.
+//   • Fase 14 (revisão do 1e) — só na conta do dono: aprovado aqui, o
+//     veredito da descoberta (classe e nota do juiz, na tabela de apoio) sai
+//     junto com a judge_note — ver o fim da task.
 import { task, logger } from "@trigger.dev/sdk";
 import { and, eq, isNull, or } from "drizzle-orm";
 import { db } from "../src/db/client.js";
@@ -26,6 +29,11 @@ import {
   shouldEnrichCandidate,
   enrichOutcomeFromVerdict,
 } from "../src/intelligence/radar-enrich.js";
+// Fase 14 (revisão do 1e) — a tabela de apoio do radar entra SÓ atrás da
+// guarda do dono (contrato de escopo em
+// src/intelligence/__tests__/radar-signals.test.ts).
+import { isOwnerAccount } from "../src/orchestration/x-trends-only.js";
+import { clearJudgeVerdict } from "../src/intelligence/radar-signals.js";
 
 export const enrichRadarCandidate = task({
   id: "enrich-radar-candidate",
@@ -149,6 +157,18 @@ export const enrichRadarCandidate = task({
       .returning({ id: viralCandidates.id });
 
     const enriched = updated.length > 0;
+    // Fase 14 (revisão do 1e) — LINK DO DONO COLADO DE NOVO. O post que o
+    // juiz da descoberta reprovou fica gravado como dispensado, com a classe e
+    // a nota na tabela de apoio (item 1d); colar o link revive a linha como
+    // 'new' (M-131) e é esta task que o julga de novo. Aprovado aqui, aquele
+    // veredito é opinião do passado, como a judge_note que o UPDATE acima
+    // limpa (M-159) — mas a nota dele ordenaria a fila do piloto automático
+    // (item 1e), quase sempre em último. Sem classe e sem nota, o candidato
+    // entra na fila pelo caminho antigo. Conta de cliente não tem sinais;
+    // sem a tabela, ou com RADAR_SIGNALS=off, não faz nada e não lança.
+    if (enriched && isOwnerAccount(userId)) {
+      await clearJudgeVerdict(candidateId);
+    }
     logger.info(
       `enrich-radar-candidate: candidato ${candidateId} ${
         enriched ? "frase preenchida" : "saiu de 'new' durante a geração — não gravou"
