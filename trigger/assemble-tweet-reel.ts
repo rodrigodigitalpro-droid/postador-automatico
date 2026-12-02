@@ -87,6 +87,17 @@ import { parseDefaultPlatforms } from "../src/scheduling/schedule-plan.js";
 // M-174 — janelas adaptativas por conta no slot do radar.
 import { loadLearnedWindows } from "../src/scheduling/adaptive-windows.js";
 import { windowsForNiche } from "../src/scheduling/optimal-time.js";
+// Fase 14 (2c) — conferência visual do clipe: só a conta do dono, atrás da flag
+// RADAR_CLIP_CHECK (off | shadow | on).
+import { conferirClipeDoRadar } from "../src/media/tweet-reel-keyframes.js";
+import {
+  destinoDoClipeConferido,
+  formatRadarClipReview,
+  radarClipCheckMode,
+  type RadarClipDestino,
+  type RadarClipOutcome,
+} from "../src/generation/visual-qa.js";
+import { isOwnerAccount } from "../src/orchestration/x-trends-only.js";
 
 /** Teto de download do clipe (anti-abuso; DASH/mp4 de reels/short cabem folgados). */
 const MAX_VIDEO_BYTES = 200 * 1024 * 1024;
@@ -224,6 +235,14 @@ class LegendaIndisponivelError extends Error {
   }
 }
 
+/**
+ * Fase 14 (2c) — o juiz da conferência visual não respondeu, mesmo depois da
+ * escada de sobrecarga do item 2a. Como a falha passageira da legenda (M-240),
+ * não é defeito do candidato: ele volta à fila em vez de virar 'failed' — e não
+ * vai ao ar sem conferir.
+ */
+class ConferenciaIndisponivelError extends Error {}
+
 export const assembleTweetReel = task({
   id: "assemble-tweet-reel",
   // M-130 — MESMA máquina do video-task: esta task também processa VÍDEO
@@ -289,6 +308,28 @@ export const assembleTweetReel = task({
         .catch((e) =>
           console.error(
             `[assemble-tweet-reel] não consegui marcar 'failed': ${
+              e instanceof Error ? e.message : String(e)
+            }`
+          )
+        );
+    };
+
+    /**
+     * Fase 14 (2c) — a conferência visual dispensou o clipe. Não é falha: o
+     * vídeo foi baixado e conferido, e não serve para ir ao ar sozinho. O
+     * candidato vira 'dismissed' (some da triagem do /radar e o piloto
+     * automático não o escolhe de novo) com o motivo em fail_reason. NUNCA
+     * lança.
+     */
+    const markDismissed = async (reason: string) => {
+      console.warn(`[assemble-tweet-reel] candidato ${candidateId} dispensado: ${reason}`);
+      await db
+        .update(viralCandidates)
+        .set({ status: "dismissed", failReason: reason.slice(0, 500) })
+        .where(and(eq(viralCandidates.id, candidateId), eq(viralCandidates.userId, userId)))
+        .catch((e) =>
+          console.error(
+            `[assemble-tweet-reel] não consegui marcar 'dismissed': ${
               e instanceof Error ? e.message : String(e)
             }`
           )
@@ -425,41 +466,120 @@ export const assembleTweetReel = task({
         }
       }
 
-      // ── Overlay do tweet (card + frase) ───────────────────────────────────
-      // M-236 — a frase é o gancho do frame 1; frase editada à mão no painel
-      // pode passar do teto. Só AVISA (nunca corta a frase do humano).
-      const hookMax = tweetReelHookMaxWords();
-      const hookWords = countHookWords(phrase);
-      if (hookMax > 0 && hookWords > hookMax) {
-        console.warn(
-          `[assemble-tweet-reel] M-236: frase do overlay com ${hookWords} palavras (teto ${hookMax}) — gancho menos legível no 1º segundo`
-        );
-      }
-      const overlayPng = await renderTweetOverlay({
-        authorName,
-        instagramHandle,
-        avatarPath,
-        phrase,
-        niche,
-        showReadCaption: true, // a legenda sempre traz crédito/contexto extra
-      });
+      // Montagem pedida pelo painel /radar: o payload vem sem requestedStatus
+      // (o piloto automático sempre manda o status e o horário do slot).
+      const manual = payload.requestedStatus === undefined;
 
-      // ── M-235 — legenda PT-BR do que é FALADO no clipe (sem narração) ─────
-      // Flag TWEET_REEL_SUBTITLES (default on). 1 chamada Gemini por reel
-      // (log `gemini-quota`), 2 se a 1ª falhar.
-      // M-240 — "sem fala" segue sem legenda; "falhou" NÃO publica: o reel
-      // da OpenAI de 24/11 (2min46s de entrevistas em inglês) foi ao ar sem
-      // legenda porque a falha virava null. O candidato volta à fila e a
-      // guarda diária (M-213) repõe o slot. TWEET_REEL_SUBTITLES_REQUIRED=off
-      // volta ao comportamento antigo.
-      const legenda = tweetReelSubtitlesEnabled()
-        ? await prepareTweetReelSubtitles({
-            videoPath,
-            audioPath: audioPath ?? null,
-            maxSeconds: tweetReelMaxSeconds(),
-            jobId: candidateId,
-          })
-        : null;
+      // ── Fase 14 (2c) — conferência visual do clipe (só conta do dono) ─────
+      // Antes de gastar overlay, ffmpeg e upload, um juiz multimodal olha até 8
+      // quadros do vídeo baixado e diz o que se VÊ: tela de texto em inglês,
+      // anúncio de empresa, novidade para programador, gente só falando — os
+      // reels desse tipo ficaram entre 10 e 60 de alcance, e o dono não quer no
+      // ar o que não se entende. Flag RADAR_CLIP_CHECK: off = nada roda (a
+      // montagem é a de antes); shadow (o default, até o backtest fechar) =
+      // confere e só registra no log o que faria; on = age
+      // (destinoDoClipeConferido).
+      // Dispara AQUI e corre em paralelo com a legenda (a máquina é large-1x:
+      // os dois esperam o Gemini ao mesmo tempo). Nunca rejeita. Conta de
+      // cliente e post manual de cliente não passam por aqui.
+      const modoDaConferencia = isOwnerAccount(userId) ? radarClipCheckMode() : "off";
+      const conferindo: Promise<RadarClipOutcome> | null =
+        modoDaConferencia === "off"
+          ? null
+          : conferirClipeDoRadar({
+              videoPath,
+              temAudioSeparado: !!audioPath,
+              jobId: candidateId,
+              maxSeconds: tweetReelMaxSeconds(),
+              // Texto de terceiros: entra no pedido como DADO delimitado.
+              titulo: candidate.title,
+            });
+
+      // ── Overlay do tweet (card + frase) ───────────────────────────────────
+      const renderizarOverlay = (): Promise<Buffer> => {
+        // M-236 — a frase é o gancho do frame 1; frase editada à mão no painel
+        // pode passar do teto. Só AVISA (nunca corta a frase do humano).
+        const hookMax = tweetReelHookMaxWords();
+        const hookWords = countHookWords(phrase);
+        if (hookMax > 0 && hookWords > hookMax) {
+          console.warn(
+            `[assemble-tweet-reel] M-236: frase do overlay com ${hookWords} palavras (teto ${hookMax}) — gancho menos legível no 1º segundo`
+          );
+        }
+        return renderTweetOverlay({
+          authorName,
+          instagramHandle,
+          avatarPath,
+          phrase,
+          niche,
+          showReadCaption: true, // a legenda sempre traz crédito/contexto extra
+        });
+      };
+      let conferencia: RadarClipOutcome | null = null;
+      let overlayAntesDaLegenda: Buffer | null = null;
+      let legenda: Awaited<ReturnType<typeof prepareTweetReelSubtitles>> | null;
+      try {
+        // Fase 14 (2c) — a ordem de sempre é overlay ANTES da legenda, e
+        // continua assim em toda montagem que a conferência não pode barrar
+        // (conta de cliente, flag off ou shadow). Só com a flag em "on" o
+        // overlay espera o veredito: candidato dispensado ou devolvido à fila
+        // não gasta o Python.
+        if (modoDaConferencia !== "on") overlayAntesDaLegenda = await renderizarOverlay();
+
+        // ── M-235 — legenda PT-BR do que é FALADO no clipe (sem narração) ───
+        // Flag TWEET_REEL_SUBTITLES (default on). 1 chamada Gemini por reel
+        // (log `gemini-quota`), 2 se a 1ª falhar.
+        // M-240 — "sem fala" segue sem legenda; "falhou" NÃO publica: o reel
+        // da OpenAI de 24/11 (2min46s de entrevistas em inglês) foi ao ar sem
+        // legenda porque a falha virava null. O candidato volta à fila e a
+        // guarda diária (M-213) repõe o slot. TWEET_REEL_SUBTITLES_REQUIRED=off
+        // volta ao comportamento antigo.
+        legenda = tweetReelSubtitlesEnabled()
+          ? await prepareTweetReelSubtitles({
+              videoPath,
+              audioPath: audioPath ?? null,
+              maxSeconds: tweetReelMaxSeconds(),
+              jobId: candidateId,
+            })
+          : null;
+      } finally {
+        // A conferência lê o MESMO arquivo: aconteça o que acontecer com o
+        // overlay ou com a legenda, a montagem só segue (ou desiste e apaga o
+        // vídeo) depois que a conferência terminou.
+        if (conferindo) conferencia = await conferindo;
+      }
+
+      // Fase 14 (2c) — o que a conferência manda fazer com o candidato. Em
+      // "shadow" o destino é só registrado: a montagem segue como antes.
+      let destinoDoClipe: RadarClipDestino = { acao: "seguir", classe: null, aviso: null };
+      if (conferencia) {
+        const diria = destinoDoClipeConferido(conferencia, { manual });
+        console.info(
+          `[assemble-tweet-reel] fase 14 (2c): conferência visual (${modoDaConferencia}) do candidato ${candidateId} — ${
+            conferencia.kind === "conferido"
+              ? `${formatRadarClipReview(conferencia.review)} | ${conferencia.review.motivo}`
+              : conferencia.kind === "juiz-indisponivel"
+                ? `${conferencia.kind} (${conferencia.causa})`
+                : conferencia.kind
+          } → ${diria.acao}${
+            modoDaConferencia === "shadow" ? " (shadow: só registro, a montagem segue)" : ""
+          }`
+        );
+        // PONTO DE INTEGRAÇÃO (Etapa 1, itens 1c/1e — depois do merge): gravar
+        // aqui o resultado em viral_candidate_signals, nos dois modos, com
+        //   saveSignals(candidateId, { clipCheck: conferencia.review,
+        //                              clipClass: conferencia.review.classe })
+        // quando conferencia.kind === "conferido" (o saveSignals já roda em
+        // try/catch e não lança). Nesta branch a tabela não existe: o resultado
+        // sai tipado (RadarClipOutcome) e fica no log acima.
+        if (modoDaConferencia === "on") destinoDoClipe = diria;
+      }
+      // Dispensa primeiro: se o vídeo não serve, tanto faz o que a legenda deu.
+      if (destinoDoClipe.acao === "dispensar") {
+        await markDismissed(destinoDoClipe.motivo);
+        return { ok: false as const, reason: destinoDoClipe.motivo };
+      }
+
       // Fase 14 (2b, revisão) — nem todo "falhou" volta à fila. Falha da
       // transcrição (API, cota) é passageira e devolve o candidato, como no
       // M-240. As duas falhas que o detector de fala trouxe (fala medida que o
@@ -469,21 +589,50 @@ export const assembleTweetReel = task({
       // sem legenda e entra 'pending' com o aviso, para o humano decidir — o
       // que esse clique já fazia antes do 2b.
       const destinoDaLegenda: LegendaFalhaDestino = legenda
-        ? destinoDaLegendaQueFalhou(legenda, {
-            manual: payload.requestedStatus === undefined,
-          })
+        ? destinoDaLegendaQueFalhou(legenda, { manual })
         : { acao: "seguir" };
+      // Fase 14 (2c) — primeiro o que encerra o candidato, depois o que o
+      // devolve à fila: uma falha que se repete a cada rodada não pode ficar
+      // escondida atrás de uma passageira.
+      if (destinoDaLegenda.acao === "encerrar") {
+        throw new LegendaIndisponivelError(destinoDaLegenda.motivo, destinoDaLegenda.causa);
+      }
+      if (destinoDoClipe.acao === "encerrar") {
+        // Nenhum quadro saiu do vídeo, ou o juiz respondeu sem veredito: a rodada
+        // seguinte daria o mesmo. 'failed' com o motivo (o catch geral marca).
+        throw new Error(destinoDoClipe.motivo);
+      }
       if (destinoDaLegenda.acao === "devolver") {
         throw new LegendaIndisponivelError(destinoDaLegenda.motivo);
       }
-      if (destinoDaLegenda.acao === "encerrar") {
-        throw new LegendaIndisponivelError(destinoDaLegenda.motivo, destinoDaLegenda.causa);
+      if (destinoDoClipe.acao === "devolver") {
+        // Juiz indisponível depois da escada de sobrecarga (item 2a), ou sem cota
+        // no dia: o vídeo não vai ao ar sem conferir, e o candidato volta a 'new'
+        // para outra rodada. Custo desta volta: download + quadros + as esperas
+        // do juiz — overlay, ffmpeg da montagem e upload não rodaram.
+        // PONTO DE INTEGRAÇÃO (Etapa 1, itens 1c/1e — depois do merge): contar a
+        // tentativa aqui (bumpLegendFailure(candidateId), ou um contador próprio
+        // na mesma tabela) SÓ quando conferencia.causa === "erro-api". Com
+        // "sem-cota" a falha não é do candidato: contar tiraria da fila, em três
+        // rodadas, os melhores candidatos de um dia sem cota. O picker já
+        // rebaixa com 2 falhas e tira da fila automática com 3; sem o contador,
+        // o que limita as voltas é o número de rodadas do piloto automático por
+        // dia.
+        throw new ConferenciaIndisponivelError(destinoDoClipe.motivo);
       }
       let legendaNote: string | null = null;
       if (destinoDaLegenda.acao === "montar-com-aviso") {
         legendaNote = destinoDaLegenda.aviso;
         console.warn(
           `[assemble-tweet-reel] fase 14 (2b): legenda falhou (${destinoDaLegenda.causa}) — montagem manual segue SEM legenda, com o aviso no card`
+        );
+      }
+      // Fase 14 (2c) — só existe na montagem manual do dono: a conferência não
+      // recomenda o vídeo (ou não rodou) e o humano decide com o aviso na mão.
+      const clipeNote = destinoDoClipe.aviso;
+      if (clipeNote) {
+        console.warn(
+          "[assemble-tweet-reel] fase 14 (2c): montagem manual segue, com o aviso da conferência visual no card"
         );
       }
       const subtitles = legenda?.kind === "legendas" ? legenda.cues : null;
@@ -494,6 +643,10 @@ export const assembleTweetReel = task({
       } else if (legenda?.kind === "sem-fala") {
         console.log("[assemble-tweet-reel] M-240: clipe sem fala — sem legenda (correto)");
       }
+
+      // Fase 14 (2c) — com a conferência ligada, o overlay só é renderizado aqui,
+      // depois de o clipe passar por ela e pela legenda. O PNG é o mesmo.
+      const overlayPng = overlayAntesDaLegenda ?? (await renderizarOverlay());
 
       // ── Legenda do post ───────────────────────────────────────────────────
       // M-237 — gerada ANTES da montagem: o card final do vídeo repete a
@@ -595,8 +748,9 @@ export const assembleTweetReel = task({
         : null;
       // Fase 14 (2b, revisão) — o aviso da legenda vem primeiro: é o que decide
       // se o reel pode ir ao ar (só existe na montagem manual, sempre 'pending').
+      // Fase 14 (2c) — o da conferência visual vem logo depois, pelo mesmo motivo.
       const qualityNote =
-        [legendaNote, trimNote, shortNote].filter(Boolean).join("\n\n") || null;
+        [legendaNote, clipeNote, trimNote, shortNote].filter(Boolean).join("\n\n") || null;
 
       // ── Upload R2 ─────────────────────────────────────────────────────────
       const clientId = userId.replace(/[^a-zA-Z0-9_-]/g, "-");
@@ -787,6 +941,12 @@ export const assembleTweetReel = task({
         // M-164/M-196 — avisos de duração visíveis no card pendente (prefixo
         // "[Editor" é o que o painel M-161 já exibe).
         qualityNotes: qualityNote,
+        // Fase 14 (2c) — a classe que a conferência visual deu ao clipe vai para
+        // o pilar (o /insights já agrupa por pilar; a Etapa 4 mede o alcance por
+        // classe). Só existe em tweet-reel da conta do dono com RADAR_CLIP_CHECK
+        // em "on"; nos outros casos a chave nem entra no INSERT (pilar NULL, como
+        // sempre foi no tweet-reel).
+        ...(destinoDoClipe.classe ? { pillar: destinoDoClipe.classe } : {}),
         createdAt: now,
         updatedAt: now,
       });
@@ -830,6 +990,26 @@ export const assembleTweetReel = task({
             )
           );
         return { ok: false as const, reason: `legenda indisponível: ${e.message}` };
+      }
+      // Fase 14 (2c) — juiz da conferência visual indisponível: mesma regra da
+      // legenda passageira. O candidato volta a 'new', sem motivo gravado (não
+      // é defeito dele), e outra rodada tenta de novo.
+      if (e instanceof ConferenciaIndisponivelError) {
+        console.warn(
+          `[assemble-tweet-reel] fase 14 (2c): candidato ${candidateId} devolvido à fila — ${e.message}`
+        );
+        await db
+          .update(viralCandidates)
+          .set({ status: "new" })
+          .where(and(eq(viralCandidates.id, candidateId), eq(viralCandidates.userId, userId)))
+          .catch((err) =>
+            console.error(
+              `[assemble-tweet-reel] fase 14 (2c): não consegui devolver o candidato: ${
+                err instanceof Error ? err.message : String(err)
+              }`
+            )
+          );
+        return { ok: false as const, reason: e.message };
       }
       // Qualquer falha do pipeline → candidato 'failed' com motivo claro.
       await markFailed(e instanceof Error ? e.message : String(e));

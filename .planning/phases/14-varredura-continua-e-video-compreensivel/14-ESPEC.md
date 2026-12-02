@@ -103,6 +103,8 @@ Plano aprovado pelo fundador em 01/12/2026. Este arquivo é a especificação t�
 - Roda no começo da montagem, depois do download e antes do ffmpeg caro. A classe aprovada vai para `publications.pillar` (tweet-reel não preenche hoje; `/insights` já mostra por pilar).
 - Antes de ligar: rodar nos 16 reels recentes já medidos (script em `scripts/`); tem de barrar os anúncios corporativos de alcance 10–60 e aprovar os que passaram de 1.000.
 - Flag `RADAR_CLIP_CHECK` (`off|shadow|on`, default `on`, só dono).
+- **Como ficou (02/12/2026) — o default da flag é `shadow`, não `on`.** O backtest (`node scripts/backtest-clip-check.mjs`, 16 reels + 2 extras acima de 1.000) não fechou o critério: rodada 1 (gemini-2.5-flash) barrou 4 dos 5 anúncios/novidades de alcance 10–60 e dispensou o reel de 1.081; rodada 2 (gemini-2.5-flash-lite, pedido ajustado — o que está no código) aprovou o de 1.081 e barrou 4 dos 5. A 3ª rodada não rodou: a cota gratuita medida é de **20 requisições por dia por modelo** e acabou nos dois. Por isso a conferência usa o flash-lite (`RADAR_CLIP_CHECK_MODEL`), cuja cota é separada da do flash (legenda queimada, legenda do post, juiz da descoberta). Ligar (`on`) só depois de uma rodada que feche — rodar logo depois das 05h BRT, quando a cota volta.
+- **Para os próximos itens:** `conferirClipeDoRadar` (`src/media/tweet-reel-keyframes.ts`) devolve `RadarClipOutcome`: com `kind: "conferido"` vêm `review` (os sete campos + `modelo`) e `resultadoEmSegundos`, o instante do `quadro_do_resultado` no clipe fonte. Os quadros são o keyframe de 0 s, o seguinte (~3 s no X) e depois espaçados; quadro 0 = abertura. A classe só vai para `publications.pillar` com a flag em `on` (em `shadow` o resultado existe dentro da montagem, na variável `conferencia`, e no log). Em `trigger/assemble-tweet-reel.ts` há dois trechos marcados "PONTO DE INTEGRAÇÃO": gravar `clip_check`/`clip_class` com `saveSignals` (1c) e contar a tentativa quando o juiz falha — só com `causa: "erro-api"`; com `sem-cota` a falha não é do candidato. Sem o contador, em `on`, um dia sem cota devolve todo candidato à fila a cada rodada.
 
 ## Etapa 3 — Vídeo no padrão profissional
 
@@ -123,6 +125,7 @@ Plano aprovado pelo fundador em 01/12/2026. Este arquivo é a especificação t�
 
 **3c. Abertura no resultado** — `src/media/tweet-reel-builder.ts`, `trigger/assemble-tweet-reel.ts`.
 - `buildTweetReelArgs` ganha `startAt?` (`-ss` antes do `-i` do vídeo e do áudio separado). Usa `quadro_do_resultado` (2c) quando o começo é introdução e o quadro está nos primeiros 40% do vídeo; se cair no meio de uma fala, recua até 1,5 s para o início do trecho de fala do detector. O FIM nunca é cortado (o fundador já reclamou de vídeo cortado, M-164). Legendas e card final deslocados no mesmo tanto.
+- Nota do 2c: o instante já vem pronto em `RadarClipOutcome.resultadoEmSegundos` (é um keyframe do clipe fonte; a amostragem é grossa — um quadro a cada ~1/7 do vídeo depois da abertura). `quadro_do_resultado = 0` quer dizer que o resultado já está na abertura: sem corte. A conferência só roda para a conta do dono com `RADAR_CLIP_CHECK` em `shadow` ou `on`; fora disso não há quadro do resultado e a abertura fica como é hoje.
 - Capa (`extractCoverFromVideo`): `atSeconds` opcional, ~0,6 s no v2.
 - Flag `TWEET_REEL_COLD_OPEN` (off).
 

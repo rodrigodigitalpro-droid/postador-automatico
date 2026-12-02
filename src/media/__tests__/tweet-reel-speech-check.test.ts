@@ -1183,8 +1183,11 @@ describe("fase 14 (2b, revisão) — destinoDaLegendaQueFalhou", () => {
 // Lê os arquivos como texto (padrão do env-example-contract e do
 // gemini-overload-callers). A geração de conteúdo dos clientes do SaaS e os
 // posts manuais não importam nada daqui; quem passar a importar quebra este
-// teste e precisa justificar. A conferência visual (2c), a geometria (3a) e a
-// abertura no resultado (3c) entram nas listas quando existirem.
+// teste e precisa justificar. A geometria (3a) e a abertura no resultado (3c)
+// entram nas listas quando existirem.
+// Fase 14 (2c) — o extrator de quadros da conferência visual
+// (tweet-reel-keyframes.ts) passou a usar a sonda: é da montagem do tweet-reel
+// e só roda para a conta do dono (guarda própria em visual-qa-radar-clip.test.ts).
 describe("fase 14 (2b) — só o caminho do tweet-reel usa o detector de fala", () => {
   const RAIZ = process.cwd();
 
@@ -1219,6 +1222,7 @@ describe("fase 14 (2b) — só o caminho do tweet-reel usa o detector de fala", 
     ]);
     expect(quemCasa(/["'][^"']*\/media-probe\.js["']/)).toEqual([
       "src/media/speech-check.ts",
+      "src/media/tweet-reel-keyframes.ts",
       "src/media/tweet-reel-subtitles.ts",
     ]);
   });

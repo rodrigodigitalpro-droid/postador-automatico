@@ -4,7 +4,8 @@
 //
 // Só o caminho do radar passa a opção de sobrecarga ao withModelFallback: a
 // legenda queimada do tweet-reel (tweet-reel-transcript), a legenda do post
-// (tweet-reel-copy) e o juiz da descoberta (radar-phrase). A geração de
+// (tweet-reel-copy), o juiz da descoberta (radar-phrase) e, desde o item 2c, a
+// conferência visual do clipe (reviewRadarClip, em visual-qa). A geração de
 // conteúdo dos clientes do SaaS e os juízes dela (quality-gate, juiz visual,
 // reescrita de legenda, resposta a comentário) NÃO mudam: sob 503 fazem UMA
 // chamada, sem espera, e o erro segue o caminho de antes.
@@ -442,9 +443,13 @@ describe("fase 14 (2a) — geração de clientes NÃO muda sob 503", () => {
 
 // ── Guarda estática: a opção não vaza para fora do radar ─────────────────────
 // Lê os arquivos como texto (padrão do env-example-contract): quem passar a
-// opção de sobrecarga fora desta lista quebra aqui e precisa justificar. A
-// conferência visual do clipe do radar (fase 14, item 2c) entra na lista
-// quando existir.
+// opção de sobrecarga fora desta lista quebra aqui e precisa justificar.
+//
+// Fase 14 (2c) — o visual-qa.ts entrou na lista por causa da conferência visual
+// do clipe do radar (reviewRadarClip), e SÓ por ela: dentro do arquivo a opção
+// aparece uma vez, no ramo do radar, e o juiz dos posts de clientes
+// (reviewRenderedPost / reviewRenderedReel) continua sem ela — o teste "juiz
+// visual do post" acima e o visual-qa-radar-clip.test.ts travam os dois lados.
 describe("fase 14 (2a) — só o caminho do radar liga a tolerância a sobrecarga", () => {
   const RAIZ = process.cwd();
 
@@ -480,6 +485,7 @@ describe("fase 14 (2a) — só o caminho do radar liga a tolerância a sobrecarg
     ).toEqual([
       "src/generation/tweet-reel-copy.ts",
       "src/generation/tweet-reel-transcript.ts",
+      "src/generation/visual-qa.ts",
       "src/intelligence/radar-phrase.ts",
     ]);
   });
