@@ -65,6 +65,8 @@ import {
   formatSourceListForPrompt,
   type SourceListResult,
 } from "./source-list.js";
+// Fase 14 (3b) — a regra do gancho leigo da tela (regra 3 do Cérebro Viral).
+import { hookPhrasePromptRule } from "./tweet-reel-hook.js";
 
 export interface TweetReelCopyInput {
   /** Texto do tweet — a NOTÍCIA (title do candidato). Única fonte de fatos. */
@@ -91,6 +93,13 @@ export interface TweetReelCopyInput {
    * vence: post que deve sair sem pergunta não recebe diretiva.
    */
   ctaDirective?: string;
+  /**
+   * Fase 14 (3b) — pede, na MESMA chamada, o gancho leigo da tela (2 opções,
+   * em `ganchos`). Só a fila automática da conta do dono com
+   * TWEET_REEL_HOOK_STYLE=leigo manda; ausente = o pedido e a resposta de
+   * antes, byte a byte. Quem valida o gancho é o chamador (validateHook).
+   */
+  ganchoNaTela?: { maxPalavras: number };
 }
 
 // M-188 — limite de caracteres do Instagram (2200). A legenda do tweet-reel
@@ -103,6 +112,12 @@ export interface TweetReelCopy {
   caption: string;
   /** Hashtags específicas do assunto, já sanitizadas (sem genéricas, ≤5 — M-233). */
   hashtags: string[];
+  /**
+   * Fase 14 (3b) — as opções do gancho leigo da tela, na ordem do modelo (a
+   * melhor primeiro), ainda SEM validar. Só existe quando o chamador pediu
+   * (ganchoNaTela); a copy sem o pedido não ganha a chave.
+   */
+  ganchos?: string[];
 }
 
 /**
@@ -172,6 +187,30 @@ const TWEET_REEL_LIST_SYSTEM_ADDON =
   "restantes estão na fonte original (ex.: '+ X mais na fonte original.'). " +
   "NUNCA prometa 'uma lista de N' e entregue menos SEM esse aviso. " +
   "PROIBIDO escrever URLs — só nomes (pesquisáveis) e descrições curtas.";
+
+/** Fase 14 (3b) — formato da resposta quando o gancho da tela também é pedido. */
+const FORMATO_COM_GANCHO =
+  '{"caption":"<legenda>","hashtags":["<tag1>","<tag2>"],"gancho":["<opção 1>","<opção 2>"]}';
+
+/** Fase 14 (3b) — no máximo 3 opções de gancho, de até 120 caracteres cada. */
+const MAX_OPCOES_DE_GANCHO = 3;
+const MAX_CHARS_DO_GANCHO = 120;
+
+/**
+ * Fase 14 (3b) — o pedido do gancho leigo da tela, somado ao system (PURA,
+ * exportada p/ teste). Vem por último porque muda o formato da resposta.
+ */
+export function ganchoNaTelaAddon(maxPalavras: number): string {
+  return (
+    "GANCHO DA TELA (pedido extra deste post): além da legenda, escreva o texto que vai " +
+    "ESCRITO NA TELA do vídeo, em letras grandes, no lugar da frase de recontextualização. " +
+    hookPhrasePromptRule(maxPalavras, "leigo") +
+    "Escreva em caixa normal (maiúscula só no começo da frase e nos nomes próprios), sem " +
+    "emoji, sem aspas e sem ponto final. Dê 2 opções em 'gancho', a melhor primeiro; a " +
+    "legenda não repete o gancho palavra por palavra. Neste post, responda APENAS JSON " +
+    `válido, sem markdown, EXATAMENTE: ${FORMATO_COM_GANCHO}`
+  );
+}
 
 /** Prompt do usuário (PURA, exportada p/ teste — padrão dos vizinhos). */
 export function buildTweetReelCopyPrompt(
@@ -251,6 +290,11 @@ ${formulaBlock}`
   // salvar" do system base.
   const diretiva = resolveTweetReelCtaDirective(input);
   if (diretiva) system = `${system}\n\n${diretiva}`;
+  // Fase 14 (3b) — o gancho leigo da tela (só quando pedido): depois de tudo,
+  // porque traz o formato novo da resposta.
+  if (input.ganchoNaTela) {
+    system = `${system}\n\n${ganchoNaTelaAddon(input.ganchoNaTela.maxPalavras)}`;
+  }
   return system;
 }
 
@@ -268,10 +312,16 @@ ${formulaBlock}`
  * nomes citados na caption EXISTEM na fonte (normalização de caixa/acento).
  * Nomes inventados pela IA são loggados e a validação falha → null. Isso
  * garante grounding mesmo que o modelo fabrique um projeto que não está na lista.
+ *
+ * Fase 14 (3b) — com `opcoes.ganchos`, lê também o campo `gancho` (lista ou
+ * texto) em `ganchos`, sem validar: gancho ausente ou ilegível vira [] e NÃO
+ * derruba a copy (a tela cai na frase da descoberta). Sem a opção, a resposta é
+ * a de antes, sem a chave.
  */
 export function parseTweetReelCopy(
   raw: string,
-  sourceList?: SourceListResult
+  sourceList?: SourceListResult,
+  opcoes?: { ganchos?: boolean }
 ): TweetReelCopy | null {
   const cleaned = raw
     .trim()
@@ -329,6 +379,15 @@ export function parseTweetReelCopy(
     : [];
   const { hashtags } = sanitizeHashtags(rawTags);
 
+  if (opcoes?.ganchos) {
+    const brutos = Array.isArray(obj.gancho) ? obj.gancho : [obj.gancho];
+    const ganchos = brutos
+      .filter((g): g is string => typeof g === "string")
+      .map((g) => stripMarkdown(g).replace(/\s+/g, " ").trim())
+      .filter((g) => g.length > 0 && g.length <= MAX_CHARS_DO_GANCHO)
+      .slice(0, MAX_OPCOES_DE_GANCHO);
+    return { caption, hashtags, ganchos };
+  }
   return { caption, hashtags };
 }
 
@@ -503,7 +562,12 @@ export async function generateTweetReelCopyDetailed(
     );
     motivoSeFalhar = "fora-do-contrato";
     // M-188 — passa sourceList para validar nomes deterministicamente no parse
-    const copy = parseTweetReelCopy(result.response.text(), sourceList ?? undefined);
+    // Fase 14 (3b) — e lê o gancho da tela quando ele foi pedido.
+    const copy = parseTweetReelCopy(
+      result.response.text(),
+      sourceList ?? undefined,
+      input.ganchoNaTela ? { ganchos: true } : undefined
+    );
     if (!copy) {
       console.warn(
         "[tweet-reel-copy] resposta fora do contrato/slop — fallback pra legenda determinística"

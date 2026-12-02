@@ -305,11 +305,15 @@ describe("fase 14 (3a) — TWEET_REEL_LAYOUT=v2 na conta do dono", () => {
     // o clipe baixado é sondado uma vez
     expect(mockSonda).toHaveBeenCalledTimes(1);
     expect(mockSonda.mock.calls[0][0]).toMatch(/tweetreel-src-.*\.mp4$/);
-    // overlay: a frase cabe acima da base da faixa do título, sem o chip
+    // overlay: a frase cabe acima da base da faixa do título, sem o chip.
+    // Fase 14 (3b) — na v2, o título grande (overlay_v2); a base real que ele
+    // devolve refaz a geometria (assemble-tweet-reel-gancho.test.ts). Aqui o
+    // Python simulado responde no formato antigo (base64), sem a base.
     expect(JSON.parse(pedidoAoPython())).toEqual({
       ...OVERLAY_V1,
       show_read_caption: false,
       title_bottom: 612,
+      overlay_v2: true,
     });
     // legenda: o teto da geometria chega ao splitSubtitleScreens
     expect(mockPrepare.mock.calls[0][0].maxLineChars).toBe(24);

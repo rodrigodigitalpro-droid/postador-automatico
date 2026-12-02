@@ -44,7 +44,9 @@ import {
   maxSeconds as tweetReelMaxSeconds,
 } from "../src/media/tweet-reel-builder.js";
 // Fase 14 (3a) — geometria v2 (legenda embaixo do vídeo), flag TWEET_REEL_LAYOUT.
-import { geometriaDoTweetReel } from "../src/media/tweet-reel-layout.js";
+import { geometriaDoTweetReel, geometriaComTituloBase } from "../src/media/tweet-reel-layout.js";
+// Fase 14 (3b) — título grande: o overlay v2 devolve a base real do título.
+import { lerOverlayDoTitulo, type OverlayDoTitulo } from "../src/media/tweet-reel-overlay.js";
 // M-235 — legenda PT-BR queimada da fala do clipe (flag TWEET_REEL_SUBTITLES).
 import {
   prepareTweetReelSubtitles,
@@ -59,6 +61,10 @@ import { extractCoverFromVideo } from "../src/media/video-cover.js";
 import {
   countHookWords,
   tweetReelHookMaxWords,
+  // Fase 14 (3b) — gancho leigo da tela (flag TWEET_REEL_HOOK_STYLE).
+  escolherGanchoDaTela,
+  ganchoLeigoMaxPalavras,
+  ganchoLeigoNaMontagem,
 } from "../src/generation/tweet-reel-hook.js";
 // M-204 — o Story recusa vídeo acima de 60s; o reel vai a 15min. Quando o
 // reel passa do teto, geramos aqui uma variante cortada com a CTA queimada.
@@ -186,6 +192,7 @@ async function downloadToTemp(url: string, ext: string): Promise<string> {
 /**
  * Renderiza o overlay do tweet (PNG RGBA transparente) via generate_image.py no
  * modo tweet_overlay. Devolve o Buffer PNG. LANÇA em falha (stdout vazio).
+ * Fase 14 (3b) — e, no título grande, a base real do bloco do título.
  */
 async function renderTweetOverlay(input: {
   authorName?: string;
@@ -196,7 +203,9 @@ async function renderTweetOverlay(input: {
   showReadCaption: boolean;
   /** Fase 14 (3a) — base da faixa do título na geometria v2; ausente = a de sempre. */
   tituloBase?: number;
-}): Promise<Buffer> {
+  /** Fase 14 (3b) — título grande (overlay v2) da geometria v2; ausente = o de sempre. */
+  tituloGrande?: boolean;
+}): Promise<OverlayDoTitulo> {
   const args = {
     tweet_overlay: true,
     width: 1080,
@@ -209,17 +218,13 @@ async function renderTweetOverlay(input: {
     show_read_caption: input.showReadCaption,
     tweet_card: true,
     ...(input.tituloBase !== undefined ? { title_bottom: input.tituloBase } : {}),
+    ...(input.tituloGrande ? { overlay_v2: true } : {}),
   };
   const result = await python.runScript("./src/python/generate_image.py", [
     JSON.stringify(args),
   ]);
-  const base64Data = result.stdout.trim();
-  if (!base64Data) {
-    throw new Error(
-      `overlay do tweet retornou stdout vazio. stderr: ${result.stderr}`
-    );
-  }
-  return Buffer.from(base64Data, "base64");
+  // Fase 14 (3b) — o base64 de sempre; no título grande, o JSON com a base.
+  return lerOverlayDoTitulo(result.stdout, result.stderr, input.tituloGrande === true);
 }
 
 /**
@@ -481,6 +486,9 @@ export const assembleTweetReel = task({
       // Montagem pedida pelo painel /radar: o payload vem sem requestedStatus
       // (o piloto automático sempre manda o status e o horário do slot).
       const manual = payload.requestedStatus === undefined;
+      // Fase 14 (3b) — gancho leigo na tela (TWEET_REEL_HOOK_STYLE=leigo): só a
+      // fila automática do dono. O clique manual mantém a frase do humano.
+      const ganchoLeigo = ganchoLeigoNaMontagem({ dono: isOwnerAccount(userId), manual });
 
       // ── Fase 14 (2c) — conferência visual do clipe (só conta do dono) ─────
       // Antes de gastar overlay, ffmpeg e upload, um juiz multimodal olha até 8
@@ -514,11 +522,12 @@ export const assembleTweetReel = task({
             });
 
       // ── Overlay do tweet (card + frase) ───────────────────────────────────
-      const renderizarOverlay = (): Promise<Buffer> => {
+      // Fase 14 (3b) — `frase`: a da descoberta, ou o gancho leigo aprovado.
+      const renderizarOverlay = (frase: string = phrase): Promise<OverlayDoTitulo> => {
         // M-236 — a frase é o gancho do frame 1; frase editada à mão no painel
         // pode passar do teto. Só AVISA (nunca corta a frase do humano).
         const hookMax = tweetReelHookMaxWords();
-        const hookWords = countHookWords(phrase);
+        const hookWords = countHookWords(frase);
         if (hookMax > 0 && hookWords > hookMax) {
           console.warn(
             `[assemble-tweet-reel] M-236: frase do overlay com ${hookWords} palavras (teto ${hookMax}) — gancho menos legível no 1º segundo`
@@ -528,7 +537,7 @@ export const assembleTweetReel = task({
           authorName,
           instagramHandle,
           avatarPath,
-          phrase,
+          phrase: frase,
           niche,
           // A legenda sempre traz crédito/contexto extra. Fase 14 (3a) — na
           // geometria v2 a faixa do título é mais baixa: sem o chip "Leia a
@@ -536,18 +545,24 @@ export const assembleTweetReel = task({
           // acima do vídeo sem encolher demais.
           showReadCaption: !geometria,
           tituloBase: geometria?.titulo.base,
+          // Fase 14 (3b) — na geometria v2, o título grande (frase de 80–88 px,
+          // avatar e @ pequenos), que devolve a base real do bloco.
+          tituloGrande: geometria !== null,
         });
       };
       let conferencia: RadarClipOutcome | null = null;
-      let overlayAntesDaLegenda: Buffer | null = null;
+      let overlayAntesDaLegenda: OverlayDoTitulo | null = null;
       let legenda: Awaited<ReturnType<typeof prepareTweetReelSubtitles>> | null;
       try {
         // Fase 14 (2c) — a ordem de sempre é overlay ANTES da legenda, e
         // continua assim em toda montagem que a conferência não pode barrar
         // (conta de cliente, flag off ou shadow). Só com a flag em "on" o
         // overlay espera o veredito: candidato dispensado ou devolvido à fila
-        // não gasta o Python.
-        if (modoDaConferencia !== "on") overlayAntesDaLegenda = await renderizarOverlay();
+        // não gasta o Python. Fase 14 (3b) — com o gancho leigo, o overlay
+        // espera a legenda do post, que escreve o gancho.
+        if (modoDaConferencia !== "on" && !ganchoLeigo) {
+          overlayAntesDaLegenda = await renderizarOverlay();
+        }
 
         // ── M-235 — legenda PT-BR do que é FALADO no clipe (sem narração) ───
         // Flag TWEET_REEL_SUBTITLES (default on). 1 chamada Gemini por reel
@@ -671,7 +686,8 @@ export const assembleTweetReel = task({
 
       // Fase 14 (2c) — com a conferência ligada, o overlay só é renderizado aqui,
       // depois de o clipe passar por ela e pela legenda. O PNG é o mesmo.
-      const overlayPng = overlayAntesDaLegenda ?? (await renderizarOverlay());
+      // Fase 14 (3b) — com o gancho leigo, só depois da legenda do post.
+      const overlayPng = ganchoLeigo ? null : (overlayAntesDaLegenda ?? (await renderizarOverlay()));
 
       // ── Legenda do post ───────────────────────────────────────────────────
       // M-237 — gerada ANTES da montagem: o card final do vídeo repete a
@@ -724,6 +740,8 @@ export const assembleTweetReel = task({
         niche,
         recentCaptions,
         ctaDirective,
+        // Fase 14 (3b) — o gancho leigo da tela sai nesta MESMA chamada.
+        ...(ganchoLeigo ? { ganchoNaTela: { maxPalavras: ganchoLeigoMaxPalavras() } } : {}),
       });
       const caption = composeTweetReelCaption(generatedCopy, {
         phrase,
@@ -744,15 +762,50 @@ export const assembleTweetReel = task({
         );
       }
 
+      // ── Fase 14 (3b) — gancho leigo na tela ───────────────────────────────
+      // A legenda do post trouxe até 3 opções de gancho (regra 3 do Cérebro
+      // Viral); a 1ª que passa no validateHook — conferida contra o texto do
+      // post e a fala legendada — vai para a tela. Nenhuma passou, ou a
+      // legenda do post falhou: a frase da descoberta, como sempre.
+      let fraseDaTela = phrase;
+      if (ganchoLeigo) {
+        const escolha = escolherGanchoDaTela({
+          opcoes: generatedCopy?.ganchos ?? [],
+          fraseDaDescoberta: phrase,
+          fontes: {
+            titulo: candidate.title,
+            transcricao: subtitles?.map((tela) => tela.lines.join(" ")).join(" ") ?? null,
+          },
+          maxPalavras: ganchoLeigoMaxPalavras(),
+        });
+        fraseDaTela = escolha.frase;
+        console.info(
+          `[assemble-tweet-reel] fase 14 (3b): ${
+            escolha.origem === "leigo"
+              ? `gancho leigo na tela: "${escolha.frase}"`
+              : "nenhum gancho leigo passou — vai a frase da descoberta"
+          }${escolha.recusas.length > 0 ? ` (recusados: ${escolha.recusas.join("; ")})` : ""}`
+        );
+      }
+      const overlay = overlayPng ?? (await renderizarOverlay(fraseDaTela));
+      // Fase 14 (3b) — título grande (geometria v2): o vídeo sobe até a base
+      // real do título; card final e faixa do Story vêm juntos. v1: null.
+      const geometriaDoReel = geometriaComTituloBase(geometria, overlay.tituloBase);
+      if (geometriaDoReel && geometriaDoReel !== geometria) {
+        console.info(
+          `[assemble-tweet-reel] fase 14 (3b): título termina em y=${geometriaDoReel.titulo.base} — vídeo ${geometriaDoReel.video.largura}x${geometriaDoReel.video.altura} em y=${geometriaDoReel.video.y}, legenda ${geometriaDoReel.legenda.topo}–${geometriaDoReel.legenda.base}`
+        );
+      }
+
       // ── Monta o reel letterboxed ──────────────────────────────────────────
       const reelResult = await buildTweetReel({
         videoPath,
         audioPath: audioPath ?? null,
-        overlayPng,
+        overlayPng: overlay.png,
         jobId: candidateId,
         subtitles,
         endCardQuestion,
-        geometria,
+        geometria: geometriaDoReel,
       });
       const mp4 = reelResult.buffer;
       // M-164 — corte NUNCA mais é surpresa no ar (caso real: final da copa
@@ -837,7 +890,8 @@ export const assembleTweetReel = task({
         // a CTA sai sozinha; nunca inventamos um @.
         const assinatura = instagramHandle ? `@${instagramHandle.replace(/^@/, "")}` : null;
         // Fase 14 (3a) — na geometria v2, a faixa da CTA entre o título e a legenda.
-        const storyMp4 = await buildStoryVariant(mp4, assinatura, reelSeconds, geometria?.story);
+        // Fase 14 (3b) — a da geometria com a base real do título.
+        const storyMp4 = await buildStoryVariant(mp4, assinatura, reelSeconds, geometriaDoReel?.story);
         if (storyMp4) {
           try {
             storyMediaUrl = await uploadToR2(

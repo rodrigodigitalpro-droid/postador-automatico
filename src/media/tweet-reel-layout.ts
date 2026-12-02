@@ -411,6 +411,26 @@ export function computeLayoutV2(entrada: {
   };
 }
 
+/**
+ * Fase 14 (3b) — PURA: a mesma geometria com a base REAL do título, que o
+ * overlay do título grande devolve (a tinta da última linha da frase). Sobe o
+ * vídeo (e, com ele, a legenda, o card final e a faixa do Story) quando o
+ * título é curto. A base sobe para o par de cima: o vídeo começa pelo menos
+ * RESPIRO_TITULO_VIDEO abaixo da tinta. Sem geometria (v1) ou sem a base, a
+ * geometria recebida volta como está.
+ */
+export function geometriaComTituloBase(
+  geometria: LayoutV2 | null,
+  tituloBase: number | null | undefined
+): LayoutV2 | null {
+  if (!geometria || tituloBase == null || !Number.isFinite(tituloBase)) return geometria;
+  return computeLayoutV2({
+    largura: geometria.fonte.largura,
+    altura: geometria.fonte.altura,
+    tituloBase: 2 * Math.ceil(tituloBase / 2),
+  });
+}
+
 /** Uma linha de legenda já posicionada. */
 export interface LinhaDaLegendaV2 {
   texto: string;

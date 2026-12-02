@@ -349,24 +349,27 @@ def draw_richtext(draw, lines: list, x: int, y: int, lh: int, font_reg, font_bol
 
 
 def fit_text(text: str, max_width: int, max_height: int, base_size: int, loader=load_font,
-             min_size: int = 30) -> tuple:
+             min_size: int = 30, leading: float = 1.28, max_lines: int = 0) -> tuple:
     """
     Auto-ajuste: encontra o maior tamanho de fonte (a partir de base_size)
     em que o texto, com wrap, caiba em (max_width, max_height).
     `loader(size)` escolhe a fonte/peso (default: load_font/bold). Retorna
     (font, lines, line_height). `min_size` é o piso (30 px em todo modo; só a
-    frase do overlay v2 do tweet-reel desce abaixo dele).
+    frase do overlay v2 do tweet-reel desce abaixo dele). Fase 14 (3b):
+    `leading` é a entrelinha do line_metrics (1.28 em todo modo; o título
+    grande do overlay v2 usa a de título) e `max_lines` > 0 também exige no
+    máximo essa quantidade de linhas (0 = sem limite, o de sempre).
     """
     size = base_size
     while size >= min_size:
         font = loader(size)
         lines = wrap_text(text, font, max_width)
-        lh = line_metrics(font)
-        if lh * len(lines) <= max_height:
+        lh = line_metrics(font, leading)
+        if lh * len(lines) <= max_height and (max_lines <= 0 or len(lines) <= max_lines):
             return font, lines, lh
         size -= 4
     font = loader(min_size)
-    return font, wrap_text(text, font, max_width), line_metrics(font)
+    return font, wrap_text(text, font, max_width), line_metrics(font, leading)
 
 
 def base_font_size_for_text(text: str, width: int) -> int:
@@ -2425,6 +2428,152 @@ def render_tweet_overlay(args: dict, width: int, height: int, palette: dict) -> 
     return img
 
 
+# ---------------------------------------------------------------------------
+# Fase 14 (3b) — overlay v2: TÍTULO GRANDE (geometria v2, TWEET_REEL_LAYOUT=v2,
+# só a conta do dono). O gancho de 3 a 8 palavras é lido de relance no 1º
+# segundo (regra 1 do Cérebro Viral): a frase sai em 80–88 px e até 3 linhas,
+# sem o chip "Leia a legenda", com avatar e @ pequenos em cima. A faixa vai de
+# y=230 até title_bottom (no máximo TITULO_BASE_V2 = 612, de
+# src/media/tweet-reel-layout.ts) e o script devolve a base REAL do bloco (a
+# tinta da última linha): com o título curto, o vídeo sobe junto
+# (computeLayoutV2({ tituloBase })).
+# ---------------------------------------------------------------------------
+TWEET_OVERLAY_V2_TITLE_BOTTOM = 612
+TWEET_OVERLAY_V2_PHRASE_MAX = 88
+# Se nem em 48 px a frase cabe em 3 linhas (o gancho de 8 palavras compridas
+# cabe em 52), ela é longa (a manual do /radar chega a 280 caracteres): sai de
+# TWEET_OVERLAY_V2_PHRASE_LONG_MAX px para baixo, com mais linhas, e segue a
+# régua do 3a — encolhe até TWEET_OVERLAY_V2_MIN_PHRASE e, no limite, corta
+# com reticências.
+TWEET_OVERLAY_V2_PHRASE_BIG_MIN = 48
+TWEET_OVERLAY_V2_PHRASE_LONG_MAX = 60
+TWEET_OVERLAY_V2_MAX_LINES = 3
+# Entrelinha de título: ~1,26 em entre as linhas de base (a de 1.28 do
+# line_metrics dá ~1,5 em — folgada demais para o título grande).
+TWEET_OVERLAY_V2_LEADING = 1.08
+TWEET_OVERLAY_V2_AVATAR = 56
+TWEET_OVERLAY_V2_NAME = 28
+TWEET_OVERLAY_V2_HANDLE = 24
+TWEET_OVERLAY_V2_GAP = 20
+
+
+def _tweet_overlay_v2_phrase(phrase: str, max_width: int, area_h: int, s: float,
+                             stroke_w: int) -> tuple:
+    """Fase 14 (3b) — fonte e linhas do gancho no título grande. O maior
+    tamanho de 88 a 48 px com até 3 linhas que caiba na faixa; frase mais longa
+    (a manual do /radar) sai de 60 px para baixo, com mais linhas, e segue a
+    régua do 3a: encolhe até TWEET_OVERLAY_V2_MIN_PHRASE e, no limite, as
+    linhas que sobram saem e a última fecha com reticências. Devolve (fonte,
+    linhas, entrelinha, grande)."""
+    bold = lambda sz: load_inter(sz, 700)  # noqa: E731
+    font, lines, lh = fit_text(
+        phrase, max_width, area_h, int(TWEET_OVERLAY_V2_PHRASE_MAX * s), loader=bold,
+        min_size=int(TWEET_OVERLAY_V2_PHRASE_BIG_MIN * s), leading=TWEET_OVERLAY_V2_LEADING,
+        max_lines=TWEET_OVERLAY_V2_MAX_LINES,
+    )
+    if len(lines) <= TWEET_OVERLAY_V2_MAX_LINES and lh * len(lines) <= area_h:
+        return font, lines, lh, True
+    font, lines, lh = fit_text(
+        phrase, max_width, area_h, int(TWEET_OVERLAY_V2_PHRASE_LONG_MAX * s), loader=bold,
+        min_size=int(TWEET_OVERLAY_V2_MIN_PHRASE * s), leading=TWEET_OVERLAY_V2_LEADING,
+    )
+    if _ink_bottom(lines, font, lh, stroke_w) > area_h:
+        lines = _cut_lines_with_ellipsis(lines, font, max_width, area_h // max(1, lh))
+    return font, lines, lh, False
+
+
+def render_tweet_overlay_v2(args: dict, width: int, height: int, palette: dict) -> tuple:
+    """Fase 14 (3b) — PNG RGBA TRANSPARENTE com o título grande da geometria v2.
+    Devolve (imagem, base do bloco do título em px do canvas 1080x1920).
+
+    Args: os de render_tweet_overlay (author_name, instagram_handle,
+    avatar_path, phrase, tweet_card) e title_bottom (o máximo da faixa; ausente
+    = 612). show_read_caption é ignorado: a v2 não tem o chip. A tinta fica
+    entre y=230 e title_bottom e à esquerda de x=850 (área segura do Reels).
+    """
+    s = width / 1080.0
+    author_name = _clean_author_name((args.get("author_name") or "").strip())
+    handle = args.get("instagram_handle")
+    avatar_path = args.get("avatar_path")
+    phrase = " ".join(str(args.get("phrase") or args.get("text") or "").split())
+    tweet_card = args.get("tweet_card", True)
+    accent = hex_to_rgb(palette["accent"])
+    if not author_name:
+        author_name = str(handle).replace("_", " ").title() if handle else "Autor"
+    title_bottom = args.get("title_bottom")
+    if title_bottom is None:
+        title_bottom = TWEET_OVERLAY_V2_TITLE_BOTTOM
+
+    img = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img, "RGBA")
+    white = (245, 247, 250)
+    muted = (150, 160, 172)
+    shadow = (0, 0, 0, 170)
+
+    # Mesma régua de área segura do v1 (M-236): margem de 72 px e 230 px
+    # livres à direita, descontado o contorno.
+    stroke_w = max(1, int(2 * s))
+    inner_x0 = int(72 * s)
+    inner_x1 = width - int(TWEET_OVERLAY_SAFE_RIGHT_FREE * s) - stroke_w
+    inner_w = inner_x1 - inner_x0
+    top = int(TWEET_OVERLAY_SAFE_TOP * s)
+    limit = int(float(title_bottom) * s)
+    y = top
+    block_bottom = top
+
+    if tweet_card:
+        # ── Cabeçalho pequeno: o avatar e, ao lado, o nome em negrito e o @ ──
+        av = int(TWEET_OVERLAY_V2_AVATAR * s)
+        avatar = make_avatar(avatar_path, author_name, av, accent)
+        img.paste(avatar, (inner_x0, y), avatar)
+        text_x = inner_x0 + av + int(16 * s)
+        avail = inner_x1 - text_x
+        name_size = int(TWEET_OVERLAY_V2_NAME * s)
+        name_font = load_inter(name_size, 700)
+        while name_size > int(20 * s) and draw.textlength(author_name, font=name_font) > avail:
+            name_size -= max(1, int(2 * s))
+            name_font = load_inter(name_size, 700)
+        handle_font = load_light_font(int(TWEET_OVERLAY_V2_HANDLE * s))
+
+        def _fit_line(txt, font):
+            # Nunca passa da borda direita: o que sobra sai com reticências.
+            if draw.textlength(txt, font=font) <= avail:
+                return txt
+            while len(txt) > 1 and draw.textlength(txt + "…", font=font) > avail:
+                txt = txt[:-1]
+            return txt.rstrip() + "…"
+
+        # Nome e @ empilhados na altura do avatar (anchor "ls": linha de base).
+        draw.text((text_x, y + int(av * 0.46)), _fit_line(author_name, name_font),
+                  font=name_font, fill=white, stroke_width=stroke_w, stroke_fill=shadow,
+                  anchor="ls")
+        if handle:
+            draw.text((text_x, y + int(av * 0.92)), _fit_line(f"@{handle}", handle_font),
+                      font=handle_font, fill=muted, stroke_width=stroke_w, stroke_fill=shadow,
+                      anchor="ls")
+        block_bottom = y + av
+        y = y + av + int(TWEET_OVERLAY_V2_GAP * s)
+
+    # ── O GANCHO: grande, até 3 linhas ───────────────────────────────────────
+    area_h = max(1, limit - y)
+    phrase_font, phrase_lines, lh, _big = _tweet_overlay_v2_phrase(
+        phrase, inner_w, area_h, s, stroke_w
+    )
+    for i, line in enumerate(phrase_lines):
+        if tweet_card:
+            lx = inner_x0
+        else:
+            lx = inner_x0 + (inner_w - draw.textlength(line, font=phrase_font)) / 2
+        draw.text((lx, y + i * lh), line, font=phrase_font, fill=white,
+                  stroke_width=stroke_w, stroke_fill=shadow, anchor="la")
+    if phrase:
+        block_bottom = max(block_bottom, y + _ink_bottom(phrase_lines, phrase_font, lh, stroke_w))
+
+    # Base do bloco no canvas 1080x1920 (o que a geometria do 3a recebe).
+    base = -(-block_bottom * 1080 // width)  # teto da divisão inteira
+    return img, int(min(int(float(title_bottom)), max(TWEET_OVERLAY_SAFE_TOP, base)))
+
+
 def main():
     if len(sys.argv) < 2:
         print("[ERROR] Uso: python generate_image.py '<JSON>'", file=sys.stderr)
@@ -2442,6 +2591,15 @@ def main():
         w = int(args.get("width", 1080))
         h = int(args.get("height", 1920))
         palette = select_palette(str(args.get("niche", "")))
+        if bool(args.get("overlay_v2")):
+            # Fase 14 (3b) — título grande: a saída vira JSON com o PNG e a base
+            # do bloco do título (a montagem sobe o vídeo até ela).
+            overlay, title_bottom = render_tweet_overlay_v2(args, w, h, palette)
+            buf = io.BytesIO()
+            overlay.save(buf, format="PNG")
+            print(json.dumps({"png": base64.b64encode(buf.getvalue()).decode("utf-8"),
+                              "title_bottom": title_bottom}), flush=True)
+            return
         overlay = render_tweet_overlay(args, w, h, palette)
         buf = io.BytesIO()
         overlay.save(buf, format="PNG")  # sem optimize: preserva o canal ALPHA

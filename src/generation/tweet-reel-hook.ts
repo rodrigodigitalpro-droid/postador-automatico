@@ -14,7 +14,20 @@
 //   • NUNCA trunca a frase (cortar no meio quebra o sentido): entre as
 //     variantes que o gerador devolveu, escolhe a 1ª que cabe; se nenhuma
 //     cabe, fica com a mais curta e o chamador registra aviso.
-import { envInt } from "../config/env.js";
+//
+// Fase 14 (3b) — GANCHO LEIGO (flag TWEET_REEL_HOOK_STYLE, default
+// descritivo): a regra 3 do Cérebro Viral (referencias/internas/cerebro-viral-
+// 2026.md) para a frase da tela — fala simples, do que se vê ou do que muda
+// para a pessoa; nome da ferramenta + número OU pergunta; nunca abrir com
+// "Esse/Essa"; nunca "segredo que ninguém conta"; sem jargão; só fatos do post.
+// O gancho leigo nasce na MONTAGEM, na mesma chamada da legenda do post
+// (tweet-reel-copy), e só vai para a tela se passar no validateHook; senão
+// fica a frase da descoberta. A descoberta (radar-phrase) continua pedindo a
+// frase descritiva: o hookPhrasePromptRule só muda com o estilo explícito.
+// O validateHook usa a trava anti-slop da casa (anti-slop-guard): nenhuma
+// chamada de rede, só leitura de texto.
+import { envEnum, envInt } from "../config/env.js";
+import { countEmojis, detectHardSlopInText, isClicheOpener } from "./anti-slop-guard.js";
 
 /** Piso de palavras — alinhado ao isUsablePhrase (radar-autopilot). */
 export const TWEET_REEL_HOOK_MIN_WORDS = 5;
@@ -84,12 +97,77 @@ export function pickHookPhrase(
   return pick(shortest, false);
 }
 
+/** Fase 14 (3b) — estilos da frase da tela do tweet-reel. */
+export const TWEET_REEL_HOOK_STYLES = ["descritivo", "leigo"] as const;
+export type TweetReelHookStyle = (typeof TWEET_REEL_HOOK_STYLES)[number];
+
+/**
+ * Fase 14 (3b) — estilo do gancho da tela. Default "descritivo" (a frase da
+ * descoberta, como hoje); "leigo" vale só na fila automática da conta do dono
+ * (ganchoLeigoNaMontagem).
+ */
+export function tweetReelHookStyle(): TweetReelHookStyle {
+  return envEnum("TWEET_REEL_HOOK_STYLE", TWEET_REEL_HOOK_STYLES, "descritivo");
+}
+
+/**
+ * Fase 14 (3b) — a montagem pede o gancho leigo? Só a fila automática da conta
+ * do dono com TWEET_REEL_HOOK_STYLE=leigo. O clique manual do /radar mantém a
+ * frase que o humano mandou, e conta de cliente não muda.
+ */
+export function ganchoLeigoNaMontagem(contexto: { dono: boolean; manual: boolean }): boolean {
+  if (!contexto.dono || contexto.manual) return false;
+  return tweetReelHookStyle() === "leigo";
+}
+
+/** Fase 14 (3b) — o gancho leigo tem de 3 a 8 palavras. */
+export const GANCHO_LEIGO_MIN_PALAVRAS = 3;
+export const GANCHO_LEIGO_MAX_PALAVRAS = 8;
+
+/**
+ * Teto do gancho leigo: o de TWEET_REEL_HOOK_MAX_WORDS quando ele é menor que
+ * 8 (nunca abaixo de 3); 0 (teto desligado) = 8.
+ */
+export function ganchoLeigoMaxPalavras(maxWords: number = tweetReelHookMaxWords()): number {
+  if (!(maxWords > 0)) return GANCHO_LEIGO_MAX_PALAVRAS;
+  return Math.min(GANCHO_LEIGO_MAX_PALAVRAS, Math.max(GANCHO_LEIGO_MIN_PALAVRAS, Math.floor(maxWords)));
+}
+
+/**
+ * Fase 14 (3b) — a regra do gancho leigo (regra 3 do Cérebro Viral), um
+ * pedido completo: a copy do tweet-reel a usa para escrever a frase da tela.
+ */
+function regraDoGanchoLeigo(max: number): string {
+  return (
+    `Escreva UMA frase em português do Brasil, de ${GANCHO_LEIGO_MIN_PALAVRAS} a ${max} ` +
+    "palavras, para quem NÃO entende de tecnologia — ela é o GANCHO que aparece escrito NA " +
+    "TELA desde o primeiro segundo do vídeo e precisa ser lida de relance. Fale do que se VÊ " +
+    "no vídeo ou do que MUDA para a pessoa, com palavras do dia a dia. Use o nome da " +
+    "ferramenta + um número que esteja no post, OU faça uma pergunta; vale imperativo " +
+    "negativo ('Pare de...'). NUNCA comece com 'Esse', 'Essa', 'Este', 'Esta' ou 'Isso'. " +
+    "NUNCA escreva 'segredo que ninguém conta' nem isca de clique ('você não vai acreditar', " +
+    "'chocante', 'mudou tudo'). NUNCA use jargão (benchmark, LLM, API, open source, modelo de " +
+    "linguagem, parâmetros, tokens). Só fatos do post: nenhum número, nome ou detalhe que não " +
+    "esteja nele. "
+  );
+}
+
 /**
  * Trecho do prompt do radar que fixa o tamanho da frase. Com o teto ligado,
  * pede o gancho curto + uma variante `alt` ainda mais curta (mesma chamada —
  * nenhuma chamada extra de IA); desligado, devolve o texto antigo.
+ *
+ * Fase 14 (3b) — `estilo` "leigo" devolve a regra do gancho leigo (de 3 a
+ * ganchoLeigoMaxPalavras(maxWords) palavras), um pedido completo, sem o `alt`
+ * e sem a continuação que a descoberta escreve depois deste trecho. O default
+ * é "descritivo": quem chama sem o estilo (a descoberta) recebe o texto de
+ * sempre, byte a byte.
  */
-export function hookPhrasePromptRule(maxWords: number): string {
+export function hookPhrasePromptRule(
+  maxWords: number,
+  estilo: TweetReelHookStyle = "descritivo"
+): string {
+  if (estilo === "leigo") return regraDoGanchoLeigo(ganchoLeigoMaxPalavras(maxWords));
   if (maxWords <= 0) {
     return (
       "Escreva UMA frase em português do Brasil, de 15 a 25 " +
@@ -103,4 +181,294 @@ export function hookPhrasePromptRule(maxWords: number): string {
     "sem rodeio) — e devolva também em 'alt' uma variante AINDA MAIS CURTA da " +
     `mesma ideia (mínimo ${TWEET_REEL_HOOK_MIN_WORDS} palavras). A frase RECONTEXTUALIZA o vídeo pro nicho: `
   );
+}
+
+// ── Fase 14 (3b) — validateHook ──────────────────────────────────────────────
+
+/** De onde o gancho pode tirar números e nomes. */
+export interface FontesDoGancho {
+  /** Texto do post (o `title` do candidato) — a notícia. */
+  titulo: string | null | undefined;
+  /** A fala do clipe, já legendada em português, quando houve legenda. */
+  transcricao?: string | null;
+}
+
+export type VereditoDoGancho = { ok: true; gancho: string } | { ok: false; motivo: string };
+
+/**
+ * Abertura com demonstrativo (regra 3 do Cérebro Viral: abrir com
+ * "Esse/Essa/This" rendeu 0,67x). Lida no texto cru: "Está" (verbo) passa.
+ */
+const ABERTURA_PROIBIDA = /^(ess[ea]s?|est[ea]s?|isso|isto|this|these)(?![\p{L}\p{N}])/iu;
+
+/**
+ * Isca de clique, no texto sem acento e em minúsculas. O "segredo que ninguém
+ * conta" também cai no isClicheOpener e no detectHardSlopInText; aqui entra
+ * qualquer "segredo".
+ */
+const ISCAS_DE_CLIQUE: readonly RegExp[] = [
+  /\bnao vai acreditar\b/,
+  /\binacreditave(?:l|is)\b/,
+  /\bchocante?s?\b/,
+  /\bchocou\b/,
+  /\bbizarr[oa]s?\b/,
+  /\binsan[oa]s?\b/,
+  /\babsurd[oa]s?\b/,
+  /\bloucura\b/,
+  /\bsegred(?:o|os|inho|inhos)\b/,
+  /\bninguem (?:esperava|te conta|conta|fala|sabe|viu)\b/,
+  /\bmud(?:a|ou|ar|ara|ando) tudo\b/,
+  /\bvai mudar (?:tudo|sua vida|o mundo)\b/,
+  /\brevolucion/,
+  /\bo fim d[oa]s?\b/,
+  /\bate o (?:fim|final)\b/,
+  /\b(?:olha|olhe|veja) (?:so )?isso\b/,
+  /\bvoce precisa ver\b/,
+  /\burgente\b/,
+  /\batencao\b/,
+  /\bexplod(?:iu|ir|e|indo)\b/,
+  /\bde cair o queixo\b/,
+  /\bgame[\s-]?changer\b/,
+  /\bmind[\s-]?blow/,
+];
+
+/** Jargão que a pessoa leiga não entende (texto sem acento, minúsculas). */
+const JARGAO: readonly RegExp[] = [
+  /\bbenchmarks?\b/,
+  /\bllms?\b/,
+  /\bmodelos? de linguagem\b/,
+  /\bopen[\s-]?source\b/,
+  /\bcodigo aberto\b/,
+  /\bopen[\s-]?weights?\b/,
+  /\bpesos abertos\b/,
+  /\bapis?\b/,
+  /\bsdks?\b/,
+  /\bframeworks?\b/,
+  /\bfine[\s-]?tun/,
+  /\bparametros?\b/,
+  /\btokens?\b/,
+  /\binferencia\b/,
+  /\blatencia\b/,
+  /\bmultimoda(?:l|is)\b/,
+  /\bagentic[oa]?s?\b/,
+  /\brag\b/,
+  /\bembeddings?\b/,
+  /\btransformers?\b/,
+  /\bpipelines?\b/,
+  /\bdeploy\b/,
+  /\b[gt]pus?\b/,
+  /\bcheckpoints?\b/,
+  /\bdatasets?\b/,
+  /\bsota\b/,
+  /\bestado da arte\b/,
+  /\bstate of the art\b/,
+  /\b(?:zero|few)[\s-]?shot\b/,
+  /\bmcp\b/,
+  /\brepositorios?\b/,
+  /\brepos?\b/,
+  /\bgithub\b/,
+  /\bcli\b/,
+  /\bendpoints?\b/,
+  /\b(?:back|front)[\s-]?end\b/,
+  /\bcuda\b/,
+  /\bquantiza/,
+];
+
+/**
+ * Siglas que a pessoa comum conhece e que não precisam estar no post (o resto
+ * das maiúsculas é nome próprio e precisa).
+ */
+const SIGLAS_COMUNS = new Set(["IA", "EUA", "TV", "PC", "CEO", "GPS", "HD", "OK"]);
+
+/** Minúsculas, sem acento: é assim que as listas comparam. */
+function semAcento(texto: string): string {
+  return texto.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+}
+
+/** Para procurar um nome no post: sem acento e só letras e dígitos entre espaços. */
+function paraBusca(texto: string): string {
+  return ` ${semAcento(texto).replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
+}
+
+/**
+ * Número na forma canônica: "1.000" e "1,000" → "1000"; "1,5" e "1.5" →
+ * "1.5"; "1.234,5" → "1234.5"; "3.0" → "3" (o "Kling 3.0" do post é o "Kling
+ * 3" do gancho). Grupos de 3 dígitos depois do separador são milhar; senão o
+ * último separador é a vírgula decimal.
+ */
+function numeroCanonico(bruto: string): string {
+  const grupos = bruto.split(/[.,]/);
+  if (grupos.length === 1) return bruto;
+  if (grupos.slice(1).every((g) => g.length === 3)) return grupos.join("");
+  const inteiro = grupos.slice(0, -1).join("");
+  const decimal = grupos[grupos.length - 1].replace(/0+$/, "");
+  return decimal ? `${inteiro}.${decimal}` : inteiro;
+}
+
+function numerosDe(texto: string): string[] {
+  return (texto.match(/\d+(?:[.,]\d+)*/g) ?? []).map(numeroCanonico);
+}
+
+/**
+ * Palavras que não existem em português sem o acento (o modelo às vezes devolve
+ * o texto sem acentos: "faz video em 4K", medido em 02/12/2026). Só entram as
+ * sem forma válida sem acento — "esta", "e", "publico" e "numero" ficam de fora.
+ */
+const SEM_ACENTO: Readonly<Record<string, string>> = {
+  video: "vídeo", videos: "vídeos", voce: "você", voces: "vocês", nao: "não",
+  tambem: "também", ate: "até", ja: "já", robo: "robô", robos: "robôs",
+  maquina: "máquina", maquinas: "máquinas", musica: "música", musicas: "músicas",
+  fisica: "física", codigo: "código", codigos: "códigos", facil: "fácil",
+  dificil: "difícil", possivel: "possível", rapido: "rápido", rapida: "rápida",
+  camera: "câmera", cameras: "câmeras", audio: "áudio", inteligencia: "inteligência",
+  automatico: "automático", automatica: "automática", magica: "mágica", magico: "mágico",
+  unico: "único", unica: "única", proximo: "próximo", proxima: "próxima",
+  grafico: "gráfico", agua: "água", ninguem: "ninguém", alguem: "alguém",
+  porem: "porém", entao: "então", sao: "são", estao: "estão", cerebro: "cérebro",
+  dolar: "dólar", dolares: "dólares", milhoes: "milhões", bilhoes: "bilhões",
+  memoria: "memória", anuncio: "anúncio", pratico: "prático", aviao: "avião",
+  acao: "ação", acoes: "ações",
+};
+
+/**
+ * Fase 14 (3b) — PURA: devolve o acento às palavras da lista e às terminações
+ * "-cao", "-coes" e "-sao" (criacao → criação, versao → versão), que não
+ * existem sem o til. Só mexe em palavra minúscula, ou na 1ª da frase com
+ * inicial maiúscula (a caixa é preservada): "Video" no meio da frase pode ser
+ * nome ("CapCut Video Studio"). Mesma ideia do fixHookAnglicisms (M-79).
+ */
+export function corrigirAcentosDoGancho(texto: string): string {
+  let primeira = true;
+  return texto.replace(/[\p{L}]+/gu, (palavra) => {
+    const ehPrimeira = primeira;
+    primeira = false;
+    const minuscula = palavra.toLowerCase();
+    const capitalizada = palavra === minuscula.charAt(0).toUpperCase() + minuscula.slice(1);
+    if (palavra !== minuscula && !(ehPrimeira && capitalizada)) return palavra;
+    let certa = SEM_ACENTO[minuscula];
+    if (!certa && /^[a-z]{2,}(?:cao|coes|sao)$/.test(minuscula)) {
+      certa = minuscula.replace(/cao$/, "ção").replace(/coes$/, "ções").replace(/sao$/, "são");
+    }
+    if (!certa) return palavra;
+    return palavra === minuscula ? certa : certa.charAt(0).toUpperCase() + certa.slice(1);
+  });
+}
+
+/**
+ * Tira aspas, espaços repetidos e o ponto final de uma frase da tela, e
+ * devolve os acentos que faltam (corrigirAcentosDoGancho).
+ */
+function limparGancho(gancho: string | null | undefined): string {
+  return corrigirAcentosDoGancho(
+    String(gancho ?? "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .replace(/^["'“”‘’«»]+|["'“”‘’«»]+$/g, "")
+      .trim()
+      .replace(/(?<![.…])\.$/, "")
+      .trim()
+  );
+}
+
+/**
+ * Os nomes próprios do gancho que NÃO estão no post nem na fala legendada. É
+ * nome a palavra com maiúscula depois da 1ª letra (ChatGPT, OpenAI, iPhone,
+ * GPT), com letra e dígito (GPT-5, Veo3) ou com inicial maiúscula fora do
+ * começo da frase. A 1ª palavra só conta com os dois primeiros sinais: a
+ * maiúscula do começo é a da frase.
+ */
+function nomesForaDaFonte(gancho: string, fonte: string): string[] {
+  const busca = paraBusca(fonte);
+  const tokens = gancho.split(/\s+/).filter(Boolean);
+  const fora: string[] = [];
+  tokens.forEach((bruto, i) => {
+    const token = bruto.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
+    if (!/\p{L}/u.test(token)) return;
+    const comecoDeFrase = i === 0 || /[.!?:]["'”’)]*$/.test(tokens[i - 1]);
+    const nome =
+      /\p{Lu}/u.test(token.slice(1)) ||
+      /\d/.test(token) ||
+      (/^\p{Lu}/u.test(token) && !comecoDeFrase);
+    if (!nome || SIGLAS_COMUNS.has(token.toUpperCase())) return;
+    if (!busca.includes(paraBusca(token).trimEnd())) fora.push(token);
+  });
+  return fora;
+}
+
+/**
+ * Fase 14 (3b) — PURA: o gancho leigo pode ir para a tela? Confere, nesta
+ * ordem: vazio; emoji (a fonte do título não desenha); arroba, hashtag ou
+ * link; de 3 a `maxPalavras` palavras; tudo em maiúsculas ou com Cada Palavra
+ * Maiúscula; abertura com "Esse/Essa/Este/Esta/Isso"; abertura-clichê
+ * (isClicheOpener — inclui o "segredo que ninguém conta"); isca de clique;
+ * jargão; slop duro (detectHardSlopInText); número que não está no post nem na
+ * fala legendada; nome próprio idem. Aprovado, devolve a frase limpa (sem
+ * aspas nem ponto final). O chamador usa a frase da descoberta quando nada
+ * passa.
+ */
+export function validateHook(
+  gancho: string | null | undefined,
+  fontes: FontesDoGancho,
+  maxPalavras: number = GANCHO_LEIGO_MAX_PALAVRAS
+): VereditoDoGancho {
+  const falha = (motivo: string): VereditoDoGancho => ({ ok: false, motivo });
+  const limpo = limparGancho(gancho);
+  if (!limpo) return falha("vazio");
+  if (countEmojis(limpo) > 0) return falha("tem emoji (a fonte do título não desenha)");
+  if (/[@#]|https?:\/\/|www\./i.test(limpo)) return falha("tem arroba, hashtag ou link");
+  const palavras = countHookWords(limpo);
+  if (palavras < GANCHO_LEIGO_MIN_PALAVRAS || palavras > maxPalavras) {
+    return falha(`${palavras} palavras (o gancho tem de ${GANCHO_LEIGO_MIN_PALAVRAS} a ${maxPalavras})`);
+  }
+  const letras = limpo.replace(/[^\p{L}]/gu, "");
+  if (letras.length >= 6 && letras === letras.toUpperCase()) return falha("tudo em maiúsculas");
+  const longas = limpo.split(" ").filter((p) => p.replace(/[^\p{L}]/gu, "").length > 3);
+  if (longas.length >= 3 && longas.every((p) => /^[^\p{L}]*\p{Lu}/u.test(p))) {
+    return falha("com Cada Palavra Maiúscula");
+  }
+  const abertura = ABERTURA_PROIBIDA.exec(limpo);
+  if (abertura) return falha(`abre com "${abertura[1]}"`);
+  if (isClicheOpener(limpo)) return falha("abertura-clichê");
+  const normal = semAcento(limpo);
+  const isca = ISCAS_DE_CLIQUE.find((re) => re.test(normal));
+  if (isca) return falha(`isca de clique (${normal.match(isca)?.[0]})`);
+  const jargao = JARGAO.find((re) => re.test(normal));
+  if (jargao) return falha(`jargão (${normal.match(jargao)?.[0]})`);
+  const slop = detectHardSlopInText(limpo);
+  if (slop.length > 0) return falha(`slop (${slop.join(", ")})`);
+  const fonte = `${fontes.titulo ?? ""}\n${fontes.transcricao ?? ""}`;
+  const numerosDaFonte = new Set(numerosDe(fonte));
+  const numero = numerosDe(limpo).find((n) => !numerosDaFonte.has(n));
+  if (numero !== undefined) return falha(`número que não está no post (${numero})`);
+  const nome = nomesForaDaFonte(limpo, fonte)[0];
+  if (nome) return falha(`nome que não está no post (${nome})`);
+  return { ok: true, gancho: limpo };
+}
+
+/** O que vai escrito na tela e de onde veio. */
+export interface EscolhaDoGancho {
+  frase: string;
+  origem: "leigo" | "descoberta";
+  /** Por que cada opção do gancho leigo foi recusada (vazio quando uma passou). */
+  recusas: string[];
+}
+
+/**
+ * Fase 14 (3b) — PURA: a 1ª opção do gancho leigo que passa no validateHook;
+ * nenhuma passou (ou a copy não trouxe gancho) → a frase da descoberta.
+ */
+export function escolherGanchoDaTela(entrada: {
+  opcoes: ReadonlyArray<string | null | undefined>;
+  fraseDaDescoberta: string;
+  fontes: FontesDoGancho;
+  maxPalavras?: number;
+}): EscolhaDoGancho {
+  const recusas: string[] = [];
+  for (const opcao of entrada.opcoes) {
+    const veredito = validateHook(opcao, entrada.fontes, entrada.maxPalavras);
+    if (veredito.ok) return { frase: veredito.gancho, origem: "leigo", recusas };
+    recusas.push(`"${String(opcao ?? "").trim().slice(0, 80)}": ${veredito.motivo}`);
+  }
+  if (entrada.opcoes.length === 0) recusas.push("a legenda do post não trouxe gancho");
+  return { frase: entrada.fraseDaDescoberta, origem: "descoberta", recusas };
 }

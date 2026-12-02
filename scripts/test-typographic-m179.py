@@ -222,6 +222,92 @@ check(g.render_tweet_overlay(_v1, 1080, 1920, _paleta).tobytes()
       == g.render_tweet_overlay(dict(_v1, title_bottom=None), 1080, 1920, _paleta).tobytes(),
       "overlay sem title_bottom = o de antes (chave ausente ou nula, mesmo PNG)")
 
+
+# ── Fase 14 (3b) — TÍTULO GRANDE (overlay_v2, geometria v2): o gancho de 3 a 8
+# palavras sai em 80–88 px e até 3 linhas, com avatar e @ pequenos, sem o chip.
+# A tinta fica entre y=230 e a base que o script devolve (≤ 612) e à esquerda de
+# x=850; a base devolvida é a da tinta (o vídeo sobe até ela).
+def _v2(extra):
+    args = {"author_name": "Rodrigo Felix", "instagram_handle": "postador.ai",
+            "avatar_path": None, "show_read_caption": False,
+            "title_bottom": TITULO_BASE_V2, "tweet_card": True}
+    args.update(extra)
+    img, base = g.render_tweet_overlay_v2(args, 1080, 1920, _paleta)
+    return img.getchannel("A").getbbox(), base
+
+
+_GANCHOS = [
+    ("curto", "Robô dobra roupa sozinho"),
+    ("médio com número", "Kling 3 faz vídeos de 15 segundos"),
+    ("3 linhas", "Robô humanoide dobra roupa sozinho em demonstração ao vivo"),
+    ("com número e nome", "A Figure ensinou o robô a lavar louça em 2 dias"),
+    ("pergunta", "Você deixaria um robô cuidar da sua casa?"),
+    ("8 palavras largas", "Montadora mostra máquinas trabalhando madrugada adentro sem operários"),
+]
+for label, frase in _GANCHOS:
+    bb, base = _v2({"phrase": frase})
+    check(bb is not None and 230 <= bb[1] and bb[3] <= base <= TITULO_BASE_V2
+          and bb[2] <= 1080 - g.TWEET_OVERLAY_SAFE_RIGHT_FREE and bb[0] >= 0,
+          f"título grande '{label}': tinta entre y=230 e a base devolvida ({base} ≤ 612), "
+          f"à esquerda de x=850 (bbox={bb})")
+    check(bb is not None and base - bb[3] <= 2,
+          f"título grande '{label}': a base devolvida é a da tinta (base={base}, tinta até {bb and bb[3]})")
+    # a fonte e as linhas, pela mesma conta do render (faixa de y=306 a 612)
+    _f, _linhas, _lh, _grande = g._tweet_overlay_v2_phrase(frase, 776, TITULO_BASE_V2 - 306, 1.0, 2)
+    check(_grande and len(_linhas) <= 3 and _f.size >= g.TWEET_OVERLAY_V2_PHRASE_BIG_MIN,
+          f"título grande '{label}': {len(_linhas)} linha(s) de {_f.size} px (até 3, de 48 a 88)")
+
+_f, _linhas, _lh, _ = g._tweet_overlay_v2_phrase("Robô dobra roupa sozinho", 776, 306, 1.0, 2)
+check(_f.size == 88 and len(_linhas) == 2, f"gancho curto no alvo: 88 px, 2 linhas ({_f.size} px, {len(_linhas)})")
+_f, _linhas, _lh, _ = g._tweet_overlay_v2_phrase("A Figure ensinou o robô a lavar louça em 2 dias",
+                                                 776, 306, 1.0, 2)
+check(_f.size >= 80 and len(_linhas) == 3, f"gancho de 3 linhas na faixa do alvo: {_f.size} px (≥ 80)")
+
+# Frase longa (a manual do /radar chega a 280 caracteres) e as bordas da régua
+# do 3a: nunca passa da base, nem quando corta com reticências.
+for label, extra in [
+    ("280 caracteres", {"phrase": _280}),
+    ("280 caracteres em caixa alta", {"phrase": _280.upper()}),
+    ("palavras largas demais", {"phrase": " ".join(["WMWMWMW"] * 35)}),
+    ("frase pura (sem card)", {"phrase": "Robô dobra roupa sozinho", "tweet_card": False}),
+    ("nome e @ compridos", {"phrase": "Robô dobra roupa sozinho",
+                            "author_name": "Rodrigo Felix Inteligência Artificial Aplicada e Mais",
+                            "instagram_handle": "postador.automatico.inteligencia.artificial"}),
+    ("faixa mais baixa (title_bottom 560)", {"phrase": _longa, "title_bottom": 560}),
+]:
+    bb, base = _v2(extra)
+    limite = extra.get("title_bottom", TITULO_BASE_V2)
+    check(bb is not None and 230 <= bb[1] and bb[3] <= base <= limite
+          and bb[2] <= 1080 - g.TWEET_OVERLAY_SAFE_RIGHT_FREE and bb[0] >= 0,
+          f"título grande '{label}': dentro da faixa até {limite} e da área segura (bbox={bb}, base={base})")
+
+# A frase pura fica centrada na largura útil (de 72 a 850).
+bb, _ = _v2({"phrase": "Robô dobra roupa sozinho", "tweet_card": False})
+check(bb is not None and abs((bb[0] + bb[2]) / 2 - (72 + 848) / 2) <= 6,
+      f"frase pura centrada na largura útil (bbox={bb})")
+# Sem frase, a base é a do cabeçalho (o avatar termina em y=286).
+_, base = _v2({"phrase": ""})
+check(base == 286, f"sem frase, a base é a do cabeçalho ({base})")
+
+# Pela CLI: com overlay_v2, JSON com o PNG e a base; sem, o base64 de sempre.
+_cli = {"tweet_overlay": True, "width": 1080, "height": 1920, "niche": "inteligencia artificial",
+        "author_name": "Rodrigo Felix", "instagram_handle": "postador.ai", "avatar_path": None,
+        "phrase": "Robô dobra roupa sozinho", "show_read_caption": False, "tweet_card": True,
+        "title_bottom": TITULO_BASE_V2}
+_r = subprocess.run([sys.executable, SCRIPT, json.dumps(dict(_cli, overlay_v2=True))],
+                    capture_output=True, text=True)
+try:
+    _saida = json.loads(_r.stdout)
+    _png = base64.b64decode(_saida["png"])
+    check(_png.startswith(PNG_MAGIC) and isinstance(_saida["title_bottom"], int)
+          and 230 < _saida["title_bottom"] <= TITULO_BASE_V2,
+          f"CLI com overlay_v2: JSON com o PNG e a base ({_saida['title_bottom']})")
+except Exception as e:  # noqa: BLE001
+    check(False, f"CLI com overlay_v2 devolve JSON legível ({e}; stderr={_r.stderr[:200]})")
+_r = subprocess.run([sys.executable, SCRIPT, json.dumps(_cli)], capture_output=True, text=True)
+check(_r.returncode == 0 and base64.b64decode(_r.stdout.strip()).startswith(PNG_MAGIC),
+      "CLI sem overlay_v2: o base64 de sempre (caminho do 3a)")
+
 if failures:
     print(f"\n{len(failures)} FALHA(S)")
     sys.exit(1)
