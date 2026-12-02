@@ -24,8 +24,8 @@
 // conta do dono (relerPostDoX, no fim do arquivo): o post é relido antes do
 // download, para não montar vídeo que saiu do ar. Lá a pergunta é outra — o
 // post ainda existe? com quantas views? —, a régua do radar não se aplica e
-// só o "não existe"/"privado" EXPLÍCITO, nas duas leituras, conta como fora
-// do ar.
+// só o "não existe"/"privado" EXPLÍCITO nas duas rotas do fxtwitter,
+// confirmado pelo syndication do próprio X, conta como fora do ar.
 import { z } from "zod";
 import type { RadarCandidate } from "./viral-radar.js";
 import { mapFxTimeline, X_WATCHLIST_WINDOW_HOURS } from "./x-watchlist.js";
@@ -35,7 +35,7 @@ import { statusIdDoLinkDoX } from "./radar-prescore.js";
 /** Teto de itens por disparo (a ponte manda no máximo ~6 queries × poucos). */
 export const MAX_EXTERNAL_ITEMS = 50;
 
-/** User-Agent das leituras do fxtwitter (o mesmo da watchlist). */
+/** User-Agent das leituras do fxtwitter (o mesmo da watchlist) e do syndication do X. */
 const FX_USER_AGENT = "PostadorAutomatico/1.0 (radar de virais)";
 
 /** Fontes externas aceitas (valor registrado em radar_runs.trigger). */
@@ -233,10 +233,11 @@ export async function resolveExternalXCandidates(
 // PROVA FORTE PARA "FORA DO AR". A leitura por id falha de vez em quando, e o
 // null de mapFxStatusToCandidate quer dizer "não serve de candidato" (sem
 // vídeo, acima de 300 s, fora da régua) — não que o post saiu do ar. Só conta
-// como fora do ar a resposta EXPLÍCITA de que o post não existe ou é privado,
-// nas DUAS leituras, por caminhos diferentes (/status e /2/status). MEDIDO em
-// 02/12/2026 (GETs de diagnóstico, de um IP residencial):
-//   • post que existe: as duas respondem 200 em ~0,4 s — /status com
+// como fora do ar a resposta EXPLÍCITA de que o post não existe ou é privado
+// nas duas rotas do fxtwitter (/status e /2/status), CONFIRMADA pelo
+// syndication do próprio X. MEDIDO em 02/12/2026 (GETs de diagnóstico, de um
+// IP residencial):
+//   • post que existe: as duas rotas respondem 200 em ~0,4 s — /status com
 //     {code: 200, message: "OK", tweet: {…}} (reposts em `retweets`) e
 //     /2/status com {status: {…}, thread, author, code: 200} (`reposts`);
 //   • id que não existe (dois ids testados): as duas respondem 404 em 1,2 a
@@ -248,9 +249,30 @@ export async function resolveExternalXCandidates(
 // outra resposta — timeout, 5xx, o 404 de corpo {"code":404,"results":[]}
 // das timelines, JSON estranho — é falha de leitura: a montagem segue.
 //
-// TEMPO: cada leitura tem RELEITURA_TIMEOUT_MS e são no máximo duas (~10 s).
-// Quando a 1ª nem chega a responder (timeout, erro de rede: o fxtwitter está
-// fora), a 2ª não é tentada — a conferência nunca segura a montagem.
+// Revisão do 1g — AS DUAS ROTAS NÃO SÃO INDEPENDENTES. No código do fxtwitter
+// (FxEmbed, lido em 02/12/2026) as duas chamam a mesma constructTwitterThread,
+// e quando a consulta dele ao X falha (as variantes do GraphQL falham, o X
+// responde `errors` de limite de taxa, uma exceção) ela devolve o mesmo corpo
+// do id que não existe: byte a byte o 404 acima, nas duas rotas. Uma janela
+// de falha fxtwitter→X dispensaria post no ar, e de vez (a descoberta não o
+// grava de novo). Por isso o "não existe" das duas rotas só vale confirmado
+// pelo SYNDICATION do X (cdn.syndication.twimg.com/tweet-result, o que os
+// sites usam para embutir post: outro servidor, que essa falha não alcança),
+// lido junto com a /2/status. MEDIDO em 02/12/2026: post no ar = 200 com o
+// post em JSON (`__typename: "Tweet"`, o id em `id_str`); id que não existe =
+// 404 (página HTML); sem o token = 200 com `{}` e token errado = 200 com o
+// post (nenhum dos dois vira "não existe"). O syndication mostrando o post
+// desfaz o "não existe" do fxtwitter: no ar. Também contam como "não está no
+// ar" o aviso do X no lugar do post (tombstone) na rota do fxtwitter — com o
+// motivo deleted, suspended ou private: falha de consulta não gera aviso; o
+// 'unavailable' (post sensível ou genérico) segue como falha — e o
+// `TweetTombstone` do syndication.
+//
+// TEMPO: cada leitura tem RELEITURA_TIMEOUT_MS e são no máximo três, em duas
+// rodadas (~10 s): a /status; depois a /2/status e, só quando a /status disse
+// que o post saiu do ar, o syndication, AO MESMO TEMPO. Quando a 1ª nem chega
+// a responder (timeout, erro de rede: o fxtwitter está fora), nada mais é
+// tentado — a conferência nunca segura a montagem.
 // ============================================================
 
 /**
@@ -261,14 +283,42 @@ export function radarPrecheckEnabled(): boolean {
   return envFlag("RADAR_PRECHECK", true);
 }
 
-/** Timeout de CADA leitura da conferência (no máximo duas: ~10 s no total). */
+/** Timeout de CADA leitura da conferência (duas rodadas: ~10 s no total). */
 export const RELEITURA_TIMEOUT_MS = 5_000;
 
 /** Os dois caminhos do post por id no fxtwitter: a API antiga e a /2. */
 export type CaminhoDoPost = "status" | "2/status";
 
-/** O post não existe (404) ou é privado (401), como o fxtwitter escreve. */
-export type MarcaForaDoAr = "NOT_FOUND" | "PRIVATE_TWEET";
+/** De onde o post é relido: os dois caminhos do fxtwitter e o syndication do X. */
+type FonteDoPost = CaminhoDoPost | "syndication";
+
+/** Como cada fonte aparece nas leituras do log (e no fail_reason). */
+const ROTULO_DA_FONTE: Record<FonteDoPost, string> = {
+  status: "/status",
+  "2/status": "/2/status",
+  syndication: "syndication",
+};
+
+/**
+ * Motivos do aviso do X no lugar do post (tombstone do fxtwitter) que provam
+ * que ele não está no ar: removido, de conta suspensa, de conta privada. O
+ * 'unavailable' (post sensível ou genérico) e o 'blocked' (bloqueio de quem
+ * lê) não provam.
+ */
+const MOTIVOS_DO_AVISO = ["deleted", "suspended", "private"] as const;
+type MotivoDoAviso = (typeof MOTIVOS_DO_AVISO)[number];
+
+/**
+ * Como a fonte disse que o post não está no ar: o NOT_FOUND (404) ou o
+ * PRIVATE_TWEET (401) do fxtwitter — o 404 do syndication também é
+ * NOT_FOUND —, ou o aviso do X no lugar do post: `tombstone (…)` no
+ * fxtwitter, `TweetTombstone` no syndication.
+ */
+export type MarcaForaDoAr =
+  | "NOT_FOUND"
+  | "PRIVATE_TWEET"
+  | `tombstone (${MotivoDoAviso})`
+  | "TweetTombstone";
 
 /** O que UMA leitura do post por id respondeu. */
 export type LeituraDoPost =
@@ -288,14 +338,32 @@ function curtidasLidas(v: unknown): number | null {
 }
 
 /**
+ * O motivo do aviso do X no lugar do post (o tombstone do fxtwitter:
+ * `{type: "tombstone", reason, id, …}`) quando ele prova que o post não está
+ * no ar; null no resto — inclusive aviso de OUTRO post.
+ */
+function motivoDoAviso(post: unknown, statusId: string): MotivoDoAviso | null {
+  if (post === null || typeof post !== "object" || Array.isArray(post)) return null;
+  const { type, reason, id } = post as { type?: unknown; reason?: unknown; id?: unknown };
+  if (type !== "tombstone") return null;
+  if (id !== undefined && id !== null && String(id) !== statusId) return null;
+  return MOTIVOS_DO_AVISO.find((m) => m === reason) ?? null;
+}
+
+/**
  * PURA — o que UMA resposta do fxtwitter ao post por id diz. O post vem em
  * `tweet` na API antiga (/status) e em `status` na /2 (/2/status).
  *
  * Fora do ar só com o "não existe"/"privado" EXPLÍCITO: HTTP 404 (ou 401)
  * igual ao `code` do corpo, o post presente e vazio (`null`, não ausente) e,
  * na API antiga, a mensagem NOT_FOUND (ou PRIVATE_TWEET) — a /2 responde sem
- * mensagem. Resposta com o post de OUTRO id é falha: os números não seriam
- * deste post.
+ * mensagem. Ou, com o 404, o aviso do X no lugar do post (tombstone) com o
+ * motivo deleted, suspended ou private (revisão do 1g: é o que a /2 responde
+ * para post removido ou de conta suspensa). Resposta com o post de OUTRO id é
+ * falha: os números não seriam deste post.
+ *
+ * O "não existe" daqui sozinho não prova nada: as duas rotas devolvem o mesmo
+ * 404 quando a consulta do fxtwitter ao X falha (ver relerPostDoX).
  */
 export function lerRespostaDoPost(
   caminho: CaminhoDoPost,
@@ -327,20 +395,66 @@ export function lerRespostaDoPost(
   ) {
     return { tipo: "fora-do-ar", marca };
   }
+  const aviso = httpStatus === 404 && r.code === 404 ? motivoDoAviso(post, statusId) : null;
+  if (aviso !== null) return { tipo: "fora-do-ar", marca: `tombstone (${aviso})` };
   const mensagem = typeof r.message === "string" ? ` ${r.message.slice(0, 60)}` : "";
   return { tipo: "falha", motivo: `HTTP ${httpStatus}${mensagem}`, respondeu: true };
 }
 
-/** Lê o post por UM caminho do fxtwitter. Nunca lança. */
+/**
+ * PURA — o token que o syndication do X pede junto do id: a mesma conta que
+ * os embeds públicos fazem (o `Number` arredonda o id, e é assim que o X
+ * espera). MEDIDO em 02/12/2026: sem o token o syndication responde `{}`.
+ */
+export function tokenDoSyndication(statusId: string): string {
+  return ((Number(statusId) / 1e15) * Math.PI).toString(36).replace(/(0+|\.)/g, "");
+}
+
+/**
+ * PURA — o que a resposta do syndication do X ao post por id diz (formatos
+ * MEDIDOS em 02/12/2026, no comentário da seção): 404 = não existe; 200 com
+ * `TweetTombstone` = o aviso do X no lugar do post; 200 com o post deste id
+ * = no ar. Os números não saem daqui (o syndication não traz views). O resto
+ * — `{}` sem o post, outro id, 5xx, limite de taxa, corpo que não é JSON — é
+ * falha.
+ */
+export function lerRespostaDoSyndication(
+  httpStatus: number,
+  corpo: unknown,
+  statusId: string
+): LeituraDoPost {
+  if (httpStatus === 404) return { tipo: "fora-do-ar", marca: "NOT_FOUND" };
+  const r =
+    corpo !== null && typeof corpo === "object" && !Array.isArray(corpo)
+      ? (corpo as Record<string, unknown>)
+      : null;
+  if (!r) return { tipo: "falha", motivo: `HTTP ${httpStatus} sem JSON`, respondeu: true };
+  if (httpStatus === 200 && r.__typename === "TweetTombstone") {
+    return { tipo: "fora-do-ar", marca: "TweetTombstone" };
+  }
+  if (httpStatus === 200 && r.__typename === "Tweet" && String(r.id_str) === statusId) {
+    return { tipo: "post", views: null, likes: null };
+  }
+  return { tipo: "falha", motivo: `HTTP ${httpStatus} sem o post`, respondeu: true };
+}
+
+/** Endereço da leitura do post por id em cada fonte. */
+function enderecoDaLeitura(fonte: FonteDoPost, statusId: string): string {
+  return fonte === "syndication"
+    ? `https://cdn.syndication.twimg.com/tweet-result?id=${statusId}&token=${tokenDoSyndication(statusId)}`
+    : `https://api.fxtwitter.com/${fonte}/${statusId}`;
+}
+
+/** Lê o post por UMA fonte (um caminho do fxtwitter ou o syndication do X). Nunca lança. */
 async function lerPostPorId(
-  caminho: CaminhoDoPost,
+  fonte: FonteDoPost,
   statusId: string,
   fetchImpl: typeof fetch,
   timeoutMs: number
 ): Promise<LeituraDoPost> {
   let res: Response;
   try {
-    res = await fetchImpl(`https://api.fxtwitter.com/${caminho}/${statusId}`, {
+    res = await fetchImpl(enderecoDaLeitura(fonte, statusId), {
       headers: { "User-Agent": FX_USER_AGENT },
       signal: AbortSignal.timeout(timeoutMs),
     });
@@ -352,14 +466,21 @@ async function lerPostPorId(
   try {
     corpo = JSON.parse(await res.text());
   } catch {
-    // Corpo que não é JSON (ou que não chegou inteiro): falha de leitura.
+    // Corpo que não é JSON (ou que não chegou inteiro): falha de leitura — e,
+    // no syndication, o 404 do id que não existe (vem em HTML).
   }
-  return lerRespostaDoPost(caminho, res.status, corpo, statusId);
+  return fonte === "syndication"
+    ? lerRespostaDoSyndication(res.status, corpo, statusId)
+    : lerRespostaDoPost(fonte, res.status, corpo, statusId);
 }
 
 /** Uma leitura em poucas palavras, para o log. */
 function resumoDaLeitura(l: LeituraDoPost): string {
-  if (l.tipo === "post") return `no ar (${l.views ?? "?"} views, ${l.likes ?? "?"} curtidas)`;
+  if (l.tipo === "post") {
+    return l.views === null && l.likes === null
+      ? "no ar"
+      : `no ar (${l.views ?? "?"} views, ${l.likes ?? "?"} curtidas)`;
+  }
   return l.tipo === "fora-do-ar" ? l.marca : l.motivo;
 }
 
@@ -367,23 +488,30 @@ function resumoDaLeitura(l: LeituraDoPost): string {
 export type ReleituraDoPost =
   /** O link não é de post do X: nada foi lido. */
   | { estado: "sem-id" }
-  /** O post respondeu (por um dos caminhos): os números são dessa leitura. */
+  /**
+   * O post respondeu: os números são da rota do fxtwitter que o trouxe —
+   * vazios quando só o syndication do X o mostrou (o fxtwitter é que falhou).
+   */
   | { estado: "no-ar"; views: number | null; likes: number | null; leituras: string[] }
-  /** As DUAS leituras disseram que o post não existe ou é privado. */
+  /** As duas rotas do fxtwitter E o syndication do X: o post não está no ar. */
   | { estado: "fora-do-ar"; leituras: string[] }
   /** Qualquer outra coisa: a montagem segue como se não tivesse relido. */
   | { estado: "sem-resposta"; leituras: string[] };
 
 /**
  * Relê o post do X pelo id do link (x.com, twitter.com ou espelho de embed —
- * o mesmo id que dá a idade real, statusIdDoLinkDoX), pelos dois caminhos do
- * fxtwitter quando é preciso:
- *   1. /status: trouxe o post → no ar, com os números dessa leitura;
- *   2. /2/status, só quando a 1ª não trouxe o post e CHEGOU A RESPONDER:
- *      trouxe o post → no ar; as duas com o "não existe"/"privado" explícito
- *      → fora do ar; qualquer outra combinação → sem resposta.
- * No máximo duas requisições de `timeoutMs` (default RELEITURA_TIMEOUT_MS).
- * Nunca lança.
+ * o mesmo id que dá a idade real, statusIdDoLinkDoX):
+ *   1. /status do fxtwitter: trouxe o post → no ar, com os números dessa
+ *      leitura; nem respondeu (timeout, rede) → sem resposta, e para aqui;
+ *   2. ao mesmo tempo, a /2/status e — só quando a /status disse que o post
+ *      não está no ar — o syndication do X: a /2 trouxe o post → no ar, com
+ *      os números dela; o syndication mostrou o post → no ar, sem números;
+ *      as TRÊS com o "não está no ar" explícito → fora do ar; qualquer outra
+ *      combinação → sem resposta.
+ * As duas rotas do fxtwitter falham JUNTAS e com o mesmo 404 do id que não
+ * existe quando a consulta dele ao X falha — sem o syndication, uma janela de
+ * falha do fxtwitter dispensaria post no ar. No máximo três requisições de
+ * `timeoutMs` (default RELEITURA_TIMEOUT_MS), em duas rodadas. Nunca lança.
  */
 export async function relerPostDoX(
   link: string | null | undefined,
@@ -395,24 +523,37 @@ export async function relerPostDoX(
     if (!statusId) return { estado: "sem-id" };
     const fetchImpl = opts.fetchImpl ?? fetch;
     const timeoutMs = opts.timeoutMs ?? RELEITURA_TIMEOUT_MS;
-    const ler = async (caminho: CaminhoDoPost): Promise<LeituraDoPost> => {
-      const leitura = await lerPostPorId(caminho, statusId, fetchImpl, timeoutMs);
-      leituras.push(`/${caminho}: ${resumoDaLeitura(leitura)}`);
-      return leitura;
+    const ler = (fonte: FonteDoPost): Promise<LeituraDoPost> =>
+      lerPostPorId(fonte, statusId, fetchImpl, timeoutMs);
+    // No log, cada leitura na ordem das fontes (não na de chegada).
+    const anotar = (fonte: FonteDoPost, leitura: LeituraDoPost): void => {
+      leituras.push(`${ROTULO_DA_FONTE[fonte]}: ${resumoDaLeitura(leitura)}`);
     };
     const primeira = await ler("status");
+    anotar("status", primeira);
     if (primeira.tipo === "post") {
       return { estado: "no-ar", views: primeira.views, likes: primeira.likes, leituras };
     }
-    // Sem resposta nenhuma, o fxtwitter está fora: a 2ª só atrasaria a montagem.
+    // Sem resposta nenhuma, o fxtwitter está fora: o resto só atrasaria a montagem.
     if (primeira.tipo === "falha" && !primeira.respondeu) {
       return { estado: "sem-resposta", leituras };
     }
-    const segunda = await ler("2/status");
+    // A confirmação no syndication só serve quando a 1ª disse "não está no ar"
+    // (sem ela nada é dispensado), e sai junto com a 2ª: o teto segue ~10 s.
+    const [segunda, confirmacao] = await Promise.all([
+      ler("2/status"),
+      primeira.tipo === "fora-do-ar" ? ler("syndication") : null,
+    ]);
+    anotar("2/status", segunda);
+    if (confirmacao) anotar("syndication", confirmacao);
     if (segunda.tipo === "post") {
       return { estado: "no-ar", views: segunda.views, likes: segunda.likes, leituras };
     }
-    if (primeira.tipo === "fora-do-ar" && segunda.tipo === "fora-do-ar") {
+    // O próprio X mostra o post: quem falhou foi o fxtwitter.
+    if (confirmacao?.tipo === "post") {
+      return { estado: "no-ar", views: null, likes: null, leituras };
+    }
+    if (segunda.tipo === "fora-do-ar" && confirmacao?.tipo === "fora-do-ar") {
       return { estado: "fora-do-ar", leituras };
     }
     return { estado: "sem-resposta", leituras };

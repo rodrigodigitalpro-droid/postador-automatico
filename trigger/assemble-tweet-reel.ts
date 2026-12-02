@@ -399,9 +399,11 @@ export const assembleTweetReel = task({
       // download e o resto da montagem, a conta do dono no regime
       // X_TRENDS_ONLY confere a idade REAL do post (data do id do link) contra
       // o teto da fila automática — a régua do picker, item 1e — e relê o post
-      // por id no fxtwitter (até ~10 s). Fora do ar só conta com o "não
-      // existe"/"privado" explícito nas DUAS leituras (/status e /2/status):
-      // falha de leitura nunca dispensa. Velho demais ou fora do ar: o
+      // por id (até ~10 s). Fora do ar só conta com o "não existe"/"privado"
+      // explícito nas duas rotas do fxtwitter (/status e /2/status) CONFIRMADO
+      // pelo syndication do X — as duas rotas falham juntas, com o mesmo 404,
+      // quando o fxtwitter não consegue ler o X (revisão do 1g): falha de
+      // leitura nunca dispensa. Velho demais ou fora do ar: o
       // candidato vira 'dismissed' com o motivo e a montagem para aqui. O
       // clique em /radar (payload sem requestedStatus) nunca é dispensado: só
       // registra no log. Os números da releitura vão para os sinais do radar.

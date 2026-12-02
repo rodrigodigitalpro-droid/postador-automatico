@@ -3,10 +3,15 @@
 // Fase 14 (1g) — A RELEITURA DO POST NA MONTAGEM, peça por peça (puro + fetch
 // de mentira; sem banco de dados e sem rede):
 //   • lerRespostaDoPost: o que UMA resposta do fxtwitter diz, nos formatos
-//     MEDIDOS em 02/12/2026 (post no ar e id inexistente, nos dois caminhos);
-//   • relerPostDoX: as duas leituras — "fora do ar" só com o "não existe" ou
-//     "privado" EXPLÍCITO nas duas, por caminhos diferentes; qualquer outra
-//     falha segue; sem resposta na 1ª, a 2ª nem é tentada (teto de ~10 s);
+//     MEDIDOS em 02/12/2026 (post no ar e id inexistente, nos dois caminhos) e
+//     no aviso do X no lugar do post (tombstone — do código do fxtwitter);
+//   • lerRespostaDoSyndication: o que o syndication do X diz (formatos MEDIDOS
+//     em 02/12/2026);
+//   • relerPostDoX: "fora do ar" só com o "não existe"/"privado" EXPLÍCITO nas
+//     duas rotas do fxtwitter CONFIRMADO pelo syndication do X — revisão do
+//     1g: as duas rotas devolvem o mesmo 404 do id inexistente quando o
+//     fxtwitter não consegue ler o X; qualquer outra falha segue; sem resposta
+//     na 1ª, nada mais é tentado (teto de ~10 s, em duas rodadas);
 //   • destinoDaConferencia: dispensa por idade real ou por fora do ar; o
 //     clique manual no /radar nunca é dispensado;
 //   • slotOcupado: a régua de janela ocupada do M-138, usada na hora do
@@ -19,8 +24,10 @@ import { join } from "node:path";
 import {
   destinoDaConferencia,
   lerRespostaDoPost,
+  lerRespostaDoSyndication,
   radarPrecheckEnabled,
   relerPostDoX,
+  tokenDoSyndication,
   RELEITURA_TIMEOUT_MS,
   PRECHECK_FAIL_PREFIX,
   type ReleituraDoPost,
@@ -67,15 +74,60 @@ const V2_NO_AR = {
   author: { screen_name: "OpenAI" },
   code: 200,
 };
-/** /status/{id} de id que não existe — HTTP 404, corpo exato da medição. */
+/**
+ * /status/{id} de id que não existe — HTTP 404, corpo exato da medição. É
+ * também, byte a byte, o que o fxtwitter responde quando a consulta dele ao X
+ * falha (revisão do 1g, pelo código do fxtwitter).
+ */
 const V1_NAO_EXISTE = { code: 404, message: "NOT_FOUND", tweet: null };
-/** /2/status/{id} de id que não existe — HTTP 404, sem `message`. */
+/** /2/status/{id} de id que não existe — HTTP 404, sem `message` (idem). */
 const V2_NAO_EXISTE = { status: null, thread: null, author: null, code: 404 };
 /** Post privado (não medido: o fxtwitter o responde como PRIVATE_TWEET, 401). */
 const V1_PRIVADO = { code: 401, message: "PRIVATE_TWEET", tweet: null };
 const V2_PRIVADO = { status: null, thread: null, author: null, code: 401 };
 /** A falha típica das timelines (404 que NÃO quer dizer "não existe"). */
 const TIMELINE_404 = { code: 404, results: [] };
+/**
+ * O aviso do X no lugar do post, como a /2/status o manda com 404 (formato do
+ * código do fxtwitter, não medido: não havia post removido à mão).
+ */
+const v2Aviso = (reason: string, id: string = ID) => ({
+  status: {
+    type: "tombstone",
+    provider: "twitter",
+    reason,
+    message: "This post is unavailable",
+    id,
+    url: `https://x.com/i/status/${id}`,
+  },
+  thread: null,
+  author: null,
+  code: 404,
+});
+
+// ── Syndication do X (cdn.syndication.twimg.com), MEDIDO em 02/12/2026 ────
+/** O endereço que o X respondeu, com o token que ele aceitou para este id. */
+const SYNDICATION = `https://cdn.syndication.twimg.com/tweet-result?id=${ID}&token=55nnqhmjxak`;
+/** Post no ar: 200 com o post em JSON (sem views). */
+const SYND_NO_AR = {
+  __typename: "Tweet",
+  favorite_count: 5_586,
+  lang: "en",
+  created_at: "2026-11-30T18:48:23.000Z",
+  id_str: ID,
+  text: "Our new robot folds laundry on its own",
+};
+/** Id que não existe: 404 com a página HTML do X. */
+const synd404 = () =>
+  new Response('<!DOCTYPE html>\n<html lang="en" class="dog">\n  <head>\n    <title>X / ?</title>', {
+    status: 404,
+    headers: { "content-type": "text/html;charset=utf-8" },
+  });
+/** O aviso do X no lugar do post (não medido: o formato que os embeds tratam). */
+const SYND_AVISO = {
+  __typename: "TweetTombstone",
+  tombstone: { text: { text: "This Post is from a suspended account. Learn more", entities: [] } },
+};
 
 /** Uma resposta HTTP com corpo JSON. */
 const json = (status: number, corpo: unknown) =>
@@ -87,22 +139,38 @@ const json = (status: number, corpo: unknown) =>
 /** Erro de timeout como o fetch o entrega quando o AbortSignal.timeout dispara. */
 const timeout = () => Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" });
 
-type Roteiro = Record<"status" | "2/status", () => Promise<Response>>;
-/** fetch de mentira: responde por caminho; o que não é do fxtwitter reprova o teste. */
+type Fonte = "status" | "2/status" | "syndication";
+type Roteiro = Record<Fonte, () => Promise<Response>>;
+/** A fonte que uma URL lê, para o post dos testes (null = nenhuma). */
+function fonteDaUrl(u: string): Fonte | null {
+  if (u === SYNDICATION) return "syndication";
+  if (u.startsWith(`https://api.fxtwitter.com/2/status/${ID}`)) return "2/status";
+  if (u.startsWith(`https://api.fxtwitter.com/status/${ID}`)) return "status";
+  return null;
+}
+/**
+ * fetch de mentira: responde por fonte. Fora do roteiro (o syndication com o
+ * token errado, inclusive) a requisição falha — e a lista do que foi lido, que
+ * os testes conferem, mostra a URL inteira.
+ */
 function fxtwitter(roteiro: Partial<Roteiro>) {
   return vi.fn(async (url: string | URL | Request, _init?: RequestInit) => {
     const u = String(url);
-    const caminho = u.startsWith(`https://api.fxtwitter.com/2/status/${ID}`)
-      ? "2/status"
-      : u.startsWith(`https://api.fxtwitter.com/status/${ID}`)
-        ? "status"
-        : null;
-    if (!caminho || !roteiro[caminho]) throw new Error(`requisição inesperada: ${u}`);
-    return roteiro[caminho]!();
+    const fonte = fonteDaUrl(u);
+    if (!fonte || !roteiro[fonte]) throw new Error(`requisição inesperada: ${u}`);
+    return roteiro[fonte]!();
   });
 }
 const caminhosLidos = (f: ReturnType<typeof fxtwitter>) =>
-  f.mock.calls.map(([url]) => String(url).replace("https://api.fxtwitter.com/", ""));
+  f.mock.calls.map(([url]) => {
+    const u = String(url);
+    return u === SYNDICATION ? "syndication" : u.replace("https://api.fxtwitter.com/", "");
+  });
+/** O fxtwitter respondendo "não existe" pelas duas rotas — o corpo medido. */
+const NAO_EXISTE_NAS_DUAS_ROTAS = {
+  status: async () => json(404, V1_NAO_EXISTE),
+  "2/status": async () => json(404, V2_NAO_EXISTE),
+};
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -145,6 +213,21 @@ describe("Fase 14 (1g) — lerRespostaDoPost: o que UMA resposta do fxtwitter di
     });
   });
 
+  it("REVISÃO DO 1g — o aviso do X no lugar do post (tombstone com 404) por post removido, de conta suspensa ou privada: fora do ar", () => {
+    for (const motivo of ["deleted", "suspended", "private"] as const) {
+      expect(lerRespostaDoPost("2/status", 404, v2Aviso(motivo), ID)).toEqual({
+        tipo: "fora-do-ar",
+        marca: `tombstone (${motivo})`,
+      });
+      // Se a API antiga mandar o aviso (em `tweet`, com a mensagem NOT_FOUND), vale o mesmo.
+      const naApiAntiga = { code: 404, message: "NOT_FOUND", tweet: v2Aviso(motivo).status };
+      expect(lerRespostaDoPost("status", 404, naApiAntiga, ID)).toEqual({
+        tipo: "fora-do-ar",
+        marca: `tombstone (${motivo})`,
+      });
+    }
+  });
+
   it.each<[string, "status" | "2/status", number, unknown]>([
     ["404 das timelines ({code:404, results:[]}) — não diz que o post não existe", "status", 404, TIMELINE_404],
     ["o mesmo 404 das timelines na /2", "2/status", 404, TIMELINE_404],
@@ -162,6 +245,13 @@ describe("Fase 14 (1g) — lerRespostaDoPost: o que UMA resposta do fxtwitter di
     ["HTTP 200 com o post de OUTRO id", "status", 200, { ...V1_NO_AR, tweet: { ...V1_NO_AR.tweet, id: "1" } }],
     ["HTTP 200 com o post no campo do OUTRO caminho", "2/status", 200, V1_NO_AR],
     ["lista no lugar do objeto", "status", 200, [V1_NO_AR]],
+    ["aviso 'unavailable' (post sensível ou genérico)", "2/status", 404, v2Aviso("unavailable")],
+    ["aviso 'blocked' (bloqueio de quem lê, não do post)", "2/status", 404, v2Aviso("blocked")],
+    ["aviso sem motivo", "2/status", 404, { ...V2_NAO_EXISTE, status: { type: "tombstone", id: ID } }],
+    ["aviso de OUTRO post", "2/status", 404, v2Aviso("deleted", "1")],
+    ["aviso com HTTP 500", "2/status", 500, { ...v2Aviso("deleted"), code: 500 }],
+    ["aviso com 404 no HTTP e outro código no corpo", "2/status", 404, { ...v2Aviso("deleted"), code: 500 }],
+    ["aviso no campo do OUTRO caminho", "status", 404, v2Aviso("deleted")],
   ])("falha de leitura (a montagem segue): %s", (_caso, caminho, http, corpo) => {
     expect(lerRespostaDoPost(caminho, http, corpo, ID)).toMatchObject({
       tipo: "falha",
@@ -181,7 +271,38 @@ describe("Fase 14 (1g) — lerRespostaDoPost: o que UMA resposta do fxtwitter di
   });
 });
 
-describe("Fase 14 (1g) — relerPostDoX: fora do ar só com o 'não existe' explícito nas DUAS leituras", () => {
+describe("Fase 14 (revisão do 1g) — lerRespostaDoSyndication: o que o syndication do X diz", () => {
+  it("formatos MEDIDOS: post no ar = 200 com o post (sem números); id que não existe = 404 (HTML: o corpo não importa)", () => {
+    expect(lerRespostaDoSyndication(200, SYND_NO_AR, ID)).toEqual({ tipo: "post", views: null, likes: null });
+    expect(lerRespostaDoSyndication(404, null, ID)).toEqual({ tipo: "fora-do-ar", marca: "NOT_FOUND" });
+  });
+
+  it("o aviso do X no lugar do post (TweetTombstone): fora do ar", () => {
+    expect(lerRespostaDoSyndication(200, SYND_AVISO, ID)).toEqual({ tipo: "fora-do-ar", marca: "TweetTombstone" });
+  });
+
+  it.each<[string, number, unknown]>([
+    ["200 com {} — o que o X responde sem o token (medido)", 200, {}],
+    ["200 com o post de OUTRO id", 200, { ...SYND_NO_AR, id_str: "1" }],
+    ["200 com o post sem id", 200, { ...SYND_NO_AR, id_str: undefined }],
+    ["200 que não é JSON", 200, null],
+    ["lista no lugar do objeto", 200, [SYND_NO_AR]],
+    ["limite de taxa (429)", 429, { errors: [{ message: "Rate limit exceeded" }] }],
+    ["500", 500, null],
+    ["503 com JSON", 503, { error: "unavailable" }],
+    ["403", 403, null],
+    ["aviso com HTTP 500", 500, SYND_AVISO],
+  ])("falha (não confirma nada): %s", (_caso, http, corpo) => {
+    expect(lerRespostaDoSyndication(http, corpo, ID)).toMatchObject({ tipo: "falha", respondeu: true });
+  });
+
+  it("o token é o que o X aceitou para os ids medidos (o post dos testes e o 1º post do X)", () => {
+    expect(tokenDoSyndication(ID)).toBe("55nnqhmjxak");
+    expect(tokenDoSyndication("20")).toBe("6dq1a2xwd93");
+  });
+});
+
+describe("Fase 14 (1g) — relerPostDoX: fora do ar só com o fxtwitter pelas duas rotas E o syndication do X", () => {
   it("post no ar: UMA leitura (/status) basta, com os números dela", async () => {
     const f = fxtwitter({ status: async () => json(200, V1_NO_AR) });
     const r = await relerPostDoX(LINK, { fetchImpl: f });
@@ -189,27 +310,67 @@ describe("Fase 14 (1g) — relerPostDoX: fora do ar só com o 'não existe' expl
     expect(caminhosLidos(f)).toEqual([`status/${ID}`]);
   });
 
-  it("NOT_FOUND nas duas leituras, por caminhos diferentes: fora do ar", async () => {
-    const f = fxtwitter({
-      status: async () => json(404, V1_NAO_EXISTE),
-      "2/status": async () => json(404, V2_NAO_EXISTE),
-    });
+  it("NOT_FOUND nas duas rotas do fxtwitter e o 404 do syndication do X: fora do ar", async () => {
+    const f = fxtwitter({ ...NAO_EXISTE_NAS_DUAS_ROTAS, syndication: async () => synd404() });
     const r = await relerPostDoX(LINK, { fetchImpl: f });
     expect(r).toEqual({
       estado: "fora-do-ar",
-      leituras: ["/status: NOT_FOUND", "/2/status: NOT_FOUND"],
+      leituras: ["/status: NOT_FOUND", "/2/status: NOT_FOUND", "syndication: NOT_FOUND"],
     });
-    expect(caminhosLidos(f)).toEqual([`status/${ID}`, `2/status/${ID}`]);
+    // O syndication vai no endereço (e com o token) que o X respondeu na medição.
+    expect(caminhosLidos(f)).toEqual([`status/${ID}`, `2/status/${ID}`, "syndication"]);
   });
 
-  it("privado nas duas leituras (ou um privado e um não existe): fora do ar", async () => {
-    for (const [v1, v2] of [
-      [json(401, V1_PRIVADO), json(401, V2_PRIVADO)],
-      [json(401, V1_PRIVADO), json(404, V2_NAO_EXISTE)],
-      [json(404, V1_NAO_EXISTE), json(401, V2_PRIVADO)],
+  it.each<[string, () => Promise<Response>]>([
+    ["timeout", async () => Promise.reject(timeout())],
+    ["erro de rede", async () => Promise.reject(new TypeError("fetch failed"))],
+    ["500", async () => new Response("erro", { status: 500 })],
+    ["limite de taxa (429)", async () => json(429, { errors: [{ message: "Rate limit exceeded" }] })],
+    ["200 com {}, o que o X responde sem o token", async () => json(200, {})],
+    ["200 com o post de OUTRO id", async () => json(200, { ...SYND_NO_AR, id_str: "1" })],
+    ["200 com HTML", async () => new Response("<html></html>", { status: 200 })],
+  ])(
+    "REVISÃO DO 1g — o NOT_FOUND MEDIDO nas duas rotas (é também o que elas respondem quando o fxtwitter não consegue ler o X) sem a confirmação do syndication (%s): NÃO dispensa",
+    async (_caso, synd) => {
+      const f = fxtwitter({ ...NAO_EXISTE_NAS_DUAS_ROTAS, syndication: synd });
+      const r = await relerPostDoX(LINK, { fetchImpl: f });
+      expect(r.estado).toBe("sem-resposta");
+      expect(caminhosLidos(f)).toEqual([`status/${ID}`, `2/status/${ID}`, "syndication"]);
+    }
+  );
+
+  it("REVISÃO DO 1g — o syndication do X mostra o post que o fxtwitter disse não existir: no ar (quem falhou foi o fxtwitter), sem números", async () => {
+    const f = fxtwitter({ ...NAO_EXISTE_NAS_DUAS_ROTAS, syndication: async () => json(200, SYND_NO_AR) });
+    expect(await relerPostDoX(LINK, { fetchImpl: f })).toEqual({
+      estado: "no-ar",
+      views: null,
+      likes: null,
+      leituras: ["/status: NOT_FOUND", "/2/status: NOT_FOUND", "syndication: no ar"],
+    });
+  });
+
+  it("privado nas duas rotas (ou um privado e um não existe), com o syndication confirmando (404 ou o aviso): fora do ar", async () => {
+    for (const [v1, v2, synd] of [
+      [json(401, V1_PRIVADO), json(401, V2_PRIVADO), synd404()],
+      [json(401, V1_PRIVADO), json(404, V2_NAO_EXISTE), json(200, SYND_AVISO)],
+      [json(404, V1_NAO_EXISTE), json(401, V2_PRIVADO), synd404()],
     ] as const) {
-      const f = fxtwitter({ status: async () => v1, "2/status": async () => v2 });
+      const f = fxtwitter({ status: async () => v1, "2/status": async () => v2, syndication: async () => synd });
       expect((await relerPostDoX(LINK, { fetchImpl: f })).estado).toBe("fora-do-ar");
+    }
+  });
+
+  it("REVISÃO DO 1g — post removido, de conta suspensa ou privada (o aviso do X na /2/status), com o syndication confirmando: fora do ar", async () => {
+    for (const motivo of ["deleted", "suspended", "private"]) {
+      const f = fxtwitter({
+        status: async () => json(404, V1_NAO_EXISTE),
+        "2/status": async () => json(404, v2Aviso(motivo)),
+        syndication: async () => synd404(),
+      });
+      expect(await relerPostDoX(LINK, { fetchImpl: f })).toEqual({
+        estado: "fora-do-ar",
+        leituras: ["/status: NOT_FOUND", `/2/status: tombstone (${motivo})`, "syndication: NOT_FOUND"],
+      });
     }
   });
 
@@ -217,6 +378,7 @@ describe("Fase 14 (1g) — relerPostDoX: fora do ar só com o 'não existe' expl
     const f = fxtwitter({
       status: async () => json(404, V1_NAO_EXISTE),
       "2/status": async () => json(200, V2_NO_AR),
+      syndication: async () => synd404(),
     });
     expect(await relerPostDoX(LINK, { fetchImpl: f })).toMatchObject({
       estado: "no-ar",
@@ -225,52 +387,92 @@ describe("Fase 14 (1g) — relerPostDoX: fora do ar só com o 'não existe' expl
     });
   });
 
-  it.each<[string, () => Promise<Response>, () => Promise<Response>]>([
-    ["NOT_FOUND na 1ª, timeout na 2ª", async () => json(404, V1_NAO_EXISTE), async () => Promise.reject(timeout())],
-    ["NOT_FOUND na 1ª, 500 na 2ª", async () => json(404, V1_NAO_EXISTE), async () => json(500, { code: 500 })],
-    ["NOT_FOUND na 1ª, 404 das timelines na 2ª", async () => json(404, V1_NAO_EXISTE), async () => json(404, TIMELINE_404)],
-    ["NOT_FOUND na 1ª, HTML na 2ª", async () => json(404, V1_NAO_EXISTE), async () => new Response("<html>404</html>", { status: 404 })],
-    ["500 na 1ª, 404 explícito na 2ª (uma leitura só não prova)", async () => json(500, { code: 500, message: "API_FAIL", tweet: null }), async () => json(404, V2_NAO_EXISTE)],
-    ["JSON estranho na 1ª, 404 explícito na 2ª", async () => new Response("{oi", { status: 200 }), async () => json(404, V2_NAO_EXISTE)],
-  ])("falha de leitura NÃO dispensa — sem resposta, a montagem segue: %s", async (_caso, v1, v2) => {
-    const f = fxtwitter({ status: v1, "2/status": v2 });
+  it.each<[string, () => Promise<Response>, () => Promise<Response>, string[]]>([
+    ["NOT_FOUND na 1ª, timeout na 2ª", async () => json(404, V1_NAO_EXISTE), async () => Promise.reject(timeout()), ["status", "2/status", "syndication"]],
+    ["NOT_FOUND na 1ª, 500 na 2ª", async () => json(404, V1_NAO_EXISTE), async () => json(500, { code: 500 }), ["status", "2/status", "syndication"]],
+    ["NOT_FOUND na 1ª, 404 das timelines na 2ª", async () => json(404, V1_NAO_EXISTE), async () => json(404, TIMELINE_404), ["status", "2/status", "syndication"]],
+    ["NOT_FOUND na 1ª, HTML na 2ª", async () => json(404, V1_NAO_EXISTE), async () => new Response("<html>404</html>", { status: 404 }), ["status", "2/status", "syndication"]],
+    ["NOT_FOUND na 1ª, aviso 'unavailable' na 2ª", async () => json(404, V1_NAO_EXISTE), async () => json(404, v2Aviso("unavailable")), ["status", "2/status", "syndication"]],
+    // Sem a 1ª dizer que o post não está no ar, nada seria dispensado: o syndication nem é lido.
+    ["500 na 1ª, 404 explícito na 2ª (uma leitura só não prova)", async () => json(500, { code: 500, message: "API_FAIL", tweet: null }), async () => json(404, V2_NAO_EXISTE), ["status", "2/status"]],
+    ["JSON estranho na 1ª, 404 explícito na 2ª", async () => new Response("{oi", { status: 200 }), async () => json(404, V2_NAO_EXISTE), ["status", "2/status"]],
+  ])("falha de leitura NÃO dispensa — mesmo com o syndication dizendo 404, a montagem segue: %s", async (_caso, v1, v2, lidas) => {
+    const f = fxtwitter({ status: v1, "2/status": v2, syndication: async () => synd404() });
     const r = await relerPostDoX(LINK, { fetchImpl: f });
     expect(r.estado).toBe("sem-resposta");
-    expect(f).toHaveBeenCalledTimes(2);
+    expect(caminhosLidos(f).map((c) => c.replace(`/${ID}`, ""))).toEqual(lidas);
   });
 
-  it("500 na 1ª e o post na 2ª: no ar (a /2 serve de segunda tentativa para os números)", async () => {
+  it("500 na 1ª e o post na 2ª: no ar (a /2 serve de segunda tentativa para os números), sem ler o syndication", async () => {
     const f = fxtwitter({
       status: async () => json(500, { code: 500, message: "API_FAIL", tweet: null }),
       "2/status": async () => json(200, V2_NO_AR),
+      syndication: async () => synd404(),
     });
     expect(await relerPostDoX(LINK, { fetchImpl: f })).toMatchObject({ estado: "no-ar", views: 901_112 });
+    expect(caminhosLidos(f)).toEqual([`status/${ID}`, `2/status/${ID}`]);
   });
 
   it.each<[string, () => Promise<Response>]>([
     ["timeout", async () => Promise.reject(timeout())],
     ["erro de rede", async () => Promise.reject(new TypeError("fetch failed"))],
-  ])("sem resposta nenhuma na 1ª (%s, o fxtwitter está fora): a 2ª nem é tentada", async (_caso, v1) => {
-    const f = fxtwitter({ status: v1, "2/status": async () => json(404, V2_NAO_EXISTE) });
+  ])("sem resposta nenhuma na 1ª (%s, o fxtwitter está fora): nada mais é tentado", async (_caso, v1) => {
+    const f = fxtwitter({
+      status: v1,
+      "2/status": async () => json(404, V2_NAO_EXISTE),
+      syndication: async () => synd404(),
+    });
     const r = await relerPostDoX(LINK, { fetchImpl: f });
     expect(r.estado).toBe("sem-resposta");
     expect(caminhosLidos(f)).toEqual([`status/${ID}`]);
   });
 
-  it("cada leitura vai com o User-Agent do radar e com timeout próprio; o teto é ~10 s (duas de 5 s)", async () => {
-    expect(RELEITURA_TIMEOUT_MS).toBe(5_000);
-    expect(2 * RELEITURA_TIMEOUT_MS).toBeLessThanOrEqual(10_000);
+  it("REVISÃO DO 1g — a confirmação sai JUNTO com a 2ª leitura, não depois dela: duas rodadas, ~10 s no máximo", async () => {
+    let soltar!: () => void;
+    const presas = new Promise<void>((ok) => {
+      soltar = ok;
+    });
     const f = fxtwitter({
       status: async () => json(404, V1_NAO_EXISTE),
-      "2/status": async () => json(404, V2_NAO_EXISTE),
+      "2/status": async () => {
+        await presas;
+        return json(404, V2_NAO_EXISTE);
+      },
+      syndication: async () => {
+        await presas;
+        return synd404();
+      },
     });
+    const releitura = relerPostDoX(LINK, { fetchImpl: f });
+    // As duas saem antes de qualquer uma das duas responder.
+    await vi.waitFor(() =>
+      expect(caminhosLidos(f)).toEqual([`status/${ID}`, `2/status/${ID}`, "syndication"])
+    );
+    soltar();
+    expect((await releitura).estado).toBe("fora-do-ar");
+  });
+
+  it("cada leitura vai com o User-Agent do radar e com timeout próprio", async () => {
+    const f = fxtwitter({ ...NAO_EXISTE_NAS_DUAS_ROTAS, syndication: async () => synd404() });
     await relerPostDoX(LINK, { fetchImpl: f });
+    expect(f).toHaveBeenCalledTimes(3);
     for (const [, init] of f.mock.calls) {
       expect(init?.signal).toBeInstanceOf(AbortSignal);
       expect((init?.headers as Record<string, string>)["User-Agent"]).toBe(
         "PostadorAutomatico/1.0 (radar de virais)"
       );
     }
+  });
+
+  it("REVISÃO DO 1g — sem timeoutMs (como a montagem chama), CADA leitura leva o teto de RELEITURA_TIMEOUT_MS: 5 s", async () => {
+    expect(RELEITURA_TIMEOUT_MS).toBe(5_000);
+    const teto = vi.spyOn(AbortSignal, "timeout");
+    const f = fxtwitter({ ...NAO_EXISTE_NAS_DUAS_ROTAS, syndication: async () => synd404() });
+    await relerPostDoX(LINK, { fetchImpl: f });
+    expect(teto.mock.calls).toEqual([[5_000], [5_000], [5_000]]);
+    // E cada requisição leva o sinal desse teto (a i-ésima, o i-ésimo).
+    expect(f).toHaveBeenCalledTimes(3);
+    f.mock.calls.forEach(([, init], i) => expect(init?.signal).toBe(teto.mock.results[i]?.value));
   });
 
   it("o timeout corta de verdade a leitura pendurada (fetch que só termina quando o sinal aborta)", async () => {
@@ -312,7 +514,10 @@ describe("Fase 14 (1g) — relerPostDoX: fora do ar só com o 'não existe' expl
 
 describe("Fase 14 (1g) — destinoDaConferencia: dispensa por idade real ou por fora do ar; o clique manual nunca", () => {
   const NO_AR: ReleituraDoPost = { estado: "no-ar", views: 9_000, likes: 300, leituras: ["/status: no ar (9000 views, 300 curtidas)"] };
-  const FORA: ReleituraDoPost = { estado: "fora-do-ar", leituras: ["/status: NOT_FOUND", "/2/status: NOT_FOUND"] };
+  const FORA: ReleituraDoPost = {
+    estado: "fora-do-ar",
+    leituras: ["/status: NOT_FOUND", "/2/status: NOT_FOUND", "syndication: NOT_FOUND"],
+  };
   const SEM_RESPOSTA: ReleituraDoPost = { estado: "sem-resposta", leituras: ["/status: sem resposta (TimeoutError)"] };
   const base = { manual: false, idadeH: 20, idadeMaximaH: 72, releitura: NO_AR };
 
@@ -320,11 +525,11 @@ describe("Fase 14 (1g) — destinoDaConferencia: dispensa por idade real ou por 
     expect(destinoDaConferencia(base)).toMatchObject({ acao: "seguir", motivo: null });
   });
 
-  it("fora do ar nas duas leituras: dispensa, com as leituras no motivo", () => {
+  it("fora do ar (as duas rotas e o syndication): dispensa, com as leituras no motivo", () => {
     const d = destinoDaConferencia({ ...base, releitura: FORA });
     expect(d.acao).toBe("dispensar");
     expect(d.motivo).toBe(
-      `${PRECHECK_FAIL_PREFIX}: post fora do ar no X, removido ou privado (/status: NOT_FOUND · /2/status: NOT_FOUND)`
+      `${PRECHECK_FAIL_PREFIX}: post fora do ar no X, removido ou privado (/status: NOT_FOUND · /2/status: NOT_FOUND · syndication: NOT_FOUND)`
     );
   });
 

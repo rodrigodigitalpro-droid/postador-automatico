@@ -4,7 +4,8 @@
 // (trigger/assemble-tweet-reel.ts) do começo ao INSERT da publicação:
 //   • antes do download, a conta do dono (regime X_TRENDS_ONLY, flag
 //     RADAR_PRECHECK) confere a idade REAL do post e relê o post por id. Velho
-//     demais ou fora do ar (o "não existe" explícito nas DUAS leituras): o
+//     demais ou fora do ar (o "não existe" explícito nas duas rotas do
+//     fxtwitter, confirmado pelo syndication do X — revisão do 1g): o
 //     candidato vira 'dismissed' com o motivo e nada é baixado. Falha de
 //     leitura segue. O clique manual no /radar nunca é dispensado. Os números
 //     da releitura vão para os sinais do radar;
@@ -17,8 +18,8 @@
 //
 // SEM BANCO DE DADOS E SEM REDE: o client é o driver "pg-proxy" do Drizzle (a
 // consulta é montada pelo Drizzle de verdade e chega aqui como SQL +
-// parâmetros); o fxtwitter e o CDN do clipe são um fetch de mentira; overlay,
-// legenda, ffmpeg, R2 e Gemini são de mentira.
+// parâmetros); o fxtwitter, o syndication do X e o CDN do clipe são um fetch de
+// mentira; overlay, legenda, ffmpeg, R2 e Gemini são de mentira.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { getTableColumns } from "drizzle-orm";
 import { viralCandidates } from "../../db/schema.js";
@@ -128,10 +129,24 @@ const NO_AR = (statusId: string) =>
     message: "OK",
     tweet: { id: statusId, url: linkDo(statusId), views: 884_978, likes: 2_267, retweets: 385 },
   });
+/**
+ * O "não existe" das duas rotas — que é também, byte a byte, o que elas
+ * respondem quando o fxtwitter não consegue ler o X (revisão do 1g).
+ */
 const V1_NAO_EXISTE = () => json(404, { code: 404, message: "NOT_FOUND", tweet: null });
 const V2_NAO_EXISTE = () => json(404, { status: null, thread: null, author: null, code: 404 });
 const TIMEOUT = () =>
   Promise.reject(Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" }));
+// ── syndication do X, nos formatos medidos em 02/12/2026 ──────────────────
+/** Id que não existe: 404 com a página HTML do X. */
+const SYND_NAO_EXISTE = async () =>
+  new Response("<!DOCTYPE html><html><head><title>X / ?</title></head></html>", {
+    status: 404,
+    headers: { "content-type": "text/html;charset=utf-8" },
+  });
+/** Post no ar: 200 com o post (sem views). */
+const SYND_NO_AR = (statusId: string) => async () =>
+  json(200, { __typename: "Tweet", favorite_count: 2_267, id_str: statusId, text: "Our new robot folds laundry" });
 
 /** O clipe que o CDN de mentira entrega (8 bytes bastam: o ffmpeg é de mentira). */
 const CLIPE = new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112]);
@@ -149,8 +164,8 @@ const cenario = {
   link: linkDo(STATUS_RECENTE),
   /** Quando a descoberta achou o post (a idade com RADAR_REAL_AGE=off). */
   descobertoEm: "2026-12-02T08:30:00.000Z",
-  /** Respostas do fxtwitter por caminho (ausente = requisição inesperada). */
-  fx: {} as Partial<Record<"status" | "2/status", () => Promise<Response>>>,
+  /** Respostas do fxtwitter por caminho, e do syndication do X (ausente = requisição inesperada). */
+  fx: {} as Partial<Record<"status" | "2/status" | "syndication", () => Promise<Response>>>,
   /** Posts da conta de hoje em diante (a consulta da janela). */
   agenda: [] as PostDaAgenda[],
   /** Posts que a consulta do M-138 enxerga (default: a mesma agenda). */
@@ -258,12 +273,20 @@ function publicacaoGravada(): Record<string, unknown> | null {
 }
 
 const mockFetch = vi.fn();
-/** As requisições ao fxtwitter, pelo caminho ("status/…", "2/status/…"). */
-const lidasNoFxtwitter = () =>
+/** O endereço do syndication do X, com o id lido. */
+const SYNDICATION_RE = /^https:\/\/cdn\.syndication\.twimg\.com\/tweet-result\?id=(\d+)&token=\w+$/;
+/**
+ * As releituras do post: as do fxtwitter pelo caminho ("status/…",
+ * "2/status/…") e as do syndication do X ("syndication/…").
+ */
+const releituras = () =>
   mockFetch.mock.calls
     .map(([url]) => String(url))
-    .filter((u) => u.startsWith("https://api.fxtwitter.com/"))
-    .map((u) => u.replace("https://api.fxtwitter.com/", ""));
+    .flatMap((u) => {
+      if (u.startsWith("https://api.fxtwitter.com/")) return [u.replace("https://api.fxtwitter.com/", "")];
+      const doSyndication = SYNDICATION_RE.exec(u);
+      return doSyndication ? [`syndication/${doSyndication[1]}`] : [];
+    });
 const baixouOClipe = () => mockFetch.mock.calls.some(([url]) => String(url) === VIDEO);
 const linhasDoLog = () =>
   [console.log, console.warn]
@@ -320,7 +343,9 @@ beforeEach(() => {
       ? "2/status"
       : u.startsWith("https://api.fxtwitter.com/status/")
         ? "status"
-        : null;
+        : SYNDICATION_RE.test(u)
+          ? "syndication"
+          : null;
     const responder = caminho ? cenario.fx[caminho] : undefined;
     if (!responder) throw new Error(`requisição inesperada: ${u}`);
     return responder();
@@ -367,7 +392,7 @@ describe("Fase 14 (1g) — conferência do post antes do download (dono, fila au
   it("post no ar e dentro do teto: UMA releitura, os números vão para os sinais e a montagem segue", async () => {
     const r = await montar(AUTOMATICO);
     expect(r).toMatchObject({ ok: true });
-    expect(lidasNoFxtwitter()).toEqual([`status/${STATUS_RECENTE}`]);
+    expect(releituras()).toEqual([`status/${STATUS_RECENTE}`]);
     expect(baixouOClipe()).toBe(true);
     // views_last / likes_last: a amostra da releitura, gravada antes do download.
     const [sinais] = naTabelaDeApoio();
@@ -381,13 +406,17 @@ describe("Fase 14 (1g) — conferência do post antes do download (dono, fila au
     );
   });
 
-  it("post fora do ar nas DUAS leituras: 'dismissed' com o motivo, sem download, sem overlay, sem publicação", async () => {
-    cenario.fx = { status: V1_NAO_EXISTE, "2/status": V2_NAO_EXISTE };
+  it("post fora do ar nas duas rotas do fxtwitter, confirmado pelo syndication do X: 'dismissed' com o motivo, sem download, sem overlay, sem publicação", async () => {
+    cenario.fx = { status: V1_NAO_EXISTE, "2/status": V2_NAO_EXISTE, syndication: SYND_NAO_EXISTE };
     const r = await montar(AUTOMATICO);
     const motivo =
-      "conferência da montagem: post fora do ar no X, removido ou privado (/status: NOT_FOUND · /2/status: NOT_FOUND)";
+      "conferência da montagem: post fora do ar no X, removido ou privado (/status: NOT_FOUND · /2/status: NOT_FOUND · syndication: NOT_FOUND)";
     expect(r).toEqual({ ok: false, reason: motivo });
-    expect(lidasNoFxtwitter()).toEqual([`status/${STATUS_RECENTE}`, `2/status/${STATUS_RECENTE}`]);
+    expect(releituras()).toEqual([
+      `status/${STATUS_RECENTE}`,
+      `2/status/${STATUS_RECENTE}`,
+      `syndication/${STATUS_RECENTE}`,
+    ]);
     expect(baixouOClipe()).toBe(false);
     expect(mockPython).not.toHaveBeenCalled();
     expect(mockLegenda).not.toHaveBeenCalled();
@@ -401,6 +430,43 @@ describe("Fase 14 (1g) — conferência do post antes do download (dono, fila au
     expect(naTabelaDeApoio()).toEqual([]);
   });
 
+  it.each<[string, () => Promise<Response>]>([
+    ["o syndication fora do ar (timeout)", TIMEOUT],
+    ["o syndication com erro (500)", async () => new Response("erro", { status: 500 })],
+    ["o syndication mostrando o post (quem falhou foi o fxtwitter)", SYND_NO_AR(STATUS_RECENTE)],
+  ])(
+    "REVISÃO DO 1g — o NOT_FOUND medido nas duas rotas do fxtwitter (o mesmo de quando ele não consegue ler o X) com %s: NÃO dispensa, a montagem segue",
+    async (_caso, syndication) => {
+      cenario.fx = { status: V1_NAO_EXISTE, "2/status": V2_NAO_EXISTE, syndication };
+      expect(await montar(AUTOMATICO)).toMatchObject({ ok: true });
+      expect(releituras()).toEqual([
+        `status/${STATUS_RECENTE}`,
+        `2/status/${STATUS_RECENTE}`,
+        `syndication/${STATUS_RECENTE}`,
+      ]);
+      expect(statusGravados()).toEqual(["building", "used"]);
+      expect(baixouOClipe()).toBe(true);
+      expect(publicacaoGravada()).toMatchObject({ status: "approved", scheduled_for: SLOT });
+      // Sem números lidos (o syndication não tem views): nada vai para os sinais.
+      expect(naTabelaDeApoio()).toEqual([]);
+    }
+  );
+
+  it("REVISÃO DO 1g — cada leitura da conferência vai com o teto de 5 s (o default de relerPostDoX: ~10 s no máximo)", async () => {
+    const teto = vi.spyOn(AbortSignal, "timeout");
+    cenario.fx = { status: V1_NAO_EXISTE, "2/status": V2_NAO_EXISTE, syndication: SYND_NAO_EXISTE };
+    await montar(AUTOMATICO);
+    /** O teto com que cada sinal foi criado. */
+    const tetoDoSinal = new Map(teto.mock.results.map((r, i) => [r.value, teto.mock.calls[i]?.[0]]));
+    const daConferencia = mockFetch.mock.calls.filter(
+      ([url]) => String(url).startsWith("https://api.fxtwitter.com/") || SYNDICATION_RE.test(String(url))
+    );
+    expect(daConferencia).toHaveLength(3);
+    for (const [, init] of daConferencia) {
+      expect(tetoDoSinal.get((init as RequestInit | undefined)?.signal)).toBe(5_000);
+    }
+  });
+
   it("idade real acima de 72 h: 'dismissed' SEM releitura nem download", async () => {
     cenario.link = linkDo(STATUS_VELHO);
     const r = await montar(AUTOMATICO);
@@ -409,7 +475,7 @@ describe("Fase 14 (1g) — conferência do post antes do download (dono, fila au
       reason:
         "conferência da montagem: post com 76,5 h de idade real, acima do teto de 72 h da fila automática",
     });
-    expect(lidasNoFxtwitter()).toEqual([]);
+    expect(releituras()).toEqual([]);
     expect(baixouOClipe()).toBe(false);
     expect(statusGravados()).toEqual(["building", "dismissed"]);
     expect(publicacaoGravada()).toBeNull();
@@ -433,10 +499,10 @@ describe("Fase 14 (1g) — conferência do post antes do download (dono, fila au
   });
 
   it("fxtwitter fora (timeout na 1ª): uma leitura só, nada é gravado e a montagem segue", async () => {
-    cenario.fx = { status: TIMEOUT, "2/status": V2_NAO_EXISTE };
+    cenario.fx = { status: TIMEOUT, "2/status": V2_NAO_EXISTE, syndication: SYND_NAO_EXISTE };
     const r = await montar(AUTOMATICO);
     expect(r).toMatchObject({ ok: true });
-    expect(lidasNoFxtwitter()).toEqual([`status/${STATUS_RECENTE}`]);
+    expect(releituras()).toEqual([`status/${STATUS_RECENTE}`]);
     expect(naTabelaDeApoio()).toEqual([]);
     expect(statusGravados()).toEqual(["building", "used"]);
   });
@@ -445,14 +511,18 @@ describe("Fase 14 (1g) — conferência do post antes do download (dono, fila au
     ["NOT_FOUND na 1ª e 500 na 2ª", V1_NAO_EXISTE, async () => json(500, { code: 500 })],
     ["500 na 1ª e o 404 explícito na 2ª", async () => json(500, { code: 500, message: "API_FAIL" }), V2_NAO_EXISTE],
     ["o 404 das timelines nas duas", async () => json(404, { code: 404, results: [] }), async () => json(404, { code: 404, results: [] })],
-  ])("falha de leitura não dispensa (%s): a montagem segue", async (_caso, v1, v2) => {
-    cenario.fx = { status: v1, "2/status": v2 };
+  ])("falha de leitura não dispensa (%s), nem com o 404 do syndication: a montagem segue", async (_caso, v1, v2) => {
+    cenario.fx = { status: v1, "2/status": v2, syndication: SYND_NAO_EXISTE };
     expect(await montar(AUTOMATICO)).toMatchObject({ ok: true });
     expect(statusGravados()).toEqual(["building", "used"]);
   });
 
   it("NOT_FOUND na 1ª e o post na 2ª: segue, com os números da 2ª nos sinais", async () => {
-    cenario.fx = { status: V1_NAO_EXISTE, "2/status": async () => json(200, { code: 200, status: { id: STATUS_RECENTE, views: 777, likes: 55 } }) };
+    cenario.fx = {
+      status: V1_NAO_EXISTE,
+      "2/status": async () => json(200, { code: 200, status: { id: STATUS_RECENTE, views: 777, likes: 55 } }),
+      syndication: SYND_NAO_EXISTE,
+    };
     expect(await montar(AUTOMATICO)).toMatchObject({ ok: true });
     expect(naTabelaDeApoio()[0].params).toEqual(expect.arrayContaining([777, 55]));
   });
@@ -468,18 +538,22 @@ describe("Fase 14 (1g) — conferência do post antes do download (dono, fila au
   it("RADAR_SIGNALS=off: relê e confere, mas não grava os números", async () => {
     vi.stubEnv("RADAR_SIGNALS", "off");
     expect(await montar(AUTOMATICO)).toMatchObject({ ok: true });
-    expect(lidasNoFxtwitter()).toHaveLength(1);
+    expect(releituras()).toHaveLength(1);
     expect(naTabelaDeApoio()).toEqual([]);
   });
 });
 
 describe("Fase 14 (1g) — o clique manual no /radar nunca é dispensado", { timeout: 60_000 }, () => {
-  it("post velho E fora do ar nas duas leituras: monta 'pending' e só registra no log", async () => {
+  it("post velho E fora do ar (as duas rotas e o syndication): monta 'pending' e só registra no log", async () => {
     cenario.link = linkDo(STATUS_VELHO);
-    cenario.fx = { status: V1_NAO_EXISTE, "2/status": V2_NAO_EXISTE };
+    cenario.fx = { status: V1_NAO_EXISTE, "2/status": V2_NAO_EXISTE, syndication: SYND_NAO_EXISTE };
     const r = await montar(MANUAL);
     expect(r).toMatchObject({ ok: true });
-    expect(lidasNoFxtwitter()).toEqual([`status/${STATUS_VELHO}`, `2/status/${STATUS_VELHO}`]);
+    expect(releituras()).toEqual([
+      `status/${STATUS_VELHO}`,
+      `2/status/${STATUS_VELHO}`,
+      `syndication/${STATUS_VELHO}`,
+    ]);
     expect(baixouOClipe()).toBe(true);
     expect(statusGravados()).toEqual(["building", "used"]);
     expect(publicacaoGravada()).toMatchObject({ status: "pending" });
@@ -494,7 +568,7 @@ describe("Fase 14 (1g) — o que NÃO muda", { timeout: 60_000 }, () => {
   /** Post velho, fora do ar e com a janela do slot ocupada: tudo o que o 1g barraria. */
   function tudoQueO1gBarraria() {
     cenario.link = linkDo(STATUS_VELHO);
-    cenario.fx = { status: V1_NAO_EXISTE, "2/status": V2_NAO_EXISTE };
+    cenario.fx = { status: V1_NAO_EXISTE, "2/status": V2_NAO_EXISTE, syndication: SYND_NAO_EXISTE };
     cenario.agenda = [{ scheduledFor: "2026-12-02T21:10:00.000Z", status: "pending" }];
   }
 
@@ -502,7 +576,7 @@ describe("Fase 14 (1g) — o que NÃO muda", { timeout: 60_000 }, () => {
     tudoQueO1gBarraria();
     const r = await montar({ ...AUTOMATICO, userId: CLIENTE });
     expect(r).toMatchObject({ ok: true });
-    expect(lidasNoFxtwitter()).toEqual([]);
+    expect(releituras()).toEqual([]);
     expect(sequencia()).toEqual(CONSULTAS_DE_ANTES);
     expect(publicacaoGravada()).toMatchObject({ user_id: CLIENTE, status: "approved", scheduled_for: SLOT });
   });
@@ -511,7 +585,7 @@ describe("Fase 14 (1g) — o que NÃO muda", { timeout: 60_000 }, () => {
     tudoQueO1gBarraria();
     const r = await montar({ ...MANUAL, userId: CLIENTE });
     expect(r).toMatchObject({ ok: true });
-    expect(lidasNoFxtwitter()).toEqual([]);
+    expect(releituras()).toEqual([]);
     // Uma consulta à agenda só: a do M-138 (só o horário).
     const daAgenda = consultas().filter((c) => c.sql.includes(' from "publications" '));
     expect(daAgenda.map((c) => colunasDoSelect(c.sql))).toEqual([["scheduled_for"]]);
@@ -521,7 +595,7 @@ describe("Fase 14 (1g) — o que NÃO muda", { timeout: 60_000 }, () => {
     tudoQueO1gBarraria();
     vi.stubEnv("RADAR_PRECHECK", "off");
     expect(await montar(AUTOMATICO)).toMatchObject({ ok: true });
-    expect(lidasNoFxtwitter()).toEqual([]);
+    expect(releituras()).toEqual([]);
     expect(sequencia()).toEqual(CONSULTAS_DE_ANTES);
     expect(publicacaoGravada()).toMatchObject({ scheduled_for: SLOT });
   });
@@ -530,7 +604,7 @@ describe("Fase 14 (1g) — o que NÃO muda", { timeout: 60_000 }, () => {
     tudoQueO1gBarraria();
     vi.stubEnv("X_TRENDS_ONLY", "off");
     expect(await montar(AUTOMATICO)).toMatchObject({ ok: true });
-    expect(lidasNoFxtwitter()).toEqual([]);
+    expect(releituras()).toEqual([]);
     expect(sequencia()).toEqual(CONSULTAS_DE_ANTES);
   });
 
@@ -538,7 +612,7 @@ describe("Fase 14 (1g) — o que NÃO muda", { timeout: 60_000 }, () => {
     tudoQueO1gBarraria();
     vi.stubEnv("VIRAL_RADAR_USER_ID", "");
     expect(await montar(AUTOMATICO)).toMatchObject({ ok: true });
-    expect(lidasNoFxtwitter()).toEqual([]);
+    expect(releituras()).toEqual([]);
     expect(sequencia()).toEqual(CONSULTAS_DE_ANTES);
   });
 });
