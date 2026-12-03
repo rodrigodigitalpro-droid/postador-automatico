@@ -95,7 +95,8 @@ Pendências antigas, não conferidas nesta etapa: revisão jurídica de `/privac
 - **Cota do Gemini (M-266, P1):** no pior caso, só com a conta do dono, ~29 requisições/dia no `gemini-2.5-flash` sem clique manual (+5 a 11 por "Vasculhar agora") e ~23/dia no `gemini-2.5-flash-lite` (+1 por pauta enquanto a M-265 ocorrer), contra 20/dia por modelo medidos na chave gratuita local (o limite da chave de produção não foi medido). Sem cota, a legenda falha e o vídeo volta à fila, e a conferência em `shadow` não grava o `clip_check` que decide o `on`. Opções: `COMMENT_AGENDA_MAX` menor, pauta e juiz fora do pool do flash, medir a chave de produção.
 - **Laço sem cota (M-267, P3):** a falha de legenda por falta da cota do dia não é contada; até a cota voltar (05h de Brasília), cada reposição do mesmo dia repete a montagem do mesmo vídeo (no máximo 6 vezes).
 - **Pauta de comentários (M-265, P2):** redescobre perfis a cada execução quando nenhum perfil é aprovado — gasta à toa uma chamada por pauta ao `MARKET_INTEL_MODEL` (default `gemini-2.5-flash-lite`, com busca).
-- **Leitura do X do datacenter:** antes do 1b, 11 de 18 contas falhavam; conferir no log quantas a 2ª passada recupera.
+- **Leitura do X do datacenter:** antes do 1b, 11 de 18 contas falhavam. Em produção, em 02/12: varredura completa com 19 de 25 contas lidas em 179 s e rodízio com 19 de 24 em 141 s, 2 recuperadas na 2ª passada em cada uma; as que ficam sem leitura entram primeiro na seguinte.
+- **Server actions do `/radar` sem a guarda do dono (W-71, P2):** `addManualCandidate`, `buildViralReel` e `buildTweetPrint` não conferem `isRadarOwner` (só `scanRadarNow` confere); a tela esconde, mas a action aceita chamada direta de quem não é dono.
 - **Custo do Trigger.dev:** projeção de US$ 3 a 3,70/mês dos US$ 5 gratuitos com 6 varreduras e 3 vídeos por dia (medir o real pela API).
 
 ---
@@ -106,7 +107,7 @@ Pendências antigas, não conferidas nesta etapa: revisão jurídica de `/privac
 - **Ordem de entrega:** item a item (commit por item, revisão independente, gates) → aprovação das amostras pelo dono → migration (se houver) → push → `npm run deploy`. Nunca `npx trigger.dev deploy` direto (pula o gate de render).
 - **Gates:** raiz `npm run typecheck && npm test`, `node scripts/check-schema-drift.mjs`, `npm run test:render`; em `web/`, `npm run build` e `npm test`.
 - **Regras da fase:** só tabela nova (nunca coluna nova em `publications`, `social_accounts` ou `viral_candidates`); tudo novo só para a conta do dono ou atrás de flag com default seguro; schedules continuam 9; nome de env novo entra em `.env.example`.
-- **Leitura de produção (só leitura, nunca imprimir valores):** API do Trigger.dev com `TRIGGER_PROD_KEY` (só no `.env` da raiz: chave do operador, o motor não a lê; ainda fora do inventário `.env.example`) e banco com `DATABASE_URL` de `web/.env.local`.
+- **Leitura de produção (só leitura, nunca imprimir valores):** API do Trigger.dev com `TRIGGER_PROD_KEY` (só no `.env` da raiz: chave do operador, o motor não a lê; documentada como comentário no `.env.example`) e banco com `DATABASE_URL` de `web/.env.local`.
 - **Ambiente:** `web/lib/admin.ts` aparece modificado só por fim de linha — nunca commitar; `web/` tem um `.git` aninhado obsoleto — todo git pela raiz.
 - **Dívida de documentação:** M-217…M-239 e W-45…W-68 seguem no §4 de `docs/MELHORIAS.md` como "aguardando deploy", embora o `master` que os contém esteja em produção — conferir a data em que foram ao ar e movê-los para o §7, junto com as demais linhas "codado/aguardando deploy" do §4. Prazo: fechamento da Fase 14 (exceção ao teto de ~80 registrada no histórico do MELHORIAS).
 
