@@ -459,6 +459,28 @@ describe("revisão da integração das Etapas 1 e 2 — a marca 'semCota' é só
     expect(negada).toMatchObject({ kind: "falhou", semCota: true });
   });
 
+  it("sobrecarga e DEPOIS a cota do dia no primário, na mesma chamada: sem a marca (o motivo é a sobrecarga); a tentativa seguinte, já no disjuntor, leva a marca", async () => {
+    // primário 503 → reserva 503 → 15 s → primário 429 do dia → 45 s → reserva "sem fala"
+    let chamadasAoPrimario = 0;
+    let chamadasAReserva = 0;
+    sdk((model) => {
+      if (model === RESERVA) return chamadasAReserva++ === 0 ? sobrecarga() : SEM_FALA;
+      return chamadasAoPrimario++ === 0 ? sobrecarga() : cotaDiaria();
+    });
+    const r = await transcreverFalaDoClipe(AUDIO, "audio/flac");
+    expect(chamadas).toEqual([TRANSCRIBE_MODEL, RESERVA, TRANSCRIBE_MODEL, RESERVA]);
+    expect(esperas()).toEqual([15_000, 45_000]);
+    expect(r.kind === "falhou" && r.motivo).toContain("recusou por sobrecarga");
+    expect(r).not.toHaveProperty("semCota");
+
+    // A tentativa seguinte do mesmo processo (a 2ª da montagem): o primário está
+    // no disjuntor do M-222, e a falha que fica para a montagem leva a marca.
+    chamadas = [];
+    const seguinte = await transcreverFalaDoClipe(AUDIO, "audio/flac");
+    expect(chamadas).toEqual([RESERVA]);
+    expect(seguinte).toMatchObject({ kind: "falhou", semCota: true });
+  });
+
   it("primário sem a cota do dia + um soluço de sobrecarga na reserva antes do 'sem fala': marca (quem tirou o primário foi a cota)", async () => {
     let recusasDaReserva = 1;
     sdk((model) => {

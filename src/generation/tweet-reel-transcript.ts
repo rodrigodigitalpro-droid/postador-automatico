@@ -415,7 +415,9 @@ function ehCotaDoDia(err: unknown): boolean {
  * processo, cai no disjuntor do M-222 e dá o mesmo. Leva a marca o "falhou":
  *   • do "sem fala" da reserva quando o primário estava sem a cota do DIA — o
  *     429 dele disse "por dia", ou o disjuntor o pulou sem chamar (com
- *     `primaryFirst` é a única razão para o primário não ser chamado);
+ *     `primaryFirst` é a única razão para o primário não ser chamado) — e não
+ *     recusou por sobrecarga na mesma chamada (aí vale a sobrecarga, como no
+ *     motivo; a tentativa seguinte, já no disjuntor, leva a marca);
  *   • do erro que sobrou da escada quando ele é falta da cota do DIA (os dois
  *     modelos sem cota; ehCotaDoDia).
  * Sobrecarga, cota por minuto, recusa do modelo e resposta fora do contrato
