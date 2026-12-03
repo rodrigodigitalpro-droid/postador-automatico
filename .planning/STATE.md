@@ -96,7 +96,8 @@ Pendências antigas, não conferidas nesta etapa: revisão jurídica de `/privac
 - **Laço sem cota (M-267, P3):** a falha de legenda por falta da cota do dia não é contada; até a cota voltar (05h de Brasília), cada reposição do mesmo dia repete a montagem do mesmo vídeo (no máximo 6 vezes).
 - **Pauta de comentários (M-265, P2):** redescobre perfis a cada execução quando nenhum perfil é aprovado — gasta à toa uma chamada por pauta ao `MARKET_INTEL_MODEL` (default `gemini-2.5-flash-lite`, com busca).
 - **Leitura do X do datacenter:** antes do 1b, 11 de 18 contas falhavam. Em produção, em 02/12: varredura completa com 19 de 25 contas lidas em 179 s e rodízio com 19 de 24 em 141 s, 2 recuperadas na 2ª passada em cada uma; as que ficam sem leitura entram primeiro na seguinte.
-- **Server actions do `/radar` sem a guarda do dono (W-71, P2):** `addManualCandidate`, `buildViralReel` e `buildTweetPrint` não conferem `isRadarOwner` (só `scanRadarNow` confere); a tela esconde, mas a action aceita chamada direta de quem não é dono.
+- **Legenda queimada fora do tempo sem detecção (M-268, P1):** a resposta do Gemini pode atrasar as telas ~5 s e pular frases dentro de um trecho contínuo de fala; achado na revisão do 3d (mesmo clipe e mesmo prompt, no tempo num dia e fora no outro). A produção não confere; as saídas medidas estão na 14-ESPEC (revisão do 3d).
+- **W-71 resolvido em 03/12:** as server actions do `/radar` (`addManualCandidate`, `buildViralReel`, `buildTweetPrint`) recusam quem não é dono antes de qualquer efeito; nenhum candidato de outra conta existia em produção.
 - **Custo do Trigger.dev:** projeção de US$ 3 a 3,70/mês dos US$ 5 gratuitos com 6 varreduras e 3 vídeos por dia (medir o real pela API).
 
 ---

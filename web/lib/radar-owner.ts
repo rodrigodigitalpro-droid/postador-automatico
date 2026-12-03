@@ -2,9 +2,10 @@
 // W-46 — DONO DO RADAR DE VIRAIS.
 //
 // O radar v1 roda só pro FUNDADOR (env VIRAL_RADAR_USER_ID, o mesmo que o motor
-// lê). Fonte única da checagem: a página decide o que renderizar e a action
-// scanRadarNow barra o disparo (cota do YouTube) de quem não é o dono. O valor
-// do env NUNCA sai do server nem aparece em mensagem de erro.
+// lê). Fonte única da checagem: a página decide o que renderizar e as server
+// actions do radar (scanRadarNow, addManualCandidate, buildViralReel e
+// buildTweetPrint — W-71) barram quem não é o dono antes de qualquer efeito. O
+// valor do env NUNCA sai do server nem aparece em mensagem de erro.
 //
 // Env vazio/ausente = NINGUÉM é dono (fail-closed).
 // ============================================================
