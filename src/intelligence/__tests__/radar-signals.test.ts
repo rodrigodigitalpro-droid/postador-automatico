@@ -27,8 +27,9 @@
 // O aviso de falha do módulo sai uma vez POR PROCESSO; por isso cada teste
 // carrega os módulos de novo (vi.resetModules + import dinâmico).
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { quemCasa } from "../../__tests__/codigo-do-motor.js";
 import { contratoDaGuardaDoDono } from "./contrato-guarda-do-dono.js";
 import { getTableColumns } from "drizzle-orm";
 import { viralCandidateSignals } from "../../db/schema.js";
@@ -1470,7 +1471,7 @@ describe("Fase 14 (1c) — contas quentes: quem rende por repost entra na lista"
 // outra coisa, guarda em outra função e guarda negada. Agora a task é lida
 // com o parser do TypeScript e vale CADA uso, que tem de estar dentro do `if`
 // da guarda. E quem importa o módulo virou lista fechada, src/ incluído.
-describe("Fase 14 (1c) — escopo: os sinais não chegam a conta de cliente", () => {
+describe("Fase 14 (1c) — escopo: os sinais não chegam a conta de cliente", { timeout: 30_000 }, () => {
   /**
    * O módulo dos sinais como aparece num import, de qualquer pasta:
    * "./radar-signals.js", "../src/intelligence/radar-signals.js"…
@@ -1554,38 +1555,25 @@ describe("Fase 14 (1c) — escopo: os sinais não chegam a conta de cliente", ()
     "módulo dos sinais"
   );
 
-  /** Arquivos .ts de src/ e trigger/ (fora os testes) cujo CÓDIGO casa com o padrão. */
-  function arquivosQueUsam(padrao: RegExp): string[] {
-    const achados: string[] = [];
-    const varrer = (dir: string) => {
-      for (const nome of readdirSync(join(RAIZ, dir))) {
-        if (nome === "node_modules" || nome === "__tests__") continue;
-        const rel = `${dir}/${nome}`;
-        if (statSync(join(RAIZ, rel)).isDirectory()) varrer(rel);
-        else if (nome.endsWith(".ts") && !nome.endsWith(".test.ts") && padrao.test(codigo(rel))) {
-          achados.push(rel);
-        }
-      }
-    };
-    varrer("src");
-    varrer("trigger");
-    return achados.sort();
-  }
+  // Os arquivos .ts de src/ e trigger/ (fora os testes) cujo CÓDIGO casa com o
+  // padrão: quemCasa, de src/__tests__/codigo-do-motor.ts (revisão da
+  // integração do master na Etapa 3, 03/12/2026 — antes cada pergunta relia a
+  // árvore do disco; agora ela é lida uma vez por arquivo de teste).
 
   it("a tabela só é acessada pelo módulo dos sinais — é nele que mora o try/catch", () => {
     expect(
-      arquivosQueUsam(A_TABELA),
+      quemCasa(A_TABELA),
       "leia e grave viral_candidate_signals por radar-signals.ts (saveSignals / loadSignals / bumpLegendFailure)"
     ).toEqual(["src/db/schema.ts", "src/intelligence/radar-signals.ts"]);
   });
 
   it("a flag RADAR_SIGNALS só é lida no módulo dos sinais", () => {
-    expect(arquivosQueUsam(/\bRADAR_SIGNALS\b/)).toEqual(["src/intelligence/radar-signals.ts"]);
+    expect(quemCasa(/\bRADAR_SIGNALS\b/)).toEqual(["src/intelligence/radar-signals.ts"]);
   });
 
   it("quem importa o módulo dos sinais é uma lista FECHADA, em src/ e em trigger/", () => {
     expect(
-      arquivosQueUsam(IMPORTA_OS_SINAIS),
+      quemCasa(IMPORTA_OS_SINAIS),
       "arquivo novo importando os sinais do radar. Em trigger/: a task roda só para o dono " +
         "(VIRAL_RADAR_USER_ID) e entra em TASKS_SO_DO_DONO, ou usa os sinais atrás da guarda do " +
         "dono e entra em SO_ATRAS_DA_GUARDA_DO_DONO. Em src/: o módulo usa os sinais só no " +

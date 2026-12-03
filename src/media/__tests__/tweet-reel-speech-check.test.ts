@@ -20,9 +20,10 @@
 // _speech-check.harness.test.ts.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { join } from "node:path";
+import { quemCasa } from "../../__tests__/codigo-do-motor.js";
 import {
   buildTranscriptionAudioArgs,
   destinoDaLegendaQueFalhou,
@@ -1196,34 +1197,10 @@ describe("fase 14 (2b, revisão) — destinoDaLegendaQueFalhou", () => {
 // dois módulos; não roda o detector nem fala com a transcrição): é da montagem
 // do tweet-reel e só a fila automática do dono, com TWEET_REEL_COLD_OPEN=on,
 // manda o pedido (guarda própria em assemble-tweet-reel-abertura.test.ts).
-describe("fase 14 (2b) — só o caminho do tweet-reel usa o detector de fala", () => {
-  const RAIZ = process.cwd();
-
-  function arquivosTs(dir: string): string[] {
-    const out: string[] = [];
-    for (const nomeDoArquivo of readdirSync(dir)) {
-      if (nomeDoArquivo === "node_modules" || nomeDoArquivo === "__tests__") continue;
-      const caminho = join(dir, nomeDoArquivo);
-      if (statSync(caminho).isDirectory()) out.push(...arquivosTs(caminho));
-      else if (nomeDoArquivo.endsWith(".ts") && !nomeDoArquivo.endsWith(".test.ts")) out.push(caminho);
-    }
-    return out;
-  }
-
-  /** Remove linhas que são só comentário (// ... ou * ... de bloco JSDoc). */
-  const semComentarios = (src: string) =>
-    src
-      .split("\n")
-      .filter((linha) => !/^\s*(\/\/|\/\*|\*)/.test(linha))
-      .join("\n");
-
-  const quemCasa = (padrao: RegExp) =>
-    ["src", "trigger"]
-      .flatMap((dir) => arquivosTs(join(RAIZ, dir)))
-      .filter((arquivo) => padrao.test(semComentarios(readFileSync(arquivo, "utf8"))))
-      .map((arquivo) => relative(RAIZ, arquivo).replace(/\\/g, "/"))
-      .sort();
-
+// Revisão da integração do master na Etapa 3 (03/12/2026) — a varredura é a de
+// src/__tests__/codigo-do-motor.ts: o disco é lido uma vez, na primeira
+// pergunta (antes, cada uma das seis relia src/ e trigger/).
+describe("fase 14 (2b) — só o caminho do tweet-reel usa o detector de fala", { timeout: 30_000 }, () => {
   it("lista fechada de quem importa speech-check.ts e media-probe.ts", () => {
     expect(quemCasa(/["'][^"']*\/speech-check\.js["']/)).toEqual([
       "src/media/tweet-reel-abertura.ts",

@@ -33,8 +33,7 @@
 // SDK do Gemini mockado (padrão do gemini-overload-callers): nenhuma chamada
 // real, nenhum ffmpeg, nenhum Python.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { readFileSync, readdirSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { quemCasa } from "../../__tests__/codigo-do-motor.js";
 import type { ClientConfig } from "../../schemas/client-config.js";
 
 const { getModelMock } = vi.hoisted(() => ({ getModelMock: vi.fn() }));
@@ -739,36 +738,11 @@ describe.each([
 // ── Guarda estática: só a legenda queimada lê a env da reserva dela ─────────
 // Lê os arquivos como texto (padrão do env-example-contract e do
 // gemini-overload-callers): quem passar a ler a env fora desta lista quebra
-// aqui e precisa justificar.
-describe("fase 14 (2d) — só a legenda queimada lê GEMINI_TRANSCRIBE_FALLBACK_MODEL", () => {
-  const RAIZ = process.cwd();
-
-  function arquivosTs(dir: string): string[] {
-    const out: string[] = [];
-    for (const nome of readdirSync(dir)) {
-      if (nome === "node_modules" || nome === "__tests__") continue;
-      const caminho = join(dir, nome);
-      if (statSync(caminho).isDirectory()) out.push(...arquivosTs(caminho));
-      else if (nome.endsWith(".ts") && !nome.endsWith(".test.ts")) out.push(caminho);
-    }
-    return out;
-  }
-
-  /** Remove linhas que são só comentário (// ... ou * ... de bloco JSDoc). */
-  const semComentarios = (src: string) =>
-    src
-      .split("\n")
-      .filter((linha) => !/^\s*(\/\/|\/\*|\*)/.test(linha))
-      .join("\n");
-
+// aqui e precisa justificar. Revisão da integração do master na Etapa 3
+// (03/12/2026) — a varredura é a de src/__tests__/codigo-do-motor.ts.
+describe("fase 14 (2d) — só a legenda queimada lê GEMINI_TRANSCRIBE_FALLBACK_MODEL", { timeout: 30_000 }, () => {
   it("lista fechada de arquivos que leem a env", () => {
-    const leem = ["src", "trigger"]
-      .flatMap((dir) => arquivosTs(join(RAIZ, dir)))
-      .filter((arquivo) =>
-        /\bGEMINI_TRANSCRIBE_FALLBACK_MODEL\b/.test(semComentarios(readFileSync(arquivo, "utf8")))
-      )
-      .map((arquivo) => relative(RAIZ, arquivo).replace(/\\/g, "/"))
-      .sort();
+    const leem = quemCasa(/\bGEMINI_TRANSCRIBE_FALLBACK_MODEL\b/);
     expect(leem).toEqual(["src/generation/tweet-reel-transcript.ts"]);
   });
 });

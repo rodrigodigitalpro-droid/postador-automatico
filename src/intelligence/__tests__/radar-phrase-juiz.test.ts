@@ -22,8 +22,9 @@
 // src/generation/__tests__/tweet-reel-hook.test.ts).
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { createHash } from "node:crypto";
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { quemCasa } from "../../__tests__/codigo-do-motor.js";
 
 const { generateContentMock, getModelMock } = vi.hoisted(() => ({
   generateContentMock: vi.fn(),
@@ -782,7 +783,10 @@ describe("Fase 14 (1d) — os casos medidos em produção (02/12/2026): anúncio
   });
 });
 
-describe("Fase 14 (1d) — RADAR_JUDGE_V2 e quem pode pedir o juiz da descoberta", () => {
+// A varredura de src/ e trigger/ é a de src/__tests__/codigo-do-motor.ts (revisão
+// da integração do master na Etapa 3, 03/12/2026: uma cópia só, o disco lido
+// uma vez por arquivo de teste).
+describe("Fase 14 (1d) — RADAR_JUDGE_V2 e quem pode pedir o juiz da descoberta", { timeout: 30_000 }, () => {
   it("ligada por padrão; off desliga; valor torto avisa e segue ligada", () => {
     expect(radarJudgeV2Enabled()).toBe(true);
     vi.stubEnv("RADAR_JUDGE_V2", "off");
@@ -802,27 +806,10 @@ describe("Fase 14 (1d) — RADAR_JUDGE_V2 e quem pode pedir o juiz da descoberta
       .split("\n")
       .filter((linha) => !/^\s*(\/\/|\/\*|\*)/.test(linha))
       .join("\n");
-  /** Arquivos .ts de src/ e trigger/ (fora os testes) cujo CÓDIGO casa com o padrão. */
-  function arquivosQueUsam(padrao: RegExp): string[] {
-    const achados: string[] = [];
-    const varrer = (dir: string) => {
-      for (const nome of readdirSync(join(RAIZ, dir))) {
-        if (nome === "node_modules" || nome === "__tests__") continue;
-        const rel = `${dir}/${nome}`;
-        if (statSync(join(RAIZ, rel)).isDirectory()) varrer(rel);
-        else if (nome.endsWith(".ts") && !nome.endsWith(".test.ts") && padrao.test(codigo(rel))) {
-          achados.push(rel);
-        }
-      }
-    };
-    varrer("src");
-    varrer("trigger");
-    return achados.sort();
-  }
 
   it("só a varredura do dono e a ponte pedem o modo novo — e as duas pelo regime do dono, nunca fixo em true", () => {
     expect(
-      arquivosQueUsam(/\bdescobertaDoDono\b/),
+      quemCasa(/\bdescobertaDoDono\b/),
       "chamador novo do juiz da descoberta: ele muda o critério editorial — só vale no regime do dono"
     ).toEqual([
       "src/intelligence/radar-phrase.ts",
@@ -850,7 +837,7 @@ describe("Fase 14 (1d) — RADAR_JUDGE_V2 e quem pode pedir o juiz da descoberta
   });
 
   it("a flag só é lida no módulo do juiz, e o .env.example a documenta com o default", () => {
-    expect(arquivosQueUsam(/\bRADAR_JUDGE_V2\b/)).toEqual(["src/intelligence/radar-phrase.ts"]);
+    expect(quemCasa(/\bRADAR_JUDGE_V2\b/)).toEqual(["src/intelligence/radar-phrase.ts"]);
     expect(ler(".env.example")).toMatch(/^# RADAR_JUDGE_V2=on\s/m);
   });
 });

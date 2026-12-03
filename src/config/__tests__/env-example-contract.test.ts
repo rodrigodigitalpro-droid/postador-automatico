@@ -15,8 +15,9 @@
 // `ZERNIO_ACCOUNT_${plataforma}`) — documentados como PREFIXO no .env.example
 // — e arquivos de teste (__tests__ / *.test.ts), que podem inventar envs.
 import { describe, it, expect } from "vitest";
-import { readFileSync, readdirSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { codigoDoMotor } from "../../__tests__/codigo-do-motor.js";
 
 const RAIZ = process.cwd();
 
@@ -34,44 +35,24 @@ const INTERNAS = new Set<string>([
 /** Prefixos de internas (TRIGGER_* é do runtime do Trigger.dev). */
 const PREFIXOS_INTERNOS = ["TRIGGER_"];
 
-function arquivosTs(dir: string): string[] {
-  const out: string[] = [];
-  for (const nome of readdirSync(dir)) {
-    if (nome === "node_modules" || nome === "__tests__") continue;
-    const caminho = join(dir, nome);
-    if (statSync(caminho).isDirectory()) {
-      out.push(...arquivosTs(caminho));
-    } else if (nome.endsWith(".ts") && !nome.endsWith(".test.ts")) {
-      out.push(caminho);
-    }
-  }
-  return out;
-}
-
-/** Remove linhas que são só comentário (// ... ou * ... de bloco JSDoc). */
-function semComentarios(src: string): string {
-  return src
-    .split("\n")
-    .filter((linha) => !/^\s*(\/\/|\/\*|\*)/.test(linha))
-    .join("\n");
-}
-
 const PADROES = [
   /process\.env\.([A-Z_][A-Z0-9_]*)/g,
   /process\.env\[\s*["'`]([A-Z_][A-Z0-9_]*)["'`]\s*\]/g,
   /\benv(?:Flag|Int|Enum)(?:<[^>]*>)?\(\s*["'`]([A-Z_][A-Z0-9_]*)["'`]/g,
 ];
 
-/** Mapa nome → primeiro arquivo (relativo) que o lê. */
+/**
+ * Mapa nome → primeiro arquivo (relativo) que o lê. A varredura (fora
+ * node_modules, __tests__ e *.test.ts; sem as linhas que são só comentário) é
+ * a de src/__tests__/codigo-do-motor.ts, que lê o disco uma vez por arquivo de
+ * teste (revisão da integração do master na Etapa 3, 03/12/2026).
+ */
 function variaveisLidas(): Map<string, string> {
   const achadas = new Map<string, string>();
-  for (const dir of ["src", "trigger"]) {
-    for (const arquivo of arquivosTs(join(RAIZ, dir))) {
-      const src = semComentarios(readFileSync(arquivo, "utf8"));
-      for (const re of PADROES) {
-        for (const m of src.matchAll(re)) {
-          if (!achadas.has(m[1])) achadas.set(m[1], relative(RAIZ, arquivo));
-        }
+  for (const { rel, codigo } of codigoDoMotor()) {
+    for (const re of PADROES) {
+      for (const m of codigo.matchAll(re)) {
+        if (!achadas.has(m[1])) achadas.set(m[1], rel);
       }
     }
   }
@@ -91,7 +72,7 @@ function variaveisDocumentadas(): Set<string> {
 const interna = (nome: string) =>
   INTERNAS.has(nome) || PREFIXOS_INTERNOS.some((p) => nome.startsWith(p));
 
-describe("M-232 — .env.example cobre toda env lida pelo motor", () => {
+describe("M-232 — .env.example cobre toda env lida pelo motor", { timeout: 30_000 }, () => {
   it("o extrator ainda casa (sanidade)", () => {
     const lidas = variaveisLidas();
     expect(lidas.size).toBeGreaterThan(100);

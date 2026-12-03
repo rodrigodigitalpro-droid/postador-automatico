@@ -31,9 +31,10 @@
 // Tudo sem rede: fetch e sleep injetados (ou o fetch global trocado); onde o
 // orçamento de tempo importa, o relógio também é de mentira.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { PgDialect } from "drizzle-orm/pg-core";
+import { quemCasa } from "../../__tests__/codigo-do-motor.js";
 
 const { mockWhere, mockSweepsWhere, mockSweepsInsert } = vi.hoisted(() => ({
   mockWhere: vi.fn(),
@@ -2683,7 +2684,7 @@ describe("Fase 14 (1b, revisão) — runXWatchlistSweep: a varredura que a task 
 // x-watchlist.test.ts). O que este bloco acrescenta: o que nasceu no 1b
 // (varredura, banco, rodízio, quentes, memória e as flags) não aparece em task
 // nenhuma que roda para clientes, e as flags só são lidas no leitor.
-describe("Fase 14 (1b) — escopo: banco, rodízio e flags não chegam a conta de cliente", () => {
+describe("Fase 14 (1b) — escopo: banco, rodízio e flags não chegam a conta de cliente", { timeout: 30_000 }, () => {
   const RAIZ = process.cwd();
   const ler = (rel: string) => readFileSync(join(RAIZ, rel), "utf8");
   /** O arquivo sem as linhas que são só comentário. */
@@ -2702,34 +2703,18 @@ describe("Fase 14 (1b) — escopo: banco, rodízio e flags não chegam a conta d
       `planXWatchlistSweep|loadHotXAuthors|X_WATCHLIST_BANCO|${MEMORIA_DA_VARREDURA.source}`
   );
 
-  /** Arquivos .ts de src/ e trigger/ (fora os testes) cujo CÓDIGO casa com o padrão. */
-  function arquivosQueUsam(padrao: RegExp): string[] {
-    const achados: string[] = [];
-    const varrer = (dir: string) => {
-      for (const nome of readdirSync(join(RAIZ, dir))) {
-        if (nome === "node_modules" || nome === "__tests__") continue;
-        const rel = `${dir}/${nome}`;
-        if (statSync(join(RAIZ, rel)).isDirectory()) varrer(rel);
-        else if (
-          nome.endsWith(".ts") &&
-          !nome.endsWith(".test.ts") &&
-          padrao.test(codigo(rel))
-        ) {
-          achados.push(rel);
-        }
-      }
-    };
-    varrer("src");
-    varrer("trigger");
-    return achados;
-  }
+  // Os arquivos .ts de src/ e trigger/ (fora os testes) cujo CÓDIGO casa com o
+  // padrão: quemCasa, de src/__tests__/codigo-do-motor.ts (revisão da
+  // integração do master na Etapa 3, 03/12/2026 — antes cada pergunta relia a
+  // árvore do disco; agora ela é lida uma vez por arquivo de teste, e em ordem
+  // alfabética também no Linux).
 
   it("as flags do 1b (e as do ajuste da revisão) só são lidas no leitor", () => {
-    expect(arquivosQueUsam(FLAGS_DO_1B)).toEqual(["src/intelligence/x-watchlist.ts"]);
+    expect(quemCasa(FLAGS_DO_1B)).toEqual(["src/intelligence/x-watchlist.ts"]);
   });
 
   it("a tabela da memória só existe no espelho do schema e no leitor", () => {
-    expect(arquivosQueUsam(MEMORIA_DA_VARREDURA)).toEqual([
+    expect(quemCasa(MEMORIA_DA_VARREDURA)).toEqual([
       "src/db/schema.ts",
       "src/intelligence/x-watchlist.ts",
     ]);

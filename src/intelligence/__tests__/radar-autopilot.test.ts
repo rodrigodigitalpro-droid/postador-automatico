@@ -12,8 +12,9 @@
 // A fonte NÃO é critério (mandato do fundador, 02/08/2026).
 // Determinístico e SEM rede: db e juiz Gemini são mockados.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { quemCasa } from "../../__tests__/codigo-do-motor.js";
 
 const { mockJudge } = vi.hoisted(() => ({ mockJudge: vi.fn() }));
 
@@ -1801,36 +1802,17 @@ describe("Fase 14 (1e) — fetch e suprimento: o dono lê os sinais; o cliente n
   });
 });
 
-describe("Fase 14 (1e) — flags", () => {
+// A varredura de src/ e trigger/ é a de src/__tests__/codigo-do-motor.ts (revisão
+// da integração do master na Etapa 3, 03/12/2026: uma cópia só, o disco lido
+// uma vez por arquivo de teste).
+describe("Fase 14 (1e) — flags", { timeout: 30_000 }, () => {
   const RAIZ = process.cwd();
   const ler = (rel: string) => readFileSync(join(RAIZ, rel), "utf8").replace(/\r\n/g, "\n");
-  /** O arquivo sem as linhas que são só comentário. */
-  const codigo = (rel: string) =>
-    ler(rel)
-      .split("\n")
-      .filter((linha) => !/^\s*(\/\/|\/\*|\*)/.test(linha))
-      .join("\n");
-  function arquivosQueUsam(padrao: RegExp): string[] {
-    const achados: string[] = [];
-    const varrer = (dir: string) => {
-      for (const nome of readdirSync(join(RAIZ, dir))) {
-        if (nome === "node_modules" || nome === "__tests__") continue;
-        const rel = `${dir}/${nome}`;
-        if (statSync(join(RAIZ, rel)).isDirectory()) varrer(rel);
-        else if (nome.endsWith(".ts") && !nome.endsWith(".test.ts") && padrao.test(codigo(rel))) {
-          achados.push(rel);
-        }
-      }
-    };
-    varrer("src");
-    varrer("trigger");
-    return achados.sort();
-  }
 
   afterEach(() => vi.unstubAllEnvs());
 
   it("as três flags só são lidas no piloto automático", () => {
-    expect(arquivosQueUsam(/\bRADAR_(?:REAL_AGE|MAX_TWEET_AGE_HOURS|RANK_V2)\b/)).toEqual([
+    expect(quemCasa(/\bRADAR_(?:REAL_AGE|MAX_TWEET_AGE_HOURS|RANK_V2)\b/)).toEqual([
       "src/intelligence/radar-autopilot.ts",
     ]);
   });

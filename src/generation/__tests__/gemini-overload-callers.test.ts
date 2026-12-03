@@ -22,8 +22,7 @@
 //
 // SDK do Gemini mockado (padrão do judge-thinking.test): nenhuma chamada real.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { readFileSync, readdirSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { quemCasa } from "../../__tests__/codigo-do-motor.js";
 import type { ClientConfig } from "../../schemas/client-config.js";
 import type { GeneratedContent } from "../../schemas/generated-content.js";
 
@@ -503,35 +502,12 @@ describe("fase 14 (2a) — geração de clientes NÃO muda sob 503", () => {
 // aparece uma vez, no ramo do radar, e o juiz dos posts de clientes
 // (reviewRenderedPost / reviewRenderedReel) continua sem ela — o teste "juiz
 // visual do post" acima e o visual-qa-radar-clip.test.ts travam os dois lados.
-describe("fase 14 (2a) — só o caminho do radar liga a tolerância a sobrecarga", () => {
-  const RAIZ = process.cwd();
-
-  function arquivosTs(dir: string): string[] {
-    const out: string[] = [];
-    for (const nome of readdirSync(dir)) {
-      if (nome === "node_modules" || nome === "__tests__") continue;
-      const caminho = join(dir, nome);
-      if (statSync(caminho).isDirectory()) out.push(...arquivosTs(caminho));
-      else if (nome.endsWith(".ts") && !nome.endsWith(".test.ts")) out.push(caminho);
-    }
-    return out;
-  }
-
-  /** Remove linhas que são só comentário (// ... ou * ... de bloco JSDoc). */
-  const semComentarios = (src: string) =>
-    src
-      .split("\n")
-      .filter((linha) => !/^\s*(\/\/|\/\*|\*)/.test(linha))
-      .join("\n");
-
+//
+// Revisão da integração do master na Etapa 3 (03/12/2026) — a varredura é a de
+// src/__tests__/codigo-do-motor.ts (uma cópia só para todos os contratos).
+describe("fase 14 (2a) — só o caminho do radar liga a tolerância a sobrecarga", { timeout: 30_000 }, () => {
   it("lista fechada de arquivos que passam { overload: true }", () => {
-    const ligam = ["src", "trigger"]
-      .flatMap((dir) => arquivosTs(join(RAIZ, dir)))
-      .filter((arquivo) =>
-        /\boverload\s*:\s*true\b/.test(semComentarios(readFileSync(arquivo, "utf8")))
-      )
-      .map((arquivo) => relative(RAIZ, arquivo).replace(/\\/g, "/"))
-      .sort();
+    const ligam = quemCasa(/\boverload\s*:\s*true\b/);
     expect(
       ligam,
       "só o caminho do radar tolera 503; geração de clientes segue propagando o erro na hora"

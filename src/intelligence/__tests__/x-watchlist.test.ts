@@ -10,8 +10,9 @@
 // video_url, os sinais da leitura e — o que NÃO pode mudar — a pauta de
 // comentários e a leitura com as flags nos valores de antes.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { quemCasa } from "../../__tests__/codigo-do-motor.js";
 import {
   mapFxTimeline,
   pickXVideoVariantUrl,
@@ -1288,7 +1289,7 @@ describe("Fase 14 (1a) — varredura do radar e ponte Agent-Reach leem com a ré
 // é alcançável por tasks que rodam para o dono do radar. O contrato abaixo é
 // ESTÁTICO (lê os arquivos de verdade, no padrão do M-224/M-239): se alguém
 // ligar a leitura do X num caminho de cliente, o teste reprova.
-describe("Fase 14 (1a) — escopo: a leitura do X do motor é só da conta do dono", () => {
+describe("Fase 14 (1a) — escopo: a leitura do X do motor é só da conta do dono", { timeout: 30_000 }, () => {
   const RAIZ = process.cwd();
   const ler = (rel: string) => readFileSync(join(RAIZ, rel), "utf8");
   /** O arquivo sem as linhas que são só comentário (citar o leitor num comentário não é usá-lo). */
@@ -1577,24 +1578,9 @@ describe("Fase 14 (1a) — escopo: a leitura do X do motor é só da conta do do
   });
 
   it("as flags novas só são lidas no leitor (a régua de vídeo do X não vaza para outra fonte)", () => {
-    const leem: string[] = [];
-    const varrer = (dir: string) => {
-      for (const nome of readdirSync(join(RAIZ, dir))) {
-        if (nome === "node_modules" || nome === "__tests__") continue;
-        const rel = `${dir}/${nome}`;
-        if (statSync(join(RAIZ, rel)).isDirectory()) varrer(rel);
-        else if (
-          nome.endsWith(".ts") &&
-          !nome.endsWith(".test.ts") &&
-          /VIRAL_X_VIDEO_/.test(codigo(rel))
-        ) {
-          leem.push(rel);
-        }
-      }
-    };
-    varrer("src");
-    varrer("trigger");
-    expect(leem).toEqual(["src/intelligence/x-watchlist.ts"]);
+    // A varredura de src/ e trigger/ é a de src/__tests__/codigo-do-motor.ts
+    // (revisão da integração do master na Etapa 3, 03/12/2026).
+    expect(quemCasa(/VIRAL_X_VIDEO_/)).toEqual(["src/intelligence/x-watchlist.ts"]);
   });
 
   it(".env.example documenta as quatro flags com o default (só nomes e números)", () => {
