@@ -4,7 +4,7 @@ milestone: fase-14
 milestone_name: — Fase 14, varredura contínua e vídeo que se entende (plano aprovado pelo dono em 01/12/2026)
 status: Etapas 0, 1 e 2 em produção; Etapa 3 com o código no ar e as flags desligadas, aguardando o OK do dono nas amostras; Etapa 4 pendente
 stopped_at: Etapa 3 (3a–3d) integrada com o master (89a2931) e no ar em 03/12/2026 no robô 20261203.2, com TWEET_REEL_LAYOUT/HOOK_STYLE/COLD_OPEN nos defaults (reel igual ao v1). Amostras enviadas ao dono em 03/12 (idênticas, byte a byte, às refeitas depois da integração). W-71 no ar (painel). Falta o OK do dono para ligar as 3 flags.
-last_updated: "2026-12-03T05:20:00.000Z"
+last_updated: "2026-12-03T11:50:00.000Z"
 last_activity: 2026-12-03
 progress:
   # contado por etapa da Fase 14 (0 a 4); o detalhe por item está na 14-ESPEC
@@ -80,6 +80,19 @@ Só a conta do dono (`VIRAL_RADAR_USER_ID`, regime `X_TRENDS_ONLY`): M-241 a M-2
 6. **Primeiras montagens na 20261203.2 (flags da Etapa 3 desligadas):** o reel tem de sair como na 20261203.1 (v1); conferência agendada pela sessão para 03/12 às 08h23 de Brasília.
 7. **Depois de ligar as 3 flags:** a primeira montagem da fila automática com título grande, legenda abaixo do vídeo, `[Editor de montagem] Abertura no resultado` quando houver corte e o card final v2.
 
+**Conferido em 03/12 (08h23 de Brasília, só leitura):**
+- Itens 1–3, 5 e 6 conferidos (nenhum 429 nem sobrecarga do Gemini nas execuções do dia): completa das 05:30 com 23 de 25 contas em 164 s (60 candidatos; @xai deu 500 e @mreflow 404); juiz com classe e nota, 8 reprovados gravados como dispensados.
+- Nas montagens das 06:00 e na das 08:00, todas na 20261203.2:
+  - a releitura do post (1g) achou os quatro no ar, com 10,8 a 33,5 h de idade;
+  - o detector de fala mediu 44 s e 31 s de fala (legenda de 20 e de 12 telas), 0 s num clipe e um clipe sem faixa de áudio;
+  - a conferência visual em `shadow` gravou a classe dos quatro;
+  - o reel saiu no v1 (quadro conferido: título do overlay e "Leia a legenda"); nenhuma `TWEET_REEL_*` nas variáveis de produção.
+- Guarda das 08:00: achou 2 de 3 posts, replanejou e repôs a vaga sem aviso nem espera cobrada. As duas tasks da guarda somaram 0,9 s de execução; em 01/12, na versão antiga, foram 481 s.
+- Item 4: só o dono tem conta de rede social conectada e nenhuma linha de outra conta entrou no radar.
+- Os 3 posts do dia estão aprovados (15h, 18h e 21h), com legenda do post de verdade.
+- Achados: M-269 (legenda queimada sem acentos no reel do Zapier) e M-270 (clipe de 8 s escolhido pela fila e recusado pela montagem; a guarda cobriu).
+- Dado para o M-255: a conferência visual classificou como anúncio de empresa ou para programador 3 dos 4 clipes que o juiz de texto aprovou.
+
 ---
 
 ## Só o dono pode fazer
@@ -100,6 +113,8 @@ Pendências antigas, não conferidas nesta etapa: revisão jurídica de `/privac
 - **Pauta de comentários (M-265, P2):** redescobre perfis a cada execução quando nenhum perfil é aprovado — gasta à toa uma chamada por pauta ao `MARKET_INTEL_MODEL` (default `gemini-2.5-flash-lite`, com busca).
 - **Leitura do X do datacenter:** antes do 1b, 11 de 18 contas falhavam. Em produção, em 02/12: varredura completa com 19 de 25 contas lidas em 179 s e rodízio com 19 de 24 em 141 s, 2 recuperadas na 2ª passada em cada uma; as que ficam sem leitura entram primeiro na seguinte.
 - **Legenda queimada fora do tempo sem detecção (M-268, P1):** a resposta do Gemini pode atrasar as telas ~5 s e pular frases dentro de um trecho contínuo de fala; achado na revisão do 3d (mesmo clipe e mesmo prompt, no tempo num dia e fora no outro). A produção não confere; as saídas medidas estão na 14-ESPEC (revisão do 3d).
+- **Legenda queimada sem acentos (M-269, P1):** em 03/12 o Gemini devolveu a tradução do reel do Zapier inteira sem acento (o do Fish Audio, no mesmo dia, veio acentuado); o prompt não pede acentuação e nada confere o texto antes de queimar.
+- **Clipe curto demais na fila (M-270, P2):** o radar aceita vídeo de 6 s e a montagem recusa abaixo de 10 s; em 03/12 um clipe de 8 s tomou a vaga das 18h e só a guarda das 08:00 a repôs.
 - **W-71 resolvido em 03/12:** as server actions do `/radar` (`addManualCandidate`, `buildViralReel`, `buildTweetPrint`) recusam quem não é dono antes de qualquer efeito; nenhum candidato de outra conta existia em produção.
 - **Custo do Trigger.dev:** projeção de US$ 3 a 3,70/mês dos US$ 5 gratuitos com 6 varreduras e 3 vídeos por dia (medir o real pela API).
 
@@ -115,4 +130,4 @@ Pendências antigas, não conferidas nesta etapa: revisão jurídica de `/privac
 - **Ambiente:** `web/lib/admin.ts` aparece modificado só por fim de linha — nunca commitar; `web/` tem um `.git` aninhado obsoleto — todo git pela raiz.
 - **Dívida de documentação:** M-217…M-239 e W-45…W-68 seguem no §4 de `docs/MELHORIAS.md` como "aguardando deploy", embora o `master` que os contém esteja em produção — conferir a data em que foram ao ar e movê-los para o §7, junto com as demais linhas "codado/aguardando deploy" do §4. Prazo: fechamento da Fase 14 (exceção ao teto de ~80 registrada no histórico do MELHORIAS).
 
-**Próxima ação:** esperar o OK do dono nas amostras; com o OK, ligar as 3 flags nas variáveis de produção do Trigger.dev (sem deploy) e conferir a primeira montagem (item 7). Em seguida, M-268 (sincronia da legenda queimada) e a Etapa 4. Enquanto isso, conferir os itens 1–6 nas execuções de produção.
+**Próxima ação:** esperar o OK do dono nas amostras; com o OK, ligar as 3 flags nas variáveis de produção do Trigger.dev (sem deploy) e conferir a primeira montagem (item 7). Correções propostas ao dono em 03/12: M-269 (acentos da legenda) e M-270 (piso de duração). Em seguida, M-268 (sincronia da legenda queimada) e a Etapa 4.
