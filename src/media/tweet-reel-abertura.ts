@@ -13,7 +13,12 @@
  * QUANDO CORTA (decidirAbertura, PURA) — todas as condições:
  *   • a conferência apontou um quadro do resultado que NÃO é o da abertura
  *     (quadro 0 = o resultado já abre o vídeo: sem corte);
- *   • o quadro está nos primeiros 40% do trecho que vira reel;
+ *   • o corte só tira a ABERTURA: o quadro está até os 5 s do clipe — no X, o
+ *     2º quadro da conferência, o keyframe de ~3 s — e nos primeiros 40% do
+ *     trecho que vira reel. O juiz aponta o PRIMEIRO quadro do resultado MAIS
+ *     FORTE, não o fim de uma introdução, e depois do quadro de ~3 s o
+ *     seguinte já vem entre 6 e 27 s: um corte maior tiraria trecho que o juiz
+ *     não viu (revisão do 3c);
  *   • há a medida do detector de fala local (item 2b). Se o instante cai no
  *     meio de um trecho de fala, o início recua até 1,5 s, para o começo do
  *     trecho (com 0,2 s de folga, para não comer a primeira sílaba); se a fala
@@ -32,9 +37,11 @@
  *
  * O RESTO ANDA JUNTO: as telas de legenda (em segundos do clipe) voltam
  * `startAt` segundos — a que ficaria antes do novo início some, a que o
- * atravessa é encurtada (deslocarTelas); o card final segue ancorado no fim do
- * reel; a capa sai logo depois do resultado (capaDaAbertura), em vez de a 15%
- * do vídeo.
+ * atravessa é encurtada, e some se a fala dela ficou antes do corte
+ * (deslocarTelas); o card final segue ancorado no fim do reel; a capa sai logo
+ * depois do resultado (capaDaAbertura), em vez de a 15% do vídeo; o card
+ * pendente ganha um aviso informativo (notaDaAbertura), como o do corte no
+ * teto (M-164): o corte da abertura também não é surpresa.
  *
  * Só a fila automática da conta do dono (aberturaNoResultadoNaMontagem): o
  * clique manual do /radar mantém o vídeo que o humano escolheu, inteiro, e
@@ -50,7 +57,17 @@ import type { RadarClipOutcome } from "../generation/visual-qa.js";
 import type { SpeechSegment } from "./speech-check.js";
 import type { LegendaVeredito, SubtitleCue } from "./tweet-reel-subtitles.js";
 
-/** O quadro do resultado tem de estar nos primeiros 40% do trecho que vira reel. */
+/**
+ * O resultado tem de aparecer até este instante do clipe (s): o corte só tira
+ * a ABERTURA. No X é o 2º quadro da conferência (o keyframe de ~3 s); o
+ * seguinte já vem entre 6 e 27 s, e o que fica entre dois quadros sumiria sem
+ * o juiz ter visto. Revisão do 3c, nos reels do backtest do 2c: os cortes de
+ * 3 s tiraram fade preto, círculo desfocado e cartela; os de 15 e 21 s, uma
+ * máquina que já abria funcionando (e316969e) e a cartela que explicava a
+ * tela de um aplicativo (48ef9d95). Corte maior só com o OK do fundador (3d).
+ */
+export const ABERTURA_RESULTADO_MAXIMO = 5;
+/** Segundo limite: o quadro do resultado nos primeiros 40% do trecho que vira reel. */
 export const ABERTURA_FRACAO_MAXIMA = 0.4;
 /** Recuo máximo antes do resultado para não partir uma fala (s). */
 export const ABERTURA_RECUO_MAXIMO = 1.5;
@@ -177,6 +194,11 @@ export function decidirAbertura(
   if (pedido.quadroDoResultado === 0 || r <= 0) {
     return semCorte("o resultado já está na abertura do vídeo");
   }
+  if (r > ABERTURA_RESULTADO_MAXIMO + EPS) {
+    return semCorte(
+      `o resultado aparece aos ${seg(r)}, depois da abertura (até ${seg(ABERTURA_RESULTADO_MAXIMO)}): o quadro aponta o resultado mais forte, não o fim de uma introdução, e o corte tiraria trecho que a conferência não viu`
+    );
+  }
   const duracao = clipe.duracaoDaFonte;
   if (typeof duracao !== "number" || !Number.isFinite(duracao) || duracao <= 0) {
     return semCorte("a duração do clipe é desconhecida");
@@ -275,15 +297,29 @@ export function pedidoDeAbertura(
  * antes do novo início some; a que o atravessa é encurtada — e some se ficaria
  * menos de ABERTURA_TELA_MINIMA na tela. `startAt` 0 ou inválido devolve as
  * telas como vieram.
+ *
+ * Revisão do 3c — com os trechos do detector de fala (`trechos`, os mesmos do
+ * pedido), a tela que atravessa o início só fica se alguma fala medida cai no
+ * pedaço dela que fica no reel. O corte nunca cai dentro de uma fala medida,
+ * e o Gemini marca a tela com atraso (mediana de 0,8 a 1,7 s, medida no
+ * 2a/2d): sem fala depois do corte, a tela é a da frase que ficou ANTES dele,
+ * e o reel abriria com ela sem o áudio. Fala logo depois do corte (a tela que
+ * o Gemini adiantou, ou o recuo para o começo da fala) mantém a tela.
  */
-export function deslocarTelas(telas: readonly SubtitleCue[], startAt: number): SubtitleCue[] {
+export function deslocarTelas(
+  telas: readonly SubtitleCue[],
+  startAt: number,
+  trechos?: readonly SpeechSegment[] | null
+): SubtitleCue[] {
   if (!(Number.isFinite(startAt) && startAt > 0)) return [...telas];
+  const falas = Array.isArray(trechos) ? trechosUnidos(trechos) : null;
   const saida: SubtitleCue[] = [];
   for (const tela of telas) {
     if (tela.end <= startAt) continue;
     const atravessa = tela.start < startAt;
     const end = arred(tela.end - startAt);
     if (atravessa && end < ABERTURA_TELA_MINIMA) continue;
+    if (atravessa && falas && !falas.some((t) => t.start < tela.end && t.end > startAt)) continue;
     saida.push({ ...tela, start: atravessa ? 0 : arred(tela.start - startAt), end });
   }
   return saida;
@@ -322,6 +358,22 @@ export function duracaoDoReel(reel: ReelMontado): number | null {
 export function capaDaAbertura(abertura: AberturaDecidida | null | undefined): number | undefined {
   if (!abertura?.corta) return undefined;
   return arred(abertura.recuo + CAPA_DEPOIS_DO_RESULTADO);
+}
+
+/**
+ * PURA — revisão do 3c: o aviso do card (quality_notes) quando o reel não
+ * começa no início do clipe. Informativo, como os do corte no teto (M-164) e
+ * do reel curto (M-196): o painel mostra toda nota "[Editor" no card pendente;
+ * com o post já 'approved' ela só fica registrada (o publish-approved não
+ * segura post por nota). null = sem corte.
+ */
+export function notaDaAbertura(abertura: AberturaDecidida | null | undefined): string | null {
+  if (!abertura?.corta) return null;
+  const onde =
+    abertura.recuo > 0
+      ? `${seg(abertura.recuo)} antes do resultado que a conferência visual viu (aos ${seg(abertura.resultadoEmSegundos)}), no início de uma fala`
+      : "no resultado que a conferência visual viu";
+  return `[Editor de montagem] Abertura no resultado: o reel começa aos ${seg(abertura.startAt)} do clipe, ${onde} — o começo do clipe ficou de fora. Assista à prévia antes de aprovar; se faltar contexto, descarte.`;
 }
 
 /** PURA — a decisão numa linha, para o log da montagem. */

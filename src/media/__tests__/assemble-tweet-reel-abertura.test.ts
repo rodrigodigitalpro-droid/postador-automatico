@@ -14,7 +14,8 @@
 //     resultado da conferência e os trechos de fala do detector); clique
 //     manual do /radar e conta de cliente não mandam;
 //   • com o corte, a duração gravada, a capa, o Story e o aviso de reel curto
-//     seguem o reel cortado — e a decisão vai para o log.
+//     seguem o reel cortado — e a decisão vai para o log e, como aviso
+//     informativo, para o card (revisão do 3c: o corte não é surpresa).
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 // ---- vi.hoisted: estado e mocks ANTES do hoisting de vi.mock ----
@@ -167,23 +168,23 @@ const REVIEW: RadarClipReview = {
   entende_so_pela_imagem: true,
   apelo_visual: 8,
   classe: "demo-visual",
-  quadro_do_resultado: 2,
+  quadro_do_resultado: 1,
   motivo: "Um carro vermelho fazendo a curva sozinho.",
   modelo: "gemini-2.5-flash-lite",
 };
-/** A conferência viu o resultado no 3º quadro, aos 12 s do clipe. */
-const CONFERIDO: RadarClipOutcome = { kind: "conferido", review: REVIEW, resultadoEmSegundos: 12 };
+/** A conferência viu o resultado no 2º quadro, aos 3 s do clipe (o keyframe seguinte no X). */
+const CONFERIDO: RadarClipOutcome = { kind: "conferido", review: REVIEW, resultadoEmSegundos: 3 };
 const TRECHOS = [
-  { start: 1.2, end: 6.4 },
-  { start: 11.4, end: 15 },
+  { start: 0.3, end: 1.2 },
+  { start: 2.2, end: 6.4 },
 ];
-const TELAS = [{ start: 1.2, end: 6.4, lines: ["Olha o que ele faz"] }];
+const TELAS = [{ start: 2.2, end: 6.4, lines: ["Olha o que ele faz"] }];
 const LEGENDA_COM_FALA: LegendaVeredito = {
   kind: "legendas",
   cues: TELAS,
   fala: {
     classe: "fala",
-    medida: { speechSeconds: 8.8, ratio: 0.22, longestRun: 5.2, pMax: 1, segments: TRECHOS },
+    medida: { speechSeconds: 5.1, ratio: 0.13, longestRun: 4.2, pMax: 1, segments: TRECHOS },
   },
 };
 const RESULTADO_DO_MONTADOR = {
@@ -193,13 +194,13 @@ const RESULTADO_DO_MONTADOR = {
   maxSeconds: 300,
   short: false,
 };
-/** O que o montador decidiu: começa aos 11,2 s (o início da fala, com a folga). */
+/** O que o montador decidiu: começa aos 2,0 s (o início da fala, com a folga). */
 const CORTE: AberturaDecidida = {
   corta: true,
-  startAt: 11.2,
-  resultadoEmSegundos: 12,
-  recuo: 0.8,
-  motivo: "o reel começa aos 11,2 s do clipe, 0,8 s antes do resultado (aos 12,0 s), no início da fala",
+  startAt: 2,
+  resultadoEmSegundos: 3,
+  recuo: 1,
+  motivo: "o reel começa aos 2,0 s do clipe, 1,0 s antes do resultado (aos 3,0 s), no início da fala",
 };
 
 const logs = () =>
@@ -296,6 +297,7 @@ function esperarMontagemDeSempre() {
   expect(mockCapa.mock.calls[0][2]).toBeUndefined();
   expect(mockStory.mock.calls[0][2]).toBe(40);
   expect(banco.publicacoes[0].durationSeconds).toBe(40);
+  expect(banco.publicacoes[0].qualityNotes).toBeNull();
   expect(logs().some((l) => l.includes("(3c)"))).toBe(false);
 }
 
@@ -324,31 +326,46 @@ describe("fase 14 (3c) — TWEET_REEL_COLD_OPEN=on", () => {
   it("dono, fila automática: o montador recebe o quadro do resultado e os trechos de fala", async () => {
     expect((await run(AUTOMATICO)).ok).toBe(true);
     expect(parametrosDoMontador().abertura).toEqual({
-      resultadoEmSegundos: 12,
-      quadroDoResultado: 2,
+      resultadoEmSegundos: 3,
+      quadroDoResultado: 1,
       trechosDoDetector: TRECHOS,
     });
     // as telas continuam em segundos do clipe: quem desloca é o montador
     expect(parametrosDoMontador().subtitles).toEqual(TELAS);
   });
 
-  it("o montador cortou: duração gravada, capa, Story e log seguem o reel cortado", async () => {
+  it("o montador cortou: duração gravada, capa, Story, log e o aviso do card seguem o reel cortado", async () => {
     mockBuild.mockResolvedValue({ ...RESULTADO_DO_MONTADOR, abertura: CORTE });
     expect((await run(AUTOMATICO)).ok).toBe(true);
-    // 40 s de clipe a partir de 11,2 s: 28,8 s de reel, o fim é o mesmo
-    expect(banco.publicacoes[0].durationSeconds).toBe(28.8);
-    expect(mockCapa.mock.calls[0][1]).toBe(28.8);
-    // a capa logo depois do resultado: 0,8 s de recuo + 0,6 s
-    expect(mockCapa.mock.calls[0][2]).toBe(1.4);
+    // 40 s de clipe a partir de 2 s: 38 s de reel, o fim é o mesmo
+    expect(banco.publicacoes[0].durationSeconds).toBe(38);
+    expect(mockCapa.mock.calls[0][1]).toBe(38);
+    // a capa logo depois do resultado: 1 s de recuo + 0,6 s
+    expect(mockCapa.mock.calls[0][2]).toBe(1.6);
     expect(banco.publicacoes[0].coverUrl).toMatch(/cover/);
-    expect(mockStory.mock.calls[0][2]).toBe(28.8);
+    expect(mockStory.mock.calls[0][2]).toBe(38);
     expect(logs()).toContain(
-      "[assemble-tweet-reel] fase 14 (3c): abertura no resultado — o reel começa aos 11,2 s do clipe, 0,8 s antes do resultado (aos 12,0 s), no início da fala"
+      "[assemble-tweet-reel] fase 14 (3c): abertura no resultado — o reel começa aos 2,0 s do clipe, 1,0 s antes do resultado (aos 3,0 s), no início da fala"
     );
-    expect(banco.publicacoes[0].qualityNotes).toBeNull();
+    // Revisão do 3c — o corte da abertura não é surpresa no card (M-164):
+    // aviso informativo, com o prefixo que o painel mostra no card pendente.
+    expect(banco.publicacoes[0].qualityNotes).toBe(
+      "[Editor de montagem] Abertura no resultado: o reel começa aos 2,0 s do clipe, 1,0 s antes do resultado que a conferência visual viu (aos 3,0 s), no início de uma fala — o começo do clipe ficou de fora. Assista à prévia antes de aprovar; se faltar contexto, descarte."
+    );
+    // informativo: a publicação sai com o status que o piloto pediu
+    expect(banco.publicacoes[0].status).toBe("approved");
   });
 
-  it("o montador não cortou: a montagem de sempre, com o motivo no log", async () => {
+  it("modo revisão do dono (requestedStatus 'pending'): o card pendente traz o aviso do corte", async () => {
+    mockBuild.mockResolvedValue({ ...RESULTADO_DO_MONTADOR, abertura: CORTE });
+    expect((await run({ ...AUTOMATICO, requestedStatus: "pending" })).ok).toBe(true);
+    expect(banco.publicacoes[0].status).toBe("pending");
+    expect(banco.publicacoes[0].qualityNotes).toMatch(
+      /^\[Editor de montagem\] Abertura no resultado: o reel começa aos 2,0 s do clipe/
+    );
+  });
+
+  it("o montador não cortou: a montagem de sempre, com o motivo no log e sem aviso no card", async () => {
     mockBuild.mockResolvedValue({
       ...RESULTADO_DO_MONTADOR,
       abertura: { corta: false, motivo: "o resultado já está na abertura do vídeo" },
@@ -360,16 +377,27 @@ describe("fase 14 (3c) — TWEET_REEL_COLD_OPEN=on", () => {
     expect(logs()).toContain(
       "[assemble-tweet-reel] fase 14 (3c): abertura de sempre — o resultado já está na abertura do vídeo"
     );
+    expect(banco.publicacoes[0].qualityNotes).toBeNull();
   });
 
-  it("reel cortado abaixo de 35 s: o aviso de curto traz a duração do reel, não a do clipe", async () => {
+  it("reel cortado abaixo de 35 s: o aviso de curto traz a duração do reel, não a do clipe, e vem antes do da abertura", async () => {
     mockBuild.mockResolvedValue({
       ...RESULTADO_DO_MONTADOR,
+      sourceSeconds: 37,
       short: true,
-      abertura: { ...CORTE, startAt: 8.6, recuo: 0 },
+      abertura: {
+        corta: true,
+        startAt: 3,
+        resultadoEmSegundos: 3,
+        recuo: 0,
+        motivo: "o reel começa aos 3,0 s do clipe, no resultado",
+      },
     });
     expect((await run(AUTOMATICO)).ok).toBe(true);
-    expect(banco.publicacoes[0].qualityNotes).toContain("O reel tem ~31s");
+    const notas = String(banco.publicacoes[0].qualityNotes).split("\n\n");
+    expect(notas).toHaveLength(2);
+    expect(notas[0]).toContain("O reel tem ~34s");
+    expect(notas[1]).toMatch(/^\[Editor de montagem\] Abertura no resultado: o reel começa aos 3,0 s do clipe, no resultado/);
   });
 
   it("sem a conferência (RADAR_CLIP_CHECK=off): o pedido vai sem quadro do resultado", async () => {

@@ -37,6 +37,7 @@ import { detectSpeech, extractTranscriptionAudio, type SubtitleCue } from "../tw
 import { probeMedia } from "../media-probe.js";
 import { extractCoverFromVideo } from "../video-cover.js";
 import {
+  ABERTURA_RESULTADO_MAXIMO,
   capaDaAbertura,
   decidirAbertura,
   duracaoDoReel,
@@ -230,13 +231,19 @@ describe("fase 14 (3c) — abertura no resultado nos reels do backtest do 2c", (
     // recuo com o ffmpeg e o detector reais, um quadro do resultado SIMULADO
     // 1 s depois do começo de um trecho de fala: o reel tem de começar 0,2 s
     // antes da fala — e o detector, rodando no áudio do reel montado, tem de
-    // ouvir a fala começar aí, não no meio.
+    // ouvir a fala começar aí, não no meio. Revisão do 3c — o quadro simulado
+    // também fica na abertura (até ABERTURA_RESULTADO_MAXIMO), e o trecho é
+    // curto (até 6 s) para o detector medir o fim dele no reel com a folga.
     const comFala = medidas
       .filter((m) => (process.env.AMOSTRA_3C_FALA ? m.id === process.env.AMOSTRA_3C_FALA : true))
       .flatMap((m) =>
         (m.trechos ?? [])
           .filter(
-            (t) => t.start >= 3 && t.end - t.start >= 2 && t.start + 1 <= 0.4 * Math.min(m.duracao ?? 0, TETO)
+            (t) =>
+              t.start >= 3 &&
+              t.end - t.start >= 2 &&
+              t.end - t.start <= 6 &&
+              t.start + 1 <= Math.min(ABERTURA_RESULTADO_MAXIMO, 0.4 * Math.min(m.duracao ?? 0, TETO))
           )
           .map((t) => ({ m, t }))
       )[0];

@@ -10,7 +10,10 @@
 //   • o FIM nunca é cortado (M-164): o teto `-t` desconta o início, `-shortest`
 //     e o `shortest=1` do overlay terminam o reel junto com o clipe — a duração
 //     final é min(fonte, teto) − início, e o card final fica no fim do clipe;
-//   • legendas no mesmo deslocamento (as de antes do início somem);
+//   • legendas no mesmo deslocamento (as de antes do início somem; a que
+//     atravessa o início fica só com fala medida depois do corte);
+//   • o corte só tira a abertura (revisão do 3c): resultado depois dos 5 s não
+//     corta;
 //   • sem pedido, com pedido que não corta, ou com `startAt` ausente/0/inválido:
 //     o comando de antes, byte a byte.
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -54,13 +57,20 @@ const AUDIO = "/tmp/audio-3c.m4a";
 const PERGUNTA = "Claude ou ChatGPT pra isso?";
 /** Telas em segundos do CLIPE (o que a legenda entrega ao montador). */
 const TELAS: SubtitleCue[] = [
-  { start: 0.5, end: 3, lines: ["Oi, pessoal, hoje eu"] },
-  { start: 3, end: 5, lines: ["vou mostrar uma coisa"] },
+  { start: 0.4, end: 2, lines: ["Oi, pessoal, hoje eu"] },
+  { start: 2, end: 4.5, lines: ["vou mostrar uma coisa"] },
   { start: 8, end: 12, lines: ["Olha o carro fazendo a curva"] },
   { start: 20, end: 24, lines: ["e ninguém está dirigindo."] },
 ];
-/** O resultado no 3º quadro, aos 8,6 s, sem fala no instante. */
-const PEDIDO: PedidoDeAbertura = { resultadoEmSegundos: 8.6, quadroDoResultado: 2, trechosDoDetector: [] };
+/** A fala que o detector mediu (a 2ª tela, o Gemini adiantou: a fala dela começa aos 3,3 s). */
+const FALA = [
+  { start: 0.4, end: 1.9 },
+  { start: 3.3, end: 4.4 },
+  { start: 8.1, end: 11.8 },
+  { start: 20.1, end: 23.6 },
+];
+/** O resultado no 2º quadro, aos 3 s (o keyframe seguinte no X), em silêncio. */
+const PEDIDO: PedidoDeAbertura = { resultadoEmSegundos: 3, quadroDoResultado: 1, trechosDoDetector: FALA };
 
 beforeEach(() => {
   chamadas.length = 0;
@@ -164,7 +174,7 @@ describe("fase 14 (3c) — buildTweetReelArgs com startAt", () => {
 });
 
 describe("fase 14 (3c) — buildTweetReel com o pedido de abertura", () => {
-  it("corta aos 8,6 s: -ss no clipe, legendas e card final no mesmo deslocamento, e o reel termina no fim do clipe", async () => {
+  it("corta aos 3 s: -ss no clipe, legendas e card final no mesmo deslocamento, e o reel termina no fim do clipe", async () => {
     const r = await buildTweetReel({
       videoPath: CLIPE,
       overlayPng: Buffer.from("png-do-overlay"),
@@ -175,10 +185,10 @@ describe("fase 14 (3c) — buildTweetReel com o pedido de abertura", () => {
     });
     expect(r.abertura).toEqual({
       corta: true,
-      startAt: 8.6,
-      resultadoEmSegundos: 8.6,
+      startAt: 3,
+      resultadoEmSegundos: 3,
       recuo: 0,
-      motivo: "o reel começa aos 8,6 s do clipe, no resultado",
+      motivo: "o reel começa aos 3,0 s do clipe, no resultado",
     });
 
     const args = comandoDaMontagem();
@@ -188,31 +198,54 @@ describe("fase 14 (3c) — buildTweetReel com o pedido de abertura", () => {
         ...BASE,
         overlayPath: overlayDe(args),
         out: args[args.length - 1],
-        subtitlesFilter: buildSubtitleDrawtext(deslocarTelas(TELAS, 8.6), fonte),
-        endCardFilter: buildEndCardDrawtext(PERGUNTA, 40 - 8.6, fonte),
-        startAt: 8.6,
+        subtitlesFilter: buildSubtitleDrawtext(deslocarTelas(TELAS, 3, FALA), fonte),
+        endCardFilter: buildEndCardDrawtext(PERGUNTA, 40 - 3, fonte),
+        startAt: 3,
       })
     );
-    expect(buscas(args)).toEqual([{ em: "8.6", entrada: CLIPE }]);
+    expect(buscas(args)).toEqual([{ em: "3", entrada: CLIPE }]);
 
     const filtro = valorDe(args, "-filter_complex");
-    // as duas telas de antes do corte somem; a que atravessa vira 0–3,4 s; a seguinte vem 8,6 s antes
+    // a tela de antes do corte some; a que atravessa (com a fala dela depois
+    // do corte) vira 0–1,5 s; a seguinte vem 3 s antes
     expect(filtro).not.toContain("Oi, pessoal");
-    expect(filtro).not.toContain("vou mostrar");
-    expect(filtro).toContain("between(t\\,0\\,3.4)");
-    expect(filtro).toContain("between(t\\,11.4\\,15.4)");
+    expect(filtro).toContain("vou mostrar");
+    expect(filtro).toContain("between(t\\,0\\,1.5)");
+    expect(filtro).toContain("between(t\\,5\\,9)");
 
-    // O FIM: o clipe de 40 s começa aos 8,6 s e vai até o fim → 31,4 s de reel.
+    // O FIM: o clipe de 40 s começa aos 3 s e vai até o fim → 37 s de reel.
     const duracao = duracaoDoReel(r);
-    expect(duracao).toBe(40 - 8.6);
+    expect(duracao).toBe(40 - 3);
     // nada corta antes do fim do clipe: o teto passa dele, e o reel acaba com o clipe
-    expect(Number(valorDe(args, "-t"))).toBe(300 - 8.6);
+    expect(Number(valorDe(args, "-t"))).toBe(300 - 3);
     expect(Number(valorDe(args, "-t"))).toBeGreaterThan(duracao!);
     expect(args).toContain("-shortest");
     expect(filtro).toContain(":shortest=1[bg]");
     // o card final continua nos últimos 2 s do reel (somem 0,3 s antes do fim)
-    expect(filtro).toContain("between(t\\,29.1\\,31.1)");
+    expect(filtro).toContain("between(t\\,34.7\\,36.7)");
     expect(r.trimmed).toBe(false);
+  });
+
+  it("revisão do 3c: a tela que atravessa o início com a fala dela ANTES do corte some (o Gemini atrasou)", async () => {
+    // Fala de 2,2 a 2,9 s, o resultado aos 3 s em silêncio e a tela da fala,
+    // atrasada, de 2 a 4,5 s: o reel abriria 1,5 s com a frase sem o áudio.
+    const fala = [
+      { start: 0.4, end: 1.9 },
+      { start: 2.2, end: 2.9 },
+      { start: 8.1, end: 11.8 },
+    ];
+    const r = await buildTweetReel({
+      videoPath: CLIPE,
+      overlayPng: Buffer.from("png-do-overlay"),
+      jobId: "builder-3c-tela-atrasada",
+      subtitles: TELAS,
+      abertura: { ...PEDIDO, trechosDoDetector: fala },
+    });
+    expect(r.abertura).toMatchObject({ corta: true, startAt: 3, recuo: 0 });
+    const filtro = valorDe(comandoDaMontagem(), "-filter_complex");
+    expect(filtro).not.toContain("Oi, pessoal");
+    expect(filtro).not.toContain("vou mostrar");
+    expect(filtro).toContain("between(t\\,5\\,9)");
   });
 
   it("recuo para o começo da fala: o -ss é o do início da fala, não o do resultado", async () => {
@@ -220,11 +253,11 @@ describe("fase 14 (3c) — buildTweetReel com o pedido de abertura", () => {
       videoPath: CLIPE,
       overlayPng: Buffer.from("png-do-overlay"),
       jobId: "builder-3c-fala",
-      abertura: { ...PEDIDO, trechosDoDetector: [{ start: 7.6, end: 12 }] },
+      abertura: { ...PEDIDO, trechosDoDetector: [{ start: 2, end: 6 }] },
     });
-    expect(r.abertura).toMatchObject({ corta: true, startAt: 7.4, recuo: 1.2 });
-    expect(buscas(comandoDaMontagem())).toEqual([{ em: "7.4", entrada: CLIPE }]);
-    expect(duracaoDoReel(r)).toBe(32.6);
+    expect(r.abertura).toMatchObject({ corta: true, startAt: 1.8, recuo: 1.2 });
+    expect(buscas(comandoDaMontagem())).toEqual([{ em: "1.8", entrada: CLIPE }]);
+    expect(duracaoDoReel(r)).toBe(38.2);
   });
 
   it("áudio separado (DASH): vídeo e áudio buscam o mesmo instante", async () => {
@@ -236,8 +269,8 @@ describe("fase 14 (3c) — buildTweetReel com o pedido de abertura", () => {
       abertura: PEDIDO,
     });
     expect(buscas(comandoDaMontagem())).toEqual([
-      { em: "8.6", entrada: CLIPE },
-      { em: "8.6", entrada: AUDIO },
+      { em: "3", entrada: CLIPE },
+      { em: "3", entrada: AUDIO },
     ]);
   });
 
@@ -248,19 +281,20 @@ describe("fase 14 (3c) — buildTweetReel com o pedido de abertura", () => {
       overlayPng: Buffer.from("png-do-overlay"),
       jobId: "builder-3c-longo",
       endCardQuestion: PERGUNTA,
-      abertura: { ...PEDIDO, resultadoEmSegundos: 30 },
+      abertura: PEDIDO,
     });
-    expect(r.abertura).toMatchObject({ corta: true, startAt: 30 });
+    expect(r.abertura).toMatchObject({ corta: true, startAt: 3 });
     expect(r.trimmed).toBe(true);
     const args = comandoDaMontagem();
-    expect(valorDe(args, "-t")).toBe("270");
-    expect(duracaoDoReel(r)).toBe(270);
+    expect(valorDe(args, "-t")).toBe("297");
+    expect(duracaoDoReel(r)).toBe(297);
     // começo + duração = o teto: o fim de sempre
-    expect(30 + duracaoDoReel(r)!).toBe(300);
-    expect(valorDe(args, "-filter_complex")).toContain("between(t\\,267.7\\,269.7)");
+    expect(3 + duracaoDoReel(r)!).toBe(300);
+    expect(valorDe(args, "-filter_complex")).toContain("between(t\\,294.7\\,296.7)");
   });
 
-  it("reel cortado abaixo de 35 s: aviso de curto pela duração do reel (40 s de clipe não avisava)", async () => {
+  it("reel cortado abaixo de 35 s: aviso de curto pela duração do reel (37 s de clipe não avisava)", async () => {
+    sonda.duracao = "37.000000";
     const semAbertura = await buildTweetReel({
       videoPath: CLIPE,
       overlayPng: Buffer.from("png-do-overlay"),
@@ -273,13 +307,15 @@ describe("fase 14 (3c) — buildTweetReel com o pedido de abertura", () => {
       jobId: "builder-3c-curto",
       abertura: PEDIDO,
     });
+    expect(duracaoDoReel(comAbertura)).toBe(34);
     expect(comAbertura.short).toBe(true);
   });
 
   it.each([
     ["resultado na abertura (quadro 0)", { quadroDoResultado: 0, resultadoEmSegundos: 0 }, "o resultado já está na abertura do vídeo"],
     ["sem a medida de fala", { trechosDoDetector: null }, "sem a medida do detector de fala"],
-    ["resultado depois dos 40%", { resultadoEmSegundos: 16.5, quadroDoResultado: 3 }, "depois dos primeiros 40%"],
+    // revisão do 3c — o caso do e316969e: dentro dos 40% (16 s), mas depois da abertura
+    ["resultado depois da abertura (quadro 2 aos 15 s)", { resultadoEmSegundos: 15, quadroDoResultado: 2 }, "depois da abertura (até 5,0 s)"],
     ["sem conferência", { resultadoEmSegundos: null, quadroDoResultado: null }, "não apontou o quadro do resultado"],
   ] as const)("pedido que não corta (%s): o comando de antes, byte a byte", async (_n, mudanca, motivo) => {
     const r = await buildTweetReel({

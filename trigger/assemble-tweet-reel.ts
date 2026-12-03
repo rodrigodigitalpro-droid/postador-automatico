@@ -55,6 +55,7 @@ import {
   duracaoDoReel,
   formatarAbertura,
   inicioDoReel,
+  notaDaAbertura,
   pedidoDeAbertura,
 } from "../src/media/tweet-reel-abertura.js";
 // M-235 — legenda PT-BR queimada da fala do clipe (flag TWEET_REEL_SUBTITLES).
@@ -852,11 +853,15 @@ export const assembleTweetReel = task({
             (reelResult.sourceSeconds ?? 0) - inicioDoReel(reelResult)
           )}s — abaixo da faixa de 35-55s que a pesquisa de outliers mostrou performar. Publique só se o clipe se sustentar sozinho.`
         : null;
+      // Fase 14 (3c, revisão) — o corte da abertura também não é surpresa no
+      // card (M-164): aviso informativo, como os dois de cima. null sem corte.
+      const aberturaNote = notaDaAbertura(reelResult.abertura);
       // Fase 14 (2b, revisão) — o aviso da legenda vem primeiro: é o que decide
       // se o reel pode ir ao ar (só existe na montagem manual, sempre 'pending').
       // Fase 14 (2c) — o da conferência visual vem logo depois, pelo mesmo motivo.
       const qualityNote =
-        [legendaNote, clipeNote, trimNote, shortNote].filter(Boolean).join("\n\n") || null;
+        [legendaNote, clipeNote, trimNote, shortNote, aberturaNote].filter(Boolean).join("\n\n") ||
+        null;
 
       // ── Upload R2 ─────────────────────────────────────────────────────────
       const clientId = userId.replace(/[^a-zA-Z0-9_-]/g, "-");

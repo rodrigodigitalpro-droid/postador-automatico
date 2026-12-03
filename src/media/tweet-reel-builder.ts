@@ -451,8 +451,12 @@ export async function buildTweetReel(
     // M-235 — legenda PT-BR da fala (só quando o caller mandou telas).
     // Fase 14 (3a) — com a geometria v2, na faixa dela (abaixo do vídeo).
     // Fase 14 (3c) — com a abertura no resultado, as telas voltam `startAt`
-    // segundos (a que ficaria antes do novo início some).
-    const telas = startAt > 0 && subtitles ? deslocarTelas(subtitles, startAt) : subtitles;
+    // segundos (a que ficaria antes do novo início some). Revisão do 3c — a
+    // que atravessa o início sem fala medida depois do corte também some.
+    const telas =
+      startAt > 0 && subtitles
+        ? deslocarTelas(subtitles, startAt, params.abertura?.trechosDoDetector)
+        : subtitles;
     const subtitlesFilter =
       telas && telas.length > 0
         ? buildSubtitleDrawtext(telas, captionFontClause(), geometria?.legenda)
