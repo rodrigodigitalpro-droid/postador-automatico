@@ -10,12 +10,21 @@ import {
   endCardQuestionFromCaption,
   endCardWindow,
   endCardLineY,
+  linhasDoCardV2,
+  painelDoCardV2,
   tweetReelEndCardEnabled,
   END_CARD_SECONDS,
   END_CARD_TAIL_SECONDS,
 } from "../tweet-reel-end-card.js";
 import { extractClosedCtaText } from "../../generation/formula-guard.js";
-import { CARD_BOTTOM, SAFE_BOTTOM, SAFE_TOP } from "../tweet-reel-subtitles.js";
+import {
+  CARD_BOTTOM,
+  SAFE_BOTTOM,
+  SAFE_TOP,
+  balanceTwoLines,
+  wrapSubtitleLines,
+} from "../tweet-reel-subtitles.js";
+import { larguraDoTexto } from "../tweet-reel-layout.js";
 import { buildTweetReelArgs } from "../tweet-reel-builder.js";
 
 const ORIGINAL_FLAG = process.env.TWEET_REEL_END_CARD;
@@ -145,5 +154,88 @@ describe("M-237 — comando ffmpeg", () => {
   it("com legenda sem CTA fechada a tela não pergunta (filtro vazio)", () => {
     const q = endCardQuestionFromCaption(legenda("O que você acha disso?"));
     expect(buildEndCardDrawtext(q, 40, "")).toBe("");
+  });
+});
+
+// Fase 14 (3d) — nas amostras para o dono, o card v2 caiu em cima da cartela
+// de encerramento do próprio vídeo (o logotipo da Embo, o "HORIZON DRIVE" do
+// jogo) e as letras dela apareciam no vão entre as caixas de cada linha; e a
+// pergunta de 3 linhas deixava o "não?" sozinho. Na v2: um painel só e as
+// linhas repartidas por igual. A v1 não muda (tweet-reel-v1-identico.test.ts).
+describe("fase 14 (3d) — card final v2: linhas equilibradas e um painel só", () => {
+  const CARTAO = { centroY: 928, esquerda: 60, direita: 850 };
+
+  it("1 linha passa como está; 2 linhas = o balanceTwoLines de sempre", () => {
+    expect(linhasDoCardV2(["Claude ou ChatGPT?"])).toEqual(["Claude ou ChatGPT?"]);
+    const quebra = wrapSubtitleLines("Você testaria essa versão: sim ou não?", 28);
+    expect(quebra).toEqual(["Você testaria essa versão:", "sim ou não?"]);
+    expect(linhasDoCardV2(quebra)).toEqual(balanceTwoLines(quebra, 28));
+    expect(linhasDoCardV2(quebra)).toEqual(["Você testaria essa", "versão: sim ou não?"]);
+  });
+
+  it("3 linhas: a mais longa fica a mais curta possível, sem palavra sozinha no fim", () => {
+    const q = "Você usaria rascunho em 480p pra renderizar em 4K: sim ou não?";
+    const quebra = wrapSubtitleLines(q, 28);
+    expect(quebra).toEqual(["Você usaria rascunho em 480p", "pra renderizar em 4K: sim ou", "não?"]);
+    const linhas = linhasDoCardV2(quebra);
+    expect(linhas).toEqual(["Você usaria rascunho", "em 480p pra renderizar", "em 4K: sim ou não?"]);
+    expect(linhas.join(" ")).toBe(q);
+    expect(Math.max(...linhas.map((l) => l.length))).toBe(22);
+  });
+
+  it("nunca passa de 28 caracteres, nunca muda o número de linhas nem a ordem das palavras", () => {
+    const perguntas = [
+      "Você trocaria o editor que usa hoje por esse app novo ou não?",
+      "Você confiaria num robô pra cuidar da sua casa: sim ou não?",
+      "Qual você escolhe: o modelo aberto da Amazon ou o fechado?",
+      "Você pagaria por isso?",
+    ];
+    for (const q of perguntas) {
+      const quebra = wrapSubtitleLines(q, 28);
+      const linhas = linhasDoCardV2(quebra);
+      expect(linhas).toHaveLength(quebra.length);
+      expect(linhas.join(" ")).toBe(q);
+      for (const l of linhas) expect(l.length).toBeLessThanOrEqual(28);
+    }
+  });
+
+  it("o painel: a largura útil inteira e centrado em centroY, cobrindo a tinta de todas as linhas", () => {
+    const linhas = ["Você usaria rascunho", "em 480p pra renderizar", "em 4K: sim ou não?"];
+    const p = painelDoCardV2(linhas, CARTAO, 46);
+    // 3 × (44 + 11) de tinta + 2 × 14 entre as linhas + 2 × 18 de respiro.
+    expect(p.altura).toBe(229);
+    expect(p.y).toBe(928 - 115);
+    expect(p.linhasDeBase).toEqual([813 + 18 + 44, 813 + 18 + 44 + 69, 813 + 18 + 44 + 138]);
+    // De x=60 a 850: o logotipo do fim do vídeo, centrado no clipe (x=540),
+    // fica atrás do painel mesmo com pergunta curta. O texto, centrado em 455,
+    // fica no meio dele.
+    expect(p).toMatchObject({ x: 60, largura: 790 });
+    expect(p.x + p.largura / 2).toBe(455);
+    for (const l of linhas) expect(larguraDoTexto(l, 46) + 36).toBeLessThanOrEqual(p.largura);
+    // A última linha: descendente + respiro terminam na base do painel.
+    expect(p.linhasDeBase[2] + 11 + 18).toBe(p.y + p.altura);
+  });
+
+  it("uma linha: o painel tem a altura de uma linha e a mesma largura", () => {
+    const p = painelDoCardV2(["Claude ou ChatGPT?"], CARTAO, 46);
+    expect(p).toMatchObject({ x: 60, largura: 790, altura: 91, y: 928 - 46 });
+    expect(p.linhasDeBase).toEqual([882 + 18 + 44]);
+  });
+
+  it("o filtro v2: o painel primeiro, os textos sem caixa e na linha de base", () => {
+    const f = buildEndCardDrawtext("Você testaria essa versão: sim ou não?", 40, "", CARTAO);
+    const partes = f.split(/,(?=draw)/);
+    expect(partes).toHaveLength(3);
+    expect(partes[0]).toMatch(/^drawbox=x=\d+:y=\d+:w=\d+:h=\d+:color=black@0\.85:t=fill:/);
+    expect(partes[0].endsWith("enable='between(t\\,37.7\\,39.7)'")).toBe(true);
+    for (const p of partes.slice(1)) {
+      expect(p).toMatch(/^drawtext=/);
+      expect(p).toMatch(/:y=\d+-ascent:/);
+      expect(p).not.toContain("box=");
+    }
+    // Sem a geometria: o card de sempre (caixa por linha a 78%).
+    const v1 = buildEndCardDrawtext("Você testaria essa versão: sim ou não?", 40, "");
+    expect(v1).not.toContain("drawbox");
+    expect(v1).toContain("boxcolor=black@0.78");
   });
 });

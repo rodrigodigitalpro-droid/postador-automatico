@@ -209,34 +209,72 @@ describe("fase 14 (3a) — o vídeo no retângulo da geometria", () => {
 });
 
 describe("fase 14 (3a) — card final na geometria v2", () => {
+  /** Fase 14 (3d) — o painel do card v2 (o drawbox antes dos textos). */
+  const painelDe = (f: string) => {
+    const m = f.match(/^drawbox=x=(\d+):y=(\d+):w=(\d+):h=(\d+):color=([^:]+):t=fill:enable='([^']*)'/)!;
+    return { x: +m[1], y: +m[2], largura: +m[3], altura: +m[4], cor: m[5], enable: m[6] };
+  };
+  /** Os drawtext do card (sem o painel). */
+  const textosDe = (f: string) => partes(f).filter((p) => p.startsWith("drawtext="));
+  const baseDe = (p: string) => Number(p.match(/:y=(\d+)-ascent:/)![1]);
+
   it("centrado em y=928 (meio da parte livre do vídeo 16:9), na largura útil", () => {
     const f = buildEndCardDrawtext("Claude ou ChatGPT, pra isso?", 30, FONTE, HORIZONTAL.cardFinal);
-    const [p] = partes(f);
+    const [p] = textosDe(f);
     expect(numero(p, "fontsize")).toBe(46);
-    // 1 linha: passo 58 + 2×18 = 94 → topo do texto em 928 − 47 + 18
-    expect(numero(p, "y")).toBe(899);
+    // Fase 14 (3d) — 1 linha: tinta 44 + 11 e o respiro de 18 em cima e
+    // embaixo = painel de 91 px, de 928 − 46 = 882; linha de base em 882 + 18 + 44.
+    const painel = painelDe(f);
+    expect(painel).toMatchObject({ y: 882, altura: 91, cor: "black@0.85" });
+    expect(baseDe(p)).toBe(944);
     expect(p).toContain("x='max(78\\,(910-text_w)/2)'");
     expect(p).toContain("enable='between(t\\,27.7\\,29.7)'");
+    expect(painel.enable).toBe("between(t\\,27.7\\,29.7)");
+    // O painel na largura útil inteira (60 a 850): o texto, centrado em 455, no meio dele.
+    expect(painel).toMatchObject({ x: 60, largura: 790 });
+    expect(larguraDoTexto("Claude ou ChatGPT, pra isso?", 46) + 36).toBeLessThanOrEqual(painel.largura);
   });
 
   it.each(SEIS)("%s: o maior card (3 linhas) entre o título e a legenda, dentro da área segura", (_n, g) => {
     const q = "Você trocaria o editor que usa hoje por esse app novo ou não?";
-    const ps = partes(buildEndCardDrawtext(q, 40, FONTE, g.cardFinal));
+    const f = buildEndCardDrawtext(q, 40, FONTE, g.cardFinal);
+    const ps = textosDe(f);
     expect(ps).toHaveLength(3);
+    const painel = painelDe(f);
+    expect(painel.y).toBeGreaterThanOrEqual(g.titulo.base);
+    expect(painel.y + painel.altura).toBeLessThanOrEqual(g.legenda.topo);
+    expect(painel.x).toBeGreaterThanOrEqual(AREA_SEGURA.esquerda);
+    expect(painel.x + painel.largura).toBeLessThanOrEqual(AREA_SEGURA.direita);
     for (const p of ps) {
       const fs = numero(p, "fontsize");
-      const y = numero(p, "y");
-      expect(y - 18).toBeGreaterThanOrEqual(g.titulo.base);
-      expect(y + Math.ceil(fs * 1.25) + 18).toBeLessThanOrEqual(g.legenda.topo);
+      const base = baseDe(p);
+      // A tinta de cada linha dentro do painel, com o respiro.
+      expect(base - Math.ceil(0.95 * fs) - 18).toBeGreaterThanOrEqual(painel.y);
+      expect(base + Math.ceil(0.23 * fs) + 18).toBeLessThanOrEqual(painel.y + painel.altura);
       const texto = p.match(/text='([^']*)'/)![1].replace(/\\/g, "");
-      expect(larguraDoTexto(texto, fs) + 2 * 18).toBeLessThanOrEqual(AREA_SEGURA.direita - AREA_SEGURA.esquerda);
+      expect(larguraDoTexto(texto, fs) + 2 * 18).toBeLessThanOrEqual(painel.largura);
+      // Sem caixa por linha: o painel é a caixa.
+      expect(p).not.toContain("box=1");
     }
   });
 
   it("pergunta em caixa alta larga: a fonte encolhe até caber", () => {
-    const [p] = partes(buildEndCardDrawtext("QUAL VOCÊ ESCOLHE: A OU B?", 40, FONTE, HORIZONTAL.cardFinal));
+    const f = buildEndCardDrawtext("QUAL VOCÊ ESCOLHE: A OU B?", 40, FONTE, HORIZONTAL.cardFinal);
+    const [p] = textosDe(f);
     const fs = numero(p, "fontsize");
     expect(larguraDoTexto("QUAL VOCÊ ESCOLHE: A OU B?", fs) + 36).toBeLessThanOrEqual(790);
+    expect(painelDe(f).largura).toBeLessThanOrEqual(790);
+  });
+
+  it("3d: as 3 linhas são repartidas por igual — o \"não?\" não fica sozinho na última", () => {
+    const q = "Você usaria rascunho em 480p pra renderizar em 4K: sim ou não?";
+    const linhas = textosDe(buildEndCardDrawtext(q, 40, FONTE, HORIZONTAL.cardFinal)).map(
+      (p) => p.match(/text='([^']*)'/)![1]
+    );
+    expect(linhas).toEqual(["Você usaria rascunho", "em 480p pra renderizar", "em 4K\\: sim ou não?"]);
+    // A v1 continua com a quebra de sempre (gulosa nas 3 linhas).
+    const v1 = partes(buildEndCardDrawtext(q, 40, FONTE)).map((p) => p.match(/text='([^']*)'/)![1]);
+    expect(v1).toEqual(["Você usaria rascunho em 480p", "pra renderizar em 4K\\: sim ou", "não?"]);
   });
 
   it("sem a geometria = o card de sempre", () => {

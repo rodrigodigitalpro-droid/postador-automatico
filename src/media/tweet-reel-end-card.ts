@@ -25,6 +25,15 @@
  * não cobre, entre o título e a faixa da legenda) e a fonte encolhe se uma
  * linha não couber na largura útil. Sem a geometria, o filtro é o de sempre.
  *
+ * Fase 14 (3d) — nas amostras para o dono (3 reels publicados, remontados na
+ * v2), o card caiu em cima da cartela de encerramento do próprio vídeo — o
+ * logotipo da Embo e o "HORIZON DRIVE" do jogo, centrados no quadro como o
+ * card — e as letras deles apareciam no vão entre as caixas de cada linha; e a
+ * pergunta de 3 linhas deixava o "não?" sozinho na última ("sim ou / não?").
+ * Na v2 o card virou UM painel escuro atrás de todas as linhas (sem vão), com
+ * a linha de base fixa da legenda v2, e as linhas são repartidas por igual
+ * (linhasDoCardV2). A v1 não muda.
+ *
  * Flag TWEET_REEL_END_CARD (default ON desde 2026-11-22, amostra aprovada pelo dono; =off desliga).
  */
 import { envFlag } from "../config/env.js";
@@ -38,7 +47,12 @@ import {
   escapeSubtitleText,
   wrapSubtitleLines,
 } from "./tweet-reel-subtitles.js";
-import { fonteQueCabe, type CardFinalV2 } from "./tweet-reel-layout.js";
+import {
+  fonteQueCabe,
+  tintaAbaixo,
+  tintaAcima,
+  type CardFinalV2,
+} from "./tweet-reel-layout.js";
 
 /** M-237 — liga o card final com pergunta no tweet-reel. Default ON (dono aprovou a amostra em 2026-11-22). */
 export function tweetReelEndCardEnabled(): boolean {
@@ -70,6 +84,16 @@ const BOX_PAD = 18;
  * ancorada em SAFE_BOTTOM.
  */
 const BLOCK_CENTER_Y = Math.round((CARD_BOTTOM + SAFE_BOTTOM) / 2) - 60;
+
+/**
+ * Fase 14 (3d) — o painel do card na geometria v2: um retângulo só, atrás de
+ * todas as linhas. A 85% (a caixa por linha era 78%) a cartela branca do
+ * próprio vídeo, que costuma estar bem ali no fim, fica em ~38/255 atrás do
+ * texto branco.
+ */
+export const END_CARD_V2_PAINEL = "black@0.85";
+/** Espaço entre a tinta de uma linha e a da seguinte no painel v2, em em (46 px → 14 px). */
+export const END_CARD_V2_ENTRE_LINHAS_EM = 0.3;
 
 /** Emoji não tem glyph na Inter-Bold (viraria quadrado na tela). */
 function semEmoji(s: string): string {
@@ -145,10 +169,11 @@ export function buildEndCardDrawtext(
   if (!janela) return "";
   const quebra = wrapSubtitleLines(q, END_CARD_MAX_LINE_CHARS);
   if (quebra.length === 0 || quebra.length > END_CARD_MAX_LINES) return "";
+  // Fase 14 (3d) — na v2 as 3 linhas também são equilibradas.
+  if (cartao) return endCardDrawtextV2(linhasDoCardV2(quebra), janela, fontClause, cartao);
   // Duas linhas equilibradas ("sim ou não?" não fica pendurado sozinho).
   const linhas =
     quebra.length === 2 ? balanceTwoLines(quebra, END_CARD_MAX_LINE_CHARS) : quebra;
-  if (cartao) return endCardDrawtextV2(linhas, janela, fontClause, cartao);
   const ys = endCardLineY(linhas.length);
   const center = SAFE_LEFT + SAFE_RIGHT;
   return linhas
@@ -164,10 +189,50 @@ export function buildEndCardDrawtext(
 }
 
 /**
- * Fase 14 (3a) — o card na geometria v2: o mesmo estilo (branco sobre caixa a
- * 78%), centrado em `cartao.centroY` e na largura útil. A fonte de 46 px
- * encolhe só se uma linha (até 28 caracteres) não couber entre as margens —
- * pela medida da fonte, nenhum texto passa de x=850.
+ * Fase 14 (3d) — PURA: as linhas do card na geometria v2. O MESMO número de
+ * linhas da quebra gulosa de 28 caracteres (`quebra`), com as palavras
+ * repartidas por igual: a linha mais longa fica a mais curta possível e, no
+ * empate, as linhas ficam mais parecidas. A quebra gulosa de 3 linhas deixava
+ * a última com uma palavra — "Você usaria rascunho em 480p / pra renderizar
+ * em 4K: sim ou / não?" vira "Você usaria rascunho / em 480p pra renderizar /
+ * em 4K: sim ou não?". Nenhuma linha passa de 28 caracteres.
+ */
+export function linhasDoCardV2(quebra: readonly string[]): string[] {
+  const n = quebra.length;
+  if (n <= 1 || n > END_CARD_MAX_LINES) return [...quebra];
+  const palavras = quebra.join(" ").split(" ").filter(Boolean);
+  // Todas as partições em n linhas de pelo menos uma palavra (n ≤ 3 e a
+  // pergunta é curta: no máximo algumas dezenas de candidatas).
+  const particoes: number[][] = [];
+  for (let a = 1; a < palavras.length; a++) {
+    if (n === 2) particoes.push([0, a, palavras.length]);
+    else for (let b = a + 1; b < palavras.length; b++) particoes.push([0, a, b, palavras.length]);
+  }
+  let melhor: { linhas: string[]; maior: number; desvio: number } | null = null;
+  for (const limites of particoes) {
+    const linhas = limites.slice(1).map((ate, i) => palavras.slice(limites[i], ate).join(" "));
+    const maior = Math.max(...linhas.map((l) => l.length));
+    if (maior > END_CARD_MAX_LINE_CHARS) continue;
+    const desvio = linhas.reduce((s, l) => s + (maior - l.length) ** 2, 0);
+    if (!melhor || maior < melhor.maior || (maior === melhor.maior && desvio < melhor.desvio)) {
+      melhor = { linhas, maior, desvio };
+    }
+  }
+  return melhor ? melhor.linhas : [...quebra];
+}
+
+/**
+ * Fase 14 (3a) — o card na geometria v2, centrado em `cartao.centroY` e na
+ * largura útil. A fonte de 46 px encolhe só se uma linha (até 28 caracteres)
+ * não couber entre as margens — pela medida da fonte, nenhum texto passa de
+ * x=850.
+ *
+ * Fase 14 (3d) — UM painel (drawbox, END_CARD_V2_PAINEL) atrás de todas as
+ * linhas, na largura útil inteira (painelDoCardV2), e o texto branco sem
+ * caixa própria por cima: sem o vão entre as caixas de cada linha, o
+ * logotipo ou a cartela do fim do vídeo não aparecem no meio da pergunta. As
+ * linhas usam a linha de base fixa da legenda v2 (y = base − ascent), então o
+ * painel cobre a tinta de qualquer linha, com ou sem acento e descendente.
  */
 function endCardDrawtextV2(
   linhas: readonly string[],
@@ -180,16 +245,57 @@ function endCardDrawtextV2(
     FONT_SIZE,
     cartao.direita - cartao.esquerda - 2 * BOX_PAD
   );
-  const ys = endCardLineY(linhas.length, cartao.centroY, fontSize);
+  const painel = painelDoCardV2(linhas, cartao, fontSize);
+  const enable = `enable='between(t\\,${sec(janela.start)}\\,${sec(janela.end)})'`;
   const dobroDoCentro = cartao.esquerda + cartao.direita;
-  return linhas
-    .map(
+  return [
+    `drawbox=x=${painel.x}:y=${painel.y}:w=${painel.largura}:h=${painel.altura}:` +
+      `color=${END_CARD_V2_PAINEL}:t=fill:${enable}`,
+    ...linhas.map(
       (linha, i) =>
         `drawtext=${fontClause}text='${escapeSubtitleText(linha)}':expansion=none:` +
         `fontsize=${fontSize}:fontcolor=white:` +
-        `box=1:boxcolor=black@0.78:boxborderw=${BOX_PAD}:` +
-        `x='max(${cartao.esquerda + BOX_PAD}\\,(${dobroDoCentro}-text_w)/2)':y=${ys[i]}:` +
-        `enable='between(t\\,${sec(janela.start)}\\,${sec(janela.end)})'`
-    )
-    .join(",");
+        `x='max(${cartao.esquerda + BOX_PAD}\\,(${dobroDoCentro}-text_w)/2)':` +
+        `y=${painel.linhasDeBase[i]}-ascent:${enable}`
+    ),
+  ].join(",");
+}
+
+/** O painel do card v2 e a linha de base de cada linha (px do canvas). */
+export interface PainelDoCardV2 {
+  x: number;
+  y: number;
+  largura: number;
+  altura: number;
+  linhasDeBase: number[];
+}
+
+/**
+ * Fase 14 (3d) — PURA: o painel do card v2. Na vertical, centrado em
+ * `cartao.centroY`, com a altura da tinta das linhas (tintaAcima/tintaAbaixo,
+ * a régua da legenda v2), o espaço entre elas e o respiro de 18 px em cima e
+ * embaixo. Na horizontal, a largura útil INTEIRA (de `esquerda` a `direita`,
+ * x=60 a 850), não só a da pergunta: o logotipo do fim do vídeo fica centrado
+ * no clipe (x=540) e passa das bordas de uma pergunta curta — nas amostras, o
+ * "o" de "Embo" sobrava branco ao lado do "não?" com o painel da largura do
+ * texto. O texto (centrado no meio da largura útil) fica no meio do painel.
+ */
+export function painelDoCardV2(
+  linhas: readonly string[],
+  cartao: CardFinalV2,
+  fontSize: number
+): PainelDoCardV2 {
+  const acima = tintaAcima(fontSize);
+  const abaixo = tintaAbaixo(fontSize);
+  const entre = Math.round(END_CARD_V2_ENTRE_LINHAS_EM * fontSize);
+  const n = Math.max(1, linhas.length);
+  const altura = n * (acima + abaixo) + (n - 1) * entre + 2 * BOX_PAD;
+  const y = cartao.centroY - Math.round(altura / 2);
+  return {
+    x: cartao.esquerda,
+    y,
+    largura: cartao.direita - cartao.esquerda,
+    altura,
+    linhasDeBase: Array.from({ length: n }, (_, i) => y + BOX_PAD + acima + i * (acima + abaixo + entre)),
+  };
 }
