@@ -1,127 +1,113 @@
 ---
 gsd_state_version: 1.0
-milestone: melhorias-m217-w67
-milestone_name: — Branch de melhorias M-217…M-238 + W-45…W-68 (só recursos gratuitos)
-status: Código pronto e commitado na branch melhorias/m217-w67 — NÃO deployado (nem motor, nem web); migração 0022 NÃO aplicada no banco
-stopped_at: Itens M-217…M-232 (motor) e W-45…W-61, W-63…W-67 (web) commitados um a um em melhorias/m217-w67; testes verdes (motor 145 arquivos / 2134 testes + 2 skipped; web 27 arquivos / 196 testes). Pendente com o dono: migração 0022, push (Vercel) e npm run deploy (motor).
-last_updated: "2026-11-20T00:30:00.000Z"
-last_activity: 2026-11-19
+milestone: fase-14
+milestone_name: — Fase 14, varredura contínua e vídeo que se entende (plano aprovado pelo dono em 01/12/2026)
+status: Etapas 0, 1 e 2 em produção; Etapa 3 em andamento na branch fase-14/etapa-3 (aguarda o dono aprovar as amostras); Etapa 4 pendente
+stopped_at: Etapas 1 e 2 integradas e no ar em 02/12/2026 (master 0583e58, robô 20261203.1, migrations 0024 e 0025 aplicadas). Etapa 3 com 3a, 3b e 3c commitados e revisados em fase-14/etapa-3; 3d (amostras) em curso. Docs (MELHORIAS, STATE, ROADMAP) atualizados em fase-14/etapa-1.
+last_updated: "2026-12-03T01:07:00.000Z"
+last_activity: 2026-12-02
 progress:
+  # contado por etapa da Fase 14 (0 a 4); o detalhe por item está na 14-ESPEC
   total_phases: 1
   completed_phases: 0
-  total_plans: 45
-  completed_plans: 45
-  percent: 100
+  total_plans: 5
+  completed_plans: 3
+  percent: 60
 ---
 
 # GSD State
 
-## Project Reference
+## Referência
 
-**Produto:** SaaS de automação de conteúdo para Instagram/Threads/YouTube/TikTok (motor Trigger.dev na raiz + painel Next.js 15 em `web/`).
-**Core value:** Qualquer pessoa, sem conhecimento técnico, publica conteúdo de qualidade no automático através do painel web.
-**Backlog estratégico:** `docs/MELHORIAS.md` (§4.1/§4.2 têm as linhas desta branch com status "CODADO 2026-11-19, aguardando deploy").
-**Current focus:** entregar a branch `melhorias/m217-w67` em produção com segurança (migração 0022 antes de qualquer deploy).
-
----
-
-## Current Position
-
-- **Branch:** `melhorias/m217-w67` (base `master`), não enviada (sem push) e não deployada.
-- **Banco:** Postgres no **Supabase** (free), via pooler na porta 6543 com `prepare: false` — o Neon foi abandonado na migração de emergência M-177 (23/07/2026). Migrações SQL manuais em `web/drizzle/`, aplicadas por `web/scripts/apply-migrations.mjs` (idempotente, tabela `_migrations_applied`). A última é `0022_m229_w62_metricas_indices.sql`, **ainda não aplicada**.
-- **Trigger.dev:** plano free; com o M-224 o `reply-comments` deixa de ser schedule (10 → 9 de 10 usados) — só vale após o deploy.
-- **Testes (2026-11-19, nesta branch):** motor `npm test` = 145 arquivos / 2134 testes passando (+2 skipped); web `../node_modules/.bin/vitest run --config vitest.config.ts` = 27 arquivos / 196 testes passando.
-
-**Itens da branch (detalhe no ledger dos commits e em `docs/MELHORIAS.md`):**
-
-```
-Motor: M-217 publicação incerta fail-closed · M-218 retry de tema genérico no rascunho · M-219 timeouts + fallback de modelo
-       M-220 checagem pré-geração · M-221 saída cedo do otimizador · M-222 cota Gemini (disjuntor diário/retryDelay)
-       M-223 thinkingBudget 0 em juízes · M-224 schedules 10→9 + pré-filtro de comentários · M-225 JSON por formato
-       M-226 prompts sem contradição · M-227 CTA de pergunta fechada + 1º comentário · M-228 bandit de CTA
-       M-229 migração 0022 + insights por conta · M-230 janelas adaptativas V2 · M-231 recomendações no relatório
-       M-232 .env.example completo + teste de contrato
-       M-233 teto de 5 hashtags · M-234 1ª linha ≤ 125 · M-235 legenda PT-BR queimada no tweet-reel
-       M-236 gancho curto + área segura do overlay · M-237 card final com pergunta + emenda do replay
-       M-238 ponte Agent-Reach → radar (task ingest-external-candidates)
-       M-239 conta do dono só posta tweet-reel do X de tendência de IA (X_TRENDS_ONLY)
-Web:   W-45 alertas só admin · W-46 paywall da estratégia + radar do dono · W-47 /engajar no matcher · W-48 presign com cota
-       W-49 checkout sem duplicar assinatura · W-50 erros sem mensagem crua · W-51 headers de segurança
-       W-52 e-mail de auth com alerta · W-53 exclusão de conta completa (LGPD) · W-54 SEO · W-55 páginas legais (rascunho)
-       W-56 onboarding · W-57 base de UX · W-58 funil no /admin · W-59 sessão em cache · W-60 auto-refresh adaptativo
-       W-61 períodos no /insights · W-63 rate limit em banco (0022) · W-64 prefs do onboarding (0022)
-       W-65 teto diário da estratégia (0022) · W-66 CI do web com testes + ESLint · W-67 remove driver Neon + docs Supabase
-       W-68 erro do login com Google não trava o botão
-```
+- **Produto:** SaaS de automação de conteúdo (motor Trigger.dev na raiz + painel Next.js 15 em `web/`).
+- **Fase atual:** 14 — o robô vasculha o X o dia inteiro, só deixa entrar o que é atual, viral e do nicho, só publica o que se entende em português e monta o vídeo no padrão do Cérebro Viral. Indicador-guia: tempo assistido.
+- **Especificação técnica:** `.planning/phases/14-varredura-continua-e-video-compreensivel/14-ESPEC.md` (itens 1a–4d, com as notas "Ajustes da implementação/revisão" de cada um).
+- **Plano aprovado:** `~/.claude/plans/analise-o-projeto-de-synthetic-galaxy.md` (fora do repositório).
+- **Backlog:** `docs/MELHORIAS.md` — ativos da fase no §4.1/§4.2 (Ciclo "Fase 14"), concluídos no §7, o que ficou de fora no §6.
+- **Roadmap:** `.planning/ROADMAP.md` → Phase 14.
 
 ---
 
-## Accumulated Context
+## Posição atual (02/12/2026, horário de Brasília)
 
-### Key Decisions
+| Etapa | Itens | Situação |
+|---|---|---|
+| 0 — pôr no ar o que estava pronto | M-240, M-241, M-242, M-243 · migration 0023 (tabela do M-244) | **no ar desde 01/12** |
+| 1 — varredura contínua (atual, viral, do nicho) | 1a M-247 · 1b M-248 · 1c M-246 · 1d M-249 · 1e M-250 · 1f M-251 · 1g M-252 | **no ar desde 02/12** |
+| 2 — só vai ao ar o que dá para entender | 2a M-253 · 2b M-254 · 2c M-255 · 2d M-256 | **no ar desde 02/12** — M-255 em `shadow` |
+| 3 — vídeo no padrão profissional | 3a M-257 · 3b M-258 · 3c M-259 · 3d M-260 | **em andamento** em `fase-14/etapa-3`: 3a–3c com commits e revisão, 3d (amostras) em curso; nada em produção |
+| 4 — medir e focar no que cresce | 4a M-244 (coleta) · 4b M-261 · 4c M-262 · 4d W-69 | **pendente** |
 
-| Decision | Rationale |
-|----------|-----------|
-| Edge TTS instead of ElevenLabs | ElevenLabs free tier proíbe uso comercial — Edge TTS é gratuito sem restrições |
-| Gemini (free tier) para geração e juízes | Custo zero; a cota (429) é o gargalo — M-219/M-222/M-223 atacam isso |
-| Pillow (Python) for image/carousel | Custo zero, previsível; DALL-E/Midjourney = custo alto e imprevisível |
-| Direct Meta API calls (no SDK) | Wrapper npm abandonado há 2 anos; REST direto é mais confiável. Versão única em `src/publish/meta-api-version.ts` |
-| AWS SDK v3 for R2 | R2 é S3-compatible; egress gratuito é crítico pois Meta API busca vídeo da URL |
-| accessTokenEnvVar pattern: schema armazena nome da env var, nunca o token | Segurança FUND-04 — Information Disclosure prevention |
-| Meta Insights period=day (nunca period=hour) | API não suporta granularidade horária — limitação confirmada |
-| Next.js 15 para dashboard | Frontend + API unificados, deploy Vercel simples |
-| Better Auth em vez de Clerk | Sem custo por usuário, open source |
-| Supabase Postgres (free) + Drizzle ORM | Substituiu o Neon após a cota estourar (M-177); schema canônico em `web/db/schema.ts`, espelho em `src/db/schema.ts` |
-| Tweet-reel SEM narração/voz/TTS (decisão do dono, 2026-11-19) | É o formato que mais performa (alcance mediano ~145 vs ~5 da imagem); melhorias só por texto na tela (M-235 legenda, M-236 gancho, M-237 card final) |
-| Mudança de comportamento arriscada atrás de flag com default seguro | Flags lidas por `envFlag`/`envInt`/`envEnum` (`src/config/env.ts`); inventário por NOME em `.env.example` (teste de contrato M-232) |
-
-### Architectural Constraints
-
-- Motor (Trigger.dev SDK 4.4.3) e painel (Vercel) deployam separados: `npm run deploy` na raiz (roda o gate de render Python antes) e push para a Vercel.
-- Trigger.dev free tier: 10 schedules — após o deploy desta branch ficam 9 usados.
-- Objetivo do dono: otimizar resultados usando SOMENTE recursos gratuitos.
+**Produção:**
+- `master` em `0583e58`, enviado ao GitHub (a Vercel deploya o web).
+- Robô no Trigger.dev na versão **20261203.1**: 31 tasks; imagem com `onnxruntime` e `numpy` (detector de fala).
+- Banco (Supabase): todas as migrations até a **0025** aplicadas — 0023 em 01/12; 0024 (`viral_candidate_signals`) e 0025 (`x_watchlist_sweeps`) em 02/12.
+- Schedules: **9 de 10** (plano gratuito) — `discover-viral-clips` `30 1,8,12,16,19,22 * * *` (6 varreduras/dia; a das 08:30 UTC é a completa), `daily-guard` `0 11,23 * * *` (manhã conserta, 20h de Brasília repõe e avisa), `enqueue-for-active-accounts` `0 9 * * *`, `publish-approved` `*/10`, `collect-insights` `0 */6`, `comment-dm` `*/15`, `enqueue-threads-text` `0 * * * *`, `refresh-tokens` `0 3 * * *`, `watchdog` `*/30`.
 
 ---
 
-## Session Continuity
+## Flags da Fase 14 (só nomes e defaults; inventário em `.env.example`)
 
-**Stopped at:** branch `melhorias/m217-w67` com todos os itens commitados e testes verdes; nada foi enviado nem deployado e a migração 0022 não foi aplicada.
+Tudo vale só para a conta do dono (`VIRAL_RADAR_USER_ID`, regime `X_TRENDS_ONLY`); clientes e posts manuais do painel não mudam. Rollback por flag, sem deploy.
 
-**Próximos passos do dono (em ordem):**
+| Etapa | Flag = default |
+|---|---|
+| 0 (M-240…M-242) | `TWEET_REEL_SUBTITLES_REQUIRED=on` · `RADAR_PERF_SIGNAL=off` · `VIRAL_X_PACE_MS=2500` · `VIRAL_X_RETRY_DELAY_MS=6000` |
+| 1a | `VIRAL_X_VIDEO_MIN_VIEWS=5000` · `VIRAL_X_VIDEO_MIN_LIKES=100` · `VIRAL_X_VIDEO_MIN_SECONDS=6` · `VIRAL_X_VIDEO_MAX_HEIGHT=1080` |
+| 1b | `VIRAL_X_READ_MODE=alternado` · `VIRAL_X_SWEEP_BUDGET_MS=300000` · `VIRAL_X_ROTATION_BUDGET_MS=150000` · `VIRAL_X_MAX_ACCOUNTS_PER_SWEEP=25` · `VIRAL_X_BANK_PER_SWEEP=6` · `VIRAL_X_SWEEP_MEMORY=on` |
+| 1c | `RADAR_SIGNALS=on` |
+| 1d | `RADAR_ROUNDS=on` · `RADAR_PERSIST_REJECTED=on` · `RADAR_JUDGE_V2=on` |
+| 1e | `RADAR_REAL_AGE=on` · `RADAR_MAX_TWEET_AGE_HOURS=72` · `RADAR_RANK_V2=on` (off/shadow/on) |
+| 1f | `RADAR_REPLAN_ROUNDS=on` · `DAILY_GUARD_CLOSING=on` |
+| 1g | `RADAR_PRECHECK=on` |
+| 2a / 2b / 2d | `GEMINI_OVERLOAD_RETRY=on` · `TWEET_REEL_SPEECH_CHECK=on` (+ `PYTHON_BIN_PATH`) · `GEMINI_TRANSCRIBE_FALLBACK_MODEL=gemini-3.1-flash-lite` |
+| 2c | `RADAR_CLIP_CHECK=shadow` (off/shadow/on) · `RADAR_CLIP_CHECK_MODEL=gemini-2.5-flash-lite` |
+| 3 (só na branch; defaults até o OK do dono) | `TWEET_REEL_LAYOUT=v1` · `TWEET_REEL_HOOK_STYLE=descritivo` · `TWEET_REEL_COLD_OPEN=off` |
+| 4 (previstas na 14-ESPEC, ainda sem código) | `ACCOUNT_DAILY_INSIGHTS` (off/owner/all, default owner) · `RADAR_CLASS_FOCUS` (off/shadow/on, default shadow) |
 
-1. **(a)** Confirmar se M-202…M-216 (branch anterior) já foram deployados no motor, e **reconectar o Threads** no painel — o token vencia em 21/09/2026.
-2. **(b)** **Verificar o domínio no Resend.** Sem isso o cadastro por e-mail (verificação/reset) e todos os alertas por e-mail não chegam (W-52 passa a registrar a falha em `system_alerts`, mas não entrega o e-mail).
-3. **(c)** **Aplicar a migração 0022 no Supabase ANTES de qualquer deploy** (motor ou web): de dentro de `web/`, `node scripts/apply-migrations.mjs` com `DATABASE_URL`, e conferir `+ 0022_m229_w62_metricas_indices.sql aplicada`. Sem ela quebram os SELECTs de `publications`/`publication_targets`/`user`/`brand_strategies`, o rate limit (W-63), as prefs do onboarding (W-64) e o teto da estratégia (W-65).
-4. **(d)** Revisar juridicamente `/privacidade` e `/termos` (W-55) e preencher `[RAZÃO SOCIAL]`, `[CNPJ]`, `[ENDEREÇO]`, `[E-MAIL DO ENCARREGADO]`, `[FORO]` em `web/lib/legal.ts`; depois remover a faixa RASCUNHO/noindex e incluir as rotas no sitemap. Conferir também `ADMIN_EMAILS`, `VIRAL_RADAR_USER_ID` e `NEXT_PUBLIC_APP_URL` na Vercel (fail-closed sem elas).
-5. **(e)** Push da branch (deploy do web na Vercel) e `npm run deploy` na raiz (motor). Nunca `npx trigger.dev deploy` direto.
-6. **(f)** Após 1–2 semanas de logs, decidir as flags (env do Trigger.dev, salvo indicação):
-   - `GENERIC_THEME_DRAFT_RETRY` — default on (M-218)
-   - `PREGEN_PRODUCIBLE_CHECK` — default on (M-220)
-   - `CONTENT_OPTIMIZE_SKIP_AT` — default desligado (vazio); sugerido 80 (M-221)
-   - `QUOTA_WAIT_CHECKPOINT` — default off; `QUOTA_WAIT_CHECKPOINT_EXCLUDE` — default video-task,assemble-tweet-reel,carousel-task (M-222)
-   - `GEMINI_JUDGE_THINKING` — default vazio (comportamento atual); "0" liga (M-223)
-   - `REPLY_COMMENTS_FAST` — default off; `COMMENT_REPLY_CANNED` — default off; `COMMENTS_COUNT_PREFILTER` — default on (M-224)
-   - `JSON_INSTRUCTION_SCOPED` — default off; `JSON_RESPONSE_SCHEMA` — default off, só com a anterior (M-225)
-   - `CTA_COMMENT_MODE` — default on desde 2026-11-22 (decisão do dono); `FIRST_COMMENT` — default off (M-227)
-   - `CTA_BANDIT` — off/shadow/on, default shadow (M-228)
-   - `INSIGHTS_REEL_METRICS` — default on; pôr off se a Graph não devolver views/ig_reels_avg_watch_time (M-229)
-   - `ADAPTIVE_WINDOWS_V2` — off/shadow/on, default shadow (M-230)
-   - `STRATEGY_DAILY_LIMIT` — default 5, na Vercel (W-65)
-   - `MAX_HASHTAGS` — default 5 (M-233); só definir se quiser outro teto
-   - `FIRST_LINE_GUARD` — default on (M-234); medir pela linha de log `[tweet-reel-copy] M-234 primeira linha:`
-   - `TWEET_REEL_SUBTITLES` — default on desde 2026-11-22, amostra aprovada pelo dono (M-235; +1 chamada Gemini por reel, modelo `GEMINI_TRANSCRIBE_MODEL`)
-   - `TWEET_REEL_HOOK_MAX_WORDS` — default 8; 0 volta ao gancho antigo de 15–25 palavras (M-236; afeta também o print do X e a 1ª linha da legenda)
-   - `TWEET_REEL_END_CARD` — default on desde 2026-11-22, amostra aprovada pelo dono (M-237; o card só aparece se a legenda fechar com pergunta fechada, ou seja, com `CTA_COMMENT_MODE` ou `CTA_BANDIT=on`)
-   - `AGENT_REACH_INGEST_ENABLED` — default on (kill-switch da task); `AGENT_REACH_WINDOW_HOURS` — default 48 (M-238)
-   - `X_TRENDS_ONLY` — default on (M-239); vale SÓ para a conta do dono (`VIRAL_RADAR_USER_ID`; sem essa env não age); clientes do SaaS e posts manuais do painel não mudam; `off` volta ao comportamento antigo. `X_TRENDS_ONLY_SINCE` — default no código (2026-11-23T19:30:00Z); definir com o instante do deploy para segurar os aprovados não-X antigos do dono
-7. **(g)** **Tweet-reel (sem narração, decisão do dono):** ver as amostras e, se aprovar, ligar no Trigger.dev:
-   - Legenda M-235 → `TWEET_REEL_SUBTITLES=on`. Amostras: `C:\Users\RODRIG~1\AppData\Local\Temp\claude\6e588d63bb0d7d2d\6eb828d2-0567-413e-9cad-a35beb9d72a8\scratchpad\amostra-tweet-reel-legenda.mp4` e `...\scratchpad\amostra-tweet-reel-legenda-meio.png`.
-   - Card final M-237 → `TWEET_REEL_END_CARD=on`. Amostras: `...\scratchpad\m237\sample.mp4`, `...\scratchpad\m237\f_card.png`, `...\scratchpad\m237\strip.png`.
-   - Overlay M-236 (já no default): `...\scratchpad\m236-curto.png` e `...\scratchpad\m236-puro.png`. (O scratchpad é temporário: copiar as amostras para fora se quiser guardá-las.)
-8. **(h)** **Ponte Agent-Reach (M-238):** exige o deploy do motor (a task `ingest-external-candidates` é nova) e o PC ligado. Confirmar de qual ambiente é a `TRIGGER_SECRET_KEY` do `.env` da raiz; testar uma vez com `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\agent-reach-bridge.ps1 --send --limit 2` e conferir a linha em `radar_runs` (trigger `agent-reach-x`); depois decidir se registra no Agendador de Tarefas os dois `schtasks` (09:00 e 18:00) documentados no topo de `scripts/agent-reach-bridge.ps1`.
-9. **(i)** **Refazer o login do Instagram no Agent-Reach** — está bloqueado por senha; só o dono pode entrar.
-10. **(j)** Lane web: aplicar em `web/lib/caption-preview.ts` o mesmo teto de 5 hashtags do M-233 (a prévia "Ver como vai sair" ainda pode mostrar mais tags que o publicado). Validar o W-68 no preview da Vercel.
+`RADAR_CLIP_CHECK=on` só com o protocolo da 14-ESPEC (2c): duas rodadas de backtest em dias diferentes + W-70 + M-264 + M-263.
 
-**Observação de ambiente:** `web/` tem um `.git` aninhado e obsoleto; todo git (status/diff/commit) deve ser feito pela raiz do repositório.
+---
 
-**Next action:** dono executa os passos (a)–(e) acima; depois disso, nova sessão lê `docs/MELHORIAS.md` §4 e move para o §7 os itens confirmados em produção.
+## Conferir em produção nos próximos dias
+
+1. **Duração das 6 varreduras:** `x_watchlist_sweeps.duration_ms` (ou o log `[x-watchlist] varredura …`) — completa até 300 s, rodízio até 150 s; contas lidas na 1ª e na 2ª passada.
+2. **Juiz com classe e nota:** `judge_class`/`judge_score` gravados em `viral_candidate_signals`; reprovados como `dismissed` com `fail_reason` "reprovado pelo juiz: …".
+3. **Primeira montagem (`assemble-tweet-reel`):** logs `[tweet-reel-subtitles] fase 14 (2b): detector de fala …` e `fase 14 (2c): conferência visual (shadow) …`; `clip_check`/`clip_class` gravados.
+4. **Reposições só do dono:** `enqueue-for-active-accounts-run` com `{ somenteUserId }` nunca lê conta de cliente; `enqueue_run_slots` mostrando horário indo de `vazio` a tweet-reel no mesmo dia.
+5. **Cota do Gemini:** 429 nos logs da legenda, do juiz e da conferência (ver M-266).
+
+---
+
+## Só o dono pode fazer
+
+1. **Aprovar as 3 amostras da Etapa 3** (M-260) — só depois ligam `TWEET_REEL_LAYOUT=v2`, `TWEET_REEL_HOOK_STYLE=leigo` e `TWEET_REEL_COLD_OPEN=on`.
+2. **Reconectar o Threads** no painel (o acesso venceu em 13/11/2026).
+3. **Instagram → Configurações → Status da conta:** conferir se a conta está apta a ser recomendada.
+4. **Verificar o domínio no Resend:** sem isso, e-mails de cadastro, reset e alertas não chegam.
+
+Pendências antigas, não conferidas nesta etapa: revisão jurídica de `/privacidade` e `/termos` (W-55, placeholders em `web/lib/legal.ts`) e o login do Instagram no Agent-Reach.
+
+---
+
+## Riscos abertos
+
+- **Cota do Gemini (M-266, P1):** no pior caso, só com a conta do dono, ~29 requisições/dia no `gemini-2.5-flash` e ~23/dia no `gemini-2.5-flash-lite`, contra 20/dia por modelo medidos na chave gratuita local (o limite da chave de produção não foi medido). Sem cota, a legenda falha e o vídeo volta à fila, e a conferência em `shadow` não grava o `clip_check` que decide o `on`. Opções: `COMMENT_AGENDA_MAX` menor, pauta e juiz fora do pool do flash, medir a chave de produção.
+- **Laço sem cota (M-267, P3):** a falha de legenda por falta da cota do dia não é contada; até a cota voltar (05h de Brasília), cada reposição do mesmo dia repete a montagem do mesmo vídeo (no máximo 6 vezes).
+- **Pauta de comentários (M-265, P2):** redescobre perfis a cada execução quando nenhum perfil é aprovado — gasta chamada do Gemini à toa.
+- **Leitura do X do datacenter:** antes do 1b, 11 de 18 contas falhavam; conferir no log quantas a 2ª passada recupera.
+- **Custo do Trigger.dev:** projeção de US$ 3 a 3,70/mês dos US$ 5 gratuitos com 6 varreduras e 3 vídeos por dia (medir o real pela API).
+
+---
+
+## Como retomar
+
+- **Branches:** `master` = `fase-14/etapa-1` em `0583e58` (Etapas 0–2, em produção) + os commits de documentação de 02/12 em `fase-14/etapa-1`; `fase-14/etapa-2` já integrada; `fase-14/etapa-3` no worktree `.temp\w2` (base `5b2302b`, da Etapa 2 antes da integração — integrar com o `master` antes do deploy).
+- **Ordem de entrega:** item a item (commit por item, revisão independente, gates) → aprovação das amostras pelo dono → migration (se houver) → push → `npm run deploy`. Nunca `npx trigger.dev deploy` direto (pula o gate de render).
+- **Gates:** raiz `npm run typecheck && npm test`, `node scripts/check-schema-drift.mjs`, `npm run test:render`; em `web/`, `npm run build` e `npm test`.
+- **Regras da fase:** só tabela nova (nunca coluna nova em `publications`, `social_accounts` ou `viral_candidates`); tudo novo só para a conta do dono ou atrás de flag com default seguro; schedules continuam 9; nome de env novo entra em `.env.example`.
+- **Leitura de produção (só leitura, nunca imprimir valores):** API do Trigger.dev com `TRIGGER_PROD_KEY` (`.env` da raiz) e banco com `DATABASE_URL` de `web/.env.local`.
+- **Ambiente:** `web/lib/admin.ts` aparece modificado só por fim de linha — nunca commitar; `web/` tem um `.git` aninhado obsoleto — todo git pela raiz.
+- **Dívida de documentação:** M-217…M-239 e W-45…W-68 seguem no §4 de `docs/MELHORIAS.md` como "aguardando deploy", embora o `master` que os contém esteja em produção — conferir a data em que foram ao ar e movê-los para o §7.
+
+**Próxima ação:** terminar a 3d e mandar as amostras ao dono; enquanto isso, conferir os itens 1–5 acima nas execuções de produção.
