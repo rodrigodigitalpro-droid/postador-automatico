@@ -16,7 +16,11 @@
 //       ainda o monta;
 //   (b) o que a conferência visual viu vai para clip_check / clip_class, em
 //       "shadow" e em "on", só na conta do dono: um JSON curto
-//       (resumoDaConferenciaParaOsSinais), cortado com segurança.
+//       (resumoDaConferenciaParaOsSinais), cortado com segurança;
+//   (c) revisão da integração: a falha de legenda que veio da cota do DIA do
+//       Gemini (o flash sem cota e a reserva dizendo "sem fala") volta à fila
+//       SEM ser contada — aqui com a legenda de verdade (prepareTweetReelSubtitles
+//       e transcreverFalaDoClipe), só o SDK do Gemini de mentira.
 //
 // SEM BANCO DE DADOS E SEM REDE: o client é o driver "pg-proxy" do Drizzle (a
 // consulta é montada pelo Drizzle de verdade e chega aqui como SQL +
@@ -28,12 +32,25 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { getTableColumns, type Table } from "drizzle-orm";
 import { socialAccounts, viralCandidates, viralCandidateSignals } from "../../db/schema.js";
 
-const { executar, mockPython, mockLegenda, mockConferir, mockBuild } = vi.hoisted(() => ({
+const { executar, mockPython, mockLegenda, mockConferir, mockBuild, getModelMock } = vi.hoisted(() => ({
   executar: vi.fn(),
   mockPython: vi.fn(),
   mockLegenda: vi.fn(),
   mockConferir: vi.fn(),
   mockBuild: vi.fn(),
+  getModelMock: vi.fn(),
+}));
+
+// O SDK do Gemini de mentira (padrão do gemini-overload-callers): nenhuma
+// chamada real. Só a legenda de verdade do item (c) chega a ele; nos outros
+// testes a legenda, a conferência e a copy são de mentira e ele nunca é chamado
+// (o default lança, para um uso novo não passar calado).
+vi.mock("@google/generative-ai", () => ({
+  GoogleGenerativeAI: class {
+    getGenerativeModel(cfg: { model: string }) {
+      return getModelMock(cfg);
+    }
+  },
 }));
 
 vi.mock("../../db/client.js", async () => {
@@ -111,6 +128,8 @@ import {
   type RadarClipReview,
 } from "../../generation/visual-qa.js";
 import type { LegendaVeredito } from "../../media/tweet-reel-subtitles.js";
+import type { SpeechMeasure } from "../../media/speech-check.js";
+import { resetQuotaCircuit, setQuotaSleeper } from "../../generation/model-fallback.js";
 
 type Payload = {
   candidateId: string;
@@ -386,6 +405,10 @@ beforeEach(() => {
   });
   mockFetch.mockClear();
   vi.stubGlobal("fetch", mockFetch);
+  getModelMock.mockReset();
+  getModelMock.mockImplementation(() => {
+    throw new Error("SDK do Gemini não programado neste teste");
+  });
   vi.stubEnv("VIRAL_RADAR_USER_ID", DONO);
   // Todas as flags no default (vazio = default em envFlag/envInt/envEnum).
   for (const nome of [
@@ -490,6 +513,207 @@ describe("Integração das Etapas 1 e 2 — falha de legenda: só o 'devolver' c
     banco.candidatos = new Map([[ID_A, candidato(ID_A, CLIENTE)]]);
     const r = await run(AUTOMATICO(CLIENTE));
     expect(r).toEqual({ ok: false, reason: `legenda indisponível: ${MOTIVO_PASSAGEIRO}` });
+    expect(statusDe(ID_A)).toBe("new");
+    expect(naTabelaDeApoio()).toEqual([]);
+    expect(mockConferir).not.toHaveBeenCalled();
+  });
+});
+
+// Revisão da integração (02/12/2026) — o achado: num dia em que o
+// gemini-2.5-flash fica sem a cota do DIA, a reserva da legenda
+// (gemini-3.1-flash-lite) diz "sem fala" para o clipe que o detector não
+// classifica como "sem-fala" (duvidoso, detector indisponível ou flag off); a
+// regra do 2a/2d transforma isso em "falhou" sem causa, a 2ª tentativa cai no
+// disjuntor e dá o mesmo, e a montagem contava a falha. Nas reposições da tarde
+// o vídeo segue o 1º da fila: com 2 falhas ficava com ×0,5 para sempre, com 3
+// saía da fila automática — por falta de cota, não por defeito dele. Aqui a
+// legenda é a DE VERDADE (prepareTweetReelSubtitles + transcreverFalaDoClipe);
+// só o SDK do Gemini, o ffmpeg da extração, o detector e a pausa de 20 s são de
+// mentira.
+describe("Revisão da integração — a cota do dia do Gemini não é falha do candidato (legenda de verdade, SDK de mentira)", { timeout: 60_000 }, () => {
+  const FLASH = "gemini-2.5-flash";
+  const RESERVA = "gemini-3.1-flash-lite";
+  const AUDIO = Buffer.from("fLaC-de-mentira");
+  const SEM_FALA = JSON.stringify({ segments: [] });
+  const MOTIVO_SEM_COTA =
+    `${RESERVA} respondeu "sem fala" no lugar do ${FLASH}, que estava sem cota — ` +
+    'o "sem fala" da reserva não foi medido; veredito não confirmado';
+  /** Medidas do detector no formato real (as do 2b). */
+  const DUVIDOSA: SpeechMeasure = {
+    speechSeconds: 1.6,
+    ratio: 0.03,
+    longestRun: 0.512,
+    pMax: 0.93,
+    segments: [{ start: 4, end: 5.1 }],
+  };
+  const FALA: SpeechMeasure = {
+    speechSeconds: 71.264,
+    ratio: 0.8592,
+    longestRun: 5.824,
+    pMax: 1,
+    segments: [
+      { start: 0.13, end: 3.04 },
+      { start: 3.46, end: 13.5 },
+    ],
+  };
+
+  /** 429 de cota DIÁRIA (M-222): o QuotaFailure traz um quotaId "...PerDay...". */
+  function cotaDoDia(): Error {
+    return Object.assign(new Error("[GoogleGenerativeAI Error]: [429 Too Many Requests] quota exceeded"), {
+      status: 429,
+      errorDetails: [
+        {
+          "@type": "type.googleapis.com/google.rpc.QuotaFailure",
+          violations: [{ quotaId: "GenerateRequestsPerDayPerProjectPerModel-FreeTier" }],
+        },
+      ],
+    });
+  }
+  /** 429 por minuto, sem errorDetails. */
+  const cotaPorMinuto = () => new Error("[GoogleGenerativeAI Error]: [429 Too Many Requests] quota exceeded");
+  /** 503 do SDK (o formato medido em produção, item 2a). */
+  const sobrecarga = () =>
+    Object.assign(new Error("[503 Service Unavailable] This model is currently overloaded."), { status: 503 });
+
+  /** Modelos pedidos ao SDK, na ordem. */
+  let chamadas: string[] = [];
+  /** O que o detector de fala de mentira mede (null = indisponível). */
+  let medida: SpeechMeasure | null = DUVIDOSA;
+
+  /** SDK de mentira: `responder` decide, por modelo, o texto devolvido ou o erro lançado. */
+  function sdk(responder: (model: string) => string | Error): void {
+    getModelMock.mockImplementation((cfg: { model: string }) => ({
+      generateContent: async () => {
+        chamadas.push(cfg.model);
+        const r = responder(cfg.model);
+        if (r instanceof Error) throw r;
+        return { response: { text: () => r } };
+      },
+    }));
+  }
+
+  beforeEach(async () => {
+    chamadas = [];
+    medida = DUVIDOSA;
+    resetQuotaCircuit();
+    setQuotaSleeper(async () => {}); // as esperas de cota não esperam de verdade
+    vi.stubEnv("GEMINI_API_KEY", "chave-de-teste");
+    vi.stubEnv("GEMINI_TRANSCRIBE_MODEL", FLASH);
+    vi.stubEnv("GEMINI_TRANSCRIBE_FALLBACK_MODEL", RESERVA);
+    vi.stubEnv("GEMINI_OVERLOAD_RETRY", "");
+    vi.stubEnv("TWEET_REEL_SPEECH_CHECK", "");
+    const real = await vi.importActual<typeof import("../../media/tweet-reel-subtitles.js")>(
+      "../../media/tweet-reel-subtitles.js"
+    );
+    mockLegenda.mockImplementation((p: Parameters<typeof real.prepareTweetReelSubtitles>[0]) =>
+      real.prepareTweetReelSubtitles({
+        ...p,
+        extrair: async () => AUDIO,
+        detectar: async () => medida,
+        dormir: async () => {},
+      })
+    );
+    // O dia sem cota: o flash recusa com o 429 diário e a reserva diz "sem fala".
+    sdk((model) => (model === RESERVA ? SEM_FALA : cotaDoDia()));
+  });
+
+  afterEach(() => {
+    setQuotaSleeper(null);
+    resetQuotaCircuit();
+  });
+
+  it("dono, fila automática, detector 'duvidoso': três reposições no dia sem cota → o vídeo volta à fila nas três SEM falha contada, e a fila automática segue escolhendo ele", async () => {
+    for (const rodada of [1, 2, 3]) {
+      // Cada montagem é um processo novo no Trigger.dev: o disjuntor começa vazio.
+      resetQuotaCircuit();
+      chamadas = [];
+      expect((await escolhaDaFila())?.id, `rodada ${rodada}: a fila escolhe o vídeo`).toBe(ID_A);
+      const r = await run(AUTOMATICO());
+      expect(r).toEqual({ ok: false, reason: `legenda indisponível: ${MOTIVO_SEM_COTA}` });
+      // 1ª tentativa: o flash recusa (cota do dia) e a reserva diz "sem fala";
+      // a 2ª cai no disjuntor do M-222 e vai direto à reserva.
+      expect(chamadas).toEqual([FLASH, RESERVA, RESERVA]);
+      expect(statusDe(ID_A)).toBe("new");
+      expect(contagensDeLegenda(), `rodada ${rodada}: nada contado`).toEqual([]);
+      expect(falhasDe(ID_A)).toBe(0);
+    }
+    expect(logs.filter((l) => l.includes(`falha de legenda do candidato ${ID_A} NÃO contada`))).toHaveLength(3);
+    // Contadas, as três falhas tiravam o vídeo da fila automática para sempre.
+    expect((await escolhaDaFila())?.id).toBe(ID_A);
+
+    // A cota voltou: a mesma montagem sai com a legenda, sem falha no histórico.
+    resetQuotaCircuit();
+    sdk(() => JSON.stringify({ segments: [{ start: "00:00", end: "00:02", text: "Ele dobra a camiseta" }] }));
+    const r = await run(AUTOMATICO());
+    expect(r.ok).toBe(true);
+    expect(statusDe(ID_A)).toBe("used");
+    expect(falhasDe(ID_A)).toBe(0);
+  });
+
+  it.each<[string, () => void]>([
+    ["detector indisponível (o onnxruntime fora do container, por exemplo)", () => (medida = null)],
+    ["TWEET_REEL_SPEECH_CHECK=off (o rollback do 2b)", () => vi.stubEnv("TWEET_REEL_SPEECH_CHECK", "off")],
+    ["detector 'fala' (a reserva errando o 'sem fala')", () => (medida = FALA)],
+  ])("%s: a mesma volta à fila, sem contar", async (_caso, preparar) => {
+    preparar();
+    const r = await run(AUTOMATICO());
+    expect(r).toEqual({ ok: false, reason: `legenda indisponível: ${MOTIVO_SEM_COTA}` });
+    expect(chamadas).toEqual([FLASH, RESERVA, RESERVA]);
+    expect(statusDe(ID_A)).toBe("new");
+    expect(contagensDeLegenda()).toEqual([]);
+    expect(falhasDe(ID_A)).toBe(0);
+  });
+
+  it("os dois modelos sem a cota do dia: volta à fila sem contar", async () => {
+    sdk(() => cotaDoDia());
+    const r = await run(AUTOMATICO());
+    expect(r.ok).toBe(false);
+    // A 2ª tentativa é negada pelo disjuntor do M-222 sem chamar ninguém.
+    expect(r.ok === false && r.reason).toContain("cota diária esgotada");
+    expect(chamadas).toEqual([FLASH, RESERVA]);
+    expect(statusDe(ID_A)).toBe("new");
+    expect(contagensDeLegenda()).toEqual([]);
+    expect(falhasDe(ID_A)).toBe(0);
+  });
+
+  it("clique manual do /radar no dia sem cota: volta à fila (falha sem `causa` não monta com aviso) e também não conta", async () => {
+    const r = await run(MANUAL());
+    expect(r).toEqual({ ok: false, reason: `legenda indisponível: ${MOTIVO_SEM_COTA}` });
+    expect(statusDe(ID_A)).toBe("new");
+    expect(banco.publicacoes).toEqual([]);
+    expect(contagensDeLegenda()).toEqual([]);
+  });
+
+  it.each<[string, (model: string) => string | Error, string, string[]]>([
+    [
+      "o flash SOBRECARREGADO",
+      (m) => (m === RESERVA ? SEM_FALA : sobrecarga()),
+      "recusou por sobrecarga",
+      [FLASH, RESERVA, FLASH, RESERVA],
+    ],
+    [
+      "o flash com a cota POR MINUTO estourada",
+      (m) => (m === RESERVA ? SEM_FALA : cotaPorMinuto()),
+      "estava sem cota",
+      [FLASH, FLASH, RESERVA, FLASH, FLASH, RESERVA],
+    ],
+  ])(
+    "contraprova: %s e a reserva dizendo 'sem fala' → a falha passageira É contada (só a cota do dia não conta)",
+    async (_caso, responder, trecho, sequencia) => {
+      sdk(responder);
+      const r = await run(AUTOMATICO());
+      expect(r.ok === false && r.reason).toContain(trecho);
+      expect(chamadas).toEqual(sequencia);
+      expect(statusDe(ID_A)).toBe("new");
+      expect(contagensDeLegenda()).toHaveLength(1);
+      expect(falhasDe(ID_A)).toBe(1);
+    }
+  );
+
+  it("CLIENTE: o mesmo dia sem cota devolve o candidato como antes — nenhuma consulta à tabela de apoio", async () => {
+    banco.candidatos = new Map([[ID_A, candidato(ID_A, CLIENTE)]]);
+    const r = await run(AUTOMATICO(CLIENTE));
+    expect(r).toEqual({ ok: false, reason: `legenda indisponível: ${MOTIVO_SEM_COTA}` });
     expect(statusDe(ID_A)).toBe("new");
     expect(naTabelaDeApoio()).toEqual([]);
     expect(mockConferir).not.toHaveBeenCalled();

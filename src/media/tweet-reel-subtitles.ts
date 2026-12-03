@@ -115,11 +115,16 @@ export type LegendaFalhaCausa = "extracao" | "fala-sem-legenda";
  * com cada "falhou" está em destinoDaLegendaQueFalhou: sem `causa` o candidato
  * volta à fila (é nesse caminho, e só nele, que a montagem conta
  * legend_failures — item 1c, só na conta do dono); com `causa` ele não volta.
+ *
+ * Revisão da integração das Etapas 1 e 2 — `semCota`: a ÚLTIMA tentativa de
+ * transcrição falhou por falta da cota do DIA do Gemini (a marca de
+ * transcreverFalaDoClipe). O candidato volta à fila do mesmo jeito, mas a
+ * montagem NÃO conta a falha: a cota não é defeito do candidato.
  */
 export type LegendaVeredito = (
   | { kind: "legendas"; cues: SubtitleCue[] }
   | { kind: "sem-fala" }
-  | { kind: "falhou"; motivo: string; causa?: LegendaFalhaCausa }
+  | { kind: "falhou"; motivo: string; causa?: LegendaFalhaCausa; semCota?: true }
 ) & { fala?: LegendaFala };
 
 /**
@@ -141,7 +146,8 @@ export function deveSegurarSemLegenda(
  *     legenda não é obrigatória);
  *   • "devolver"         — a transcrição falhou (API, cota, resposta fora do
  *     contrato). É passageiro: o candidato volta à fila e outra rodada tenta de
- *     novo (M-240);
+ *     novo (M-240). `semCota` (revisão da integração das Etapas 1 e 2): a falha
+ *     foi a cota do DIA do Gemini — a montagem devolve sem contar a falha;
  *   • "encerrar"         — a falha tem `causa` e se repete igual a cada rodada.
  *     Na fila AUTOMÁTICA o candidato vira 'failed' com o motivo, que o card do
  *     /radar mostra;
@@ -150,7 +156,7 @@ export function deveSegurarSemLegenda(
  */
 export type LegendaFalhaDestino =
   | { acao: "seguir" }
-  | { acao: "devolver"; motivo: string }
+  | { acao: "devolver"; motivo: string; semCota?: true }
   | { acao: "encerrar"; causa: LegendaFalhaCausa; motivo: string }
   | { acao: "montar-com-aviso"; causa: LegendaFalhaCausa; aviso: string };
 
@@ -186,7 +192,11 @@ export function destinoDaLegendaQueFalhou(
     return { acao: "seguir" };
   }
   const { causa, motivo } = veredito;
-  if (!causa) return { acao: "devolver", motivo };
+  if (!causa) {
+    // Revisão da integração das Etapas 1 e 2 — a marca da cota do dia segue
+    // para a montagem (ela não conta essa falha).
+    return veredito.semCota ? { acao: "devolver", motivo, semCota: true } : { acao: "devolver", motivo };
+  }
   const abertura = `${FALHA_DE_LEGENDA_EM_PALAVRAS[causa]}: ${motivo}.`;
   if (opts.manual) {
     return {
@@ -667,14 +677,18 @@ export const SUBTITLE_RETRY_DELAY_MS = 20_000;
 type RespostaDaLegenda =
   | { kind: "legendas"; cues: SubtitleCue[] }
   | { kind: "sem-fala" }
-  | { kind: "falhou"; motivo: string };
+  | { kind: "falhou"; motivo: string; semCota?: true };
 
 /**
  * Resposta do Gemini → resposta da legenda. Regra do M-240: segmentos que não
  * viram nenhuma tela (tudo depois do corte do reel) contam como "sem fala".
  */
 function paraResposta(r: TranscricaoResultado, maxSeconds: number): RespostaDaLegenda {
-  if (r.kind === "falhou") return { kind: "falhou", motivo: r.motivo };
+  if (r.kind === "falhou") {
+    return r.semCota
+      ? { kind: "falhou", motivo: r.motivo, semCota: true }
+      : { kind: "falhou", motivo: r.motivo };
+  }
   if (r.kind === "sem-fala") return { kind: "sem-fala" };
   const cues = segmentsToCues(r.segments, maxSeconds);
   return cues.length > 0 ? { kind: "legendas", cues } : { kind: "sem-fala" };
@@ -832,6 +846,9 @@ export async function prepareTweetReelSubtitles(params: {
           {
             kind: "falhou",
             motivo: ultima?.kind === "falhou" ? ultima.motivo : "legenda indisponível",
+            // Revisão da integração das Etapas 1 e 2 — a última tentativa
+            // esbarrou na cota do DIA: a montagem devolve sem contar a falha.
+            ...(ultima?.kind === "falhou" && ultima.semCota ? { semCota: true as const } : {}),
           },
           classe,
           medida

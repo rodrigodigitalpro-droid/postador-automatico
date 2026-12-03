@@ -249,11 +249,15 @@ async function renderTweetOverlay(input: {
  * mediu fala e o Gemini insiste em "sem fala", ou a faixa de áudio não extrai):
  * a rodada seguinte daria o mesmo resultado, então o candidato não volta à fila
  * — vira 'failed' com o motivo (ver destinoDaLegendaQueFalhou).
+ *
+ * Revisão da integração das Etapas 1 e 2 — `semCota`: a falha passageira foi a
+ * cota do DIA do Gemini. O candidato volta à fila, mas a falha não é contada.
  */
 class LegendaIndisponivelError extends Error {
   constructor(
     motivo: string,
-    readonly causa?: LegendaFalhaCausa
+    readonly causa?: LegendaFalhaCausa,
+    readonly semCota: boolean = false
   ) {
     super(motivo);
   }
@@ -704,7 +708,11 @@ export const assembleTweetReel = task({
         throw new Error(destinoDoClipe.motivo);
       }
       if (destinoDaLegenda.acao === "devolver") {
-        throw new LegendaIndisponivelError(destinoDaLegenda.motivo);
+        throw new LegendaIndisponivelError(
+          destinoDaLegenda.motivo,
+          undefined,
+          destinoDaLegenda.semCota === true
+        );
       }
       if (destinoDoClipe.acao === "devolver") {
         // Juiz indisponível depois da escada de sobrecarga (item 2a), ou sem cota
@@ -1152,12 +1160,26 @@ export const assembleTweetReel = task({
         // destino "devolver" do 2b, sem `causa`): "encerrar" vira 'failed' no
         // ramo de cima e "montar-com-aviso" (clique manual) nem lança. Uma
         // contagem por montagem, só no "devolver".
+        // Revisão da integração — menos quando a falha foi a cota do DIA do
+        // Gemini (`semCota`): ela não é defeito do candidato (a mesma regra da
+        // conferência visual, item 2c). Contada, um dia sem cota tirava da
+        // fila, em três reposições, o vídeo que estava em 1º — e para sempre,
+        // porque legend_failures não volta a zero. Ele volta à fila sem perder
+        // prioridade; até a cota voltar (05h BRT), cada reposição que o
+        // escolher repete a tentativa (o custo desse laço está anotado na
+        // especificação da fase 14, nota da integração das Etapas 1 e 2).
         if (isOwnerAccount(userId)) {
-          const falhas = await bumpLegendFailure(candidateId);
-          if (falhas !== null) {
+          if (e.semCota) {
             console.warn(
-              `[assemble-tweet-reel] Fase 14: candidato ${candidateId} com ${falhas} falha(s) de legenda (com 3 ou mais sai da fila automática)`
+              `[assemble-tweet-reel] Fase 14: falha de legenda do candidato ${candidateId} NÃO contada — a cota do dia do Gemini acabou (a falha não é do candidato)`
             );
+          } else {
+            const falhas = await bumpLegendFailure(candidateId);
+            if (falhas !== null) {
+              console.warn(
+                `[assemble-tweet-reel] Fase 14: candidato ${candidateId} com ${falhas} falha(s) de legenda (com 3 ou mais sai da fila automática)`
+              );
+            }
           }
         }
         console.warn(

@@ -262,12 +262,15 @@ describe("fase 14 (2d) — a legenda queimada tem reserva própria", () => {
   // geração de clientes também gasta: sem cota nela, a legenda falhava e o
   // candidato voltava à fila. Com o pool próprio, ela responde, e o "sem fala"
   // dela (nunca medido) liberava o reel ou encerrava o candidato.
+  // Revisão da integração das Etapas 1 e 2 — só a cota do DIA leva a marca
+  // `semCota` (a montagem não conta a falha); a cota por minuto passa em
+  // segundos e segue contada, como o "erro-api" da conferência visual.
   it.each([
-    ["cota diária", cotaDiaria, [TRANSCRIBE_MODEL, RESERVA], []],
-    ["cota por minuto", cota, [TRANSCRIBE_MODEL, TRANSCRIBE_MODEL, RESERVA], [45_000]],
+    ["cota diária", cotaDiaria, [TRANSCRIBE_MODEL, RESERVA], [], { semCota: true }],
+    ["cota por minuto", cota, [TRANSCRIBE_MODEL, TRANSCRIBE_MODEL, RESERVA], [45_000], {}],
   ] as const)(
     "revisão do 2d: a reserva alcançada pela %s também não libera o reel com 'sem fala' → 'falhou'",
-    async (_nome, erro, sequencia, esperado) => {
+    async (_nome, erro, sequencia, esperado, marca) => {
       sdk((model) => (model === RESERVA ? SEM_FALA : erro()));
       const r = await transcreverFalaDoClipe(AUDIO, "audio/flac");
       expect(r).toEqual({
@@ -275,6 +278,7 @@ describe("fase 14 (2d) — a legenda queimada tem reserva própria", () => {
         motivo:
           `${RESERVA} respondeu "sem fala" no lugar do ${TRANSCRIBE_MODEL}, que estava sem cota — ` +
           'o "sem fala" da reserva não foi medido; veredito não confirmado',
+        ...marca,
       });
       expect(chamadas).toEqual(sequencia);
       expect(esperas()).toEqual(esperado);
@@ -325,22 +329,180 @@ describe("fase 14 (2d) — a legenda queimada tem reserva própria", () => {
       expect(chamadas).toEqual([TRANSCRIBE_MODEL, RESERVA]);
     });
 
-    it("detector 'duvidoso': o candidato volta à fila (antes, o reel saía sem legenda)", async () => {
+    // Revisão da integração das Etapas 1 e 2 — a volta à fila leva a marca da
+    // cota do DIA até a montagem, que então NÃO conta a falha (legend_failures).
+    const MOTIVO_SEM_COTA =
+      `${RESERVA} respondeu "sem fala" no lugar do ${TRANSCRIBE_MODEL}, que estava sem cota — ` +
+      'o "sem fala" da reserva não foi medido; veredito não confirmado';
+
+    it("detector 'duvidoso': o candidato volta à fila (antes, o reel saía sem legenda) — com a marca da cota do dia", async () => {
       const v = await montagem(DUVIDOSA);
       expect(v.kind).toBe("falhou");
       expect(v.fala?.classe).toBe("duvidoso");
-      expect(destinoDaLegendaQueFalhou(v, naFilaAutomatica).acao).toBe("devolver");
+      expect(v.kind === "falhou" && v.semCota).toBe(true);
+      expect(destinoDaLegendaQueFalhou(v, naFilaAutomatica)).toEqual({
+        acao: "devolver",
+        motivo: MOTIVO_SEM_COTA,
+        semCota: true,
+      });
+      // No clique manual a falha sem `causa` também volta à fila, com a marca.
+      expect(destinoDaLegendaQueFalhou(v, { manual: true, obrigatoria: true })).toEqual({
+        acao: "devolver",
+        motivo: MOTIVO_SEM_COTA,
+        semCota: true,
+      });
       expect(chamadas).toEqual([TRANSCRIBE_MODEL, RESERVA, RESERVA]);
     });
 
-    it("detector 'fala': o candidato volta à fila para o primário (antes, era encerrado com 'fala-sem-legenda')", async () => {
+    it("detector 'fala': o candidato volta à fila para o primário (antes, era encerrado com 'fala-sem-legenda') — com a marca da cota do dia", async () => {
       const v = await montagem(FALA);
       expect(v.kind).toBe("falhou");
       expect(v.fala?.classe).toBe("fala");
       expect(v.kind === "falhou" && v.causa).toBeFalsy();
-      expect(destinoDaLegendaQueFalhou(v, naFilaAutomatica).acao).toBe("devolver");
+      expect(v.kind === "falhou" && v.semCota).toBe(true);
+      expect(destinoDaLegendaQueFalhou(v, naFilaAutomatica)).toEqual({
+        acao: "devolver",
+        motivo: MOTIVO_SEM_COTA,
+        semCota: true,
+      });
       expect(chamadas).toEqual([TRANSCRIBE_MODEL, RESERVA, RESERVA]);
     });
+
+    it("detector indisponível e TWEET_REEL_SPEECH_CHECK=off (o rollback do 2b): a mesma volta à fila, com a marca da cota do dia", async () => {
+      const indisponivel = await prepareTweetReelSubtitles({
+        videoPath: "/tmp/clipe-2d-cota.mp4",
+        maxSeconds: 300,
+        jobId: "reserva-2d-cota-sem-detector",
+        extrair: async () => AUDIO,
+        dormir: async () => {},
+        detectar: async () => null,
+      });
+      expect(indisponivel).toEqual({ kind: "falhou", motivo: MOTIVO_SEM_COTA, semCota: true });
+
+      process.env.TWEET_REEL_SPEECH_CHECK = "off";
+      resetQuotaCircuit();
+      chamadas = [];
+      const desligado = await prepareTweetReelSubtitles({
+        videoPath: "/tmp/clipe-2d-cota.mp4",
+        maxSeconds: 300,
+        jobId: "reserva-2d-cota-off",
+        extrair: async () => AUDIO,
+        dormir: async () => {},
+        detectar: async () => {
+          throw new Error("com a flag off o detector nem é chamado");
+        },
+      });
+      expect(desligado).toEqual({ kind: "falhou", motivo: MOTIVO_SEM_COTA, semCota: true });
+      expect(chamadas).toEqual([TRANSCRIBE_MODEL, RESERVA, RESERVA]);
+    });
+
+    it("vale a ÚLTIMA tentativa: sem cota na 1ª e resposta fora do contrato na 2ª → volta à fila SEM a marca (é contada)", async () => {
+      let respostasDaReserva = 0;
+      sdk((model) => {
+        if (model !== RESERVA) return cotaDiaria();
+        return respostasDaReserva++ === 0 ? SEM_FALA : "isto não é JSON";
+      });
+      const v = await montagem(DUVIDOSA);
+      expect(v).toMatchObject({ kind: "falhou", motivo: "resposta não é JSON" });
+      expect(v).not.toHaveProperty("semCota");
+      expect(destinoDaLegendaQueFalhou(v, naFilaAutomatica)).toEqual({
+        acao: "devolver",
+        motivo: "resposta não é JSON",
+      });
+    });
+
+    it("vale a ÚLTIMA tentativa: fora do contrato na 1ª (o primário respondeu) e sem cota na 2ª → a marca vai", async () => {
+      let chamadasAoPrimario = 0;
+      sdk((model) => {
+        if (model === RESERVA) return SEM_FALA;
+        return chamadasAoPrimario++ === 0 ? "isto não é JSON" : cotaDiaria();
+      });
+      const v = await montagem(DUVIDOSA);
+      expect(v).toMatchObject({ kind: "falhou", motivo: MOTIVO_SEM_COTA, semCota: true });
+      expect(chamadas).toEqual([TRANSCRIBE_MODEL, TRANSCRIBE_MODEL, RESERVA]);
+    });
+  });
+});
+
+// ════════════════════════════════════════════════════════════════════════════
+// 1b. Revisão da integração das Etapas 1 e 2 — a marca `semCota`
+// ════════════════════════════════════════════════════════════════════════════
+// A montagem conta a falha passageira da legenda (legend_failures; com 3 o
+// vídeo sai da fila automática para sempre). Num dia em que o primário fica
+// sem a cota do DIA, contar tirava da fila os melhores candidatos sem defeito
+// nenhum. A marca diz à montagem que a falha foi a cota do dia — e só ela: a
+// mesma régua do "sem-cota" da conferência visual (429 "PerDay" ou o erro do
+// disjuntor do M-222).
+describe("revisão da integração das Etapas 1 e 2 — a marca 'semCota' é só da cota do DIA", () => {
+  it("o primário pulado pelo disjuntor (sem cota hoje, visto por outra chamada do processo) também marca", async () => {
+    sdk((model) => (model === RESERVA ? LEGENDAS : cotaDiaria()));
+    expect(await transcreverFalaDoClipe(AUDIO, "audio/flac")).toEqual(LEGENDADO);
+
+    // Mesma rodada, outra chamada: o primário nem é chamado (disjuntor do M-222).
+    chamadas = [];
+    sdk((model) => (model === RESERVA ? SEM_FALA : cotaDiaria()));
+    const r = await transcreverFalaDoClipe(AUDIO, "audio/flac");
+    expect(chamadas).toEqual([RESERVA]);
+    expect(r).toMatchObject({ kind: "falhou", semCota: true });
+  });
+
+  it("os dois modelos sem a cota do dia: 'falhou' com a marca — e a chamada seguinte, que o disjuntor nega sem chamar ninguém, também", async () => {
+    sdk(() => cotaDiaria());
+    const r = await transcreverFalaDoClipe(AUDIO, "audio/flac");
+    expect(chamadas).toEqual([TRANSCRIBE_MODEL, RESERVA]);
+    expect(r).toMatchObject({ kind: "falhou", semCota: true });
+
+    chamadas = [];
+    const negada = await transcreverFalaDoClipe(AUDIO, "audio/flac");
+    expect(chamadas).toEqual([]);
+    expect(negada.kind === "falhou" && negada.motivo).toContain("cota diária esgotada");
+    expect(negada).toMatchObject({ kind: "falhou", semCota: true });
+  });
+
+  it("primário sem a cota do dia + um soluço de sobrecarga na reserva antes do 'sem fala': marca (quem tirou o primário foi a cota)", async () => {
+    let recusasDaReserva = 1;
+    sdk((model) => {
+      if (model !== RESERVA) return cotaDiaria();
+      return recusasDaReserva-- > 0 ? sobrecarga() : SEM_FALA;
+    });
+    expect(await transcreverFalaDoClipe(AUDIO, "audio/flac")).toMatchObject({
+      kind: "falhou",
+      semCota: true,
+    });
+  });
+
+  it.each<[string, (model: string) => string | Error]>([
+    ["primário sobrecarregado + 'sem fala' da reserva", (m) => (m === RESERVA ? SEM_FALA : sobrecarga())],
+    ["cota por minuto no primário + 'sem fala' da reserva", (m) => (m === RESERVA ? SEM_FALA : cota())],
+    [
+      "cota por minuto e DEPOIS sobrecarga no primário + 'sem fala' da reserva",
+      (() => {
+        let n = 0;
+        return (m: string) => (m === RESERVA ? SEM_FALA : n++ === 0 ? cota() : sobrecarga());
+      })(),
+    ],
+    ["cota por minuto nos dois modelos até o fim", () => cota()],
+    ["os dois sobrecarregados até o fim da escada", () => sobrecarga()],
+    ["primário sem a cota do dia + reserva RECUSADA (404: configuração)", (m) => (m === RESERVA ? recusa(404) : cotaDiaria())],
+    ["primário sem a cota do dia + reserva respondendo fora do contrato", (m) => (m === RESERVA ? "nada de JSON" : cotaDiaria())],
+  ])("sem a marca (a falha é contada): %s", async (_caso, responder) => {
+    sdk(responder);
+    const r = await transcreverFalaDoClipe(AUDIO, "audio/flac");
+    expect(r.kind).toBe("falhou");
+    expect(r).not.toHaveProperty("semCota");
+  });
+
+  it("sem chave da API e áudio acima do teto: sem a marca", async () => {
+    sdk(() => cotaDiaria());
+    delete process.env.GEMINI_API_KEY;
+    expect(await transcreverFalaDoClipe(AUDIO, "audio/flac")).toEqual({
+      kind: "falhou",
+      motivo: "GEMINI_API_KEY ausente",
+    });
+    process.env.GEMINI_API_KEY = "chave-de-teste";
+    const grande = Buffer.alloc(15 * 1024 * 1024 + 1);
+    expect(await transcreverFalaDoClipe(grande, "audio/flac")).not.toHaveProperty("semCota");
+    expect(chamadas).toEqual([]);
   });
 });
 
