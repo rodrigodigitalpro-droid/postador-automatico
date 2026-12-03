@@ -2,10 +2,10 @@
 gsd_state_version: 1.0
 milestone: fase-14
 milestone_name: — Fase 14, varredura contínua e vídeo que se entende (plano aprovado pelo dono em 01/12/2026)
-status: Etapas 0, 1 e 2 em produção; Etapa 3 em andamento na branch fase-14/etapa-3 (3d em curso; liga só com o OK do dono nas amostras); Etapa 4 pendente
-stopped_at: Etapas 1 e 2 integradas e no ar em 02/12/2026 (master 0583e58, robô 20261203.1, migrations 0024 e 0025 aplicadas). Etapa 3 com 3a, 3b e 3c commitados e revisados em fase-14/etapa-3; 3d (amostras) em curso. Docs (MELHORIAS, STATE, ROADMAP) atualizados em fase-14/etapa-1, com os ajustes da revisão.
-last_updated: "2026-12-03T02:05:00.000Z"
-last_activity: 2026-12-02
+status: Etapas 0, 1 e 2 em produção; Etapa 3 com o código no ar e as flags desligadas, aguardando o OK do dono nas amostras; Etapa 4 pendente
+stopped_at: Etapa 3 (3a–3d) integrada com o master (89a2931) e no ar em 03/12/2026 no robô 20261203.2, com TWEET_REEL_LAYOUT/HOOK_STYLE/COLD_OPEN nos defaults (reel igual ao v1). Amostras enviadas ao dono em 03/12 (idênticas, byte a byte, às refeitas depois da integração). W-71 no ar (painel). Falta o OK do dono para ligar as 3 flags.
+last_updated: "2026-12-03T05:20:00.000Z"
+last_activity: 2026-12-03
 progress:
   # contado por etapa da Fase 14 (0 a 4); o detalhe por item está na 14-ESPEC
   total_phases: 1
@@ -28,19 +28,20 @@ progress:
 
 ---
 
-## Posição atual (02/12/2026, horário de Brasília)
+## Posição atual (03/12/2026, horário de Brasília)
 
 | Etapa | Itens | Situação |
 |---|---|---|
 | 0 — pôr no ar o que estava pronto | M-240, M-241, M-242, M-243 · migration 0023 (tabela do M-244) | **no ar desde 01/12** |
 | 1 — varredura contínua (atual, viral, do nicho) | 1a M-247 · 1b M-248 · 1c M-246 · 1d M-249 · 1e M-250 · 1f M-251 · 1g M-252 | **no ar desde 02/12** |
 | 2 — só vai ao ar o que dá para entender | 2a M-253 · 2b M-254 · 2c M-255 · 2d M-256 | **no ar desde 02/12** — M-255 em `shadow` |
-| 3 — vídeo no padrão profissional | 3a M-257 · 3b M-258 · 3c M-259 · 3d M-260 | **em andamento** em `fase-14/etapa-3`: 3a–3c com commits e revisão, 3d (amostras) em curso; nada em produção |
+| 3 — vídeo no padrão profissional | 3a M-257 · 3b M-258 · 3c M-259 · 3d M-260 | **código no ar desde 03/12** (robô 20261203.2) com as 3 flags nos defaults — reel igual ao v1; amostras enviadas ao dono em 03/12; liga com o OK dele |
 | 4 — medir e focar no que cresce | 4a M-244 (coleta) · 4b M-261 · 4c M-262 · 4d W-69 | **pendente** |
 
 **Produção:**
-- Código em produção: `0583e58` (robô 20261203.1; o web na Vercel, a partir do `master` enviado ao GitHub). O `master` pode estar à frente só com commits de documentação.
-- Robô no Trigger.dev na versão **20261203.1**: 31 tasks; imagem com `onnxruntime` e `numpy` (detector de fala).
+- Código em produção: `89a2931` (`master` = `fase-14/etapa-1` = `fase-14/etapa-3`; o web na Vercel a partir do `master`, com o W-71 desde 03/12).
+- Robô no Trigger.dev na versão **20261203.2** (03/12): 31 tasks; imagem com `onnxruntime` e `numpy` (detector de fala). A 20261203.1 (02/12) foi a das Etapas 1 e 2.
+- Ordem da montagem do dono depois da integração da Etapa 3: 1g (relê o post) → download → 3a (sonda da geometria, antes da legenda por causa do teto de 24 caracteres) → 2c em paralelo com 2b (com o `clip_check`) → destinos (dispensar › encerrar › devolver) → 3b (título e gancho) → 3c (abertura) → montagem com o card final v2 (3d) → capa e Story → janela no INSERT (1g).
 - Banco (Supabase): todas as migrations até a **0025** aplicadas — 0023 em 01/12; 0024 (`viral_candidate_signals`) e 0025 (`x_watchlist_sweeps`) em 02/12.
 - Schedules: **9 de 10** (plano gratuito) — `discover-viral-clips` `30 1,8,12,16,19,22 * * *` (6 varreduras/dia; a das 08:30 UTC é a completa), `daily-guard` `0 11,23 * * *` (manhã conserta, 20h de Brasília repõe e avisa), `enqueue-for-active-accounts` `0 9 * * *`, `publish-approved` `*/10`, `collect-insights` `0 */6`, `comment-dm` `*/15`, `enqueue-threads-text` `0 * * * *`, `refresh-tokens` `0 3 * * *`, `watchdog` `*/30`.
 
@@ -48,7 +49,7 @@ progress:
 
 ## Flags da Fase 14 (só nomes e defaults; inventário em `.env.example`)
 
-Só a conta do dono (`VIRAL_RADAR_USER_ID`, regime `X_TRENDS_ONLY`): M-241 a M-243, 1a–1g, 2c e 3a–3c (3b e 3c só na fila automática; 4a e 4c, previstos, também). M-240, 2a, 2b e 2d valem para toda montagem de tweet-reel, atrás de flag com default seguro: não há guarda do dono nesse caminho — o clique manual do `/radar` ganhou o destino "montar-com-aviso" do 2b, e as actions `addManualCandidate` e `buildViralReel` não checam o dono (só a tela esconde o formulário de quem não é). A geração de conteúdo dos clientes não muda. Rollback por flag, sem deploy.
+Só a conta do dono (`VIRAL_RADAR_USER_ID`, regime `X_TRENDS_ONLY`): M-241 a M-243, 1a–1g, 2c e 3a–3c (3b e 3c só na fila automática; 4a e 4c, previstos, também). M-240, 2a, 2b e 2d valem para toda montagem de tweet-reel, atrás de flag com default seguro: não há guarda do dono nesse caminho — o clique manual do `/radar` ganhou o destino "montar-com-aviso" do 2b; desde o W-71 (03/12) as actions do `/radar` só aceitam o dono, então na prática só ele monta tweet-reel. Com `TWEET_REEL_LAYOUT=v2`, o clique manual do dono também sai na geometria v2, com a frase dele no título grande (3b e 3c não mexem no manual) — decisão do dono antes de ligar. A geração de conteúdo dos clientes não muda. Rollback por flag, sem deploy.
 
 | Etapa | Flag = default |
 |---|---|
@@ -62,7 +63,7 @@ Só a conta do dono (`VIRAL_RADAR_USER_ID`, regime `X_TRENDS_ONLY`): M-241 a M-2
 | 1g | `RADAR_PRECHECK=on` |
 | 2a / 2b / 2d | `GEMINI_OVERLOAD_RETRY=on` · `TWEET_REEL_SPEECH_CHECK=on` (+ `PYTHON_BIN_PATH`) · `GEMINI_TRANSCRIBE_FALLBACK_MODEL=gemini-3.1-flash-lite` |
 | 2c | `RADAR_CLIP_CHECK=shadow` (off/shadow/on) · `RADAR_CLIP_CHECK_MODEL=gemini-2.5-flash-lite` |
-| 3 (só na branch; defaults até o OK do dono) | `TWEET_REEL_LAYOUT=v1` · `TWEET_REEL_HOOK_STYLE=descritivo` · `TWEET_REEL_COLD_OPEN=off` |
+| 3 (no ar desde 03/12; defaults até o OK do dono — ligar por variável no Trigger.dev, sem deploy) | `TWEET_REEL_LAYOUT=v1` · `TWEET_REEL_HOOK_STYLE=descritivo` · `TWEET_REEL_COLD_OPEN=off` |
 | 4 (previstas na 14-ESPEC, ainda sem código) | `ACCOUNT_DAILY_INSIGHTS` (off/owner/all, default owner) · `RADAR_CLASS_FOCUS` (off/shadow/on, default shadow) |
 
 `RADAR_CLIP_CHECK=on` só com o protocolo da 14-ESPEC (2c): duas rodadas de backtest em dias diferentes + W-70 + M-264 + M-263.
@@ -76,12 +77,14 @@ Só a conta do dono (`VIRAL_RADAR_USER_ID`, regime `X_TRENDS_ONLY`): M-241 a M-2
 3. **Primeira montagem (`assemble-tweet-reel`):** logs `[tweet-reel-subtitles] fase 14 (2b): detector de fala …` e `fase 14 (2c): conferência visual (shadow) …`; `clip_check`/`clip_class` gravados.
 4. **Reposições só do dono:** `enqueue-for-active-accounts-run` com `{ somenteUserId }` nunca lê conta de cliente; `enqueue_run_slots` mostrando horário indo de `vazio` a tweet-reel no mesmo dia.
 5. **Cota do Gemini:** 429 nos logs da legenda, do juiz e da conferência (ver M-266).
+6. **Primeiras montagens na 20261203.2 (flags da Etapa 3 desligadas):** o reel tem de sair como na 20261203.1 (v1); conferência agendada pela sessão para 03/12 às 08h23 de Brasília.
+7. **Depois de ligar as 3 flags:** a primeira montagem da fila automática com título grande, legenda abaixo do vídeo, `[Editor de montagem] Abertura no resultado` quando houver corte e o card final v2.
 
 ---
 
 ## Só o dono pode fazer
 
-1. **Aprovar as 3 amostras da Etapa 3** (M-260) — só depois ligam `TWEET_REEL_LAYOUT=v2`, `TWEET_REEL_HOOK_STYLE=leigo` e `TWEET_REEL_COLD_OPEN=on`.
+1. **Aprovar as 3 amostras da Etapa 3** (M-260; enviadas em 03/12, arquivos em `.temp\w2\_proofs_v2\`) — só depois ligam `TWEET_REEL_LAYOUT=v2`, `TWEET_REEL_HOOK_STYLE=leigo` e `TWEET_REEL_COLD_OPEN=on`. Junto: se o clique manual do `/radar` também usa a v2, e os ajustes opcionais da 14-ESPEC ("Para o fundador decidir", 3d): faixa vazia no vídeo sem fala, quebra de linha do título no meio de nome/número, legenda em negrito, card final por baixo da faixa do Story.
 2. **Reconectar o Threads** no painel (o acesso venceu em 13/11/2026).
 3. **Instagram → Configurações → Status da conta:** conferir se a conta está apta a ser recomendada.
 4. **Verificar o domínio no Resend:** sem isso, e-mails de cadastro, reset e alertas não chegam.
@@ -104,7 +107,7 @@ Pendências antigas, não conferidas nesta etapa: revisão jurídica de `/privac
 
 ## Como retomar
 
-- **Branches:** `master` em `0583e58` (Etapas 0–2, em produção); `fase-14/etapa-1` = `0583e58` + commits só de documentação (02/12), prontos para o fast-forward do `master`; `fase-14/etapa-2` já integrada; `fase-14/etapa-3` no worktree `.temp\w2`, com base em `5b2302b` (da Etapa 2), sem a Etapa 1 nem a integração (23 commits do `master`) — integrar com o `master` antes do deploy, com atenção a `trigger/assemble-tweet-reel.ts` (o `master` mexeu nele no 1f, no 1g e na integração; a etapa 3, no 3a–3c).
+- **Branches:** `master` = `fase-14/etapa-1` = `fase-14/etapa-3` em `89a2931` (tudo integrado e em produção); `fase-14/etapa-2` já integrada. O worktree `.temp\w2` (branch `fase-14/etapa-3`) guarda as amostras que o dono está avaliando (`_proofs_v2\`, ignorada pelo git) e a cópia de controle (`_proofs_v2_pos_merge\`, 440 MB): remover só depois do OK do dono.
 - **Ordem de entrega:** item a item (commit por item, revisão independente, gates) → aprovação das amostras pelo dono → migration (se houver) → push → `npm run deploy`. Nunca `npx trigger.dev deploy` direto (pula o gate de render).
 - **Gates:** raiz `npm run typecheck && npm test`, `node scripts/check-schema-drift.mjs`, `npm run test:render`; em `web/`, `npm run build` e `npm test`.
 - **Regras da fase:** só tabela nova (nunca coluna nova em `publications`, `social_accounts` ou `viral_candidates`); tudo novo só para a conta do dono ou atrás de flag com default seguro; schedules continuam 9; nome de env novo entra em `.env.example`.
@@ -112,4 +115,4 @@ Pendências antigas, não conferidas nesta etapa: revisão jurídica de `/privac
 - **Ambiente:** `web/lib/admin.ts` aparece modificado só por fim de linha — nunca commitar; `web/` tem um `.git` aninhado obsoleto — todo git pela raiz.
 - **Dívida de documentação:** M-217…M-239 e W-45…W-68 seguem no §4 de `docs/MELHORIAS.md` como "aguardando deploy", embora o `master` que os contém esteja em produção — conferir a data em que foram ao ar e movê-los para o §7, junto com as demais linhas "codado/aguardando deploy" do §4. Prazo: fechamento da Fase 14 (exceção ao teto de ~80 registrada no histórico do MELHORIAS).
 
-**Próxima ação:** terminar a 3d e mandar as amostras ao dono; enquanto isso, conferir os itens 1–5 acima nas execuções de produção.
+**Próxima ação:** esperar o OK do dono nas amostras; com o OK, ligar as 3 flags nas variáveis de produção do Trigger.dev (sem deploy) e conferir a primeira montagem (item 7). Em seguida, M-268 (sincronia da legenda queimada) e a Etapa 4. Enquanto isso, conferir os itens 1–6 nas execuções de produção.
