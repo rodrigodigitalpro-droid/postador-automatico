@@ -379,9 +379,9 @@ describe('W-71 — dismissCandidate fica SEM a guarda (de propósito)', () => {
 // Revisão do W-71: a primeira versão (regex + posição no texto) só olhava o
 // trecho depois da sessão e só enxergava "export async function nome(".
 // Passavam efeito ANTES da sessão, action exportada em lista (`export { fn }`),
-// console antes da guarda, action genérica e valor padrão de parâmetro. Agora
-// a regra é uma lista do que PODE vir antes da guarda, não uma lista de
-// efeitos proibidos (essa deixa passar o próximo efeito que ninguém listou):
+// console antes da guarda e outros (os casos REPROVA mais abaixo). Agora a
+// regra é uma lista do que PODE vir antes da guarda, não uma lista de efeitos
+// proibidos (essa deixa passar o próximo efeito que ninguém listou):
 // - o arquivo só exporta valor como "export async function" — export em
 //   lista, export default, export const e reexportação reprovam, porque o
 //   contrato não teria como seguir o nome;
@@ -569,7 +569,8 @@ describe('W-71 — contrato: antes da guarda do dono, só o prelúdio da sessão
 });
 
 // Os furos da versão por regex, um a um: cada caso REPROVA abaixo passava
-// nela (confirmado por mutação na revisão) e agora reprova. Os casos são
+// nela (confirmado por mutação na revisão) e agora reprova — menos os
+// marcados "a regex já pegava", que ficam para não regredir. Os casos são
 // arquivos pequenos (o contrato só lê, não compila), para o resultado não
 // depender do estado de radar/actions.ts — quem confere o arquivo de verdade
 // é o bloco acima, e a mutação exata do revisor nele está logo abaixo.
@@ -672,7 +673,7 @@ describe('W-71 — o contrato reprova os furos da revisão e aprova o formato ce
       [`acaoNova: ${PROBLEMA.preludio(2)}`],
     ],
     [
-      'guarda cuja mensagem revela o env',
+      'guarda cuja mensagem revela o env (a regex já pegava)',
       arquivoCom(
         ABRE,
         ...SESSAO,
@@ -685,7 +686,7 @@ describe('W-71 — o contrato reprova os furos da revisão e aprova o formato ce
       [`acaoNova: ${PROBLEMA.semGuarda}`],
     ],
     [
-      'export const',
+      'export const (a regex já pegava)',
       arquivoCom(
         'export const acaoNova = async (): Promise<ScanRadarNowResult> => {',
         DISPARO,
@@ -695,7 +696,7 @@ describe('W-71 — o contrato reprova os furos da revisão e aprova o formato ce
       ['fora do formato: export const acaoNova = async (): Promise<ScanRadarNowResult> => {'],
     ],
     [
-      'export default',
+      'export default (a regex já pegava)',
       arquivoCom('export default async function (): Promise<ScanRadarNowResult> {', DISPARO, ...FECHA),
       ['fora do formato: export default async function (): Promise<ScanRadarNowResult> {'],
     ],
