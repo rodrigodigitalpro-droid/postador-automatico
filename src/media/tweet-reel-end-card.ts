@@ -208,11 +208,12 @@ export function linhasDoCardV2(quebra: readonly string[]): string[] {
     if (n === 2) particoes.push([0, a, palavras.length]);
     else for (let b = a + 1; b < palavras.length; b++) particoes.push([0, a, b, palavras.length]);
   }
+  // A quebra gulosa é uma dessas partições (as linhas dela, até 28
+  // caracteres cada): a de linha mais longa mínima nunca passa de 28.
   let melhor: { linhas: string[]; maior: number; desvio: number } | null = null;
   for (const limites of particoes) {
     const linhas = limites.slice(1).map((ate, i) => palavras.slice(limites[i], ate).join(" "));
     const maior = Math.max(...linhas.map((l) => l.length));
-    if (maior > END_CARD_MAX_LINE_CHARS) continue;
     const desvio = linhas.reduce((s, l) => s + (maior - l.length) ** 2, 0);
     if (!melhor || maior < melhor.maior || (maior === melhor.maior && desvio < melhor.desvio)) {
       melhor = { linhas, maior, desvio };

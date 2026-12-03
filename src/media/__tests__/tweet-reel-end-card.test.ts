@@ -183,6 +183,17 @@ describe("fase 14 (3d) — card final v2: linhas equilibradas e um painel só", 
     expect(Math.max(...linhas.map((l) => l.length))).toBe(22);
   });
 
+  it("empate na linha mais longa: ficam as linhas mais parecidas", () => {
+    // As duas partições têm a linha mais longa com 21 caracteres; a escolhida
+    // tem 19/18/21 (a outra, 16/21/21).
+    const q = "Você usaria isso no trabalho ou só por diversão: sim ou não?";
+    expect(linhasDoCardV2(wrapSubtitleLines(q, 28))).toEqual([
+      "Você usaria isso no",
+      "trabalho ou só por",
+      "diversão: sim ou não?",
+    ]);
+  });
+
   it("nunca passa de 28 caracteres, nunca muda o número de linhas nem a ordem das palavras", () => {
     const perguntas = [
       "Você trocaria o editor que usa hoje por esse app novo ou não?",
@@ -197,6 +208,11 @@ describe("fase 14 (3d) — card final v2: linhas equilibradas e um painel só", 
       expect(linhas.join(" ")).toBe(q);
       for (const l of linhas) expect(l.length).toBeLessThanOrEqual(28);
     }
+    // Palavra maior que a linha: a quebra gulosa já a partiu, e os pedaços
+    // são repartidos como palavras (nenhuma linha passa de 28).
+    const longa = wrapSubtitleLines("Você usaria o supercalifragilisticexpialidocious hoje: sim ou não?", 28);
+    expect(longa).toHaveLength(3);
+    for (const l of linhasDoCardV2(longa)) expect(l.length).toBeLessThanOrEqual(28);
   });
 
   it("o painel: a largura útil inteira e centrado em centroY, cobrindo a tinta de todas as linhas", () => {
