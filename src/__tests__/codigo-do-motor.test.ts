@@ -42,7 +42,9 @@ const zerarIdas = () => {
   idasAoDisco.ler = 0;
 };
 
-describe("revisão da integração da Etapa 3 — a varredura dos contratos estáticos lê o disco uma vez", () => {
+// Teto de 30 s, como o das varreduras que usam a peça: o teste da cópia de
+// antes lê a árvore duas vezes (a peça e a cópia).
+describe("revisão da integração da Etapa 3 — a varredura dos contratos estáticos lê o disco uma vez", { timeout: 30_000 }, () => {
   it("a primeira pergunta lê a árvore; as seguintes só passam a regex no texto já lido", async () => {
     const { codigoDoMotor, quemCasa } = await pecaNova();
     zerarIdas();
@@ -102,7 +104,7 @@ describe("revisão da integração da Etapa 3 — a varredura dos contratos est�
   });
 
   it("linha que é só comentário sai; código com comentário no fim da linha fica", async () => {
-    const { semComentarios } = await pecaNova();
+    const { semComentarios } = await import("./codigo-do-motor.js");
     const texto = [
       'import { x } from "./y.js";',
       "// radarClipCheckMode() citado num comentário",
@@ -117,7 +119,8 @@ describe("revisão da integração da Etapa 3 — a varredura dos contratos est�
   });
 
   it("regex com /g ou /y acha os mesmos arquivos que sem as flags (o lastIndex não passa de um arquivo para o outro)", async () => {
-    const { quemCasa } = await pecaNova();
+    // Sem recarregar: aproveita a leitura que um teste anterior já tenha feito.
+    const { quemCasa } = await import("./codigo-do-motor.js");
     const semFlag = quemCasa(/\bimport\b/);
     expect(semFlag.length).toBeGreaterThan(100);
     expect(quemCasa(/\bimport\b/y)).toEqual(semFlag);
