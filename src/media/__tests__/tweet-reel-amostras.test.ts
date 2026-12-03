@@ -291,6 +291,11 @@ describe("palavrasNoReel — a fala de referência no tempo do reel", () => {
     expect(palavrasNoReel(palavras, 0, 50).map((p) => p.texto)).toEqual(["Before", "Embo", "robots"]);
     expect(palavrasNoReel([{ texto: "x", start: Number.NaN, end: 1 }], 0, 10)).toEqual([]);
   });
+
+  it("a palavra que começa meio segundo antes do início do reel também sai (o reel não a tem)", () => {
+    expect(palavrasNoReel([{ texto: "quase", start: 2.5, end: 2.9 }], 3, 57)).toEqual([]);
+    expect(palavrasNoReel([{ texto: "junto", start: 3, end: 3.4 }], 3, 57)).toEqual([{ texto: "junto", start: 0, end: 0.4 }]);
+  });
 });
 
 describe("sincroniaPeloConteudo — a legenda contra a fala transcrita pelo Whisper local", () => {
@@ -516,6 +521,54 @@ describe("sincroniaPeloConteudo — a legenda contra a fala transcrita pelo Whis
     expect(s.porTela[1].atraso).toBeLessThan(-AMOSTRA_ATRASO_TOLERADO);
     expect(s.foraDoTempo).toHaveLength(1);
     expect(s.foraDoTempo[0].pior).toBeLessThan(0);
+  });
+
+  it("uma tela atrasada e a seguinte adiantada: dois trechos fora do tempo, um de cada lado", () => {
+    const fala = falaDasFrases([
+      [0, 2, "Friction and mass change the velocity"],
+      [10, 12, "Robots improve in their imagination"],
+    ]);
+    const s = sincroniaPeloConteudo(
+      telasDe([
+        [4, 6, "Atrito e massa mudam a velocidade"],
+        [6, 8, "Os robôs melhoram na imaginação"],
+      ]),
+      fala
+    );
+    expect(s.atrasadas).toBe(1);
+    expect(s.adiantadas).toBe(1);
+    expect(s.foraDoTempo.map((f) => ({ start: f.start, end: f.end, lado: Math.sign(f.pior) }))).toEqual([
+      { start: 4, end: 6, lado: 1 },
+      { start: 6, end: 8, lado: -1 },
+    ]);
+  });
+
+  it("a palavra dita uma vez não ancora duas da legenda: a segunda fica com a outra parente", () => {
+    expect(semelhancaDePalavras("modelos", "modeling")).toBeGreaterThanOrEqual(AMOSTRA_SEMELHANCA_MINIMA);
+    const s = sincroniaPeloConteudo(telasDe([[0, 2, "modelos e modelos"]]), [
+      { texto: "models", start: 0.5, end: 0.9 },
+      { texto: "modeling", start: 1.2, end: 1.7 },
+    ]);
+    expect(s.porTela[0].ancoras.map((a) => a.falada)).toEqual(["models", "modeling"]);
+  });
+
+  it("legenda telegráfica do começo ao fim: a proporção não desce de 0,5 e a frase resumida a três palavras aparece", () => {
+    const fala = falaDasFrases([
+      [0, 3, "Our humanoid robots learn physics from internet videos"],
+      [3, 9, "and then they spend many hours practicing in a simulated kitchen until they can fold laundry"],
+      [9, 12, "Robots improve in their imagination"],
+    ]);
+    const s = sincroniaPeloConteudo(
+      telasDe([
+        [0, 3, "Robôs, internet, vídeos."],
+        [3, 9, "Treino na cozinha."],
+        [9, 12, "Robôs, imaginação."],
+      ]),
+      fala
+    );
+    expect(s.lacunas).toHaveLength(1);
+    expect(s.lacunas[0].falado).toContain("practicing in a simulated kitchen until they can fold laundry");
+    expect(s.lacunas[0].legendado).toBe("Treino na cozinha.");
   });
 
   it("a mesma palavra dita duas vezes: a âncora fica com a vez mais perto da tela", () => {
