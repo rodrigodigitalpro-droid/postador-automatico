@@ -26,6 +26,15 @@ import { UserFacingError, toUserMessage } from '@/lib/action-error';
 // assemble-tweet-reel entrega uma publication 'pending' pra aprovação humana no
 // dashboard, com a fonte creditada na legenda. Por isso o toast diz "entra na
 // fila de aprovação" e NUNCA "vai publicar".
+//
+// W-71 — GATE DE DONO: o radar v1 é ferramenta SÓ do dono (lib/radar-owner).
+// O card do radar importa estas actions, então elas chegam ao bundle de /radar
+// de qualquer usuário logado — a página só esconde o formulário. Toda action
+// que cria, monta ou varre confere isRadarOwner logo depois da sessão, antes
+// de validar e de qualquer banco, rede, Trigger.dev ou revalidação. Exceção de
+// propósito: dismissCandidate (só mexe em candidato do próprio usuário, sem
+// custo; quem não é dono ainda limpa um card que tenha criado antes da
+// guarda). Contrato testado em lib/radar-actions-dono.test.ts.
 // ============================================================
 
 /**
@@ -75,6 +84,12 @@ export async function buildViralReel(
     redirect('/login');
   }
   const userId = session.user.id;
+
+  // W-71 — gate de dono (o mesmo do scanRadarNow; ver o topo do arquivo):
+  // montar o reel gasta o Trigger.dev e o processamento do fundador.
+  if (!isRadarOwner(userId)) {
+    return { success: false, error: RADAR_NOT_AVAILABLE_MESSAGE };
+  }
 
   const parsed = buildViralReelSchema.safeParse({ candidateId, phrase });
   if (!parsed.success) {
@@ -229,6 +244,12 @@ export async function buildTweetPrint(
     redirect('/login');
   }
   const userId = session.user.id;
+
+  // W-71 — gate de dono (ver o topo do arquivo): montar o print gasta o
+  // Trigger.dev e a IA da legenda.
+  if (!isRadarOwner(userId)) {
+    return { success: false, error: RADAR_NOT_AVAILABLE_MESSAGE };
+  }
 
   const parsed = buildTweetPrintSchema.safeParse({ candidateId, phrase });
   if (!parsed.success) {
@@ -404,6 +425,9 @@ export async function dismissCandidate(
   }
   const userId = session.user.id;
 
+  // W-71 — SEM gate de dono de propósito (ver o topo do arquivo): só descarta
+  // candidato do próprio usuário e não gasta nada.
+
   if (typeof candidateId !== 'string' || candidateId.length === 0) {
     return { success: false, error: 'Candidato inválido' };
   }
@@ -466,6 +490,13 @@ export async function addManualCandidate(
     redirect('/login');
   }
   const userId = session.user.id;
+
+  // W-71 — gate de dono (ver o topo do arquivo): colar link grava candidato,
+  // consulta o fxtwitter e dispara o enrich (Gemini) na cota do fundador. Era
+  // a brecha maior: nem plano esta action exigia.
+  if (!isRadarOwner(userId)) {
+    return { success: false, error: RADAR_NOT_AVAILABLE_MESSAGE };
+  }
 
   const parsed = addManualCandidateSchema.safeParse({ url });
   if (!parsed.success) {
