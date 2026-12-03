@@ -17,8 +17,9 @@
 //
 // SDK do Gemini mockado (padrão do gemini-overload-callers): nenhuma chamada real.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { readFileSync, readdirSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { quemCasa, semComentarios } from "../../__tests__/codigo-do-motor.js";
 
 const { getModelMock } = vi.hoisted(() => ({ getModelMock: vi.fn() }));
 
@@ -1170,33 +1171,14 @@ describe("fase 14 (2c) — juiz visual dos posts de clientes: mesma requisição
 // Lê os arquivos como texto (padrão do env-example-contract e do
 // gemini-overload-callers). A geração de conteúdo dos clientes do SaaS não
 // chama nada daqui; quem passar a chamar quebra este teste e precisa justificar.
-describe("fase 14 (2c) — só a montagem do tweet-reel chama a conferência visual", () => {
+//
+// Revisão da integração do master na Etapa 3 (03/12/2026): o quemCasa daqui
+// relia src/ e trigger/ do disco a cada pergunta, e o teste de três perguntas
+// estourou os 5 s numa rodada com a máquina carregada. Agora a varredura é a
+// de src/__tests__/codigo-do-motor.ts — o disco é lido uma vez, na primeira
+// pergunta do arquivo — e o teto de tempo é explícito.
+describe("fase 14 (2c) — só a montagem do tweet-reel chama a conferência visual", { timeout: 30_000 }, () => {
   const RAIZ = process.cwd();
-
-  function arquivosTs(dir: string): string[] {
-    const out: string[] = [];
-    for (const nome of readdirSync(dir)) {
-      if (nome === "node_modules" || nome === "__tests__") continue;
-      const caminho = join(dir, nome);
-      if (statSync(caminho).isDirectory()) out.push(...arquivosTs(caminho));
-      else if (nome.endsWith(".ts") && !nome.endsWith(".test.ts")) out.push(caminho);
-    }
-    return out;
-  }
-
-  /** Remove linhas que são só comentário (// ... ou * ... de bloco JSDoc). */
-  const semComentarios = (src: string) =>
-    src
-      .split("\n")
-      .filter((linha) => !/^\s*(\/\/|\/\*|\*)/.test(linha))
-      .join("\n");
-
-  const quemCasa = (padrao: RegExp) =>
-    ["src", "trigger"]
-      .flatMap((dir) => arquivosTs(join(RAIZ, dir)))
-      .filter((arquivo) => padrao.test(semComentarios(readFileSync(arquivo, "utf8"))))
-      .map((arquivo) => relative(RAIZ, arquivo).replace(/\\/g, "/"))
-      .sort();
 
   it("lista fechada de quem chama o juiz do clipe", () => {
     expect(quemCasa(/\breviewRadarClip(Detailed)?\b/)).toEqual([
