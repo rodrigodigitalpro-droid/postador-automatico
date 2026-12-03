@@ -225,7 +225,7 @@ describe("fase 14 (3a) — card final na geometria v2", () => {
     // Fase 14 (3d) — 1 linha: tinta 44 + 11 e o respiro de 18 em cima e
     // embaixo = painel de 91 px, de 928 − 46 = 882; linha de base em 882 + 18 + 44.
     const painel = painelDe(f);
-    expect(painel).toMatchObject({ y: 882, altura: 91, cor: "black@0.85" });
+    expect(painel).toMatchObject({ y: 882, altura: 91, cor: "black@1.0" });
     expect(baseDe(p)).toBe(944);
     expect(p).toContain("x='max(78\\,(910-text_w)/2)'");
     expect(p).toContain("enable='between(t\\,27.7\\,29.7)'");

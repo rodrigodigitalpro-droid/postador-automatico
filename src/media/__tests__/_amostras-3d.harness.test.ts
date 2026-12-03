@@ -39,7 +39,19 @@
  *   início do clipe), relatorio.txt e relatorio.json, publicacao.json (o que a
  *   task gravaria), log.txt e extras/ (as guias da área segura do Instagram —
  *   y=230, y=1440, x=850 e a base do título —, o 1º quadro, as telas de
- *   legenda, o quadro do Story e os quadros que a conferência viu).
+ *   legenda, o quadro do Story, o quadro do Story na janela do card final e os
+ *   quadros que a conferência viu).
+ *
+ * Revisão do 3d — a SINCRONIA da legenda queimada é medida pelo conteúdo,
+ * contra a fala transcrita pelo Whisper local (faster-whisper small,
+ * scripts/whisper-words.py com o idioma detectado; guardada em
+ * <prefixo>/fala-whisper.json, o clipe não muda): telas atrasadas ou
+ * adiantadas e fala sem legenda (sincroniaPeloConteudo). A cobertura do
+ * detector de fala (quanto da tela tem fala) continua no relatório, mas não
+ * enxerga a legenda que deriva dentro de um trecho contínuo de fala — a
+ * resposta do Gemini guardada para o 9f87b6f4 chegava 5 s atrasada e pulava
+ * duas frases com 93% de cobertura. Sem o faster-whisper no Python, a
+ * sincronia sai como "não medida".
  *
  * Entrada:
  *   AMOSTRA_IDS        começo do id das publicações (default: as três da
@@ -406,18 +418,25 @@ import type { LegendaVeredito, SubtitleCue } from "../tweet-reel-subtitles.js";
 import type { RadarClipOutcome } from "../../generation/visual-qa.js";
 import type { LayoutV2 } from "../tweet-reel-layout.js";
 import { TOPIC_OVERLAP_WINDOW_DAYS } from "../../intelligence/topic-overlap.js";
+import { endCardWindow } from "../tweet-reel-end-card.js";
 import {
+  AMOSTRA_ATRASO_TOLERADO,
   instanteDaComparacao,
   instanteNoAntigo,
+  palavrasNoReel,
   quadrosDaAmostra,
   sincroniaDaLegenda,
+  sincroniaPeloConteudo,
   trechosNoReel,
+  type PalavraFalada,
+  type SincroniaPeloConteudo,
 } from "../tweet-reel-amostras.js";
 
 const RAIZ = path.resolve(__dirname, "..", "..", "..");
 const SAIDA = path.resolve(process.env.AMOSTRAS_DIR || path.join(RAIZ, "_proofs_v2"));
 const FFMPEG = process.env.FFMPEG_PATH || "ffmpeg";
 const FFPROBE = process.env.FFPROBE_PATH || "ffprobe";
+const PYTHON = process.env.PYTHON_BIN_PATH || "python";
 /** As três publicações da especificação (item 3d): demo sem fala, fala em inglês, fonte quadrada. */
 const PADRAO = ["1159a6c5", "9f87b6f4", "ccae3d7d"];
 const AUTOR = process.env.AMOSTRA_AUTOR || "Rodrigo Felix";
@@ -643,6 +662,60 @@ function seg(n: number | null | undefined): string {
   return typeof n === "number" && Number.isFinite(n) ? `${n.toFixed(1).replace(".", ",")} s` : "—";
 }
 
+/**
+ * Revisão do 3d — a fala do clipe transcrita pelo Whisper local
+ * (faster-whisper small, idioma detectado), a referência da sincronia pelo
+ * conteúdo. Lê o áudio embutido no clipe (o dos vídeos do X; faixa separada
+ * não entra na amostra). Guardada em <prefixo>/fala-whisper.json (o clipe não
+ * muda entre as rodadas). null quando o Python não tem o faster-whisper ou o
+ * clipe não tem faixa de áudio: a sincronia sai como "não medida".
+ */
+function falaDoWhisper(dir: string, fonte: string): PalavraFalada[] | null {
+  const arquivo = path.join(dir, "fala-whisper.json");
+  if (!fs.existsSync(arquivo)) {
+    const wav = path.join(os.tmpdir(), `amostra-3d-fala-${process.pid}-${Date.now()}.wav`);
+    try {
+      ffmpeg(["-i", fonte, "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wav]);
+      execFileSync(PYTHON, [path.join(RAIZ, "scripts", "whisper-words.py"), wav, arquivo, "auto"], {
+        cwd: RAIZ,
+        stdio: "pipe",
+        timeout: 20 * 60_000,
+        windowsHide: true,
+      });
+    } catch (err) {
+      fs.rmSync(arquivo, { force: true });
+      console.warn(
+        `[harness 3d] Whisper local indisponível — a sincronia pelo conteúdo fica sem medida (${
+          err instanceof Error ? err.message.split("\n")[0] : String(err)
+        })`
+      );
+      return null;
+    } finally {
+      fs.rmSync(wav, { force: true });
+    }
+  }
+  const lidas = JSON.parse(fs.readFileSync(arquivo, "utf8")) as Array<{ word: string; start: number; end: number }>;
+  return lidas.map((p) => ({ texto: p.word, start: p.start, end: p.end }));
+}
+
+/** As linhas do relatório com a sincronia pelo conteúdo. */
+function linhasDaSincronia(c: SincroniaPeloConteudo | null, palavras: number | null): string[] {
+  if (!c) return ["    sincronia pelo conteúdo: não medida (sem a fala do Whisper local)"];
+  const veredito =
+    c.veredito === "no-tempo" ? "NO TEMPO" : c.veredito === "fora-do-tempo" ? "FORA DO TEMPO" : "sem medida";
+  return [
+    `    sincronia pelo conteúdo (Whisper local, ${palavras ?? 0} palavras): ${veredito} — ${c.telasComAncora} de ${c.telas} telas com âncora; ${c.atrasadas} atrasadas e ${c.adiantadas} adiantadas mais de ${seg(AMOSTRA_ATRASO_TOLERADO)}${c.maiorAtraso !== null && c.maiorAtraso > 0 ? ` (a pior, ${seg(c.maiorAtraso)} depois da fala)` : ""}`,
+    ...c.foraDoTempo.map(
+      (f) =>
+        `      ${f.pior > 0 ? "atrasada" : "adiantada"} de ${seg(f.start)} a ${seg(f.end)}: ${f.telas} ${f.telas === 1 ? "tela" : "telas"}, até ${seg(Math.abs(f.pior))}`
+    ),
+    ...c.lacunas.map(
+      (l) =>
+        `      fala sem legenda de ${seg(l.start)} a ${seg(l.end)}: «${l.falado}»${l.legendado ? ` (a legenda só tem «${l.legendado}»)` : ""}`
+    ),
+  ];
+}
+
 /** O quadro do antigo ao lado do quadro do novo, com um rótulo em cima de cada. */
 function comparacao(antigo: string, tAntigo: number, novo: string, tNovo: number, png: string): void {
   const rotulo = (texto: string) =>
@@ -808,7 +881,12 @@ async function montarAmostra(prefixo: string, fetchOriginal: typeof fetch): Prom
   // ── O que saiu da montagem ───────────────────────────────────────────────
   const novo = path.join(dir, "novo.mp4");
   const params = h.estado.montagem?.params as
-    | { subtitles?: SubtitleCue[] | null; geometria?: LayoutV2 | null; abertura?: { trechosDoDetector?: unknown } }
+    | {
+        subtitles?: SubtitleCue[] | null;
+        geometria?: LayoutV2 | null;
+        abertura?: { trechosDoDetector?: unknown };
+        endCardQuestion?: string | null;
+      }
     | undefined;
   const montado = h.estado.montagem?.resultado as
     | { sourceSeconds: number | null; trimmed: boolean; maxSeconds: number; short: boolean; abertura?: AberturaDecidida }
@@ -827,6 +905,12 @@ async function montarAmostra(prefixo: string, fetchOriginal: typeof fetch): Prom
     inicioDoNovo > 0 ? deslocarTelas(telasNoClipe, inicioDoNovo, trechosDoClipe) : [...telasNoClipe];
   const trechosDoReel = trechosDoClipe ? trechosNoReel(trechosDoClipe, inicioDoNovo, dNovo.video) : null;
   const sincronia = trechosDoReel ? sincroniaDaLegenda(telasNoReel, trechosDoReel) : null;
+  // Revisão do 3d — a sincronia pelo CONTEÚDO: a cobertura acima não vê a
+  // legenda que deriva dentro de um trecho contínuo de fala.
+  const palavrasDoClipe =
+    legenda?.kind === "legendas" && telasNoReel.length > 0 ? falaDoWhisper(dir, fonteLocal) : null;
+  const palavrasDoReel = palavrasDoClipe ? palavrasNoReel(palavrasDoClipe, inicioDoNovo, dNovo.video) : null;
+  const conteudo = palavrasDoReel ? sincroniaPeloConteudo(telasNoReel, palavrasDoReel) : null;
 
   // ── Os quadros ───────────────────────────────────────────────────────────
   const guias = filtroDasGuias(tituloBase);
@@ -857,8 +941,24 @@ async function montarAmostra(prefixo: string, fetchOriginal: typeof fetch): Prom
     quadro(novo, t, path.join(extras, `legenda-${String(i + 1).padStart(2, "0")}.png`), guias);
   }
   const story = path.join(dir, "story.mp4");
-  if (fs.existsSync(story)) {
+  const dStory = fs.existsSync(story) ? duracoes(story).video : null;
+  // Revisão do 3d — o Story sai do reel JÁ com o card final: quando a janela do
+  // card cabe no Story (reel até o teto de 60 s), um quadro dentro dela.
+  const janelaDoCard = params?.endCardQuestion ? endCardWindow(dNovo.video) : null;
+  const cardNoStory =
+    dStory !== null && janelaDoCard && janelaDoCard.start < dStory
+      ? { start: janelaDoCard.start, end: Math.min(janelaDoCard.end, dStory) }
+      : null;
+  const cardPorBaixoDaFaixa =
+    cardNoStory && geometria
+      ? geometria.cardFinal.centroY >= geometria.story.topo &&
+        geometria.cardFinal.centroY <= geometria.story.topo + geometria.story.altura
+      : null;
+  if (dStory !== null) {
     quadro(story, Math.min(2, dNovo.video / 2), path.join(extras, "story-quadro.png"), guias);
+    if (cardNoStory) {
+      quadro(story, (cardNoStory.start + cardNoStory.end) / 2, path.join(extras, "story-quadro-do-card.png"), guias);
+    }
   }
   const capa = path.join(dir, "capa.png");
 
@@ -893,15 +993,31 @@ async function montarAmostra(prefixo: string, fetchOriginal: typeof fetch): Prom
           ? `${telasNoReel.length} telas no reel (${telasNoClipe.length} no clipe)`
           : legenda.kind
         : "desligada"
-    }${
-      sincronia && sincronia.telas > 0
-        ? `; ${Math.round(100 * (sincronia.telaComFala ?? 0))}% do tempo de tela tem fala, ${Math.round(100 * (sincronia.falaComTela ?? 0))}% da fala tem tela, atraso mediano ${seg(sincronia.atrasoMediano)} (${sincronia.atrasos.length} trechos)`
-        : ""
     }`,
+    // Revisão do 3d — cobertura NÃO é sincronia (ver sincroniaDaLegenda).
+    ...(sincronia && sincronia.telas > 0
+      ? [
+          `    cobertura (detector de fala): ${Math.round(100 * (sincronia.telaComFala ?? 0))}% do tempo de tela tem fala, ${Math.round(100 * (sincronia.falaComTela ?? 0))}% da fala tem tela — não enxerga a legenda que deriva dentro de um trecho contínuo de fala`,
+        ]
+      : []),
+    ...(legenda?.kind === "legendas" ? linhasDaSincronia(conteudo, palavrasDoReel?.length ?? null) : []),
     `  geometria: ${
       geometria
         ? `vídeo ${geometria.video.largura}x${geometria.video.altura} em y=${geometria.video.y}; legenda ${geometria.legenda.modo} do vídeo (${geometria.legenda.topo}–${geometria.legenda.base}); card final em y=${geometria.cardFinal.centroY}; faixa do Story ${geometria.story.topo}+${geometria.story.altura}`
         : "v1"
+    }`,
+    `  Story: ${
+      dStory === null
+        ? "não gerado"
+        : `${seg(dStory)}${dStory < dNovo.video - 0.5 ? " (cortado no teto do Story)" : " (inteiro)"}${
+            cardNoStory
+              ? `; o card final aparece nele de ${seg(cardNoStory.start)} a ${seg(cardNoStory.end)}${
+                  cardPorBaixoDaFaixa
+                    ? `, POR BAIXO da faixa da CTA (card centrado em y=${geometria?.cardFinal.centroY}, faixa ${geometria?.story.topo}–${(geometria?.story.topo ?? 0) + (geometria?.story.altura ?? 0)})`
+                    : ""
+                } — extras/story-quadro-do-card.png`
+              : ""
+          }`
     }`,
     `  avisos do card: ${publicacao?.qualityNotes ? String(publicacao.qualityNotes).replace(/\n+/g, " | ") : "nenhum"}`,
     `  Gemini: ${respostas.map((r) => `${r.tipo} (${r.origem})`).join(", ") || "nenhuma chamada"}; montagem em ${Math.round(ms / 1000)} s`,
@@ -918,7 +1034,16 @@ async function montarAmostra(prefixo: string, fetchOriginal: typeof fetch): Prom
     abertura,
     conferencia,
     quadrosDaConferencia: h.estado.quadrosDaConferencia,
-    legenda: { kind: legenda?.kind ?? null, telasNoClipe, telasNoReel, trechosDoReel, sincronia },
+    legenda: {
+      kind: legenda?.kind ?? null,
+      telasNoClipe,
+      telasNoReel,
+      trechosDoReel,
+      sincronia,
+      palavrasDoReel: palavrasDoReel?.length ?? null,
+      sincroniaPeloConteudo: conteudo,
+    },
+    story: { duracao: dStory, cardNoStory, cardPorBaixoDaFaixa },
     titulo: { antes: frase, agora: fraseNova, tituloBase, gancho },
     geometria,
     legendaDoPost: h.estado.copy,

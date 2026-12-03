@@ -32,7 +32,8 @@
  * pergunta de 3 linhas deixava o "não?" sozinho na última ("sim ou / não?").
  * Na v2 o card virou UM painel escuro atrás de todas as linhas (sem vão), com
  * a linha de base fixa da legenda v2, e as linhas são repartidas por igual
- * (linhasDoCardV2). A v1 não muda.
+ * (linhasDoCardV2). Revisão do 3d: o painel é opaco — a 85% a cartela ainda
+ * aparecia, escurecida, entre as linhas. A v1 não muda.
  *
  * Flag TWEET_REEL_END_CARD (default ON desde 2026-11-22, amostra aprovada pelo dono; =off desliga).
  */
@@ -87,11 +88,14 @@ const BLOCK_CENTER_Y = Math.round((CARD_BOTTOM + SAFE_BOTTOM) / 2) - 60;
 
 /**
  * Fase 14 (3d) — o painel do card na geometria v2: um retângulo só, atrás de
- * todas as linhas. A 85% (a caixa por linha era 78%) a cartela branca do
- * próprio vídeo, que costuma estar bem ali no fim, fica em ~38/255 atrás do
- * texto branco.
+ * todas as linhas. Revisão do 3d — OPACO: a cartela branca do próprio vídeo,
+ * que costuma estar bem ali no fim, não aparece atrás da pergunta. A 85% ela
+ * ficava em ~44/255 e continuava legível entre as linhas (o "R I V E" do jogo
+ * no 1159a6c5, o logotipo da Embo no 9f87b6f4); a 95%, medido nas amostras,
+ * o logotipo ainda era um fantasma de 13–15/255 sobre o fundo preto. Sobre
+ * vídeo claro, 95% e 100% já se viam iguais (um painel preto).
  */
-export const END_CARD_V2_PAINEL = "black@0.85";
+export const END_CARD_V2_PAINEL = "black@1.0";
 /** Espaço entre a tinta de uma linha e a da seguinte no painel v2, em em (46 px → 14 px). */
 export const END_CARD_V2_ENTRE_LINHAS_EM = 0.3;
 
@@ -230,10 +234,11 @@ export function linhasDoCardV2(quebra: readonly string[]): string[] {
  *
  * Fase 14 (3d) — UM painel (drawbox, END_CARD_V2_PAINEL) atrás de todas as
  * linhas, na largura útil inteira (painelDoCardV2), e o texto branco sem
- * caixa própria por cima: sem o vão entre as caixas de cada linha, o
- * logotipo ou a cartela do fim do vídeo não aparecem no meio da pergunta. As
- * linhas usam a linha de base fixa da legenda v2 (y = base − ascent), então o
- * painel cobre a tinta de qualquer linha, com ou sem acento e descendente.
+ * caixa própria por cima: sem vão entre as caixas de cada linha e com o
+ * painel opaco (revisão do 3d), o logotipo ou a cartela do fim do vídeo não
+ * aparecem no meio da pergunta. As linhas usam a linha de base fixa da
+ * legenda v2 (y = base − ascent), então o painel cobre a tinta de qualquer
+ * linha, com ou sem acento e descendente.
  */
 function endCardDrawtextV2(
   linhas: readonly string[],

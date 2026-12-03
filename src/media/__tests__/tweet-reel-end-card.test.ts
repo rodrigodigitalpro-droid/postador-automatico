@@ -15,6 +15,7 @@ import {
   tweetReelEndCardEnabled,
   END_CARD_SECONDS,
   END_CARD_TAIL_SECONDS,
+  END_CARD_V2_PAINEL,
 } from "../tweet-reel-end-card.js";
 import { extractClosedCtaText } from "../../generation/formula-guard.js";
 import {
@@ -242,7 +243,7 @@ describe("fase 14 (3d) — card final v2: linhas equilibradas e um painel só", 
     const f = buildEndCardDrawtext("Você testaria essa versão: sim ou não?", 40, "", CARTAO);
     const partes = f.split(/,(?=draw)/);
     expect(partes).toHaveLength(3);
-    expect(partes[0]).toMatch(/^drawbox=x=\d+:y=\d+:w=\d+:h=\d+:color=black@0\.85:t=fill:/);
+    expect(partes[0]).toMatch(/^drawbox=x=\d+:y=\d+:w=\d+:h=\d+:color=black@1\.0:t=fill:/);
     expect(partes[0].endsWith("enable='between(t\\,37.7\\,39.7)'")).toBe(true);
     for (const p of partes.slice(1)) {
       expect(p).toMatch(/^drawtext=/);
@@ -253,5 +254,18 @@ describe("fase 14 (3d) — card final v2: linhas equilibradas e um painel só", 
     const v1 = buildEndCardDrawtext("Você testaria essa versão: sim ou não?", 40, "");
     expect(v1).not.toContain("drawbox");
     expect(v1).toContain("boxcolor=black@0.78");
+  });
+
+  // Revisão do 3d — a 85%, a cartela branca do fim do vídeo ficava em ~44/255
+  // atrás da pergunta e continuava legível entre as linhas (o "R I V E" do jogo
+  // no 1159a6c5, o logotipo da Embo no 9f87b6f4, sobre fundo ~3/255); a 95%,
+  // o logotipo ainda era um fantasma de 13–15/255 sobre o preto.
+  it("o painel opaco: o branco da cartela do vídeo não aparece atrás da pergunta", () => {
+    const opacidade = Number(/^black@(\d(?:\.\d+)?)$/.exec(END_CARD_V2_PAINEL)?.[1]);
+    expect(opacidade).toBe(1);
+    expect(Math.round(255 * (1 - opacidade))).toBe(0);
+    // E é ele que vai no filtro (o v1 segue com a caixa por linha a 78%).
+    const f = buildEndCardDrawtext("Você teria um robô em casa: sim ou não?", 82.9, "", CARTAO);
+    expect(f).toContain(`color=${END_CARD_V2_PAINEL}:t=fill`);
   });
 });
