@@ -2,9 +2,9 @@
 gsd_state_version: 1.0
 milestone: fase-14
 milestone_name: — Fase 14, varredura contínua e vídeo que se entende (plano aprovado pelo dono em 01/12/2026)
-status: Etapas 0, 1 e 2 em produção; Etapa 3 em andamento na branch fase-14/etapa-3 (aguarda o dono aprovar as amostras); Etapa 4 pendente
-stopped_at: Etapas 1 e 2 integradas e no ar em 02/12/2026 (master 0583e58, robô 20261203.1, migrations 0024 e 0025 aplicadas). Etapa 3 com 3a, 3b e 3c commitados e revisados em fase-14/etapa-3; 3d (amostras) em curso. Docs (MELHORIAS, STATE, ROADMAP) atualizados em fase-14/etapa-1.
-last_updated: "2026-12-03T01:07:00.000Z"
+status: Etapas 0, 1 e 2 em produção; Etapa 3 em andamento na branch fase-14/etapa-3 (3d em curso; liga só com o OK do dono nas amostras); Etapa 4 pendente
+stopped_at: Etapas 1 e 2 integradas e no ar em 02/12/2026 (master 0583e58, robô 20261203.1, migrations 0024 e 0025 aplicadas). Etapa 3 com 3a, 3b e 3c commitados e revisados em fase-14/etapa-3; 3d (amostras) em curso. Docs (MELHORIAS, STATE, ROADMAP) atualizados em fase-14/etapa-1, com os ajustes da revisão.
+last_updated: "2026-12-03T02:05:00.000Z"
 last_activity: 2026-12-02
 progress:
   # contado por etapa da Fase 14 (0 a 4); o detalhe por item está na 14-ESPEC
@@ -24,7 +24,7 @@ progress:
 - **Especificação técnica:** `.planning/phases/14-varredura-continua-e-video-compreensivel/14-ESPEC.md` (itens 1a–4d, com as notas "Ajustes da implementação/revisão" de cada um).
 - **Plano aprovado:** `~/.claude/plans/analise-o-projeto-de-synthetic-galaxy.md` (fora do repositório).
 - **Backlog:** `docs/MELHORIAS.md` — ativos da fase no §4.1/§4.2 (Ciclo "Fase 14"), concluídos no §7, o que ficou de fora no §6.
-- **Roadmap:** `.planning/ROADMAP.md` → Phase 14.
+- **Roadmap:** `.planning/ROADMAP.md` → Phase 14, dentro do marco v2.0 (o `milestone: fase-14` acima é o rótulo de trabalho da fase, não um marco novo).
 
 ---
 
@@ -39,7 +39,7 @@ progress:
 | 4 — medir e focar no que cresce | 4a M-244 (coleta) · 4b M-261 · 4c M-262 · 4d W-69 | **pendente** |
 
 **Produção:**
-- `master` em `0583e58`, enviado ao GitHub (a Vercel deploya o web).
+- Código em produção: `0583e58` (robô 20261203.1; o web na Vercel, a partir do `master` enviado ao GitHub). O `master` pode estar à frente só com commits de documentação.
 - Robô no Trigger.dev na versão **20261203.1**: 31 tasks; imagem com `onnxruntime` e `numpy` (detector de fala).
 - Banco (Supabase): todas as migrations até a **0025** aplicadas — 0023 em 01/12; 0024 (`viral_candidate_signals`) e 0025 (`x_watchlist_sweeps`) em 02/12.
 - Schedules: **9 de 10** (plano gratuito) — `discover-viral-clips` `30 1,8,12,16,19,22 * * *` (6 varreduras/dia; a das 08:30 UTC é a completa), `daily-guard` `0 11,23 * * *` (manhã conserta, 20h de Brasília repõe e avisa), `enqueue-for-active-accounts` `0 9 * * *`, `publish-approved` `*/10`, `collect-insights` `0 */6`, `comment-dm` `*/15`, `enqueue-threads-text` `0 * * * *`, `refresh-tokens` `0 3 * * *`, `watchdog` `*/30`.
@@ -48,7 +48,7 @@ progress:
 
 ## Flags da Fase 14 (só nomes e defaults; inventário em `.env.example`)
 
-Tudo vale só para a conta do dono (`VIRAL_RADAR_USER_ID`, regime `X_TRENDS_ONLY`); clientes e posts manuais do painel não mudam. Rollback por flag, sem deploy.
+Só a conta do dono (`VIRAL_RADAR_USER_ID`, regime `X_TRENDS_ONLY`): M-241 a M-243, 1a–1g, 2c e 3a–3c (3b e 3c só na fila automática; 4a e 4c, previstos, também). M-240, 2a, 2b e 2d valem para toda montagem de tweet-reel, atrás de flag com default seguro: não há guarda do dono nesse caminho — o clique manual do `/radar` ganhou o destino "montar-com-aviso" do 2b, e as actions `addManualCandidate` e `buildViralReel` não checam o dono (só a tela esconde o formulário de quem não é). A geração de conteúdo dos clientes não muda. Rollback por flag, sem deploy.
 
 | Etapa | Flag = default |
 |---|---|
@@ -92,9 +92,9 @@ Pendências antigas, não conferidas nesta etapa: revisão jurídica de `/privac
 
 ## Riscos abertos
 
-- **Cota do Gemini (M-266, P1):** no pior caso, só com a conta do dono, ~29 requisições/dia no `gemini-2.5-flash` e ~23/dia no `gemini-2.5-flash-lite`, contra 20/dia por modelo medidos na chave gratuita local (o limite da chave de produção não foi medido). Sem cota, a legenda falha e o vídeo volta à fila, e a conferência em `shadow` não grava o `clip_check` que decide o `on`. Opções: `COMMENT_AGENDA_MAX` menor, pauta e juiz fora do pool do flash, medir a chave de produção.
+- **Cota do Gemini (M-266, P1):** no pior caso, só com a conta do dono, ~29 requisições/dia no `gemini-2.5-flash` sem clique manual (+5 a 11 por "Vasculhar agora") e ~23/dia no `gemini-2.5-flash-lite` (+1 por pauta enquanto a M-265 ocorrer), contra 20/dia por modelo medidos na chave gratuita local (o limite da chave de produção não foi medido). Sem cota, a legenda falha e o vídeo volta à fila, e a conferência em `shadow` não grava o `clip_check` que decide o `on`. Opções: `COMMENT_AGENDA_MAX` menor, pauta e juiz fora do pool do flash, medir a chave de produção.
 - **Laço sem cota (M-267, P3):** a falha de legenda por falta da cota do dia não é contada; até a cota voltar (05h de Brasília), cada reposição do mesmo dia repete a montagem do mesmo vídeo (no máximo 6 vezes).
-- **Pauta de comentários (M-265, P2):** redescobre perfis a cada execução quando nenhum perfil é aprovado — gasta chamada do Gemini à toa.
+- **Pauta de comentários (M-265, P2):** redescobre perfis a cada execução quando nenhum perfil é aprovado — gasta à toa uma chamada por pauta ao `MARKET_INTEL_MODEL` (default `gemini-2.5-flash-lite`, com busca).
 - **Leitura do X do datacenter:** antes do 1b, 11 de 18 contas falhavam; conferir no log quantas a 2ª passada recupera.
 - **Custo do Trigger.dev:** projeção de US$ 3 a 3,70/mês dos US$ 5 gratuitos com 6 varreduras e 3 vídeos por dia (medir o real pela API).
 
@@ -102,12 +102,12 @@ Pendências antigas, não conferidas nesta etapa: revisão jurídica de `/privac
 
 ## Como retomar
 
-- **Branches:** `master` = `fase-14/etapa-1` em `0583e58` (Etapas 0–2, em produção) + os commits de documentação de 02/12 em `fase-14/etapa-1`; `fase-14/etapa-2` já integrada; `fase-14/etapa-3` no worktree `.temp\w2` (base `5b2302b`, da Etapa 2 antes da integração — integrar com o `master` antes do deploy).
+- **Branches:** `master` em `0583e58` (Etapas 0–2, em produção); `fase-14/etapa-1` = `0583e58` + commits só de documentação (02/12), prontos para o fast-forward do `master`; `fase-14/etapa-2` já integrada; `fase-14/etapa-3` no worktree `.temp\w2`, com base em `5b2302b` (da Etapa 2), sem a Etapa 1 nem a integração (23 commits do `master`) — integrar com o `master` antes do deploy, com atenção a `trigger/assemble-tweet-reel.ts` (o `master` mexeu nele no 1f, no 1g e na integração; a etapa 3, no 3a–3c).
 - **Ordem de entrega:** item a item (commit por item, revisão independente, gates) → aprovação das amostras pelo dono → migration (se houver) → push → `npm run deploy`. Nunca `npx trigger.dev deploy` direto (pula o gate de render).
 - **Gates:** raiz `npm run typecheck && npm test`, `node scripts/check-schema-drift.mjs`, `npm run test:render`; em `web/`, `npm run build` e `npm test`.
 - **Regras da fase:** só tabela nova (nunca coluna nova em `publications`, `social_accounts` ou `viral_candidates`); tudo novo só para a conta do dono ou atrás de flag com default seguro; schedules continuam 9; nome de env novo entra em `.env.example`.
-- **Leitura de produção (só leitura, nunca imprimir valores):** API do Trigger.dev com `TRIGGER_PROD_KEY` (`.env` da raiz) e banco com `DATABASE_URL` de `web/.env.local`.
+- **Leitura de produção (só leitura, nunca imprimir valores):** API do Trigger.dev com `TRIGGER_PROD_KEY` (só no `.env` da raiz: chave do operador, o motor não a lê; ainda fora do inventário `.env.example`) e banco com `DATABASE_URL` de `web/.env.local`.
 - **Ambiente:** `web/lib/admin.ts` aparece modificado só por fim de linha — nunca commitar; `web/` tem um `.git` aninhado obsoleto — todo git pela raiz.
-- **Dívida de documentação:** M-217…M-239 e W-45…W-68 seguem no §4 de `docs/MELHORIAS.md` como "aguardando deploy", embora o `master` que os contém esteja em produção — conferir a data em que foram ao ar e movê-los para o §7.
+- **Dívida de documentação:** M-217…M-239 e W-45…W-68 seguem no §4 de `docs/MELHORIAS.md` como "aguardando deploy", embora o `master` que os contém esteja em produção — conferir a data em que foram ao ar e movê-los para o §7, junto com as demais linhas "codado/aguardando deploy" do §4. Prazo: fechamento da Fase 14 (exceção ao teto de ~80 registrada no histórico do MELHORIAS).
 
 **Próxima ação:** terminar a 3d e mandar as amostras ao dono; enquanto isso, conferir os itens 1–5 acima nas execuções de produção.
