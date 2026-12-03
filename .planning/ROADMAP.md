@@ -24,6 +24,7 @@
 - [x] **Phase 11: Billing** — Stripe, 3 planos + trial 7 dias sem cartão + créditos avulsos
 - [x] **Phase 12: Histórico e Notificações** — Histórico de publicações, métricas básicas, emails transacionais (falha, token expirado, trial expirando)
 - [x] **Phase 13: Landing Page e Deploy** — Landing page com vídeo institucional + deploy Vercel em produção (código pronto; deploy é ação manual — ver web/DEPLOY.md)
+- [ ] **Phase 14: Varredura contínua e vídeo que se entende** — em andamento: Etapas 0, 1 e 2 no ar (01–02/12/2026), Etapa 3 em andamento (aguarda o dono aprovar as amostras), Etapa 4 pendente
 
 ---
 
@@ -110,6 +111,17 @@ Plans:
   1. Landing page exibe hero com vídeo institucional, seção de planos com preços e CTA de cadastro
   2. Deploy na Vercel bem-sucedido com variáveis de ambiente configuradas
   3. Dashboard acessível via domínio público (ou URL Vercel) sem erros de produção
+
+### Phase 14: Varredura contínua e vídeo que se entende
+**Goal**: O robô vasculha o X o dia inteiro, só deixa entrar o que é atual, viral e do nicho, só publica o que se entende em português e monta o vídeo no padrão profissional (Cérebro Viral) — indicador-guia: tempo assistido
+**Depends on**: Phase 13 (produto em produção); plano aprovado pelo dono em 01/12/2026
+**Spec**: `.planning/phases/14-varredura-continua-e-video-compreensivel/14-ESPEC.md` (itens 1a–4d); backlog em `docs/MELHORIAS.md` (Ciclo "Fase 14"); posição em `.planning/STATE.md`
+**Etapas** (situação em 02/12/2026):
+- [x] Etapa 0 — pôr no ar o que estava pronto (M-240…M-243, migration 0023) — no ar em 01/12/2026
+- [x] Etapa 1 — varredura contínua: atual, viral e do nicho (1a–1g, migrations 0024 e 0025) — no ar em 02/12/2026
+- [x] Etapa 2 — só vai ao ar o que dá para entender (2a–2d; conferência visual em `shadow`) — no ar em 02/12/2026
+- [ ] Etapa 3 — vídeo no padrão profissional (3a–3d) — em andamento na branch `fase-14/etapa-3`; liga só com o OK do dono nas amostras
+- [ ] Etapa 4 — medir e focar no que cresce (4a–4d) — pendente
 
 ---
 
