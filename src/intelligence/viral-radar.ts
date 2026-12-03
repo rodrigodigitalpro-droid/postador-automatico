@@ -13,6 +13,7 @@
  * Créditos: a fonte (source_url/author) é preservada em cada candidato pra ser
  * creditada na legenda quando identificável.
  */
+import type { RadarSinais } from "./radar-prescore.js";
 
 /** User-Agent próprio — o Reddit bloqueia UAs genéricos/vazios com 429. */
 const REDDIT_USER_AGENT = "PostadorAutomatico/1.0";
@@ -261,10 +262,46 @@ export function utcDayIndex(now: Date = new Date()): number {
  * o "Vasculhar agora" repetir as MESMAS queries da varredura da manhã (caso
  * real 18/07: manual às 17h achou 2, inseriu 0 — tudo já visto). Com a
  * janela de 6h, cada disparo em horário diferente varre um trecho NOVO do
- * pool; o cron diário (07:00 UTC) continua determinístico dentro da janela.
+ * pool; o cron diário (07:00 UTC na época; 08:30 UTC desde a Fase 14) continua
+ * determinístico dentro da janela.
  */
 export function rotationWindowIndex(now: Date = new Date()): number {
   return Math.floor(now.getTime() / (6 * 3_600_000));
+}
+
+// ============================================================
+// Fase 14 (1d) — AS RODADAS DO CRON DA DESCOBERTA
+//
+// A descoberta passou de 1 para 6 execuções por dia num schedule só (o plano
+// do Trigger.dev tem 10 e o projeto usa 9): `30 1,8,12,16,19,22 * * *`, em
+// trigger/discover-viral-clips.ts. A das 08:30 UTC (05:30 de Brasília) é a
+// PRINCIPAL — a 1ª varredura do dia de Brasília, a que já existia. As outras
+// cinco são EXTRAS: só trabalham com a flag RADAR_ROUNDS ligada e no regime
+// X_TRENDS_ONLY do dono (decisão na casca do cron); desligadas, retornam sem
+// ler nada.
+// ============================================================
+
+/** Hora UTC da rodada PRINCIPAL do cron da descoberta (08:30 UTC). */
+export const RADAR_MAIN_ROUND_UTC_HOUR = 8;
+
+/** Horas UTC do cron da descoberta — as mesmas do `cron` da task (um teste confere). */
+export const RADAR_ROUND_UTC_HOURS = [1, 8, 12, 16, 19, 22] as const;
+
+/** Rodada do cron da descoberta: a principal (08:30 UTC) ou uma das extras. */
+export type RadarRound = "principal" | "extra";
+
+/**
+ * PURA — qual rodada é a execução agendada para `timestamp` (o horário do
+ * AGENDAMENTO que o Trigger.dev entrega, não o relógio de quando o run
+ * começou: atraso na fila não troca a rodada). Sem horário válido a resposta é
+ * "extra" — na dúvida a execução é a que pode ser desligada, nunca a que
+ * dispara a varredura completa.
+ */
+export function radarRoundOf(timestamp: Date | null | undefined): RadarRound {
+  return timestamp instanceof Date &&
+    timestamp.getUTCHours() === RADAR_MAIN_ROUND_UTC_HOUR
+    ? "principal"
+    : "extra";
 }
 
 /** Um candidato descoberto — espelha o subconjunto do contrato viral_candidates
@@ -299,6 +336,26 @@ export interface RadarCandidate {
    * colunas voláteis e o campo não acrescenta nada pra triagem humana.
    */
   audienceMagnet?: boolean;
+  /**
+   * Fase 14 (1a) — SINAIS medidos na leitura do post: idade real, views por
+   * hora, razão contra a mediana do próprio autor e a pré-nota que ordena a
+   * fila (contas em radar-prescore.ts). Preenchido pela leitura do X
+   * (x-watchlist.ts); as outras fontes não trazem. NÃO persiste em
+   * viral_candidates — só vive no lote em memória da varredura. Quem grava é
+   * a tabela de apoio viral_candidate_signals (radar-signals.ts, item 1c).
+   */
+  sinais?: RadarSinais;
+  /**
+   * Fase 14 (1c) — CONTA LIDA: handle (sem @) da conta cuja página trouxe este
+   * post. No repost é diferente de `author`, que é o autor ORIGINAL e leva o
+   * crédito: sem este campo, a conta que rende por repost nunca aparecia como
+   * "quente" no rodízio da watchlist. Preenchido pela leitura de timeline do X
+   * (mapFxTimeline); a ponte, que relê UM post por id, não lê conta nenhuma e
+   * deixa vazio. NÃO persiste em viral_candidates — viaja no lote em memória
+   * até a gravação em viral_candidate_signals.source_handle
+   * (signalsFromCandidate, em radar-signals.ts).
+   */
+  contaLida?: string;
 }
 
 // ============================================================
@@ -1103,6 +1160,37 @@ export const NEW_CANDIDATES_CAP = 30;
 
 /** fail_reason usado quando um candidato 'new' passa do cap por idade. */
 export const EXPIRED_FAIL_REASON = "expirado";
+
+/**
+ * Fase 14 (1d) — começo do fail_reason do candidato que o JUIZ reprovou na
+ * descoberta. Ele é gravado como 'dismissed' (antes não era gravado): entra no
+ * dedup por URL e não é julgado de novo a cada varredura. Não é material —
+ * não conta como descoberto do dia, não ocupa o teto de 'new' vivos, não
+ * esquenta conta no rodízio e não aparece no painel.
+ */
+export const JUDGE_REJECTED_FAIL_PREFIX = "reprovado pelo juiz";
+
+/** Teto do fail_reason do reprovado (a nota do juiz já vem cortada em 280). */
+const JUDGE_REJECTED_FAIL_MAX_CHARS = 400;
+
+/**
+ * PURA — fail_reason do candidato reprovado pelo juiz:
+ * "reprovado pelo juiz: <motivo>". O motivo é a nota do juiz; sem nota, a
+ * classe que ele deu; sem as duas, diz que não houve motivo.
+ */
+export function judgeRejectedFailReason(
+  note: string | null | undefined,
+  judgeClass?: string | null
+): string {
+  const motivo =
+    (note ?? "").trim() ||
+    ((judgeClass ?? "").trim() ? `classe ${(judgeClass ?? "").trim()}` : "") ||
+    "sem motivo informado";
+  return `${JUDGE_REJECTED_FAIL_PREFIX}: ${motivo}`.slice(
+    0,
+    JUDGE_REJECTED_FAIL_MAX_CHARS
+  );
+}
 
 /**
  * Dado os IDs dos candidatos 'new' vivos ORDENADOS do mais novo pro mais antigo,

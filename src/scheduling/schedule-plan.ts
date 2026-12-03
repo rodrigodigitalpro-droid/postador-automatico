@@ -259,6 +259,17 @@ export function startOfBrtDayUtc(now: Date, dayOffset: number): Date {
 }
 
 /**
+ * PURA — o horário cai na janela de um post já agendado (a menos de
+ * NEXT_SLOT_MIN_GAP_MINUTES dele)? É a régua com que o nextFreeSlot pula uma
+ * janela ocupada. Fase 14 (1g): a montagem do tweet-reel do dono usa a mesma
+ * régua para conferir, na hora do INSERT, o horário que já veio pronto.
+ */
+export function slotOcupado(slot: Date, taken: readonly Date[]): boolean {
+  const gapMs = NEXT_SLOT_MIN_GAP_MINUTES * 60 * 1000;
+  return taken.some((t) => Math.abs(t.getTime() - slot.getTime()) < gapMs);
+}
+
+/**
  * PURA — encontra o próximo horário de publicação LIVRE da conta, varrendo
  * dia a dia (hoje respeita a margem de 45min; dias futuros abrem todas as
  * janelas). `taken` = scheduledFor dos posts pending/approved futuros da
@@ -285,7 +296,6 @@ export function nextFreeSlot(opts: {
     random = Math.random,
     windowsOverride = null,
   } = opts;
-  const gapMs = NEXT_SLOT_MIN_GAP_MINUTES * 60 * 1000;
 
   for (let dayOffset = 0; dayOffset <= NEXT_SLOT_MAX_DAYS_AHEAD; dayOffset++) {
     // Hoje = agora (planPublishTimes já corta o que passou); futuro = início
@@ -301,10 +311,7 @@ export function nextFreeSlot(opts: {
       windowsOverride,
     });
     for (const slot of slots) {
-      const conflict = taken.some(
-        (t) => Math.abs(t.getTime() - slot.getTime()) < gapMs
-      );
-      if (!conflict) return slot;
+      if (!slotOcupado(slot, taken)) return slot;
     }
   }
   return null;

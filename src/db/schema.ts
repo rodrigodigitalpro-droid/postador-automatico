@@ -771,3 +771,91 @@ export const accountMetricsDaily = pgTable(
 );
 
 export type AccountMetricsDaily = typeof accountMetricsDaily.$inferSelect;
+
+// ============================================================
+// Fase 14 (1b, revisão) — MEMÓRIA DA VARREDURA DO X (x_watchlist_sweeps): uma
+// linha por varredura da watchlist do dono do radar. É o que deixa uma
+// varredura saber da anterior: quais contas ficaram sem leitura (entram
+// primeiro na seguinte), se a completa do dia já rodou e qual é a rodada.
+// O motor ESCREVE e LÊ (src/intelligence/x-watchlist.ts), sempre em try/catch:
+// sem a tabela a varredura segue completa e sem pendentes, como antes.
+// Espelha web/db/schema.ts — manter em sincronia.
+// ============================================================
+export const xWatchlistSweeps = pgTable(
+  "x_watchlist_sweeps",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    ranAt: timestamp("ran_at", { withTimezone: true }).defaultNow().notNull(),
+    userId: text("user_id").notNull(),
+    // true = varredura completa (a 1ª do dia); false = de rodízio.
+    fullSweep: boolean("full_sweep").notNull(),
+    seed: integer("seed"),
+    // Contas planejadas, contas lidas e candidatos que a leitura rendeu.
+    accounts: integer("accounts").notNull().default(0),
+    accountsRead: integer("accounts_read").notNull().default(0),
+    candidates: integer("candidates").notNull().default(0),
+    durationMs: integer("duration_ms"),
+    // Resumo da leitura (por passada e por endpoint) — a mesma linha do log.
+    summary: text("summary"),
+    // JSON com os handles sem leitura, na ordem em que entram na seguinte.
+    pending: text("pending").notNull().default("[]"),
+  },
+  (t) => [index("x_watchlist_sweeps_user_ran_idx").on(t.userId, t.ranAt)]
+);
+
+export type XWatchlistSweep = typeof xWatchlistSweeps.$inferSelect;
+export type NewXWatchlistSweep = typeof xWatchlistSweeps.$inferInsert;
+
+// ============================================================
+// Fase 14 (1c) — SINAIS DO CANDIDATO DO RADAR (viral_candidate_signals).
+// Tabela de APOIO de viral_candidates, uma linha por candidato: o que a
+// varredura mediu no post (data real, duração, números na 1ª e na última
+// leitura, views por hora, razão contra a mediana do autor, pré-nota), a conta
+// LIDA em que ele apareceu, o que o juiz e a conferência visual disseram e
+// quantas vezes a legenda falhou na montagem.
+//
+// O motor ESCREVE e LÊ, e só por src/intelligence/radar-signals.ts — é lá que
+// mora o try/catch: sem a tabela (migration 0024 não aplicada) o radar segue
+// sem os sinais, na ordem antiga. Nenhuma task acessa esta tabela direto.
+//
+// No banco de dados, candidate_id tem FK para viral_candidates com ON DELETE
+// CASCADE (a linha sai junto com o candidato). Como nas outras tabelas, o
+// espelho não declara a FK — quem cria é a migration.
+// Espelha web/db/schema.ts — manter em sincronia.
+// ============================================================
+export const viralCandidateSignals = pgTable("viral_candidate_signals", {
+  candidateId: uuid("candidate_id").primaryKey(),
+  // Conta LIDA da watchlist do X em cuja página o post apareceu (handle sem @).
+  // No repost é diferente de viral_candidates.author (o autor original).
+  // Gravada uma vez, na descoberta.
+  sourceHandle: text("source_handle"),
+  // Quando o autor postou — a idade REAL do post (discovered_at é a descoberta).
+  postedAt: timestamp("posted_at", { withTimezone: true }),
+  // Duração do vídeo em segundos (null em post de texto).
+  durationS: real("duration_s"),
+  authorFollowers: integer("author_followers"),
+  // Números na 1ª leitura (a da descoberta): gravados uma vez, nunca sobrescritos.
+  viewsFirst: integer("views_first"),
+  likesFirst: integer("likes_first"),
+  sampledFirstAt: timestamp("sampled_first_at", { withTimezone: true }),
+  // Números na leitura mais recente (a montagem relê o post antes de montar).
+  viewsLast: integer("views_last"),
+  likesLast: integer("likes_last"),
+  sampledLastAt: timestamp("sampled_last_at", { withTimezone: true }),
+  // Views por hora de vida, razão contra a mediana do autor e pré-nota.
+  vph: real("vph"),
+  authorRatio: real("author_ratio"),
+  preScore: real("pre_score"),
+  // Juiz: classe do conteúdo e nota de 0 a 10.
+  judgeClass: text("judge_class"),
+  judgeScore: real("judge_score"),
+  // Conferência visual dos quadros do clipe: a resposta (texto/JSON) e a classe.
+  clipCheck: text("clip_check"),
+  clipClass: text("clip_class"),
+  // Montagens que falharam por falta de legenda.
+  legendFailures: integer("legend_failures").notNull().default(0),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export type ViralCandidateSignals = typeof viralCandidateSignals.$inferSelect;
+export type NewViralCandidateSignals = typeof viralCandidateSignals.$inferInsert;

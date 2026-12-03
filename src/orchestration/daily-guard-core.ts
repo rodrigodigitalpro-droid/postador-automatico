@@ -27,8 +27,46 @@
 // e 3 dias seguidos nesse estado PAUSAM a rede nas redes-padrão da conta
 // (consertar antes de avisar: parar de acumular falha muda é o conserto
 // possível quando a causa é externa). O dono reativa no painel.
+//
+// Fase 14 (1d) — `descobertosHoje` CONTA SÓ CANDIDATO UTILIZÁVEL. A varredura
+// passou a gravar também o que o juiz REPROVOU (como 'dismissed', para o post
+// não voltar ao juiz a cada rodada). Contando toda linha do dia, um radar que
+// leu 12 posts e reprovou os 12 pareceria "trouxe 12" — e a varredura de
+// resgate nunca dispararia justamente no dia sem material. A regra está em
+// candidatoUtilizavel, abaixo.
+//
+// Fase 14 (1f) — REPOSIÇÃO NO MESMO DIA E GUARDA EM DOIS TEMPOS. Com seis
+// varreduras por dia, o material que chega à tarde ficava parado até o
+// planejamento do dia seguinte. Agora cada varredura (menos a das 08:30 UTC e a
+// da guarda) pede o planejamento SÓ da conta do dono, que repõe o que falta no
+// dia (slotsParaRepor), e a guarda roda duas vezes: de manhã conserta como
+// antes, sem a espera paga; às 20:00 de Brasília faz a última reposição do
+// dono, mede e avisa (faseDaGuardaOf, guardaDeveAvisar). As regras puras de
+// cada parte estão no fim deste arquivo.
 
-import { parseDefaultPlatforms } from "../scheduling/schedule-plan.js";
+import {
+  MAX_POSTS_PER_DAY,
+  parseDefaultPlatforms,
+} from "../scheduling/schedule-plan.js";
+import { EXPIRED_FAIL_REASON } from "../intelligence/viral-radar.js";
+
+/**
+ * Fase 14 (1d) — PURA: o candidato descoberto conta como material que o radar
+ * TROUXE? Conta o que não foi dispensado — na fila ('new'), em montagem, usado
+ * ou com montagem que falhou — e o que só saiu pelo teto de 'new' vivos
+ * ('expirado': o juiz aprovou, faltou vez). Não conta o dispensado: o que o
+ * juiz reprovou na descoberta, o que a conferência da montagem barrou e o que
+ * o dono descartou no painel.
+ *
+ * É a MESMA regra das contas quentes do rodízio do X (loadHotXAuthors, em
+ * x-watchlist.ts): o que não é material para uma não é para a outra.
+ */
+export function candidatoUtilizavel(c: {
+  status: string;
+  failReason?: string | null;
+}): boolean {
+  return c.status !== "dismissed" || c.failReason === EXPIRED_FAIL_REASON;
+}
 
 /** Quantos posts o dia deveria ter (env acompanha o postsPerDay do produto). */
 export const ALVO_POSTS_DIA = Number(process.env.DAILY_GUARD_TARGET ?? "3");
@@ -115,7 +153,10 @@ export function semPlataforma(
 export function avaliaDia(input: {
   postsDoDia: number;
   estoqueVideo: number;
-  /** Candidatos que o radar descobriu HOJE (dia BRT). Ausente = 0. */
+  /**
+   * Candidatos UTILIZÁVEIS que o radar descobriu HOJE (dia BRT) — ver
+   * candidatoUtilizavel. Ausente = 0.
+   */
   descobertosHoje?: number;
   /** M-211 — resumo por rede do dia (publication_targets). Ausente = sem eixo de rede. */
   falhasPorRede?: ReadonlyArray<FalhaRede>;
@@ -179,19 +220,33 @@ export function montaAviso(input: {
   pisoVideo?: number;
   /** M-211 — redes quebradas no dia; `pausada` = o motor já a tirou das redes-padrão. */
   redesQuebradas?: ReadonlyArray<FalhaRede & { pausada?: boolean }>;
+  /**
+   * Fase 14 (1f) — o aviso fala dos posts do dia? Ausente = sim (como antes).
+   * A guarda da manhã passa false quando o fechamento das 20h está ligado: é
+   * ele que cobra os posts, depois da última reposição (guardaDeveAvisar).
+   */
+  cobraPosts?: boolean;
+  /**
+   * Fase 14 (1f) — o aviso fala do estoque de vídeo? Ausente = sim. O
+   * fechamento passa false: o radar seco é da manhã, que ainda tem a varredura
+   * de resgate e o dia inteiro pela frente.
+   */
+  cobraEstoque?: boolean;
 }): { subject: string; html: string } {
   const { postsDoDia, alvo, estoqueVideo, tentouEnqueue, tentouVarredura } = input;
   const piso = input.pisoVideo ?? PISO_ESTOQUE_VIDEO;
   const redes = input.redesQuebradas ?? [];
+  const faltamPosts = input.cobraPosts !== false && postsDoDia < alvo;
+  const estoqueBaixo = input.cobraEstoque !== false && estoqueVideo < piso;
   const linhas: string[] = [];
-  if (postsDoDia < alvo) {
+  if (faltamPosts) {
     linhas.push(
       `<li><b>${postsDoDia} de ${alvo} posts</b> no dia.` +
         (tentouEnqueue ? " O motor tentou replanejar e não conseguiu preencher." : "") +
         `</li>`
     );
   }
-  if (estoqueVideo < piso) {
+  if (estoqueBaixo) {
     linhas.push(
       `<li><b>${estoqueVideo} candidato(s) de vídeo</b> em estoque.` +
         (tentouVarredura ? " Uma varredura extra foi disparada e não trouxe material." : "") +
@@ -209,9 +264,9 @@ export function montaAviso(input: {
     );
   }
   const subject =
-    postsDoDia < alvo
+    faltamPosts
       ? `Postador: o dia está com ${postsDoDia} de ${alvo} posts`
-      : estoqueVideo < piso
+      : estoqueBaixo
         ? `Postador: estoque de vídeo baixo (${estoqueVideo})`
         : redes.length > 0
           ? `Postador: ${redes.map((r) => r.platform).join(", ")} não publicou hoje (${redes[0].failed} falha(s))`
@@ -248,4 +303,220 @@ export function janelaDoDiaBrt(agora: Date): { de: Date; ate: Date } {
     Date.UTC(brt.getUTCFullYear(), brt.getUTCMonth(), brt.getUTCDate(), 3, 0, 0)
   );
   return { de, ate: new Date(de.getTime() + 24 * 3_600_000) };
+}
+
+// ============================================================
+// Fase 14 (1f) — A GUARDA EM DOIS TEMPOS
+//
+// Medido em produção (01/12/2026): a guarda levava 481 s por execução. Quase
+// tudo era a espera das montagens depois do replanejamento (esperaAteQue com
+// setTimeout: 8 min com o processo vivo e cobrando) — ~1,6 centavo por dia,
+// quase o custo de uma montagem inteira, só para re-medir e avisar "faltam
+// posts" às 08:00, quando o dia ainda tem horas de varredura pela frente.
+//
+// Agora o cron tem duas horas (um schedule só — o plano tem 10 e o projeto usa
+// 9): às 11:00 UTC (08:00 de Brasília) a MANHÃ conserta como antes — varredura
+// de resgate e replanejamento — e não espera nada nem cobra os posts; às 23:00
+// UTC (20:00) o FECHAMENTO faz a última reposição do dono, espera as montagens
+// com checkpoint (wait.for: o run fica suspenso e não cobra), mede e avisa.
+// DAILY_GUARD_CLOSING=off desliga o fechamento e devolve à manhã o aviso dos
+// posts (com a espera de checkpoint no lugar do setTimeout).
+// ============================================================
+
+/** Fase 14 (1f) — as duas execuções do dia da guarda. */
+export type FaseDaGuarda = "manha" | "fechamento";
+
+/** Hora UTC da manhã (08:00 de Brasília): conserta como antes. */
+export const GUARDA_HORA_MANHA_UTC = 11;
+
+/** Hora UTC do fechamento (20:00 de Brasília): última reposição do dono, medida e aviso. */
+export const GUARDA_HORA_FECHAMENTO_UTC = 23;
+
+/** O cron da guarda — o mesmo `cron` da casca em trigger/daily-guard.ts (um teste confere). */
+export const GUARDA_CRON = `0 ${GUARDA_HORA_MANHA_UTC},${GUARDA_HORA_FECHAMENTO_UTC} * * *`;
+
+/**
+ * PURA — qual fase é a execução agendada para `timestamp` (o horário do
+ * AGENDAMENTO que o Trigger.dev entrega: atraso na fila não troca a fase).
+ * Sem horário válido é a manhã — a fase que existia antes, nunca a nova.
+ */
+export function faseDaGuardaOf(timestamp: Date | null | undefined): FaseDaGuarda {
+  return timestamp instanceof Date &&
+    timestamp.getUTCHours() === GUARDA_HORA_FECHAMENTO_UTC
+    ? "fechamento"
+    : "manha";
+}
+
+/**
+ * PURA — a guarda avisa o dono? É a parte da regra do M-207 ("consertar antes
+ * de avisar") que muda com as duas fases:
+ *   • manhã: radar seco e rede quebrada, como antes; os posts do dia só quando
+ *     o fechamento está desligado (sem ele, a manhã é a única que mede);
+ *   • fechamento: os posts do dia e rede quebrada. O radar seco fica com a
+ *     manhã, que ainda pode varrer de novo — às 20:00 o aviso não muda nada.
+ * Manhã com o fechamento desligado = exatamente o `!ok` de antes.
+ */
+export function guardaDeveAvisar(
+  diag: DiagnosticoDia,
+  o: { fase: FaseDaGuarda; fechamentoLigado: boolean }
+): boolean {
+  const cobraPosts = o.fase === "fechamento" || !o.fechamentoLigado;
+  const cobraEstoque = o.fase === "manha";
+  return (
+    (cobraPosts && diag.faltamPosts > 0) ||
+    (cobraEstoque && diag.radarSeco) ||
+    diag.redesQuebradas.length > 0
+  );
+}
+
+// ============================================================
+// Fase 14 (1f) — REPOSIÇÃO DO DONO NO MESMO DIA
+//
+// O planejamento (enqueue-for-active-accounts-run com { somenteUserId }) roda
+// de novo no meio do dia, só para a conta do dono. Três cuidados que o
+// planejamento das 06:00 não precisava ter:
+//   • quanto falta: postsPerDay − posts de hoje − candidatos em montagem
+//     (slotsParaRepor). O candidato em montagem ('building') ainda não tem a
+//     linha em publications e conta como post do dia;
+//   • em que janela NÃO pôr: a janela de um candidato em montagem também não
+//     aparece em publications. A telemetria do planejamento (enqueue_run_slots)
+//     diz qual janela cada execução serviu — sem unicidade por janela: cada
+//     execução grava as suas linhas, e quem lê usa o ÚLTIMO estado de cada
+//     janela, casando horários a menos de 30 min (o jitter de ±8 min muda o
+//     horário exato de uma execução para a outra). Ver
+//     janelasReservadasPorMontagem;
+//   • o teto por execução: RADAR_MAX_REELS_PER_RUN passa a valer por execução,
+//     e o limite do dia é o que falta (o enqueue usa o menor dos dois).
+// ============================================================
+
+/**
+ * Tolerância para dizer que dois horários são a MESMA janela da agenda: a
+ * mesma folga mínima entre posts que o motor já usa (SLOT_GAP_MS do enqueue,
+ * NEXT_SLOT_MIN_GAP_MINUTES do M-138).
+ */
+export const JANELA_TOLERANCIA_MS = 30 * 60_000;
+
+/**
+ * PURA — quantos posts a reposição ainda pode pôr no dia da conta.
+ *
+ * `postsPerDay` segue a mesma régua do planejamento (1 a MAX_POSTS_PER_DAY;
+ * ausente ou torto = 1). `postsDeHoje` no padrão do M-138: pending, approved,
+ * publishing e published agendados para hoje em Brasília. `emMontagem`: os
+ * candidatos do radar do usuário em 'building' — viram post em ~1 min e ainda
+ * não estão em publications.
+ */
+export function slotsParaRepor(i: {
+  postsPerDay: number | null | undefined;
+  postsDeHoje: number;
+  emMontagem: number;
+}): number {
+  const pedidos = Math.floor(Number(i.postsPerDay));
+  const alvo = Math.min(
+    MAX_POSTS_PER_DAY,
+    Math.max(1, Number.isFinite(pedidos) ? pedidos : 1)
+  );
+  const ocupados = Math.max(0, i.postsDeHoje) + Math.max(0, i.emMontagem);
+  return Math.max(0, alvo - ocupados);
+}
+
+/** Uma linha da telemetria do planejamento (enqueue_run_slots). */
+export interface RegistroDeSlot {
+  scheduledFor: Date;
+  laneUsed: string | null;
+  emptyReason?: string | null;
+  createdAt: Date;
+}
+
+/**
+ * O motivo que a reposição grava na janela que ela pulou por estar reservada
+ * por uma montagem. É estado de reserva também: a reposição seguinte, se a
+ * montagem continuar em andamento, tem de continuar pulando essa janela — e o
+ * último estado gravado dela passa a ser esta linha, não a da lane que a
+ * serviu.
+ */
+export const MOTIVO_JANELA_EM_MONTAGEM =
+  "Fase 14 (1f): janela reservada por candidato em montagem (a publicação ainda não existe)";
+
+/**
+ * Lanes em que a execução SERVIU a janela (disparou montagem ou geração). As
+ * outras duas — 'slot-ocupado' e 'vazio' — não reservam nada, menos a linha
+ * de reserva (MOTIVO_JANELA_EM_MONTAGEM).
+ */
+const LANES_QUE_SERVEM = new Set([
+  "tweet-reel",
+  "tweet-print",
+  "carousel-radar",
+  "geracao-normal",
+]);
+
+/** O último estado da janela diz que ela foi servida (ou segue reservada)? */
+function reservaAJanela(r: RegistroDeSlot): boolean {
+  return (
+    LANES_QUE_SERVEM.has(r.laneUsed ?? "") ||
+    (r.laneUsed === "slot-ocupado" && r.emptyReason === MOTIVO_JANELA_EM_MONTAGEM)
+  );
+}
+
+/**
+ * PURA — o último estado gravado da `janela`: a linha mais recente
+ * (createdAt) cujo horário está a menos de `toleranciaMs` dela. null = nenhuma
+ * execução falou dessa janela. No empate de createdAt vale a que veio depois.
+ */
+export function ultimoRegistroDaJanela<T extends RegistroDeSlot>(
+  registros: readonly T[],
+  janela: Date,
+  toleranciaMs: number = JANELA_TOLERANCIA_MS
+): T | null {
+  let ultimo: T | null = null;
+  for (const r of registros) {
+    if (Math.abs(r.scheduledFor.getTime() - janela.getTime()) >= toleranciaMs) continue;
+    if (!ultimo || r.createdAt.getTime() >= ultimo.createdAt.getTime()) ultimo = r;
+  }
+  return ultimo;
+}
+
+/**
+ * PURA — as janelas livres (sem post em publications) que a reposição NÃO pode
+ * usar porque um candidato do dia está em montagem para elas.
+ *
+ * Sem candidato em montagem, nada fica reservado: uma janela servida antes e
+ * ainda sem post é montagem que FALHOU (o candidato voltou a 'new' ou virou
+ * 'failed') e pode ser reposta.
+ *
+ * Com candidato em montagem:
+ *   1. a janela cujo último estado na telemetria é uma lane que serve — ou a
+ *      reserva gravada por uma reposição anterior (MOTIVO_JANELA_EM_MONTAGEM)
+ *      — fica reservada; todas elas, mesmo que haja mais janelas assim do que
+ *      candidatos em montagem (não dá para saber qual montagem falhou; na
+ *      dúvida a janela espera a reposição seguinte, nunca recebe dois posts);
+ *   2. montagem sem janela conhecida na telemetria (a do painel /radar, que
+ *      agenda no fim da montagem a próxima janela livre — M-138 —, ou a do
+ *      planejamento das 06:00, que grava a telemetria sem esperar) reserva as
+ *      primeiras janelas livres, uma por montagem — é para elas que o M-138 a
+ *      mandaria.
+ * Devolve as janelas reservadas em ordem cronológica (as mesmas instâncias de
+ * `janelasLivres`).
+ */
+export function janelasReservadasPorMontagem(i: {
+  janelasLivres: readonly Date[];
+  registros: readonly RegistroDeSlot[];
+  emMontagem: number;
+  toleranciaMs?: number;
+}): Date[] {
+  if (i.emMontagem <= 0) return [];
+  const tolerancia = i.toleranciaMs ?? JANELA_TOLERANCIA_MS;
+  const livres = [...i.janelasLivres].sort((a, b) => a.getTime() - b.getTime());
+  const reservadas = new Set<Date>();
+  for (const janela of livres) {
+    const ultimo = ultimoRegistroDaJanela(i.registros, janela, tolerancia);
+    if (ultimo && reservaAJanela(ultimo)) reservadas.add(janela);
+  }
+  let semJanelaConhecida = i.emMontagem - reservadas.size;
+  for (const janela of livres) {
+    if (semJanelaConhecida <= 0) break;
+    if (reservadas.has(janela)) continue;
+    reservadas.add(janela);
+    semJanelaConhecida--;
+  }
+  return livres.filter((janela) => reservadas.has(janela));
 }

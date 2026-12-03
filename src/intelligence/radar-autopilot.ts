@@ -37,10 +37,20 @@
 // publicados/agendados dos últimos 5 dias) e usam detectTopicOverlap pra
 // pular candidatos cujo assunto já foi coberto. Caso Jensen Huang / IA aberta
 // (25/07 publicado, 26/07 quase igual aprovado) não se repete.
+//
+// Fase 14 (1e) — ESCOLHA PELA IDADE REAL E ORDEM NOVA, só na fila do dono
+// (options.xTrendsOnly): a idade conta da data do post (id da URL), post com
+// mais de 72 h não entra na fila automática, a ordem passa a ser a nota do
+// juiz × frescor × velocidade × duração, e quem falhou na legenda perde a vez.
+// Conta de cliente não lê os sinais gravados e escolhe como antes. Ver o bloco
+// "A FILA DO DONO" mais abaixo.
 import { and, desc, eq, gte, inArray } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { viralCandidates, publications } from "../db/schema.js";
-import { judgeAndPhraseBatch } from "./radar-phrase.js";
+// Revisão do 1e — as classes que o juiz da descoberta SEMPRE reprova: numa
+// fila de 'new' elas só aparecem no link que o dono colou de novo no painel
+// (ver entradaDaOrdemNova).
+import { judgeAndPhraseBatch, JUDGE_CLASSES_BARRADAS } from "./radar-phrase.js";
 import type { AutoPublishMode } from "../orchestration/auto-publish-mode.js";
 // M-179 — o gate de suprimento do slot de CARROSSEL re-resolve as fotos reais
 // do post (não ficam no banco); a resolução vem do MESMO módulo do tweet-print
@@ -69,8 +79,14 @@ import {
   radarPerfSignalEnabled,
   type PerformanceSignal,
 } from "./performance-signal.js";
-import { envFlag } from "../config/env.js";
+import { envEnum, envFlag, envInt } from "../config/env.js";
 import { isXTrendCandidate } from "../orchestration/x-trends-only.js";
+// Fase 14 (1e) — a data REAL do post sai do id da URL; os sinais gravados na
+// descoberta (nota do juiz, velocidade, duração, falhas de legenda) vêm do
+// módulo dos sinais, que tem o próprio try/catch. Os dois só são usados na
+// fila do dono.
+import { xPostedAtFromUrl } from "./radar-prescore.js";
+import { loadSignals, type RadarSignals } from "./radar-signals.js";
 // M-192 — o filtro de produzibilidade do rodízio precisa saber se há MATERIAL,
 // não só se a lane existe. Ver loadRadarSupply no fim deste módulo.
 import type { RadarSupply } from "../generation/format-rotation.js";
@@ -365,6 +381,517 @@ export interface CandidateScoreDebug {
 }
 
 // ============================================================
+// Fase 14 (1e) — A FILA DO DONO: IDADE REAL E ORDEM NOVA.
+//
+// DIAGNÓSTICO (02/12/2026): a escolha media a idade pela DESCOBERTA e a
+// qualidade pelas views da 1ª leitura. Nos 18 vídeos do X dos últimos 14
+// dias o post já tinha de 11 a 43 h (mediana 22 h) quando o motor o achou —
+// para o frescor ele "nascia" ali. E a descoberta passou a gravar (itens 1c e
+// 1d) o que separa o vídeo que prende do que só é grande: a nota do juiz
+// ("quanto uma pessoa leiga pararia para ver"), as views por hora, a duração.
+//
+// O QUE MUDA — só sob options.xTrendsOnly (conta do dono). Cliente não lê
+// nada disto e escolhe exatamente como antes:
+//   • IDADE REAL (RADAR_REAL_AGE, on): a idade conta da data do post, lida do
+//     id da URL (xPostedAtFromUrl); na falta dela, a posted_at gravada; sem
+//     as duas, a descoberta — NUNCA idade 0 ("sem data não é frescor máximo",
+//     M-194). Acima de RADAR_MAX_TWEET_AGE_HOURS (72; 0 = sem teto) o post
+//     não entra na fila automática. Nada é apagado e o clique em /radar não
+//     muda (esta fila é só a do piloto automático).
+//   • ORDEM NOVA (RADAR_RANK_V2: off | shadow | on, default on):
+//       rank = nota/10 × frescor(idade real) × velocidade × preferênciaDeDuração × pesoDaClasse
+//     para quem tem nota, velocidade e duração gravadas. Quem não tem cai no
+//     computeRelevanceScore, intacto (caminho antigo e de rollback), e entra
+//     na ordem nova pela POSIÇÃO que ele lhe dá entre os que têm os sinais
+//     (escalaPelaPosicao). Vídeo acima de 180 s sai da fila da ordem nova.
+//     shadow = decide a ordem antiga e o log mostra as duas.
+//   • FALHAS DE LEGENDA (a montagem conta — item 2b): 2 ou mais = metade da
+//     prioridade; 3 ou mais = fora da fila automática. Valem em qualquer modo
+//     da ordem: é o que impede o mesmo vídeo de voltar à montagem para sempre
+//     (o M-240 devolve à fila o candidato cuja legenda falhou).
+// O predicado da fila é UM só (elegivelNaFilaAutomatica): o picker e a
+// contagem de suprimento perguntam a ele — lição do M-192/M-198. O que as
+// regras novas tiram da fila sai numa linha de log por leitura de suprimento
+// e por escolha (linhaForaDaFila): o painel /radar segue mostrando esses
+// cards como 'new', e sem a linha o slot vazio não teria pista.
+// ============================================================
+
+/** Teto padrão de idade (h) do post na fila automática do dono. */
+export const IDADE_MAXIMA_PADRAO_H = 72;
+
+/** Vídeo mais longo que isso (s) sai da fila da ordem nova. */
+export const DURACAO_MAXIMA_S = 180;
+
+/** Falhas de legenda a partir das quais o candidato perde metade da prioridade. */
+export const FALHAS_DE_LEGENDA_PENALIDADE = 2;
+
+/** Falhas de legenda a partir das quais o candidato sai da fila automática. */
+export const FALHAS_DE_LEGENDA_FORA = 3;
+
+/** RADAR_RANK_V2: off = ordem antiga; shadow = decide a antiga e loga a nova; on = decide a nova. */
+export type ModoOrdemNova = "off" | "shadow" | "on";
+
+/** As regras da fila do dono, como as flags as definem. */
+export interface RegrasDaFilaDoDono {
+  /** RADAR_REAL_AGE — a idade conta da data do post, não da descoberta. */
+  idadeReal: boolean;
+  /** RADAR_MAX_TWEET_AGE_HOURS — acima disso o post fica fora da fila automática (0 = sem teto). */
+  idadeMaximaH: number;
+  /** RADAR_RANK_V2. */
+  ordemNova: ModoOrdemNova;
+}
+
+/** Lê as flags da fila do dono. Valor torto → aviso no log e o default (envFlag/envInt/envEnum). */
+export function regrasDaFilaDoDono(): RegrasDaFilaDoDono {
+  return {
+    idadeReal: envFlag("RADAR_REAL_AGE", true),
+    idadeMaximaH: envInt("RADAR_MAX_TWEET_AGE_HOURS", IDADE_MAXIMA_PADRAO_H),
+    ordemNova: envEnum("RADAR_RANK_V2", ["off", "shadow", "on"] as const, "on"),
+  };
+}
+
+/**
+ * Os sinais gravados que a fila do dono usa (uma linha da tabela de apoio do
+ * item 1c, lida por loadSignals). Tudo opcional: campo vazio = não sei.
+ */
+export type SinaisDaFila = Partial<
+  Pick<
+    RadarSignals,
+    "postedAt" | "durationS" | "vph" | "judgeScore" | "judgeClass" | "legendFailures"
+  >
+>;
+
+/** O que o predicado da fila lê de um candidato (linha de viral_candidates). */
+export interface CandidatoDaFila {
+  /** Chave dos sinais gravados. */
+  id?: string;
+  /** Ausente = a linha veio de consulta que já filtra 'new' (loadRadarSupply). */
+  status?: string;
+  videoUrl?: string | null;
+  sourcePlatform?: string;
+  judgeNote?: string | null;
+  title?: string | null;
+  author?: string | null;
+  /** Link do post — a data real sai do id. */
+  sourceUrl?: string | null;
+  discoveredAt?: Date | null;
+}
+
+/** O contexto em que o predicado responde. */
+export interface ContextoDaFila {
+  /** Conta do dono sob X_TRENDS_ONLY. false = cliente: só as regras de antes. */
+  xTrendsOnly?: boolean;
+  /** Sinais gravados por id do candidato — só têm efeito na fila do dono. */
+  sinais?: ReadonlyMap<string, SinaisDaFila>;
+  agora: Date;
+  /** Ausente → as flags de agora (regrasDaFilaDoDono). */
+  regras?: RegrasDaFilaDoDono;
+}
+
+/** Os sinais gravados do candidato, se houver. */
+function sinaisGravadosDe(
+  c: { id?: string },
+  sinais: ReadonlyMap<string, SinaisDaFila> | undefined
+): SinaisDaFila | undefined {
+  return c.id && sinais ? sinais.get(c.id) : undefined;
+}
+
+/** Falhas de legenda gravadas (sem linha ou campo torto = 0). */
+function falhasDeLegenda(gravados: SinaisDaFila | undefined): number {
+  const n = gravados?.legendFailures;
+  return typeof n === "number" && Number.isFinite(n) ? n : 0;
+}
+
+/**
+ * PURA — de quando conta a idade do candidato na fila do dono.
+ *
+ * Com a idade real: a data do post lida do id da URL; na falta dela, a
+ * posted_at gravada na descoberta; sem as duas — e com RADAR_REAL_AGE=off —
+ * a data da descoberta, como antes. Devolve null/undefined só quando não há
+ * data NENHUMA (fixture, caller antigo): quem ordena trata como a mediana da
+ * janela, nunca como idade 0. xPostedAtFromUrl devolve null para "não sei"
+ * de propósito — o atalho idadeEmHoras(NaN) daria 0, frescor máximo.
+ */
+export function referenciaDeIdade(
+  c: Pick<CandidatoDaFila, "sourceUrl" | "discoveredAt">,
+  gravados: SinaisDaFila | undefined,
+  idadeReal: boolean
+): Date | null | undefined {
+  if (idadeReal) {
+    const doId = xPostedAtFromUrl(c.sourceUrl);
+    if (doId) return doId;
+    const postadoEm = gravados?.postedAt;
+    if (postadoEm instanceof Date && Number.isFinite(postadoEm.getTime())) return postadoEm;
+  }
+  return c.discoveredAt;
+}
+
+/** PURA — idade em horas desde a referência; null = sem data (NÃO é idade 0). */
+export function idadeNaFilaH(
+  referencia: Date | null | undefined,
+  agora: Date
+): number | null {
+  if (!referencia) return null;
+  const ms = agora.getTime() - referencia.getTime();
+  return Number.isFinite(ms) ? Math.max(0, ms / 3_600_000) : null;
+}
+
+/**
+ * Por que o candidato ficou FORA da fila automática. Os quatro primeiros
+ * motivos são as regras de antes (o tema, só na fila do dono); os três do fim
+ * são as regras do 1e, só na fila do dono.
+ */
+export type MotivoForaDaFila =
+  /** Não está 'new'. */
+  | "status"
+  /** Sem vídeo baixável (M-198). */
+  | "sem-material"
+  /** O juiz reprovou: judge_note gravada (M-181). */
+  | "juiz-reprovou"
+  /** Fila do dono: não é vídeo do X sobre IA (M-239). */
+  | "fora-do-tema"
+  /** Fila do dono: FALHAS_DE_LEGENDA_FORA ou mais montagens sem legenda. */
+  | "falhas-de-legenda"
+  /** Fila do dono: idade real acima do teto (RADAR_MAX_TWEET_AGE_HOURS). */
+  | "idade"
+  /** Fila do dono, com a ordem nova decidindo: vídeo acima de DURACAO_MAXIMA_S. */
+  | "duracao";
+
+/**
+ * PURA — o candidato entra na FILA AUTOMÁTICA do slot de reel?
+ *
+ * PREDICADO ÚNICO: o picker (pickAutoRadarCandidate) e a contagem de
+ * suprimento (summarizeRadarSupply, que o rodízio e a guarda diária usam)
+ * perguntam a esta função — duas cópias da mesma pergunta divergem no
+ * primeiro ajuste (M-192/M-198: o painel dizia que havia material quando o
+ * picker não achava nada). Fica de fora só o que depende do slot (assunto já
+ * coberto, mesmo vídeo de um já usado), que o picker confere depois.
+ *
+ * Conta de cliente (`xTrendsOnly` falso): as regras de antes, nada mais.
+ * Fila do dono: + vídeo do X sobre IA, falhas de legenda, teto de idade real
+ * e — com a ordem nova decidindo — o teto de duração. O motivo de cada
+ * exclusão vem de motivoForaDaFilaAutomatica (a mesma pergunta, com a
+ * resposta por extenso).
+ */
+export function elegivelNaFilaAutomatica(
+  c: CandidatoDaFila,
+  contexto: ContextoDaFila
+): boolean {
+  return motivoForaDaFilaAutomatica(c, contexto) === null;
+}
+
+/**
+ * PURA — por que o candidato está fora da fila automática; null = está nela.
+ * É o predicado da fila (elegivelNaFilaAutomatica pergunta a esta função) com
+ * o motivo da exclusão — a primeira regra que barra, na ordem abaixo.
+ */
+export function motivoForaDaFilaAutomatica(
+  c: CandidatoDaFila,
+  contexto: ContextoDaFila
+): MotivoForaDaFila | null {
+  // Só 'new' (aguardando triagem); 'building'/'used'/'dismissed'/'failed' nunca.
+  if (c.status !== undefined && c.status !== "new") return "status";
+  // M-198 — MATERIAL BAIXÁVEL, não "material já baixado".
+  //
+  // O picker exigia `videoUrl` preenchido, mas o assemble-tweet-reel BAIXA o
+  // vídeo do YouTube na hora (aceita candidato sem videoUrl quando
+  // sourcePlatform === 'youtube'). O montador sabia fazer e o picker nunca
+  // deixava chegar lá.
+  //
+  // CUSTO MEDIDO (05/08): 7 candidatos do YouTube parados com 86k-836k views
+  // — Bruce Lee, Ghost Rider, Ramayan, "Elon Musk então vs agora" — e outros
+  // 13 já tinham expirado sem uso, com fail_reason literal "expirado". São
+  // exatamente os temas de MASSA que a descoberta fria do Shorts/TikTok exige
+  // (o Short de futebol fez 6.674 views contra 0-1 dos técnicos de IA).
+  // O download funciona: 3 candidatos do YouTube já viraram post em 23/07,
+  // sem falha — mas pelo caminho MANUAL, porque o automático os barrava aqui.
+  if (!isDownloadableSource(c)) return "sem-material";
+  // M-181 — juiz reprovou (judgeNote gravada) → fora da lane AUTOMÁTICA.
+  if (c.judgeNote) return "juiz-reprovou";
+  if (!contexto.xTrendsOnly) return null;
+
+  // ── Daqui para baixo, só a fila do dono. ──
+  // M-239 — conta do dono sob X_TRENDS_ONLY: só vídeo do X sobre IA.
+  if (!isXTrendCandidate(c)) return "fora-do-tema";
+  const regras = contexto.regras ?? regrasDaFilaDoDono();
+  const gravados = sinaisGravadosDe(c, contexto.sinais);
+  // Fase 14 (1e) — a legenda falhou de novo e de novo: o vídeo não volta
+  // sozinho à montagem (o clique em /radar continua podendo).
+  if (falhasDeLegenda(gravados) >= FALHAS_DE_LEGENDA_FORA) return "falhas-de-legenda";
+  // Fase 14 (1e) — teto de idade REAL. Sem a data do post vale a descoberta,
+  // que é limite INFERIOR da idade: descoberto há mais de 72 h, o post tem
+  // mais de 72 h com certeza. Sem data nenhuma não há o que provar: fica.
+  if (regras.idadeReal && regras.idadeMaximaH > 0) {
+    const idade = idadeNaFilaH(referenciaDeIdade(c, gravados, true), contexto.agora);
+    if (idade !== null && idade > regras.idadeMaximaH) return "idade";
+  }
+  // Fase 14 (1e) — vídeo acima de 180 s: a ordem nova não o quer. Regra da
+  // ordem nova; com ela fora de decisão (off/shadow) a fila é a de antes.
+  if (regras.ordemNova === "on") {
+    const duracao = gravados?.durationS;
+    if (typeof duracao === "number" && Number.isFinite(duracao) && duracao > DURACAO_MAXIMA_S) {
+      return "duracao";
+    }
+  }
+  return null;
+}
+
+/** Quantos candidatos as regras do 1e tiraram da fila automática do dono, por regra. */
+export interface ForaDaFilaDoDono {
+  /** Idade real acima do teto (RADAR_MAX_TWEET_AGE_HOURS). */
+  idade: number;
+  /** FALHAS_DE_LEGENDA_FORA ou mais montagens sem legenda. */
+  legenda: number;
+  /** Acima de DURACAO_MAXIMA_S — só com a ordem nova decidindo. */
+  duracao: number;
+}
+
+/**
+ * PURA — conta, pelo predicado da fila, o que as regras do 1e tiraram da fila
+ * automática do dono (as regras de antes — status, material, juiz, tema — não
+ * entram: já eram assim). Conta de cliente: tudo 0.
+ */
+export function contarForaDaFila(
+  candidatos: ReadonlyArray<CandidatoDaFila>,
+  contexto: ContextoDaFila
+): ForaDaFilaDoDono {
+  const fora: ForaDaFilaDoDono = { idade: 0, legenda: 0, duracao: 0 };
+  if (!contexto.xTrendsOnly) return fora;
+  // As flags lidas uma vez para a lista toda.
+  const ctx: ContextoDaFila = { ...contexto, regras: contexto.regras ?? regrasDaFilaDoDono() };
+  for (const c of candidatos) {
+    const motivo = motivoForaDaFilaAutomatica(c, ctx);
+    if (motivo === "idade") fora.idade++;
+    else if (motivo === "falhas-de-legenda") fora.legenda++;
+    else if (motivo === "duracao") fora.duracao++;
+  }
+  return fora;
+}
+
+/**
+ * PURA — a linha de log do que as regras do 1e tiraram da fila do dono, por
+ * regra. Sai uma por leitura de suprimento (rodízio e guarda diária) e uma
+ * por escolha: o /radar segue listando esses cards como 'new', e é por esta
+ * linha que se explica o slot vazio com material no painel (M-192/M-198).
+ */
+export function linhaForaDaFila(
+  fora: ForaDaFilaDoDono,
+  regras: RegrasDaFilaDoDono,
+  onde: "suprimento" | "escolha"
+): string {
+  const teto =
+    regras.idadeReal && regras.idadeMaximaH > 0
+      ? `acima de ${regras.idadeMaximaH} h de idade real`
+      : "acima do teto de idade (sem teto)";
+  return (
+    `[radar-autopilot] Fase 14 (1e) fora da fila automática (${onde}): ` +
+    `${fora.idade} ${teto}, ` +
+    `${fora.legenda} com ${FALHAS_DE_LEGENDA_FORA} ou mais falhas de legenda, ` +
+    `${fora.duracao} acima de ${DURACAO_MAXIMA_S} s`
+  );
+}
+
+/** PURA — velocidade da ordem nova: clamp(log10(1 + vph) / 4, 0,2, 1). 10 mil views/h já é o teto. */
+export function velocidadeDaFila(vph: number): number {
+  const v = Number.isFinite(vph) && vph > 0 ? vph : 0;
+  return Math.min(1, Math.max(0.2, Math.log10(1 + v) / 4));
+}
+
+/**
+ * PURA — preferência de duração: 1 até 60 s, 0,8 até 120 s, 0,6 até 180 s.
+ * Acima disso 0 — o predicado da fila já tirou o vídeo (DURACAO_MAXIMA_S).
+ */
+export function preferenciaDeDuracao(duracaoS: number): number {
+  if (!(duracaoS <= DURACAO_MAXIMA_S)) return 0;
+  if (duracaoS <= 60) return 1;
+  if (duracaoS <= 120) return 0.8;
+  return 0.6;
+}
+
+/**
+ * PURA — peso da classe que o juiz deu ao conteúdo. 1 para todas até a
+ * Etapa 4: o item 4c (classWeights, a partir do desempenho por classe) entra
+ * AQUI. O peso entra só no rank novo de quem tem os sinais; quem não tem
+ * entra pela posição entre eles (ver escalaPelaPosicao).
+ */
+export function pesoDaClasse(_classe: string | null | undefined): number {
+  return 1;
+}
+
+/** A classe gravada é uma das que o juiz da descoberta SEMPRE reprova (item 1d)? */
+function classeDaReprovacao(classe: string | null | undefined): boolean {
+  return (
+    typeof classe === "string" &&
+    (JUDGE_CLASSES_BARRADAS as readonly string[]).includes(classe)
+  );
+}
+
+/** O que a ordem nova precisa saber de um candidato. */
+export interface EntradaDaOrdemNova {
+  /** Nota do juiz, de 0 a 10. */
+  notaJuiz: number;
+  /** Idade em horas (idade real); null = sem data. */
+  idadeH: number | null;
+  /** Views por hora de vida. */
+  vph: number;
+  /** Duração do vídeo, em segundos. */
+  duracaoS: number;
+  /** Classe do juiz. */
+  classe?: string | null;
+}
+
+/**
+ * PURA — os sinais gravados bastam para a ordem nova? null = não: o candidato
+ * vai pelo caminho antigo (computeRelevanceScore). Faltando qualquer um dos
+ * três números, a conta da ordem nova não tem como sair honesta:
+ *   • nota vazia = SEM NOTA (juiz de antes, juiz novo desligado ou resposta
+ *     sem o campo — item 1d). Não é nota 0;
+ *   • vph vazio = velocidade DESCONHECIDA (views que a fonte não mandou —
+ *     item 1c). Não é a velocidade mínima;
+ *   • duração vazia = sem a preferência de duração.
+ *
+ * Revisão do 1e — nota de classe BARRADA também é "sem nota". O juiz da
+ * descoberta sempre reprova anuncio-corporativo, para-desenvolvedor e
+ * pessoa-falando (item 1d), e o reprovado é gravado como dispensado: numa
+ * fila de 'new' essa classe só aparece no link que o dono colou de novo no
+ * /radar (M-131 revive o dispensado; colar de novo é INTENÇÃO). A nota dele é
+ * a da reprovação — opinião do passado, como a judge_note que o revive limpa
+ * (M-159) — e o deixaria em último na fila. Quando o juiz do painel aprova,
+ * o enrich-radar-candidate apaga a classe e a nota da descoberta
+ * (clearJudgeVerdict), o que cobre também a reprovação por relevant=false
+ * com outra classe; esta regra cobre a janela até lá e o paste em que o
+ * fxtwitter falhou (sem enrich).
+ */
+export function entradaDaOrdemNova(
+  gravados: SinaisDaFila | undefined,
+  idadeH: number | null
+): EntradaDaOrdemNova | null {
+  if (!gravados) return null;
+  const { judgeScore, vph, durationS } = gravados;
+  if (typeof judgeScore !== "number" || !Number.isFinite(judgeScore)) return null;
+  if (classeDaReprovacao(gravados.judgeClass)) return null;
+  if (typeof vph !== "number" || !Number.isFinite(vph) || vph < 0) return null;
+  if (typeof durationS !== "number" || !Number.isFinite(durationS) || durationS <= 0) {
+    return null;
+  }
+  return {
+    notaJuiz: judgeScore,
+    idadeH,
+    vph,
+    duracaoS: durationS,
+    classe: gravados.judgeClass ?? null,
+  };
+}
+
+/**
+ * PURA — rank da ordem nova:
+ * `nota/10 × frescor(idade) × velocidade × preferênciaDeDuração × pesoDaClasse`.
+ *
+ * O frescor é o MESMO do computeRelevanceScore (1 / (1 + idade/meia-vida)²,
+ * meia-vida de RADAR_HALF_LIFE_HOURS), com a mesma idade. Sem data, a
+ * mediana da janela (idade = meia-vida), como lá. Quem não tem os sinais
+ * entra nesta escala pela posição (ver escalaPelaPosicao).
+ */
+export function rankDaOrdemNova(
+  e: EntradaDaOrdemNova,
+  meiaVidaH: number = DEFAULT_HALF_LIFE_HOURS
+): number {
+  const nota = Math.min(10, Math.max(0, e.notaJuiz)) / 10;
+  const idade = e.idadeH ?? meiaVidaH;
+  const frescor = 1 / Math.pow(1 + idade / meiaVidaH, 2);
+  return (
+    nota *
+    frescor *
+    velocidadeDaFila(e.vph) *
+    preferenciaDeDuracao(e.duracaoS) *
+    pesoDaClasse(e.classe)
+  );
+}
+
+/**
+ * PURA — leva a relevância ANTIGA (computeRelevanceScore) de quem não tem os
+ * sinais para a escala da ordem nova PELA POSIÇÃO NA FILA: entre os
+ * candidatos da mesma fila que têm os sinais, ele fica no MESMO lugar em que
+ * a régua antiga o põe. Devolve a conversão (relevância antiga → valor na
+ * ordem nova); null = não há com o que comparar, e a fila inteira fica na
+ * régua antiga.
+ *
+ * POR QUE: as duas contas não falam a mesma língua. A antiga é LINEAR nas
+ * views (régua do X de 1 mil a 500 mil: 5 mil valem 0,008 e 100 mil, 0,2);
+ * a nova comprime (nota 8 a 9 entre os aprovados, velocidade em log que
+ * satura em 10 mil views/h). Comparadas cruas, o vídeo COM sinais ganharia
+ * sempre do vídeo SEM — só por ter sinais. E a razão entre as duas varia
+ * com o inverso das views, então nenhum fator único as alinha: a 1ª versão
+ * (a mediana de novo ÷ antigo — revisão do 1e) jogava o sem sinais para as
+ * pontas da fila quando as views eram dispersas (com sinais 100 mil e 6 mil,
+ * o sem sinais de 15 mil passava na frente do de 100 mil).
+ *
+ * COMO: os valores antigos e os novos de quem tem os sinais, cada lista em
+ * ordem crescente. O sem sinais que cai entre o k-ésimo e o (k+1)-ésimo
+ * valor antigo recebe um valor entre o k-ésimo e o (k+1)-ésimo valor novo —
+ * a mesma fração do caminho, em escala logarítmica (as views variam em
+ * ordens de grandeza). Abaixo do menor ou acima do maior, a proporção do
+ * vizinho da ponta. Assim:
+ *   • com um só candidato com sinais, decide a régua antiga;
+ *   • com vários, a ordem nova ordena os que têm sinais entre si, e o sem
+ *     sinais acima de k deles na régua antiga fica acima de k deles na nova
+ *     — não ganha nem perde lugar só por não ter sinais;
+ *   • entre dois sem sinais, a régua antiga nunca é invertida.
+ *
+ * Só entram pares de número positivo e finito (nota 0, views abaixo do piso
+ * da régua antiga ficam de fora). As falhas de legenda (×0,5) entram depois,
+ * candidato a candidato: a posição é a da qualidade, não a da penalidade.
+ */
+export function escalaPelaPosicao(
+  pares: ReadonlyArray<{ novo: number; antigo: number }>
+): ((antigo: number) => number) | null {
+  const validos = pares.filter(
+    (p) =>
+      Number.isFinite(p.novo) && Number.isFinite(p.antigo) && p.novo > 0 && p.antigo > 0
+  );
+  if (validos.length === 0) return null;
+  const antigos = validos.map((p) => p.antigo).sort((a, b) => a - b);
+  const novos = validos.map((p) => p.novo).sort((a, b) => a - b);
+  const ultimo = antigos.length - 1;
+  return (antigo: number): number => {
+    // Relevância 0 (views abaixo do piso da régua): o fim da fila, como lá.
+    if (!(antigo > 0) || !Number.isFinite(antigo)) return 0;
+    if (antigo <= antigos[0]) return novos[0] * (antigo / antigos[0]);
+    if (antigo >= antigos[ultimo]) return novos[ultimo] * (antigo / antigos[ultimo]);
+    // antigos[k] <= antigo < antigos[k + 1] — os dois vizinhos, distintos.
+    let k = 0;
+    while (antigos[k + 1] <= antigo) k++;
+    const fracao = Math.log(antigo / antigos[k]) / Math.log(antigos[k + 1] / antigos[k]);
+    return novos[k] * Math.pow(novos[k + 1] / novos[k], fracao);
+  };
+}
+
+/** O que cada ordem escolheu na fila do dono (para o log e os testes). */
+export interface OrdemDaFila<T> {
+  modo: ModoOrdemNova;
+  /** A escolha da ordem antiga (computeRelevanceScore, idade real). */
+  antiga: T | null;
+  /** A escolha da ordem nova. */
+  nova: T | null;
+  /** Candidatos na fila (ordem antiga). */
+  fila: number;
+  /** Quantos deles têm nota, velocidade e duração gravadas. */
+  comSinais: number;
+}
+
+/** PURA — a linha de log de uma escolha: o que cada ordem escolheria, lado a lado. */
+export function linhaDaOrdemNova(ordem: OrdemDaFila<{ id?: string }>): string {
+  const id = (c: { id?: string } | null) => (c ? c.id ?? "(sem id)" : "nenhum");
+  const mesma = ordem.antiga === ordem.nova;
+  return (
+    `[radar-autopilot] Fase 14 (1e) ordem da fila (${ordem.modo}): ` +
+    `antiga → ${id(ordem.antiga)} · nova → ${id(ordem.nova)} ` +
+    `(${mesma ? "a mesma" : "diferentes"}) · decide a ${ordem.modo === "on" ? "nova" : "antiga"} · ` +
+    `${ordem.comSinais} de ${ordem.fila} na fila com nota, velocidade e duração`
+  );
+}
+
+// ============================================================
 // M-190 — COTA DE ÍMÃ DE AUDIÊNCIA: 1 slot em cada 3 é reservado pra
 // candidatos de TEMA DE MASSA (esporte, música, cinema...). Motivação:
 // todos os 18 Shorts técnicos de IA fizeram 0-1 view no feed de Shorts;
@@ -393,6 +920,11 @@ export interface PickAutoRadarResult<T> {
   massTrack: "massa" | "tecnico" | "cota-sem-massa" | "desligado";
   /** Motivo legível quando a cota de massa não foi atendida. */
   massTrackReason?: string;
+  /**
+   * Fase 14 (1e) — só na fila do dono com RADAR_RANK_V2 em shadow ou on: o
+   * que cada ordem escolheu (o caller loga numa linha — linhaDaOrdemNova).
+   */
+  ordem?: OrdemDaFila<T>;
 }
 
 /**
@@ -438,6 +970,10 @@ export function pickAutoRadarCandidate<
     // "@SakerSport" classifica esporte sozinho). Opcional e não obrigatório
     // no Pick de propósito: fixture antiga sem autor continua compilando.
     author?: string | null;
+    // Fase 14 (1e) — só a fila do dono lê: o id (chave dos sinais gravados)
+    // e o link do post (a data real sai do id). Opcionais pelo mesmo motivo.
+    id?: string;
+    sourceUrl?: string | null;
   },
 >(
   candidates: readonly T[],
@@ -471,36 +1007,42 @@ export function pickAutoRadarCandidate<
    * candidato que passa isXTrendCandidate (fonte 'x' + vídeo + tema de IA) e a
    * cota de massa M-190 fica desligada (massa sem sinal de IA é o oposto do
    * pedido). Ausente/false → ranking idêntico ao anterior.
+   *
+   * Fase 14 (1e) — `sinais`: os sinais gravados por id do candidato (o fetch
+   * lê para o dono). Só valem com `xTrendsOnly`: idade real, teto de idade,
+   * ordem nova e falhas de legenda (ver o bloco "A FILA DO DONO"). Sem
+   * `xTrendsOnly` são ignorados e a escolha é a de antes.
    */
-  options?: { xTrendsOnly?: boolean }
+  options?: { xTrendsOnly?: boolean; sinais?: ReadonlyMap<string, SinaisDaFila> }
 ): PickAutoRadarResult<T> {
   const xTrendsOnly = options?.xTrendsOnly === true;
   // Slot de exploração ignora o desempenho passado de propósito.
   const sinal = isSlotDeExploracao(slotIndex) ? null : performanceSignal ?? null;
+  // M-194 — o instante atual entra como parâmetro (função pura; sem Date.now()
+  // interno). O caller do fetch passa `now` explícito; pickAutoRadarCandidate
+  // aceita `now` opcional (default = Date.now()) para testes determinísticos.
+  const nowRef = now ?? new Date();
+  // Fase 14 (1e) — as regras novas e os sinais gravados só existem na fila do
+  // dono. Para cliente os dois ficam vazios e nada abaixo muda.
+  const regrasDono = xTrendsOnly ? regrasDaFilaDoDono() : undefined;
+  const gravados = xTrendsOnly ? options?.sinais : undefined;
+  // A fila da ordem ANTIGA não tem o teto de duração (regra da ordem nova —
+  // ver filaNova mais abaixo).
+  const contexto: ContextoDaFila = {
+    xTrendsOnly,
+    sinais: gravados,
+    agora: nowRef,
+    regras: regrasDono ? { ...regrasDono, ordemNova: "off" } : undefined,
+  };
   // Primeiro, aplica a trava M-185: monta a lista de candidatos elegíveis SEM
   // colisão de assunto. A prioridade de fonte ainda decide a ordem final.
   const eligible: T[] = [];
   for (const c of candidates ?? []) {
-    if (c.status !== "new") continue;
-    // M-198 — MATERIAL BAIXÁVEL, não "material já baixado".
-    //
-    // O picker exigia `videoUrl` preenchido, mas o assemble-tweet-reel BAIXA o
-    // vídeo do YouTube na hora (linhas 245 e 335: aceita candidato sem
-    // videoUrl quando sourcePlatform === 'youtube'). O montador sabia fazer e
-    // o picker nunca deixava chegar lá.
-    //
-    // CUSTO MEDIDO (05/08): 7 candidatos do YouTube parados com 86k-836k views
-    // — Bruce Lee, Ghost Rider, Ramayan, "Elon Musk então vs agora" — e outros
-    // 13 já tinham expirado sem uso, com fail_reason literal "expirado". São
-    // exatamente os temas de MASSA que a descoberta fria do Shorts/TikTok exige
-    // (o Short de futebol fez 6.674 views contra 0-1 dos técnicos de IA).
-    // O download funciona: 3 candidatos do YouTube já viraram post em 23/07,
-    // sem falha — mas pelo caminho MANUAL, porque o automático os barrava aqui.
-    if (!isDownloadableSource(c)) continue;
-    // M-239 — conta do dono sob X_TRENDS_ONLY: só vídeo do X sobre IA.
-    if (xTrendsOnly && !isXTrendCandidate(c)) continue;
-    // M-181 — juiz reprovou (judgeNote gravada) → fora da lane AUTOMÁTICA.
-    if (c.judgeNote) continue;
+    // Predicado ÚNICO da fila automática — o mesmo da contagem de suprimento
+    // (summarizeRadarSupply): status 'new', material baixável (M-198), juiz
+    // não reprovou (M-181) e, na fila do dono, vídeo do X de IA (M-239),
+    // falhas de legenda e teto de idade real (1e).
+    if (!elegivelNaFilaAutomatica(c, contexto)) continue;
     // M-197 — IDENTIDADE EXATA: mesmo vídeo ou mesmo post citado que algo já
     // usado = mesma notícia, por mais diferente que o texto do autor seja.
     // Sem limiar e sem heurística — é igualdade de um id que a plataforma de
@@ -547,10 +1089,6 @@ export function pickAutoRadarCandidate<
     eligible.push(c);
   }
 
-  // M-194 — o instante atual entra como parâmetro (função pura; sem Date.now()
-  // interno). O caller do fetch passa `now` explícito; pickAutoRadarCandidate
-  // aceita `now` opcional (default = Date.now()) para testes determinísticos.
-  const nowRef = now ?? new Date();
   const hl = halfLifeHours();
 
   // M-194 — kill-switch: RADAR_SOURCE_PRIORITY_FALLBACK=1 reverte ao algoritmo
@@ -568,7 +1106,13 @@ export function pickAutoRadarCandidate<
   //
   // ALGORITMO LEGADO (kill-switch RADAR_SOURCE_PRIORITY_FALLBACK=1):
   //   prioridade de fonte (M-127) decide primeiro; score desempata.
-  function bestOf(pool: T[]): T | null {
+  //
+  // Fase 14 (1e) — `prioridade` troca a conta do algoritmo novo; o default é
+  // a relevância do M-194, a de sempre (é a que o cliente usa). O legado
+  // segue valendo acima de tudo, inclusive da ordem nova.
+  const relevancia = (c: T): number =>
+    computeRelevanceScore({ ...c, performanceSignal: sinal }, nowRef, hl);
+  function bestOf(pool: T[], prioridade: (c: T) => number = relevancia): T | null {
     if (pool.length === 0) return null;
     if (sourcePriorityFallback) {
       // Algoritmo legado M-127 (prioridade de fonte).
@@ -587,7 +1131,7 @@ export function pickAutoRadarCandidate<
     let best: T | null = null;
     let bestRelevance = -1;
     for (const c of pool) {
-      const relevance = computeRelevanceScore({ ...c, performanceSignal: sinal }, nowRef, hl);
+      const relevance = prioridade(c);
       if (relevance > bestRelevance) {
         best = c;
         bestRelevance = relevance;
@@ -598,10 +1142,68 @@ export function pickAutoRadarCandidate<
     return best;
   }
 
-  // M-190 — kill-switch: cota desligada → algoritmo original.
+  // ── Fase 14 (1e) — A FILA DO DONO ─────────────────────────────────────
   // M-239 — sob X_TRENDS_ONLY a cota de massa não se aplica (tema IA sempre).
-  const massQuotaEnabled =
-    !xTrendsOnly && envFlag("RADAR_MASS_QUOTA_ENABLED", true);
+  if (regrasDono) {
+    const gravadosDe = (c: T) => sinaisGravadosDe(c, gravados);
+    const referenciaDe = (c: T) => referenciaDeIdade(c, gravadosDe(c), regrasDono.idadeReal);
+    // ORDEM ANTIGA: o computeRelevanceScore de sempre, intacto — com a idade
+    // real, a data de referência que ele recebe é a do post (com a idade real
+    // desligada é a própria descoberta e a conta é a de antes).
+    const antigaDe = new Map<T, number>();
+    const relevanciaAntiga = (c: T): number => {
+      let v = antigaDe.get(c);
+      if (v === undefined) {
+        v = computeRelevanceScore(
+          { ...c, discoveredAt: referenciaDe(c), performanceSignal: sinal },
+          nowRef,
+          hl
+        );
+        antigaDe.set(c, v);
+      }
+      return v;
+    };
+    // Falhou na legenda 2 vezes: metade da prioridade, em qualquer ordem.
+    const penalidade = (c: T): number =>
+      falhasDeLegenda(gravadosDe(c)) >= FALHAS_DE_LEGENDA_PENALIDADE ? 0.5 : 1;
+    const antiga = bestOf(eligible, (c) => relevanciaAntiga(c) * penalidade(c));
+    const modo = regrasDono.ordemNova;
+    if (modo === "off") return { candidate: antiga, massTrack: "desligado" };
+
+    // ORDEM NOVA: a fila dela tira também o vídeo acima de 180 s (o mesmo
+    // predicado, com a ordem nova decidindo).
+    const contextoNovo: ContextoDaFila = {
+      ...contexto,
+      regras: { ...regrasDono, ordemNova: "on" },
+    };
+    const filaNova = eligible.filter((c) => elegivelNaFilaAutomatica(c, contextoNovo));
+    const novoDe = new Map<T, number>();
+    for (const c of filaNova) {
+      const entrada = entradaDaOrdemNova(gravadosDe(c), idadeNaFilaH(referenciaDe(c), nowRef));
+      if (entrada) novoDe.set(c, rankDaOrdemNova(entrada, hl));
+    }
+    // As duas escalas na mesma fila: quem não tem os sinais entra pela
+    // POSIÇÃO que a régua antiga lhe dá entre os que têm (ver
+    // escalaPelaPosicao). Sem com quem comparar, a fila inteira fica na
+    // régua antiga.
+    const escala = escalaPelaPosicao(
+      [...novoDe].map(([c, novo]) => ({ novo, antigo: relevanciaAntiga(c) }))
+    );
+    const prioridadeNova = (c: T): number => {
+      const base =
+        escala === null ? relevanciaAntiga(c) : novoDe.get(c) ?? escala(relevanciaAntiga(c));
+      return base * penalidade(c);
+    };
+    const nova = bestOf(filaNova, prioridadeNova);
+    return {
+      candidate: modo === "on" ? nova : antiga,
+      massTrack: "desligado",
+      ordem: { modo, antiga, nova, fila: eligible.length, comSinais: novoDe.size },
+    };
+  }
+
+  // M-190 — kill-switch: cota desligada → algoritmo original.
+  const massQuotaEnabled = envFlag("RADAR_MASS_QUOTA_ENABLED", true);
   if (!massQuotaEnabled) {
     return { candidate: bestOf(eligible), massTrack: "desligado" };
   }
@@ -1027,6 +1629,9 @@ export async function fetchAutoRadarCandidateWithTrack(
       // Campo existe no banco (discoveredAt notNull defaultNow) desde a criação
       // da tabela — o SELECT é retroativo, nenhuma migration necessária.
       discoveredAt: viralCandidates.discoveredAt,
+      // Fase 14 (1e) — a data REAL do post sai do id deste link (fila do
+      // dono). Coluna antiga, notNull — nenhuma migration.
+      sourceUrl: viralCandidates.sourceUrl,
     })
     .from(viralCandidates)
     .where(
@@ -1049,15 +1654,43 @@ export async function fetchAutoRadarCandidateWithTrack(
     socialAccountId && radarPerfSignalEnabled()
       ? await loadPerformanceSignal(socialAccountId)
       : null;
-  return pickAutoRadarCandidate(
+  if (!options?.xTrendsOnly) {
+    // Conta de cliente: nenhuma consulta nova e a escolha de antes.
+    return pickAutoRadarCandidate(
+      rows,
+      recentCaptions,
+      slotIndex,
+      undefined,
+      usados,
+      perfSignal,
+      options
+    );
+  }
+  // Fase 14 (1e) — fila do dono: os sinais gravados na descoberta (nota do
+  // juiz, velocidade, duração, falhas de legenda). Sem a tabela de apoio, ou
+  // com a leitura falhando, loadSignals devolve vazio (com um aviso único no
+  // log) e a fila segue pela ordem antiga — com a idade real, que vem do link.
+  const sinais = await loadSignals(rows.map((r) => r.id));
+  // O mesmo instante para a escolha e para a contagem do que ficou de fora.
+  const agora = new Date();
+  const resultado = pickAutoRadarCandidate(
     rows,
     recentCaptions,
     slotIndex,
-    undefined,
+    agora,
     usados,
     perfSignal,
-    options
+    { ...options, sinais }
   );
+  // Revisão do 1e — o que a idade real, as falhas de legenda e a duração
+  // tiraram da fila, em qualquer modo da ordem (ver linhaForaDaFila).
+  const regras = regrasDaFilaDoDono();
+  const fora = contarForaDaFila(rows, { xTrendsOnly: true, sinais, agora, regras });
+  console.log(linhaForaDaFila(fora, regras, "escolha"));
+  // RADAR_RANK_V2 em shadow ou on: uma linha por escolha, com o que cada
+  // ordem escolheria — é por ela que se compara as duas em produção.
+  if (resultado.ordem) console.log(linhaDaOrdemNova(resultado.ordem));
+  return resultado;
 }
 
 /**
@@ -1226,31 +1859,44 @@ export async function releaseRadarCandidate(
  * PURA — resume o suprimento dos candidatos vivos (juiz não reprovou).
  * M-239 — com `xTrendsOnly`, `comVideo` usa a MESMA régua do picker
  * (isXTrendCandidate) e `xTextComFrase` zera (o print não é lane do dono).
+ *
+ * Fase 14 (1e) — `comVideo` conta pelo PREDICADO DO PICKER
+ * (elegivelNaFilaAutomatica), com os mesmos sinais gravados e as mesmas
+ * flags: na fila do dono, o post acima do teto de idade, o que falhou 3 vezes
+ * na legenda e — com a ordem nova decidindo — o vídeo acima de 180 s não
+ * contam como material, porque o picker não os escolheria. `sinais` só vale
+ * com `xTrendsOnly`.
  */
 export function summarizeRadarSupply(
-  vivos: ReadonlyArray<{
-    sourcePlatform: string;
-    videoUrl: string | null;
-    suggestedPhrase: string | null;
-    title?: string | null;
-    author?: string | null;
-  }>,
-  options?: { xTrendsOnly?: boolean }
-): RadarSupply {
-  if (options?.xTrendsOnly) {
-    return {
-      comVideo: vivos.filter(
-        (r) => isDownloadableSource(r) && isXTrendCandidate(r)
-      ).length,
-      xTextComFrase: 0,
-    };
+  vivos: ReadonlyArray<
+    CandidatoDaFila & {
+      sourcePlatform: string;
+      videoUrl: string | null;
+      suggestedPhrase: string | null;
+    }
+  >,
+  options?: {
+    xTrendsOnly?: boolean;
+    sinais?: ReadonlyMap<string, SinaisDaFila>;
+    /** Instante de "agora" (teto de idade); ausente → new Date(). */
+    agora?: Date;
   }
+): RadarSupply {
+  const xTrendsOnly = options?.xTrendsOnly === true;
+  const contexto: ContextoDaFila = {
+    xTrendsOnly,
+    sinais: xTrendsOnly ? options?.sinais : undefined,
+    agora: options?.agora ?? new Date(),
+    // As flags de agora, lidas uma vez — as mesmas que o picker lê.
+    regras: xTrendsOnly ? regrasDaFilaDoDono() : undefined,
+  };
+  // M-198 — MESMA régua do picker. Antes esta contagem exigia videoUrl
+  // preenchido enquanto o assemble sabia baixar do YouTube: o rodízio via
+  // "sem material" e nem sorteava reel, com 7 candidatos bons parados no banco.
+  const comVideo = vivos.filter((r) => elegivelNaFilaAutomatica(r, contexto)).length;
+  if (xTrendsOnly) return { comVideo, xTextComFrase: 0 };
   return {
-    // M-198 — MESMA régua do picker (isDownloadableSource). Antes esta
-    // contagem exigia videoUrl preenchido enquanto o assemble sabia baixar
-    // do YouTube: o rodízio via "sem material" e nem sorteava reel, com 7
-    // candidatos bons parados no banco.
-    comVideo: vivos.filter((r) => isDownloadableSource(r)).length,
+    comVideo,
     xTextComFrase: vivos.filter(
       (r) => r.sourcePlatform === "x-text" && !!r.suggestedPhrase
     ).length,
@@ -1272,11 +1918,22 @@ export function summarizeRadarSupply(
 export async function loadRadarSupply(
   userId: string,
   /** M-239 — conta do dono sob X_TRENDS_ONLY: conta só isXTrendCandidate. */
-  options?: { xTrendsOnly?: boolean }
+  options?: {
+    xTrendsOnly?: boolean;
+    /**
+     * Fase 14 (1f) — só na fila do dono: recebe a contagem do que as regras do
+     * 1e tiraram do estoque (a mesma da linha de log), para o planejamento
+     * levá-la ao motivo do slot vazio. Conta de cliente: nunca é chamada.
+     */
+    aoContarForaDaFila?: (fora: ForaDaFilaDoDono, regras: RegrasDaFilaDoDono) => void;
+  }
 ): Promise<RadarSupply> {
   try {
     const rows = await db
       .select({
+        // Fase 14 (1e) — id (chave dos sinais gravados) e link do post (data
+        // real pelo id): a contagem do dono usa o MESMO predicado do picker.
+        id: viralCandidates.id,
         sourcePlatform: viralCandidates.sourcePlatform,
         videoUrl: viralCandidates.videoUrl,
         suggestedPhrase: viralCandidates.suggestedPhrase,
@@ -1288,6 +1945,7 @@ export async function loadRadarSupply(
         // Sem esta linha todo candidato chega com ageHours=0 e o ranking por
         // atualidade vira decorativo (a lane do reel era um dos 3 furos).
         discoveredAt: viralCandidates.discoveredAt,
+        sourceUrl: viralCandidates.sourceUrl,
       })
       .from(viralCandidates)
       .where(
@@ -1297,7 +1955,23 @@ export async function loadRadarSupply(
     // Mesmas exigências das lanes: juiz não pode ter reprovado (M-181), o
     // tweet-reel precisa de vídeo baixável e o tweet-print de frase pronta.
     const vivos = rows.filter((r) => !r.judgeNote);
-    return summarizeRadarSupply(vivos, options);
+    if (!options?.xTrendsOnly) return summarizeRadarSupply(vivos, options);
+    // Fase 14 (1e) — fila do dono: conta com os mesmos sinais gravados que o
+    // picker lê (sem a tabela, mapa vazio e a contagem segue sem eles).
+    const sinais = await loadSignals(vivos.map((r) => r.id));
+    const agora = new Date();
+    // Revisão do 1e — o que as regras novas tiraram do estoque, por regra: é
+    // o que explica o slot vazio com cards 'new' no /radar.
+    const regras = regrasDaFilaDoDono();
+    const fora = contarForaDaFila(vivos, { xTrendsOnly: true, sinais, agora, regras });
+    console.log(linhaForaDaFila(fora, regras, "suprimento"));
+    // A contagem é só informação: quem a recebe não pode derrubar o suprimento.
+    try {
+      options.aoContarForaDaFila?.(fora, regras);
+    } catch {
+      // segue: o suprimento vale do mesmo jeito
+    }
+    return summarizeRadarSupply(vivos, { ...options, sinais, agora });
   } catch (err) {
     console.warn(
       `[radar-autopilot] M-192: falha ao ler suprimento — assumindo disponível (${err instanceof Error ? err.message : "erro"})`

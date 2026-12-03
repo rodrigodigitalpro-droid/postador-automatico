@@ -102,10 +102,33 @@ import { loadCtaArmStats } from "../src/orchestration/performance-loader.js";
 // M-201 — mesmo loader que as lanes do radar já usam para o anti-repetição de
 // assunto (M-185). Aqui as legendas servem ao anti-repetição de FORMA.
 import { loadRecentCaptionsForAccount } from "../src/intelligence/radar-autopilot.js";
+// Fase 14 (1g) — conferência na montagem (conta do dono no regime
+// X_TRENDS_ONLY, flag RADAR_PRECHECK): a releitura do post por id (pela
+// ponte), a régua de idade da fila do dono (item 1e), os números novos nos
+// sinais do radar e a janela conferida na hora do INSERT. Cada uso fica DENTRO
+// do `if` da guarda do dono (contratos de escopo em
+// src/intelligence/__tests__/radar-signals.test.ts e x-watchlist.test.ts).
+import {
+  destinoDaConferencia,
+  radarPrecheckEnabled,
+  relerPostDoX,
+} from "../src/intelligence/external-candidates.js";
+import {
+  idadeNaFilaH,
+  referenciaDeIdade,
+  regrasDaFilaDoDono,
+} from "../src/intelligence/radar-autopilot.js";
+import { saveSignals } from "../src/intelligence/radar-signals.js";
+import { xTrendsOnlyFor } from "../src/orchestration/x-trends-only.js";
+import { slotOcupado } from "../src/scheduling/schedule-plan.js";
 import { parseDefaultPlatforms } from "../src/scheduling/schedule-plan.js";
 // M-174 — janelas adaptativas por conta no slot do radar.
 import { loadLearnedWindows } from "../src/scheduling/adaptive-windows.js";
 import { windowsForNiche } from "../src/scheduling/optimal-time.js";
+// Fase 14 (revisão do 1f) — a falha de legenda do candidato do DONO é contada
+// nos sinais do radar (só dentro da guarda do dono: contrato de escopo em
+// src/intelligence/__tests__/radar-signals.test.ts).
+import { bumpLegendFailure } from "../src/intelligence/radar-signals.js";
 // Fase 14 (2c) — conferência visual do clipe: só a conta do dono, atrás da flag
 // RADAR_CLIP_CHECK (off | shadow | on).
 import { conferirClipeDoRadar } from "../src/media/tweet-reel-keyframes.js";
@@ -113,6 +136,7 @@ import {
   destinoDoClipeConferido,
   formatRadarClipReview,
   radarClipCheckMode,
+  resumoDaConferenciaParaOsSinais,
   type RadarClipDestino,
   type RadarClipOutcome,
 } from "../src/generation/visual-qa.js";
@@ -246,11 +270,15 @@ async function renderTweetOverlay(input: {
  * mediu fala e o Gemini insiste em "sem fala", ou a faixa de áudio não extrai):
  * a rodada seguinte daria o mesmo resultado, então o candidato não volta à fila
  * — vira 'failed' com o motivo (ver destinoDaLegendaQueFalhou).
+ *
+ * Revisão da integração das Etapas 1 e 2 — `semCota`: a falha passageira foi a
+ * cota do DIA do Gemini. O candidato volta à fila, mas a falha não é contada.
  */
 class LegendaIndisponivelError extends Error {
   constructor(
     motivo: string,
-    readonly causa?: LegendaFalhaCausa
+    readonly causa?: LegendaFalhaCausa,
+    readonly semCota: boolean = false
   ) {
     super(motivo);
   }
@@ -445,6 +473,66 @@ export const assembleTweetReel = task({
         };
       }
 
+      // ── Fase 14 (1g) — conferência do post antes do download (só dono) ────
+      // Entre a descoberta e a montagem passam horas, às vezes dias: o vídeo
+      // do X pode ter ficado velho na fila ou saído do ar. Antes de pagar o
+      // download e o resto da montagem, a conta do dono no regime
+      // X_TRENDS_ONLY confere a idade REAL do post (data do id do link) contra
+      // o teto da fila automática — a régua do picker, item 1e — e relê o post
+      // por id (até ~10 s). Fora do ar só conta com o "não existe"/"privado"
+      // explícito nas duas rotas do fxtwitter (/status e /2/status) CONFIRMADO
+      // pelo syndication do X — as duas rotas falham juntas, com o mesmo 404,
+      // quando o fxtwitter não consegue ler o X (revisão do 1g): falha de
+      // leitura nunca dispensa. Velho demais ou fora do ar: o
+      // candidato vira 'dismissed' com o motivo e a montagem para aqui. O
+      // clique em /radar (payload sem requestedStatus) nunca é dispensado: só
+      // registra no log. Os números da releitura vão para os sinais do radar.
+      // RADAR_PRECHECK=off: nada disto roda. Cliente: nada muda.
+      if (xTrendsOnlyFor(userId) && candidate.sourcePlatform === "x") {
+        if (radarPrecheckEnabled()) {
+          const regrasDaIdade = regrasDaFilaDoDono();
+          const conferenciaDaIdade = {
+            manual: payload.requestedStatus === undefined,
+            idadeH: idadeNaFilaH(
+              referenciaDeIdade(candidate, undefined, regrasDaIdade.idadeReal),
+              new Date()
+            ),
+            // RADAR_REAL_AGE=off: idade pela descoberta e sem teto (item 1e).
+            idadeMaximaH: regrasDaIdade.idadeReal ? regrasDaIdade.idadeMaximaH : 0,
+          };
+          // Velho demais na fila automática: dispensa sem gastar a releitura.
+          let destinoDoPost = destinoDaConferencia({ ...conferenciaDaIdade, releitura: null });
+          if (destinoDoPost.acao === "seguir") {
+            const releitura = await relerPostDoX(candidate.sourceUrl);
+            if (
+              releitura.estado === "no-ar" &&
+              (releitura.views !== null || releitura.likes !== null)
+            ) {
+              // views_last / likes_last (a 1ª leitura, da descoberta, fica).
+              await saveSignals(candidateId, {
+                sample: { views: releitura.views, likes: releitura.likes, at: new Date() },
+              });
+            }
+            destinoDoPost = destinoDaConferencia({ ...conferenciaDaIdade, releitura });
+          }
+          console.log(`[assemble-tweet-reel] ${destinoDoPost.linha} (candidato ${candidateId})`);
+          if (destinoDoPost.acao === "dispensar") {
+            await db
+              .update(viralCandidates)
+              .set({ status: "dismissed", failReason: destinoDoPost.motivo.slice(0, 500) })
+              .where(and(eq(viralCandidates.id, candidateId), eq(viralCandidates.userId, userId)))
+              .catch((e) =>
+                console.error(
+                  `[assemble-tweet-reel] Fase 14 (1g): não consegui marcar 'dismissed': ${
+                    e instanceof Error ? e.message : String(e)
+                  }`
+                )
+              );
+            return { ok: false as const, reason: destinoDoPost.motivo };
+          }
+        }
+      }
+
       // ── Download do clipe (teto 200MB + timeout) ──────────────────────────
       // M-152 — YouTube sem videoUrl direto: baixa via yt-dlp (container tem
       // python + yt-dlp via requirements). Erro do YouTube (bot check em IP de
@@ -616,13 +704,24 @@ export const assembleTweetReel = task({
             modoDaConferencia === "shadow" ? " (shadow: só registro, a montagem segue)" : ""
           }`
         );
-        // PONTO DE INTEGRAÇÃO (Etapa 1, itens 1c/1e — depois do merge): gravar
-        // aqui o resultado em viral_candidate_signals, nos dois modos, com
-        //   saveSignals(candidateId, { clipCheck: conferencia.review,
-        //                              clipClass: conferencia.review.classe })
-        // quando conferencia.kind === "conferido" (o saveSignals já roda em
-        // try/catch e não lança). Nesta branch a tabela não existe: o resultado
-        // sai tipado (RadarClipOutcome) e fica no log acima.
+        // Integração das Etapas 1 e 2 — o que a conferência viu vai para os
+        // sinais do radar (clip_check / clip_class), em "shadow" e em "on": é
+        // este dado, comparado depois com o alcance de cada reel, que diz se a
+        // conferência pode passar a agir. clip_check é um JSON curto
+        // (resumoDaConferenciaParaOsSinais: classe, texto na tela, idioma,
+        // entende só pela imagem, apelo, o veredito que a regra daria, modelo e
+        // motivo), gravado ANTES de a montagem seguir ou desistir — a dispensa
+        // do "on" também fica registrada. Só com veredito ("conferido"): falha
+        // do juiz fica no log acima. Só a conta do dono, com a guarda na
+        // própria condição (contrato de radar-signals.test.ts). Sem a tabela
+        // de apoio (migration 0024) ou com RADAR_SIGNALS=off nada é gravado e
+        // a montagem segue igual (saveSignals nunca lança).
+        if (isOwnerAccount(userId) && conferencia.kind === "conferido") {
+          await saveSignals(candidateId, {
+            clipCheck: resumoDaConferenciaParaOsSinais(conferencia.review),
+            clipClass: conferencia.review.classe,
+          });
+        }
         if (modoDaConferencia === "on") destinoDoClipe = diria;
       }
       // Dispensa primeiro: se o vídeo não serve, tanto faz o que a legenda deu.
@@ -654,21 +753,25 @@ export const assembleTweetReel = task({
         throw new Error(destinoDoClipe.motivo);
       }
       if (destinoDaLegenda.acao === "devolver") {
-        throw new LegendaIndisponivelError(destinoDaLegenda.motivo);
+        throw new LegendaIndisponivelError(
+          destinoDaLegenda.motivo,
+          undefined,
+          destinoDaLegenda.semCota === true
+        );
       }
       if (destinoDoClipe.acao === "devolver") {
         // Juiz indisponível depois da escada de sobrecarga (item 2a), ou sem cota
         // no dia: o vídeo não vai ao ar sem conferir, e o candidato volta a 'new'
         // para outra rodada. Custo desta volta: download + quadros + as esperas
         // do juiz — overlay, ffmpeg da montagem e upload não rodaram.
-        // PONTO DE INTEGRAÇÃO (Etapa 1, itens 1c/1e — depois do merge): contar a
-        // tentativa aqui (bumpLegendFailure(candidateId), ou um contador próprio
-        // na mesma tabela) SÓ quando conferencia.causa === "erro-api". Com
-        // "sem-cota" a falha não é do candidato: contar tiraria da fila, em três
-        // rodadas, os melhores candidatos de um dia sem cota. O picker já
-        // rebaixa com 2 falhas e tira da fila automática com 3; sem o contador,
-        // o que limita as voltas é o número de rodadas do piloto automático por
-        // dia.
+        // Integração das Etapas 1 e 2 — a volta NÃO é contada por enquanto: só
+        // a flag em "on" chega aqui (em "shadow", o default, destinoDoClipe é
+        // sempre "seguir"). O contador das falhas do juiz é PRÉ-REQUISITO para
+        // ligar RADAR_CLIP_CHECK=on (especificação da fase 14, item 2c): contar
+        // SÓ com conferencia.causa === "erro-api" — com "sem-cota" a falha não
+        // é do candidato, e contar tiraria da fila, em três rodadas, os
+        // melhores candidatos de um dia sem cota. Sem o contador, em "on", o
+        // que limita as voltas é o número de rodadas do piloto automático.
         throw new ConferenciaIndisponivelError(destinoDoClipe.motivo);
       }
       let legendaNote: string | null = null;
@@ -1031,6 +1134,67 @@ export const assembleTweetReel = task({
         }
       }
 
+      // ── Fase 14 (1g) — a janela conferida na hora do INSERT (só dono) ─────
+      // O M-138 não enxerga montagem em andamento ('building' ainda não tem
+      // publication), e a reposição do dono (item 1f) pode contar como
+      // reservada a janela de uma montagem que já falhou: o card montado no
+      // /radar e o post reposto podiam cair na MESMA janela. Quem chega por
+      // último ao INSERT confere: horário a menos de 30 min de outro post
+      // pending/approved da conta vai para a próxima janela livre da agenda
+      // (nextFreeSlot, a régua do M-138, com o postsPerDay). Sem janela livre
+      // em 7 dias, ou com o banco de dados fora, fica o horário que veio.
+      if (scheduledFor && acc && xTrendsOnlyFor(userId)) {
+        if (radarPrecheckEnabled()) {
+          const horarioPedido = scheduledFor;
+          try {
+            const postsDaAgenda = await db
+              .select({ scheduledFor: publications.scheduledFor, status: publications.status })
+              .from(publications)
+              .where(
+                and(
+                  eq(publications.socialAccountId, socialAccountId),
+                  inArray(publications.status, ["pending", "approved", "publishing", "published"]),
+                  isNotNull(publications.scheduledFor),
+                  gte(publications.scheduledFor, startOfBrtDayUtc(now, 0))
+                )
+              );
+            const horariosCom = (status: readonly string[]) =>
+              postsDaAgenda
+                .filter((p) => status.includes(p.status))
+                .map((p) => p.scheduledFor)
+                .filter((d): d is Date => d instanceof Date);
+            if (slotOcupado(horarioPedido, horariosCom(["pending", "approved"]))) {
+              const outraJanela = nextFreeSlot({
+                niche: acc.nicho ?? "",
+                scheduleTimes: acc.scheduleTimes,
+                scheduleDays: acc.scheduleDays,
+                postsPerDay: acc.postsPerDay ?? 1,
+                taken: horariosCom(["pending", "approved", "publishing", "published"]),
+                now,
+                windowsOverride: await loadLearnedWindows(
+                  socialAccountId,
+                  windowsForNiche(acc.nicho ?? "")
+                ),
+              });
+              if (outraJanela) scheduledFor = outraJanela;
+              console.warn(
+                `[assemble-tweet-reel] Fase 14 (1g): ${horarioPedido.toISOString()} já tem post da conta a menos de 30 min — ${
+                  outraJanela
+                    ? `reagendado para ${outraJanela.toISOString()}`
+                    : "sem outra janela livre em 7 dias, fica o horário que veio"
+                }`
+              );
+            }
+          } catch (err) {
+            console.warn(
+              `[assemble-tweet-reel] Fase 14 (1g): conferência da janela falhou (fica o horário que veio): ${
+                err instanceof Error ? err.message : String(err)
+              }`
+            );
+          }
+        }
+      }
+
       await db.insert(publications).values({
         id: publicationId,
         userId,
@@ -1093,6 +1257,43 @@ export const assembleTweetReel = task({
       // M-240 — legenda indisponível NÃO queima o candidato (o vídeo pode ser
       // bom; a falha foi do Gemini): volta a 'new' para outra tentativa.
       if (e instanceof LegendaIndisponivelError) {
+        // Fase 14 (revisão do 1f) — A FALHA É CONTADA, só na conta do dono.
+        // Com as reposições do mesmo dia (1f), o candidato devolvido voltava
+        // à montagem em toda rodada — segue o 1º da fila — e, com uma vaga
+        // só, tomava a janela de quem tem legenda (cada tentativa paga
+        // download, overlay, duas chamadas ao Gemini e a espera de 20 s). A
+        // regra é do picker (1e): 2 falhas = metade da prioridade; 3 = fora
+        // da fila automática (o clique no /radar continua podendo). Contada
+        // ANTES da volta a 'new': a reposição seguinte nunca o vê de volta
+        // sem a falha somada. Sem a tabela de apoio (migration 0024) ou com
+        // a flag dos sinais desligada nada é contado e a devolução é a de
+        // antes. Cliente: nada muda.
+        // Integração das Etapas 1 e 2 — só a falha PASSAGEIRA chega aqui (o
+        // destino "devolver" do 2b, sem `causa`): "encerrar" vira 'failed' no
+        // ramo de cima e "montar-com-aviso" (clique manual) nem lança. Uma
+        // contagem por montagem, só no "devolver".
+        // Revisão da integração — menos quando a falha foi a cota do DIA do
+        // Gemini (`semCota`): ela não é defeito do candidato (a mesma regra da
+        // conferência visual, item 2c). Contada, um dia sem cota tirava da
+        // fila, em três reposições, o vídeo que estava em 1º — e para sempre,
+        // porque legend_failures não volta a zero. Ele volta à fila sem perder
+        // prioridade; até a cota voltar (05h BRT), cada reposição que o
+        // escolher repete a tentativa (o custo desse laço está anotado na
+        // especificação da fase 14, nota da integração das Etapas 1 e 2).
+        if (isOwnerAccount(userId)) {
+          if (e.semCota) {
+            console.warn(
+              `[assemble-tweet-reel] Fase 14: falha de legenda do candidato ${candidateId} NÃO contada — a cota do dia do Gemini acabou (a falha não é do candidato)`
+            );
+          } else {
+            const falhas = await bumpLegendFailure(candidateId);
+            if (falhas !== null) {
+              console.warn(
+                `[assemble-tweet-reel] Fase 14: candidato ${candidateId} com ${falhas} falha(s) de legenda (com 3 ou mais sai da fila automática)`
+              );
+            }
+          }
+        }
         console.warn(
           `[assemble-tweet-reel] M-240: candidato ${candidateId} devolvido à fila — fala sem legenda não publica (${e.message})`
         );

@@ -12,13 +12,21 @@
 // A fonte NÃO é critério (mandato do fundador, 02/08/2026).
 // Determinístico e SEM rede: db e juiz Gemini são mockados.
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import { join } from "node:path";
 
 const { mockJudge } = vi.hoisted(() => ({ mockJudge: vi.fn() }));
 
 // O módulo importa o client Drizzle (que LANÇA no import sem DATABASE_URL) —
 // mock inerte: os testes daqui só exercitam as funções puras + resolveRadarPhrase.
 vi.mock("../../db/client.js", () => ({ db: {} }));
-vi.mock("../radar-phrase.js", () => ({ judgeAndPhraseBatch: mockJudge }));
+// O juiz (Gemini) é de mentira; o resto do módulo — as classes que o juiz da
+// descoberta sempre reprova, que a fila do dono lê (revisão do 1e) — é o de
+// verdade.
+vi.mock("../radar-phrase.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../radar-phrase.js")>()),
+  judgeAndPhraseBatch: mockJudge,
+}));
 
 import {
   pickAutoRadarCandidate,
@@ -28,9 +36,32 @@ import {
   normalizeEngagement,
   computeRelevanceScore,
   isDownloadableSource,
+  // Fase 14 (1e) — fila do dono: idade real e ordem nova.
+  fetchAutoRadarCandidateWithTrack,
+  loadRadarSupply,
+  summarizeRadarSupply,
+  elegivelNaFilaAutomatica,
+  referenciaDeIdade,
+  idadeNaFilaH,
+  velocidadeDaFila,
+  preferenciaDeDuracao,
+  pesoDaClasse,
+  entradaDaOrdemNova,
+  rankDaOrdemNova,
+  escalaPelaPosicao,
+  linhaDaOrdemNova,
+  regrasDaFilaDoDono,
+  // Revisão do 1e — o motivo de cada exclusão e a linha de log delas.
+  motivoForaDaFilaAutomatica,
+  contarForaDaFila,
+  linhaForaDaFila,
+  type SinaisDaFila,
 } from "../radar-autopilot.js";
 // M-203 — a afinidade com o nicho entrou como terceiro fator do ranking.
 import { AFFINITY_UNKNOWN } from "../viral-radar.js";
+// Fase 14 (1e) — o banco falso reconhece as tabelas pelo objeto do schema.
+import { db } from "../../db/client.js";
+import { viralCandidates, viralCandidateSignals } from "../../db/schema.js";
 
 /** Candidato mínimo pro picker (shape usado pelo fetch do autopilot). */
 function cand(
@@ -794,6 +825,35 @@ describe("M-197 — trava de identidade no picker", () => {
       pickAutoRadarCandidate([duplicado, alternativa], [], 0, NOW, [jaUsado]).candidate?.id
     ).toBe("alt");
   });
+
+  it("Fase 14 (1a): o MESMO clipe em outra resolução (1080p da varredura × 4K já usado) é pulado", () => {
+    // A varredura grava a melhor variante de até 1080p; o painel e as linhas
+    // antigas guardam a principal (4K). Outro arquivo no CDN, a mesma mídia —
+    // URLs reais do post 2127736393896227082 (lidas do fxtwitter em 01/12/2026).
+    const midia = "https://video.twimg.com/amplify_video/2127733620643352577/vid/avc1";
+    const daVarredura = cand({
+      id: "varredura-1080p",
+      sourcePlatform: "x",
+      videoUrl: `${midia}/1920x1080/AOJycmAanmT2M7O0.mp4?tag=29`,
+      title: "Our new video model is rolling out today.",
+      score: 161849,
+      discoveredAt: NOW,
+    });
+    const jaUsado = {
+      videoUrl: `${midia}/3840x2160/QzsNFSPZ4tgvA6Wk.mp4?tag=29`,
+      title: "Our new video model is rolling out today.",
+      // Link de compartilhamento colado no painel: não é a URL canônica.
+      sourceUrl: "https://x.com/BytePlusGlobal/status/2127736393896227082?s=46",
+    };
+    expect(
+      pickAutoRadarCandidate([daVarredura], [], 0, NOW, [jaUsado]).candidate,
+      "o vídeo já usado não pode voltar só porque a resolução gravada mudou"
+    ).toBeNull();
+    // Controle: sem o usado na lista, o mesmo candidato é escolhido.
+    expect(pickAutoRadarCandidate([daVarredura], [], 0, NOW, []).candidate?.id).toBe(
+      "varredura-1080p"
+    );
+  });
 });
 
 // ============================================================
@@ -841,5 +901,960 @@ describe("M-198 — YouTube entra na lane automática (o assemble baixa)", () =>
       score: 500, discoveredAt: NOW,
     });
     expect(pickAutoRadarCandidate([x, yt], [], 0, NOW).candidate?.id).toBe("yt");
+  });
+});
+
+// ============================================================
+// Fase 14 (1e) — ESCOLHA PELA IDADE REAL E ORDEM NOVA (fila do dono).
+//
+// Só a fila do dono (xTrendsOnly) muda: a idade conta da data do post (id do
+// link), post acima de 72 h fica fora da fila automática, a ordem passa a ser
+// nota × frescor × velocidade × duração e quem falhou na legenda perde a vez.
+// Conta de cliente: nada disso, nem consulta nova.
+//
+// As contas dos cenários (meia-vida 12 h): frescor f(h) = 1/(1 + h/12)² e
+// régua antiga do X = (views − 1.000) / 499.000, vezes a afinidade com o
+// nicho — igual para todos os candidatos daqui (mesmo título e autor).
+// ============================================================
+
+/** "Agora" dos cenários do 1e. */
+const AGORA_1E = new Date("2026-12-02T12:00:00Z");
+const horasAntes = (h: number) => new Date(AGORA_1E.getTime() - h * 3_600_000);
+/** Época do id do X (snowflake), em ms. */
+const EPOCA_DO_X = 1288834974657n;
+/** Link de post do X cujo id carrega a data dada: id = (ms − época) << 22. */
+function linkDoPost(postadoEm: Date): string {
+  const id = (BigInt(postadoEm.getTime()) - EPOCA_DO_X) << 22n;
+  return `https://x.com/criador/status/${id}`;
+}
+/** Link cujo id NÃO traz a data (id sequencial antigo): idade real desconhecida. */
+const LINK_SEM_DATA = "https://x.com/criador/status/123456";
+/** uuid determinístico — loadSignals só consulta id com forma de uuid. */
+const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const TITULO_IA = "New AI video model turns one photo into a full scene";
+
+/** Vídeo do X sobre IA na fila (a linha de viral_candidates que o fetch lê). */
+function videoDoX(o: {
+  n: number;
+  views: number;
+  /** Horas desde o post; null = link sem data no id. */
+  postadoHa: number | null;
+  descobertoHa: number;
+  extra?: Record<string, unknown>;
+}) {
+  return {
+    id: uuid(o.n),
+    status: "new",
+    videoUrl: `https://video.twimg.com/amplify_video/${o.n}/vid/avc1/1280x720/clip.mp4` as
+      | string
+      | null,
+    score: o.views,
+    suggestedPhrase: "Frase de recontextualização pronta com corpo suficiente",
+    judgeNote: null as string | null,
+    sourcePlatform: "x",
+    title: TITULO_IA,
+    author: "@criador",
+    discoveredAt: horasAntes(o.descobertoHa) as Date | null,
+    sourceUrl: o.postadoHa === null ? LINK_SEM_DATA : linkDoPost(horasAntes(o.postadoHa)),
+    ...o.extra,
+  };
+}
+type VideoDoX = ReturnType<typeof videoDoX>;
+
+/** Sinais gravados (como loadSignals devolve); o que não foi dito fica vazio. */
+function gravados(o: Partial<SinaisDaFila> = {}): SinaisDaFila {
+  return {
+    postedAt: null,
+    durationS: null,
+    vph: null,
+    judgeScore: null,
+    judgeClass: null,
+    legendFailures: 0,
+    ...o,
+  };
+}
+const mapaDe = (...pares: Array<[VideoDoX, SinaisDaFila]>) =>
+  new Map<string, SinaisDaFila>(pares.map(([c, s]) => [c.id, s]));
+
+/** A escolha da fila do dono (o que o fetch faz depois de ler os sinais). */
+function escolhaDoDono(
+  rows: readonly VideoDoX[],
+  sinais: ReadonlyMap<string, SinaisDaFila> = new Map()
+) {
+  return pickAutoRadarCandidate(rows, [], 0, AGORA_1E, [], null, { xTrendsOnly: true, sinais });
+}
+
+/** A relevância do M-194 com a idade contada da data de referência dada. */
+function relevanciaAntigaDe(c: VideoDoX, referencia: Date | null | undefined): number {
+  return computeRelevanceScore({ ...c, discoveredAt: referencia }, AGORA_1E, 12);
+}
+
+/** Oráculo do picker de ANTES do 1e na fila do dono: maior relevância do M-194 pela descoberta. */
+function escolhaDeAntes(rows: readonly VideoDoX[]): string | undefined {
+  let melhor: VideoDoX | undefined;
+  for (const c of rows) {
+    if (!melhor || computeRelevanceScore(c, AGORA_1E, 12) > computeRelevanceScore(melhor, AGORA_1E, 12)) {
+      melhor = c;
+    }
+  }
+  return melhor?.id;
+}
+
+// ── Cenário-base ──
+// GRANDE_LENTO: 900 mil views, postado há 20 h, achado há 2 h; nota 6, 50 mil/h, 150 s.
+// RAPIDO:        60 mil views, postado há 3 h,  achado há 1 h; nota 9, 30 mil/h, 40 s.
+// VELHO_LONGO: 1,5 milhão, postado há 80 h (!), achado há 1,5 h; nota 9, 200 s.
+//
+// Ordem nova:   GRANDE_LENTO 0,6 × f(20) × 1 × 0,6 ≈ 0,051  ·  RAPIDO 0,9 × f(3) × 1 × 1 = 0,576
+// Antiga (idade real):  GRANDE_LENTO 1 × f(20) ≈ 0,141  ·  RAPIDO 0,118 × f(3) ≈ 0,076
+// Antiga (descoberta):  VELHO_LONGO 1 × f(1,5) ≈ 0,79 — o de antes escolhia o de 80 h.
+const GRANDE_LENTO = videoDoX({ n: 1, views: 900_000, postadoHa: 20, descobertoHa: 2 });
+const RAPIDO = videoDoX({ n: 2, views: 60_000, postadoHa: 3, descobertoHa: 1 });
+const VELHO_LONGO = videoDoX({ n: 3, views: 1_500_000, postadoHa: 80, descobertoHa: 1.5 });
+const SINAIS_BASE = mapaDe(
+  [GRANDE_LENTO, gravados({ judgeScore: 6, vph: 50_000, durationS: 150 })],
+  [RAPIDO, gravados({ judgeScore: 9, vph: 30_000, durationS: 40 })],
+  [VELHO_LONGO, gravados({ judgeScore: 9, vph: 18_000, durationS: 200 })]
+);
+
+/** As flags que mexem na escolha, no default — o ambiente de quem roda o teste não interfere. */
+function flagsNoDefault() {
+  for (const nome of [
+    "RADAR_REAL_AGE",
+    "RADAR_MAX_TWEET_AGE_HOURS",
+    "RADAR_RANK_V2",
+    "RADAR_HALF_LIFE_HOURS",
+    "RADAR_SOURCE_PRIORITY_FALLBACK",
+    "RADAR_MASS_QUOTA_ENABLED",
+    "RADAR_PERF_SIGNAL",
+    "RADAR_SIGNALS",
+  ]) {
+    vi.stubEnv(nome, "");
+  }
+}
+
+describe("Fase 14 (1e) — peças puras da ordem nova", () => {
+  it("velocidade = clamp(log10(1 + vph) / 4, 0,2, 1)", () => {
+    expect(velocidadeDaFila(0)).toBe(0.2);
+    expect(velocidadeDaFila(99)).toBeCloseTo(0.5, 9);
+    expect(velocidadeDaFila(9_999)).toBeCloseTo(1, 9);
+    expect(velocidadeDaFila(5_000_000)).toBe(1);
+    expect(velocidadeDaFila(Number.NaN)).toBe(0.2);
+    expect(velocidadeDaFila(-50)).toBe(0.2);
+  });
+
+  it("preferência de duração: 1 até 60 s, 0,8 até 120 s, 0,6 até 180 s, fora acima", () => {
+    expect(preferenciaDeDuracao(6)).toBe(1);
+    expect(preferenciaDeDuracao(60)).toBe(1);
+    expect(preferenciaDeDuracao(60.5)).toBe(0.8);
+    expect(preferenciaDeDuracao(120)).toBe(0.8);
+    expect(preferenciaDeDuracao(121)).toBe(0.6);
+    expect(preferenciaDeDuracao(180)).toBe(0.6);
+    expect(preferenciaDeDuracao(181)).toBe(0);
+    expect(preferenciaDeDuracao(Number.NaN)).toBe(0);
+  });
+
+  it("peso da classe = 1 para todas até a Etapa 4", () => {
+    for (const classe of ["demo-visual", "ima-de-audiencia", "outro", null, undefined]) {
+      expect(pesoDaClasse(classe)).toBe(1);
+    }
+  });
+
+  it("rank = nota/10 × frescor(idade) × velocidade × duração × classe", () => {
+    expect(
+      rankDaOrdemNova({ notaJuiz: 9, idadeH: 3, vph: 30_000, duracaoS: 40 }, 12)
+    ).toBeCloseTo(0.9 * 0.64, 9);
+    expect(
+      rankDaOrdemNova({ notaJuiz: 6, idadeH: 20, vph: 50_000, duracaoS: 150 }, 12)
+    ).toBeCloseTo(0.6 * 0.140625 * 0.6, 9);
+    // Sem data: a mediana da janela (idade = meia-vida → frescor 1/4), como no M-194.
+    expect(
+      rankDaOrdemNova({ notaJuiz: 10, idadeH: null, vph: 9_999, duracaoS: 30 }, 12)
+    ).toBeCloseTo(0.25, 9);
+    // Nota fora da faixa fica na faixa.
+    expect(rankDaOrdemNova({ notaJuiz: 14, idadeH: 0, vph: 9_999, duracaoS: 30 }, 12)).toBeCloseTo(1, 9);
+  });
+
+  it("sem nota, sem velocidade ou sem duração gravadas → caminho antigo (nunca nota 0 nem velocidade mínima)", () => {
+    const completo = gravados({ judgeScore: 8, vph: 1_000, durationS: 30, judgeClass: "demo-visual" });
+    expect(entradaDaOrdemNova(completo, 5)).toEqual({
+      notaJuiz: 8,
+      idadeH: 5,
+      vph: 1_000,
+      duracaoS: 30,
+      classe: "demo-visual",
+    });
+    expect(entradaDaOrdemNova(undefined, 5)).toBeNull();
+    expect(entradaDaOrdemNova({ ...completo, judgeScore: null }, 5)).toBeNull();
+    expect(entradaDaOrdemNova({ ...completo, vph: null }, 5)).toBeNull();
+    expect(entradaDaOrdemNova({ ...completo, durationS: null }, 5)).toBeNull();
+    expect(entradaDaOrdemNova({ ...completo, durationS: 0 }, 5)).toBeNull();
+    // Nota 0 e velocidade 0 GRAVADAS são medida: entram.
+    expect(entradaDaOrdemNova({ ...completo, judgeScore: 0, vph: 0 }, 5)).not.toBeNull();
+  });
+
+  it("revisão do 1e — nota de classe BARRADA é a da reprovação: sem nota (o link colado de novo no painel)", () => {
+    const sinais = (judgeClass: string | null) =>
+      gravados({ judgeScore: 3, vph: 8_000, durationS: 30, judgeClass });
+    for (const barrada of ["anuncio-corporativo", "para-desenvolvedor", "pessoa-falando"]) {
+      expect(entradaDaOrdemNova(sinais(barrada), 5), barrada).toBeNull();
+    }
+    // As outras classes, e a classe vazia, seguem com a nota gravada.
+    for (const classe of ["demo-visual", "ima-de-audiencia", "interesse-humano", "noticia-visual", "outro", null]) {
+      expect(entradaDaOrdemNova(sinais(classe), 5)?.notaJuiz, String(classe)).toBe(3);
+    }
+  });
+
+  it("escalaPelaPosicao: o sem sinais fica, entre os que têm, na posição que a régua antiga lhe dá", () => {
+    expect(escalaPelaPosicao([])).toBeNull();
+    // Só pares positivos e finitos contam.
+    expect(
+      escalaPelaPosicao([{ novo: 0, antigo: 1 }, { novo: 1, antigo: 0 }, { novo: Number.NaN, antigo: 1 }])
+    ).toBeNull();
+    // Um par só: a proporção dele — decide a régua antiga.
+    const umPar = escalaPelaPosicao([{ novo: 0.5, antigo: 0.1 }])!;
+    expect(umPar(0.2)).toBeCloseTo(1, 12);
+    expect(umPar(0.05)).toBeCloseTo(0.25, 12);
+    // Antigos 0,01 / 0,1 / 0,2 e novos 0,5 / 0,6 / 0,9, cada lista em ordem
+    // (o par de cada candidato não importa: a posição é que conta).
+    const escala = escalaPelaPosicao([
+      { novo: 0.9, antigo: 0.01 },
+      { novo: 0.5, antigo: 0.2 },
+      { novo: 0.6, antigo: 0.1 },
+    ])!;
+    // Nos pontos: o valor novo da mesma posição.
+    expect(escala(0.01)).toBeCloseTo(0.5, 12);
+    expect(escala(0.1)).toBeCloseTo(0.6, 12);
+    expect(escala(0.2)).toBeCloseTo(0.9, 12);
+    // Entre dois: a mesma fração do caminho, em escala logarítmica
+    // (√(0,01 × 0,1) fica no meio → √(0,5 × 0,6)).
+    expect(escala(Math.sqrt(0.01 * 0.1))).toBeCloseTo(Math.sqrt(0.5 * 0.6), 12);
+    // Abaixo do menor e acima do maior: a proporção da ponta.
+    expect(escala(0.005)).toBeCloseTo(0.25, 12);
+    expect(escala(0.4)).toBeCloseTo(1.8, 12);
+    // Relevância 0 (abaixo do piso da régua antiga): o fim da fila.
+    expect(escala(0)).toBe(0);
+    expect(escala(Number.NaN)).toBe(0);
+    // Nunca inverte a régua antiga.
+    const antigos = [0.001, 0.005, 0.01, 0.03, 0.1, 0.15, 0.2, 0.5];
+    const valores = antigos.map(escala);
+    expect([...valores].sort((a, b) => a - b)).toEqual(valores);
+  });
+});
+
+describe("Fase 14 (1e) — a idade conta da data do POST", () => {
+  beforeEach(flagsNoDefault);
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("referência: id do link → posted_at gravada → descoberta; com a idade real desligada, a descoberta", () => {
+    const postado = horasAntes(20);
+    const c = { sourceUrl: linkDoPost(postado), discoveredAt: horasAntes(2) };
+    expect(referenciaDeIdade(c, undefined, true)?.getTime()).toBe(postado.getTime());
+    expect(referenciaDeIdade(c, undefined, false)).toBe(c.discoveredAt);
+    // Link do espelho do painel (fxtwitter) também traz a data.
+    const espelho = { sourceUrl: c.sourceUrl.replace("x.com", "fxtwitter.com"), discoveredAt: null };
+    expect(referenciaDeIdade(espelho, undefined, true)?.getTime()).toBe(postado.getTime());
+    // Link sem data: a posted_at gravada; sem ela, a descoberta.
+    const semData = { sourceUrl: LINK_SEM_DATA, discoveredAt: horasAntes(2) };
+    const gravada = horasAntes(30);
+    expect(referenciaDeIdade(semData, gravados({ postedAt: gravada }), true)).toBe(gravada);
+    expect(referenciaDeIdade(semData, undefined, true)).toBe(semData.discoveredAt);
+    // Sem data nenhuma não há referência — e isso NÃO é "agora".
+    expect(referenciaDeIdade({ sourceUrl: null, discoveredAt: undefined }, undefined, true)).toBeUndefined();
+    expect(idadeNaFilaH(undefined, AGORA_1E)).toBeNull();
+    expect(idadeNaFilaH(horasAntes(5), AGORA_1E)).toBeCloseTo(5, 9);
+    expect(idadeNaFilaH(new Date(AGORA_1E.getTime() + 60_000), AGORA_1E)).toBe(0);
+  });
+
+  it("frescor pela idade REAL: o post de 40 h perde para o de 3 h, achados juntos e com o triplo das views", () => {
+    // P: f(40) ≈ 0,053 × 0,599 ≈ 0,032  ·  Q: f(3) = 0,64 × 0,198 ≈ 0,127 (× afinidade).
+    const P = videoDoX({ n: 20, views: 300_000, postadoHa: 40, descobertoHa: 1 });
+    const Q = videoDoX({ n: 21, views: 100_000, postadoHa: 3, descobertoHa: 1 });
+    expect(escolhaDoDono([P, Q]).candidate?.id).toBe(Q.id);
+    // Pela descoberta (como antes) os dois têm 1 h e P vence pelas views.
+    expect(escolhaDeAntes([P, Q])).toBe(P.id);
+    vi.stubEnv("RADAR_REAL_AGE", "off");
+    expect(escolhaDoDono([P, Q]).candidate?.id).toBe(P.id);
+  });
+
+  it("idade DESCONHECIDA (id sem data) não é idade 0: vale a descoberta", () => {
+    // U: link sem data, achado há 30 h, 400 mil views. R: postado há 2 h, 60 mil.
+    // Pela descoberta U vale f(30) ≈ 0,082 × 0,80 ≈ 0,065; R vale f(2) ≈ 0,735 × 0,118 ≈ 0,087.
+    const U = videoDoX({ n: 22, views: 400_000, postadoHa: null, descobertoHa: 30 });
+    const R = videoDoX({ n: 23, views: 60_000, postadoHa: 2, descobertoHa: 1 });
+    expect(escolhaDoDono([U, R]).candidate?.id).toBe(R.id);
+    // A armadilha: se o "não sei" virasse idade 0 (frescor máximo), U venceria.
+    expect(relevanciaAntigaDe(U, AGORA_1E)).toBeGreaterThan(relevanciaAntigaDe(R, horasAntes(2)));
+  });
+
+  it("acima de 72 h de idade real o post fica fora da fila automática — sem apagar nada", () => {
+    const velho = videoDoX({ n: 24, views: 900_000, postadoHa: 80, descobertoHa: 2 });
+    expect(escolhaDoDono([velho]).candidate).toBeNull();
+    expect(velho.status).toBe("new");
+    vi.stubEnv("RADAR_MAX_TWEET_AGE_HOURS", "100");
+    expect(escolhaDoDono([velho]).candidate?.id).toBe(velho.id);
+    // 0 = sem teto.
+    vi.stubEnv("RADAR_MAX_TWEET_AGE_HOURS", "0");
+    expect(escolhaDoDono([velho]).candidate?.id).toBe(velho.id);
+    // Idade real desligada: idade pela descoberta e sem teto, como antes.
+    vi.stubEnv("RADAR_MAX_TWEET_AGE_HOURS", "");
+    vi.stubEnv("RADAR_REAL_AGE", "off");
+    expect(escolhaDoDono([velho]).candidate?.id).toBe(velho.id);
+  });
+
+  it("borda do teto: 72 h exatas ficam; 72 h e 1 min saem", () => {
+    const noTeto = videoDoX({ n: 25, views: 50_000, postadoHa: 72, descobertoHa: 2 });
+    const passou = videoDoX({ n: 26, views: 50_000, postadoHa: 72 + 1 / 60, descobertoHa: 2 });
+    expect(escolhaDoDono([noTeto]).candidate?.id).toBe(noTeto.id);
+    expect(escolhaDoDono([passou]).candidate).toBeNull();
+  });
+
+  it("sem a data do post o teto usa a descoberta (limite inferior da idade); sem data nenhuma, fica", () => {
+    const achadoHa80 = videoDoX({ n: 27, views: 50_000, postadoHa: null, descobertoHa: 80 });
+    const achadoHa10 = videoDoX({ n: 28, views: 50_000, postadoHa: null, descobertoHa: 10 });
+    const semData = videoDoX({
+      n: 29,
+      views: 50_000,
+      postadoHa: null,
+      descobertoHa: 1,
+      extra: { discoveredAt: null },
+    });
+    expect(escolhaDoDono([achadoHa80]).candidate).toBeNull();
+    expect(escolhaDoDono([achadoHa10]).candidate?.id).toBe(achadoHa10.id);
+    expect(escolhaDoDono([semData]).candidate?.id).toBe(semData.id);
+    // A posted_at gravada vale quando o link não traz a data.
+    const postadoHa90 = mapaDe([achadoHa10, gravados({ postedAt: horasAntes(90) })]);
+    expect(escolhaDoDono([achadoHa10], postadoHa90).candidate).toBeNull();
+  });
+});
+
+describe("Fase 14 (1e) — falhas de legenda", () => {
+  beforeEach(flagsNoDefault);
+  afterEach(() => vi.unstubAllEnvs());
+
+  // X1 vale mais que X2 nas duas ordens (mesmas views; X1 uma hora mais novo).
+  const X1 = videoDoX({ n: 40, views: 100_000, postadoHa: 3, descobertoHa: 1 });
+  const X2 = videoDoX({ n: 41, views: 100_000, postadoHa: 4, descobertoHa: 1 });
+  const comFalhas = (falhasDoX1: number) =>
+    mapaDe(
+      [X1, gravados({ judgeScore: 9, vph: 30_000, durationS: 40, legendFailures: falhasDoX1 })],
+      [X2, gravados({ judgeScore: 9, vph: 25_000, durationS: 40 })]
+    );
+
+  it.each(["on", "shadow", "off"])("2 falhas = metade da prioridade (RADAR_RANK_V2=%s)", (modo) => {
+    vi.stubEnv("RADAR_RANK_V2", modo);
+    expect(escolhaDoDono([X1, X2], comFalhas(1)).candidate?.id).toBe(X1.id);
+    expect(escolhaDoDono([X1, X2], comFalhas(2)).candidate?.id).toBe(X2.id);
+  });
+
+  it.each(["on", "shadow", "off"])("3 falhas = fora da fila automática (RADAR_RANK_V2=%s)", (modo) => {
+    vi.stubEnv("RADAR_RANK_V2", modo);
+    expect(escolhaDoDono([X1], comFalhas(3)).candidate).toBeNull();
+    expect(escolhaDoDono([X1, X2], comFalhas(3)).candidate?.id).toBe(X2.id);
+  });
+});
+
+describe("Fase 14 (1e) — ordem nova na fila do dono", () => {
+  beforeEach(flagsNoDefault);
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("caminho feliz: nota, velocidade e frescor real decidem (RAPIDO), não o tamanho (GRANDE_LENTO)", () => {
+    const r = escolhaDoDono([GRANDE_LENTO, RAPIDO, VELHO_LONGO], SINAIS_BASE);
+    // VELHO_LONGO: 80 h → fora pelo teto de idade.
+    expect(r.candidate?.id).toBe(RAPIDO.id);
+    expect(r.massTrack).toBe("desligado");
+    expect(r.ordem).toEqual({ modo: "on", antiga: GRANDE_LENTO, nova: RAPIDO, fila: 2, comSinais: 2 });
+  });
+
+  it("shadow: decide a ordem antiga e entrega as duas escolhas para o log", () => {
+    vi.stubEnv("RADAR_RANK_V2", "shadow");
+    const r = escolhaDoDono([GRANDE_LENTO, RAPIDO, VELHO_LONGO], SINAIS_BASE);
+    expect(r.candidate?.id).toBe(GRANDE_LENTO.id);
+    expect(r.ordem?.nova?.id).toBe(RAPIDO.id);
+    expect(linhaDaOrdemNova(r.ordem!)).toBe(
+      `[radar-autopilot] Fase 14 (1e) ordem da fila (shadow): antiga → ${GRANDE_LENTO.id} · ` +
+        `nova → ${RAPIDO.id} (diferentes) · decide a antiga · 2 de 2 na fila com nota, velocidade e duração`
+    );
+  });
+
+  it("off + idade real desligada = a escolha de ANTES (mesmo com sinais gravados)", () => {
+    vi.stubEnv("RADAR_RANK_V2", "off");
+    vi.stubEnv("RADAR_REAL_AGE", "off");
+    const rows = [GRANDE_LENTO, RAPIDO, VELHO_LONGO];
+    // Pela descoberta VELHO_LONGO (achado há 1,5 h, 1,5 milhão) vence — era o que o picker fazia.
+    expect(escolhaDeAntes(rows)).toBe(VELHO_LONGO.id);
+    const r = escolhaDoDono(rows, SINAIS_BASE);
+    expect(r).toEqual({ candidate: VELHO_LONGO, massTrack: "desligado" });
+    expect(escolhaDoDono(rows)).toEqual(r);
+  });
+
+  it("vídeo acima de 180 s sai da fila da ordem nova — só dela", () => {
+    // D: 900 mil views, nota 9, 200 s. E: 50 mil views, nota 7, 40 s. Os dois de 3 h.
+    const D = videoDoX({ n: 50, views: 900_000, postadoHa: 3, descobertoHa: 1 });
+    const E = videoDoX({ n: 51, views: 50_000, postadoHa: 3, descobertoHa: 1 });
+    const s = mapaDe(
+      [D, gravados({ judgeScore: 9, vph: 300_000, durationS: 200 })],
+      [E, gravados({ judgeScore: 7, vph: 16_000, durationS: 40 })]
+    );
+    expect(escolhaDoDono([D, E], s).candidate?.id).toBe(E.id);
+    expect(escolhaDoDono([D], s).candidate).toBeNull();
+    vi.stubEnv("RADAR_RANK_V2", "shadow");
+    const sombra = escolhaDoDono([D, E], s);
+    expect(sombra.candidate?.id).toBe(D.id);
+    expect(sombra.ordem?.nova?.id).toBe(E.id);
+    vi.stubEnv("RADAR_RANK_V2", "off");
+    expect(escolhaDoDono([D], s).candidate?.id).toBe(D.id);
+  });
+
+  describe("COM e SEM sinais na mesma fila: escalas comparáveis", () => {
+    // Todos postados há 4 h e achados há 1 h, mesmo título e autor: mesmo
+    // frescor (f(4) = 0,5625) e mesma afinidade — a régua antiga ordena só
+    // pelas views.
+    const comSinais = (n: number, views: number, s: Partial<SinaisDaFila>): [VideoDoX, SinaisDaFila] => [
+      videoDoX({ n, views, postadoHa: 4, descobertoHa: 1 }),
+      gravados(s),
+    ];
+    const semSinais = (n: number, views: number) => videoDoX({ n, views, postadoHa: 4, descobertoHa: 1 });
+
+    it("um com sinais contra um sem: decide a régua antiga — o sem sinais não ganha nem perde só por não ter sinais", () => {
+      const [S, sS] = comSinais(60, 101_000, { judgeScore: 9, vph: 25_000, durationS: 30 });
+      const maior = semSinais(61, 151_000);
+      const menor = semSinais(62, 81_000);
+      const sinais = mapaDe([S, sS]);
+      // Crua, a nota 9 do S (0,9 × 0,5625 ≈ 0,51) esmagaria a régua antiga do
+      // sem sinais (0,30 × 0,5625 × afinidade ≤ 0,17): o S ganharia sempre.
+      const rankS = rankDaOrdemNova(entradaDaOrdemNova(sS, 4)!, 12);
+      expect(rankS).toBeGreaterThan(relevanciaAntigaDe(maior, horasAntes(4)));
+      // Na mesma escala, quem tem mais views na régua antiga vence — dos dois lados.
+      expect(escolhaDoDono([S, maior], sinais).candidate?.id).toBe(maior.id);
+      expect(escolhaDoDono([maior, S], sinais).candidate?.id).toBe(maior.id);
+      expect(escolhaDoDono([S, menor], sinais).candidate?.id).toBe(S.id);
+      expect(escolhaDoDono([menor, S], sinais).candidate?.id).toBe(S.id);
+    });
+
+    it("vários com sinais: a ordem nova ordena os que têm sinais, e o sem sinais fica entre eles na POSIÇÃO que a régua antiga lhe dá", () => {
+      // Todos de 4 h, 30 s, velocidade no teto (10 mil views/h ou mais):
+      //   S1 300 mil, nota 5 → 0,50·f · S2 120 mil, nota 8 → 0,80·f · S3 40 mil, nota 9 → 0,90·f.
+      // A régua antiga diz S1 > S2 > S3; a nova, S3 > S2 > S1. O sem sinais de
+      // 200 mil fica, na régua antiga, entre S1 e S2 — acima de 2 dos 3 com
+      // sinais. Na ordem nova ele fica na mesma posição: abaixo do S3, acima do
+      // S2 e do S1 (0,85·f, entre os valores 0,80 e 0,90).
+      const [S1, s1] = comSinais(70, 300_000, { judgeScore: 5, vph: 75_000, durationS: 30 });
+      const [S2, s2] = comSinais(71, 120_000, { judgeScore: 8, vph: 30_000, durationS: 30 });
+      const [S3, s3] = comSinais(72, 40_000, { judgeScore: 9, vph: 10_000, durationS: 30 });
+      const sinais = mapaDe([S1, s1], [S2, s2], [S3, s3]);
+      const X = semSinais(73, 200_000);
+      expect(escolhaDoDono([S1, S2, S3], sinais).candidate?.id).toBe(S3.id);
+      // O sem sinais não fura a fila do S3 só por não ter sinais. Com o fator
+      // único da 1ª versão (a razão mediana, a do S2) ele valia
+      // 0,80 × 199/119 ≈ 1,34·f — régua antiga de 200 mil sobre a de 120 mil
+      // — e passava.
+      expect(escolhaDoDono([X, S1, S2, S3], sinais).candidate?.id).toBe(S3.id);
+      expect(escolhaDoDono([S1, S2, S3, X], sinais).candidate?.id).toBe(S3.id);
+      // Com o S3 pela metade (2 falhas de legenda: 0,45·f) o sem sinais vem
+      // antes do S2: está no MEIO da fila, não numa ponta.
+      const s3PelaMetade = mapaDe([S1, s1], [S2, s2], [S3, { ...s3, legendFailures: 2 }]);
+      expect(escolhaDoDono([S1, S2, S3, X], s3PelaMetade).candidate?.id).toBe(X.id);
+      // Acima de todos na régua antiga, acima de todos na nova.
+      expect(escolhaDoDono([S1, S2, S3, semSinais(74, 400_000)], sinais).candidate?.id).toBe(
+        uuid(74)
+      );
+    });
+
+    describe("revisão do 1e — views DISPERSAS: o sem sinais sai onde sairia com sinais típicos", () => {
+      // A régua antiga é LINEAR nas views (5 mil valem 0,008 e 100 mil, 0,2) e
+      // a nova comprime (velocidade em log, que satura em 10 mil views/h): a
+      // razão entre as duas varia com o inverso das views, e nenhum fator único
+      // as alinha. As filas da revisão — todos postados há 20 h, nota 8,5, 30 s
+      // e views/h = views ÷ 20. Com o fator único da 1ª versão (a mediana das
+      // razões; com número par, a média das duas do meio) o sem sinais caía
+      // nas pontas: o de 15 mil saía antes do de 100 mil.
+      const de20h = (n: number, views: number) =>
+        videoDoX({ n, views, postadoHa: 20, descobertoHa: 1 });
+      const tipicos = (views: number) =>
+        gravados({ judgeScore: 8.5, vph: views / 20, durationS: 30 });
+
+      /** Slot a slot: o escolhido sai da fila (vai para a montagem), os outros ficam. */
+      function slotASlot(fila: readonly VideoDoX[], sinais: ReadonlyMap<string, SinaisDaFila>) {
+        const restantes = [...fila];
+        const saidas: number[] = [];
+        for (;;) {
+          const escolhido = escolhaDoDono(restantes, sinais).candidate;
+          if (!escolhido) return saidas;
+          saidas.push(escolhido.score);
+          restantes.splice(restantes.indexOf(escolhido), 1);
+        }
+      }
+
+      it.each([
+        { comSinais: [100_000, 6_000], semSinais: 15_000, saidas: [100_000, 15_000, 6_000] },
+        {
+          comSinais: [40_000, 12_000, 9_000, 6_000],
+          semSinais: 25_000,
+          saidas: [40_000, 25_000, 12_000, 9_000, 6_000],
+        },
+        // 300 mil e 200 mil empatam na ordem nova (velocidade no teto): sai
+        // primeiro o que chegou antes, como em todo empate do picker.
+        {
+          comSinais: [300_000, 200_000, 8_000],
+          semSinais: 30_000,
+          saidas: [300_000, 200_000, 30_000, 8_000],
+        },
+      ])(
+        "com sinais $comSinais e sem sinais $semSinais",
+        ({ comSinais, semSinais, saidas }) => {
+          const comOsSinais = comSinais.map((views, i) => de20h(110 + i, views));
+          const X = de20h(119, semSinais);
+          const fila = [...comOsSinais, X];
+          const sinaisDaFila = new Map<string, SinaisDaFila>(
+            comOsSinais.map((c) => [c.id, tipicos(c.score)])
+          );
+          expect(slotASlot(fila, sinaisDaFila)).toEqual(saidas);
+          // O oráculo: o mesmo X com os sinais típicos da fila.
+          const comXTipico = new Map(sinaisDaFila).set(X.id, tipicos(semSinais));
+          expect(slotASlot(fila, comXTipico)).toEqual(saidas);
+          // E a régua antiga também põe o X ali (o sem sinais não ganha nem perde lugar).
+          vi.stubEnv("RADAR_RANK_V2", "off");
+          expect(slotASlot(fila, sinaisDaFila)).toEqual(saidas);
+        }
+      );
+    });
+
+    it("revisão do 1e — o REVIVIDO pelo painel não é ordenado pela nota que o reprovou", () => {
+      // R: o dono colou de novo no /radar o link de um post que o juiz da
+      // descoberta tinha reprovado (M-131 o revive como 'new'). Os sinais da
+      // descoberta seguem gravados: classe anuncio-corporativo, nota 3. A
+      // nota é a da REPROVAÇÃO — numa fila de aprovados, classe barrada só
+      // aparece assim. R: 80 mil views, postado há 10 h; A1 e A2 aprovados
+      // (nota 8,5), 30 mil e 20 mil, postados há 20 h.
+      const R = videoDoX({ n: 130, views: 80_000, postadoHa: 10, descobertoHa: 9 });
+      const A1 = videoDoX({ n: 131, views: 30_000, postadoHa: 20, descobertoHa: 2 });
+      const A2 = videoDoX({ n: 132, views: 20_000, postadoHa: 20, descobertoHa: 2 });
+      const aprovados: Array<[VideoDoX, SinaisDaFila]> = [
+        [A1, gravados({ judgeScore: 8.5, vph: 1_500, durationS: 30, judgeClass: "demo-visual" })],
+        [A2, gravados({ judgeScore: 8.5, vph: 1_000, durationS: 30, judgeClass: "demo-visual" })],
+      ];
+      const fila = [A1, A2, R];
+      for (const classe of ["anuncio-corporativo", "para-desenvolvedor", "pessoa-falando"]) {
+        const reprovacao = gravados({ judgeScore: 3, vph: 8_000, durationS: 30, judgeClass: classe });
+        const r = escolhaDoDono(fila, mapaDe(...aprovados, [R, reprovacao]));
+        // Sem nota (caminho antigo): R entra pela posição da régua antiga — à
+        // frente dos dois, como com a ordem nova desligada. Pela nota 3 ele
+        // ficaria em ÚLTIMO.
+        expect(r.candidate?.id, classe).toBe(R.id);
+        expect(r.ordem?.comSinais, classe).toBe(2);
+      }
+      vi.stubEnv("RADAR_RANK_V2", "off");
+      const reprovacao = gravados({ judgeScore: 3, vph: 8_000, durationS: 30, judgeClass: "anuncio-corporativo" });
+      expect(escolhaDoDono(fila, mapaDe(...aprovados, [R, reprovacao])).candidate?.id).toBe(R.id);
+      vi.stubEnv("RADAR_RANK_V2", "");
+      // Depois que o juiz do painel aprova, a classe e a nota da descoberta
+      // saem da tabela de apoio (clearJudgeVerdict, no enrich-radar-candidate):
+      // sem nota, o mesmo caminho antigo — inclusive na reprovação por
+      // relevant=false com classe que não é barrada.
+      const semVeredito = gravados({ judgeScore: null, vph: 8_000, durationS: 30, judgeClass: null });
+      expect(escolhaDoDono(fila, mapaDe(...aprovados, [R, semVeredito])).candidate?.id).toBe(R.id);
+    });
+
+    it("nota vazia ou velocidade vazia = SEM sinais: régua antiga, não nota 0 nem velocidade mínima", () => {
+      const [S, sS] = comSinais(80, 101_000, { judgeScore: 9, vph: 25_000, durationS: 30 });
+      const semNota = semSinais(81, 151_000);
+      const semVelocidade = semSinais(82, 151_000);
+      const sinais = mapaDe(
+        [S, sS],
+        [semNota, gravados({ judgeScore: null, vph: 30_000, durationS: 30 })],
+        [semVelocidade, gravados({ judgeScore: 9, vph: null, durationS: 30 })]
+      );
+      // Pela régua antiga os dois (151 mil) passam do S (101 mil). Lidos como
+      // nota 0 ou velocidade mínima, perderiam.
+      expect(escolhaDoDono([S, semNota], sinais).candidate?.id).toBe(semNota.id);
+      expect(escolhaDoDono([S, semVelocidade], sinais).candidate?.id).toBe(semVelocidade.id);
+      expect(escolhaDoDono([S, semNota, semVelocidade], sinais).ordem?.comSinais).toBe(1);
+    });
+  });
+});
+
+describe("Fase 14 (1e) — conta de CLIENTE: nada muda", () => {
+  beforeEach(flagsNoDefault);
+  afterEach(() => vi.unstubAllEnvs());
+
+  // Tudo que mudaria a escolha do dono: post de 80 h e vídeo de 200 s
+  // (VELHO_LONGO), nota e velocidade que trocam a ordem (RAPIDO), 3 falhas de
+  // legenda num post de 100 h (LEGENDA).
+  const LEGENDA = videoDoX({ n: 90, views: 2_000_000, postadoHa: 100, descobertoHa: 0.5 });
+  const SINAIS_CLIENTE = new Map<string, SinaisDaFila>([
+    ...SINAIS_BASE,
+    [LEGENDA.id, gravados({ judgeScore: 9, vph: 20_000, durationS: 30, legendFailures: 3 })],
+  ]);
+  const REGRAS_DO_DONO = { idadeReal: true, idadeMaximaH: 72, ordemNova: "on" as const };
+
+  it("o predicado ignora sinais e regras do dono quando a conta não é a do dono", () => {
+    for (const c of [VELHO_LONGO, LEGENDA]) {
+      const contexto = { sinais: SINAIS_CLIENTE, agora: AGORA_1E, regras: REGRAS_DO_DONO };
+      expect(elegivelNaFilaAutomatica(c, { ...contexto, xTrendsOnly: false })).toBe(true);
+      expect(elegivelNaFilaAutomatica(c, contexto)).toBe(true);
+      expect(elegivelNaFilaAutomatica(c, { ...contexto, xTrendsOnly: true })).toBe(false);
+    }
+  });
+
+  it("a escolha do cliente é a de antes, com ou sem sinais no argumento", () => {
+    for (const rows of [
+      [GRANDE_LENTO, RAPIDO],
+      [GRANDE_LENTO, RAPIDO, VELHO_LONGO],
+      [GRANDE_LENTO, RAPIDO, VELHO_LONGO, LEGENDA],
+      [LEGENDA],
+    ]) {
+      const antes = pickAutoRadarCandidate(rows, [], 0, AGORA_1E);
+      expect(antes.ordem).toBeUndefined();
+      expect(pickAutoRadarCandidate(rows, [], 0, AGORA_1E, [], null, { sinais: SINAIS_CLIENTE })).toEqual(antes);
+      expect(
+        pickAutoRadarCandidate(rows, [], 0, AGORA_1E, [], null, { xTrendsOnly: false, sinais: SINAIS_CLIENTE })
+      ).toEqual(antes);
+      // O oráculo do M-194 (pela descoberta) bate com a escolha.
+      expect(antes.candidate?.id).toBe(escolhaDeAntes(rows));
+    }
+    // Os casos que a fila do dono barraria seguem valendo para o cliente.
+    const escolha = (rows: VideoDoX[]) =>
+      pickAutoRadarCandidate(rows, [], 0, AGORA_1E, [], null, { sinais: SINAIS_CLIENTE }).candidate?.id;
+    expect(escolha([GRANDE_LENTO, RAPIDO, VELHO_LONGO])).toBe(VELHO_LONGO.id);
+    expect(escolha([LEGENDA])).toBe(LEGENDA.id);
+    expect(escolha([GRANDE_LENTO, RAPIDO])).toBe(GRANDE_LENTO.id);
+  });
+
+  it("a contagem de suprimento do cliente também é a de antes", () => {
+    const rows = [GRANDE_LENTO, RAPIDO, VELHO_LONGO, LEGENDA];
+    const opcoes = { sinais: SINAIS_CLIENTE, agora: AGORA_1E };
+    expect(summarizeRadarSupply(rows, opcoes)).toEqual({ comVideo: 4, xTextComFrase: 0 });
+    expect(summarizeRadarSupply(rows, { ...opcoes, xTrendsOnly: true })).toEqual({
+      comVideo: 2,
+      xTextComFrase: 0,
+    });
+  });
+});
+
+describe("Fase 14 (1e) — UM predicado: o que a contagem conta é o que o picker escolheria", () => {
+  beforeEach(flagsNoDefault);
+  afterEach(() => vi.unstubAllEnvs());
+
+  const base = (n: number, extra?: Record<string, unknown>) =>
+    videoDoX({ n, views: 80_000, postadoHa: 10, descobertoHa: 2, extra });
+  const casos: Array<[string, VideoDoX, SinaisDaFila | undefined]> = [
+    ["normal com sinais", RAPIDO, SINAIS_BASE.get(RAPIDO.id)],
+    ["normal sem sinais", base(100), undefined],
+    ["post de 80 h", videoDoX({ n: 101, views: 80_000, postadoHa: 80, descobertoHa: 2 }), undefined],
+    ["link sem data, achado há 80 h", videoDoX({ n: 102, views: 80_000, postadoHa: null, descobertoHa: 80 }), undefined],
+    ["3 falhas de legenda", base(103), gravados({ legendFailures: 3 })],
+    ["vídeo de 200 s", base(104), gravados({ judgeScore: 8, vph: 5_000, durationS: 200 })],
+    ["juiz reprovou", base(105, { judgeNote: "fora do nicho" }), undefined],
+    ["vídeo do X sem tema de IA", base(106, { title: "Golaço no último minuto", author: "@futebol" }), undefined],
+    ["YouTube (o dono só usa X)", base(107, { sourcePlatform: "youtube", videoUrl: null }), undefined],
+  ];
+  const sinaisDo = (c: VideoDoX, s: SinaisDaFila | undefined) =>
+    new Map<string, SinaisDaFila>(s ? [[c.id, s]] : []);
+
+  it.each(["on", "shadow", "off"])("RADAR_RANK_V2=%s, com e sem a idade real, dono e cliente", (modo) => {
+    vi.stubEnv("RADAR_RANK_V2", modo);
+    for (const idadeReal of ["on", "off"]) {
+      vi.stubEnv("RADAR_REAL_AGE", idadeReal);
+      for (const [nome, c, s] of casos) {
+        for (const xTrendsOnly of [true, false]) {
+          const sinais = sinaisDo(c, s);
+          const escolhido =
+            pickAutoRadarCandidate([c], [], 0, AGORA_1E, [], null, { xTrendsOnly, sinais }).candidate !== null;
+          const contado = summarizeRadarSupply([c], { xTrendsOnly, sinais, agora: AGORA_1E }).comVideo;
+          expect(contado, `${nome} (dono: ${xTrendsOnly}, idade real: ${idadeReal})`).toBe(escolhido ? 1 : 0);
+        }
+      }
+    }
+  });
+
+  it("os casos cobrem os dois lados (senão a igualdade acima não provaria nada)", () => {
+    const contados = casos.map(
+      ([, c, s]) =>
+        summarizeRadarSupply([c], { xTrendsOnly: true, sinais: sinaisDo(c, s), agora: AGORA_1E }).comVideo
+    );
+    expect(contados).toEqual([1, 1, 0, 0, 0, 0, 0, 0, 0]);
+  });
+
+  it("revisão do 1e — o MOTIVO de cada exclusão sai da mesma pergunta, para o dono e para o cliente", () => {
+    const motivos = (xTrendsOnly: boolean) =>
+      casos.map(([, c, s]) =>
+        motivoForaDaFilaAutomatica(c, { xTrendsOnly, sinais: sinaisDo(c, s), agora: AGORA_1E })
+      );
+    expect(motivos(true)).toEqual([
+      null,
+      null,
+      "idade",
+      "idade",
+      "falhas-de-legenda",
+      "duracao",
+      "juiz-reprovou",
+      "fora-do-tema",
+      "fora-do-tema",
+    ]);
+    expect(motivos(false)).toEqual([null, null, null, null, null, null, "juiz-reprovou", null, null]);
+    // As regras de antes valem para todos.
+    for (const xTrendsOnly of [true, false]) {
+      const contexto = { xTrendsOnly, agora: AGORA_1E };
+      expect(motivoForaDaFilaAutomatica(base(108, { status: "building" }), contexto)).toBe("status");
+      expect(motivoForaDaFilaAutomatica(base(109, { videoUrl: null }), contexto)).toBe("sem-material");
+    }
+  });
+
+  it("revisão do 1e — a contagem do que as regras NOVAS tiraram da fila do dono, e a linha de log dela", () => {
+    const fila = casos.map(([, c]) => c);
+    const sinais = new Map<string, SinaisDaFila>(
+      casos.flatMap(([, c, s]): Array<[string, SinaisDaFila]> => (s ? [[c.id, s]] : []))
+    );
+    const contexto = { xTrendsOnly: true, sinais, agora: AGORA_1E };
+    // Juiz, tema e YouTube são regras de antes: não entram na conta.
+    expect(contarForaDaFila(fila, contexto)).toEqual({ idade: 2, legenda: 1, duracao: 1 });
+    expect(linhaForaDaFila(contarForaDaFila(fila, contexto), regrasDaFilaDoDono(), "suprimento")).toBe(
+      "[radar-autopilot] Fase 14 (1e) fora da fila automática (suprimento): " +
+        "2 acima de 72 h de idade real, 1 com 3 ou mais falhas de legenda, 1 acima de 180 s"
+    );
+    // Cliente: nada é das regras novas.
+    expect(contarForaDaFila(fila, { ...contexto, xTrendsOnly: false })).toEqual({
+      idade: 0,
+      legenda: 0,
+      duracao: 0,
+    });
+    // A duração é regra da ordem nova decidindo; sem a idade real, não há teto.
+    vi.stubEnv("RADAR_RANK_V2", "shadow");
+    expect(contarForaDaFila(fila, contexto)).toEqual({ idade: 2, legenda: 1, duracao: 0 });
+    vi.stubEnv("RADAR_REAL_AGE", "off");
+    expect(contarForaDaFila(fila, contexto)).toEqual({ idade: 0, legenda: 1, duracao: 0 });
+    expect(linhaForaDaFila({ idade: 0, legenda: 1, duracao: 0 }, regrasDaFilaDoDono(), "escolha")).toBe(
+      "[radar-autopilot] Fase 14 (1e) fora da fila automática (escolha): " +
+        "0 acima do teto de idade (sem teto), 1 com 3 ou mais falhas de legenda, 0 acima de 180 s"
+    );
+  });
+});
+
+describe("Fase 14 (1e) — fetch e suprimento: o dono lê os sinais; o cliente não consulta nada novo", () => {
+  type Consulta = "candidatos" | "usados" | "sinais" | "outra";
+  let consultas: Consulta[] = [];
+  let colunasDosCandidatos: string[][] = [];
+  let logs: string[] = [];
+
+  /** Banco falso: reconhece a consulta pela tabela (objeto do schema) e pelas colunas pedidas. */
+  function bancoFalso(dados: {
+    candidatos: ReadonlyArray<Record<string, unknown>>;
+    sinais?: ReadonlyArray<Record<string, unknown>> | Error;
+  }) {
+    consultas = [];
+    colunasDosCandidatos = [];
+    (db as unknown as { select: unknown }).select = (colunas?: Record<string, unknown>) => ({
+      from: (tabela: unknown) => ({
+        where: async () => {
+          if (tabela === viralCandidateSignals) {
+            consultas.push("sinais");
+            if (dados.sinais instanceof Error) throw dados.sinais;
+            return dados.sinais ?? [];
+          }
+          if (tabela === viralCandidates && colunas && "id" in colunas) {
+            consultas.push("candidatos");
+            colunasDosCandidatos.push(Object.keys(colunas).sort());
+            return dados.candidatos;
+          }
+          consultas.push(tabela === viralCandidates ? "usados" : "outra");
+          return [];
+        },
+      }),
+    });
+  }
+  /** As linhas da tabela de apoio, como o banco as devolve. */
+  const linhasDe = (sinais: ReadonlyMap<string, SinaisDaFila>) =>
+    [...sinais].map(([candidateId, s]) => ({ candidateId, ...s }));
+  const SEM_TABELA = Object.assign(
+    new Error('relation "viral_candidate_signals" does not exist'),
+    { code: "42P01" }
+  );
+  const linhasDaOrdem = () => logs.filter((l) => l.includes("Fase 14 (1e) ordem da fila"));
+  /** Revisão do 1e — a linha do que as regras novas tiraram da fila do dono. */
+  const linhasForaDaFila = () => logs.filter((l) => l.includes("Fase 14 (1e) fora da fila automática"));
+
+  beforeEach(() => {
+    flagsNoDefault();
+    // O fetch usa o relógio de verdade: congela no "agora" dos cenários.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(AGORA_1E);
+    logs = [];
+    vi.spyOn(console, "log").mockImplementation((...args: unknown[]) => {
+      logs.push(args.map(String).join(" "));
+    });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+    delete (db as unknown as { select?: unknown }).select;
+  });
+
+  it("CLIENTE: as consultas de antes (candidatos e usados), nenhuma aos sinais, e a escolha de antes", async () => {
+    bancoFalso({ candidatos: [GRANDE_LENTO, RAPIDO, VELHO_LONGO], sinais: linhasDe(SINAIS_BASE) });
+    const r = await fetchAutoRadarCandidateWithTrack("cliente-1", [], 0, undefined, undefined);
+    expect(consultas).toEqual(["candidatos", "usados"]);
+    expect(r).toEqual(pickAutoRadarCandidate([GRANDE_LENTO, RAPIDO, VELHO_LONGO], [], 0, AGORA_1E));
+    expect(r.candidate?.id).toBe(VELHO_LONGO.id);
+    expect(linhasDaOrdem()).toEqual([]);
+    expect(linhasForaDaFila()).toEqual([]);
+    // A única diferença no SELECT é a coluna do link (sourceUrl), pedida pela especificação.
+    expect(colunasDosCandidatos[0]).toEqual(
+      [
+        "id",
+        "status",
+        "videoUrl",
+        "score",
+        "suggestedPhrase",
+        "judgeNote",
+        "sourcePlatform",
+        "title",
+        "author",
+        "discoveredAt",
+        "sourceUrl",
+      ].sort()
+    );
+  });
+
+  it("DONO: uma consulta a mais (os sinais), a escolha da ordem nova e UMA linha de log por escolha", async () => {
+    bancoFalso({ candidatos: [GRANDE_LENTO, RAPIDO, VELHO_LONGO], sinais: linhasDe(SINAIS_BASE) });
+    const r = await fetchAutoRadarCandidateWithTrack("dono", [], 0, undefined, { xTrendsOnly: true });
+    expect(consultas).toEqual(["candidatos", "usados", "sinais"]);
+    expect(r.candidate?.id).toBe(RAPIDO.id);
+    expect(linhasDaOrdem()).toEqual([
+      linhaDaOrdemNova({ modo: "on", antiga: GRANDE_LENTO, nova: RAPIDO, fila: 2, comSinais: 2 }),
+    ]);
+    // Revisão do 1e — e UMA linha do que ficou de fora: VELHO_LONGO, pelas 80 h.
+    expect(linhasForaDaFila()).toEqual([
+      linhaForaDaFila({ idade: 1, legenda: 0, duracao: 0 }, regrasDaFilaDoDono(), "escolha"),
+    ]);
+  });
+
+  it("DONO em shadow decide a antiga e loga as duas; em off não loga", async () => {
+    vi.stubEnv("RADAR_RANK_V2", "shadow");
+    bancoFalso({ candidatos: [GRANDE_LENTO, RAPIDO, VELHO_LONGO], sinais: linhasDe(SINAIS_BASE) });
+    const sombra = await fetchAutoRadarCandidateWithTrack("dono", [], 0, undefined, { xTrendsOnly: true });
+    expect(sombra.candidate?.id).toBe(GRANDE_LENTO.id);
+    expect(linhasDaOrdem()).toHaveLength(1);
+    expect(linhasDaOrdem()[0]).toContain(`antiga → ${GRANDE_LENTO.id} · nova → ${RAPIDO.id}`);
+
+    logs = [];
+    vi.stubEnv("RADAR_RANK_V2", "off");
+    bancoFalso({ candidatos: [GRANDE_LENTO, RAPIDO, VELHO_LONGO], sinais: linhasDe(SINAIS_BASE) });
+    const desligada = await fetchAutoRadarCandidateWithTrack("dono", [], 0, undefined, { xTrendsOnly: true });
+    expect(desligada.candidate?.id).toBe(GRANDE_LENTO.id);
+    expect(linhasDaOrdem()).toEqual([]);
+    // O teto de idade vale em qualquer modo da ordem: o rastro dele também.
+    expect(linhasForaDaFila()).toEqual([
+      linhaForaDaFila({ idade: 1, legenda: 0, duracao: 0 }, regrasDaFilaDoDono(), "escolha"),
+    ]);
+  });
+
+  it("DONO sem a tabela de apoio (migration 0024 não aplicada): não lança e segue pela ordem antiga, com a idade real", async () => {
+    bancoFalso({ candidatos: [GRANDE_LENTO, RAPIDO, VELHO_LONGO], sinais: SEM_TABELA });
+    const r = await fetchAutoRadarCandidateWithTrack("dono", [], 0, undefined, { xTrendsOnly: true });
+    expect(consultas).toEqual(["candidatos", "usados", "sinais"]);
+    // Sem sinais: régua antiga pela idade real (VELHO_LONGO fora pelas 80 h):
+    // GRANDE_LENTO (900 mil, 20 h) vence RAPIDO (60 mil, 3 h).
+    expect(r.candidate?.id).toBe(GRANDE_LENTO.id);
+    expect(r.ordem).toMatchObject({ antiga: GRANDE_LENTO, nova: GRANDE_LENTO, comSinais: 0 });
+  });
+
+  it("DONO com a flag dos sinais desligada: nenhuma consulta aos sinais, e a fila segue", async () => {
+    vi.stubEnv("RADAR_SIGNALS", "off");
+    bancoFalso({ candidatos: [GRANDE_LENTO, RAPIDO, VELHO_LONGO], sinais: linhasDe(SINAIS_BASE) });
+    const r = await fetchAutoRadarCandidateWithTrack("dono", [], 0, undefined, { xTrendsOnly: true });
+    expect(consultas).toEqual(["candidatos", "usados"]);
+    expect(r.candidate?.id).toBe(GRANDE_LENTO.id);
+  });
+
+  it("suprimento do DONO conta pelo predicado do picker, com os mesmos sinais; o do CLIENTE não consulta os sinais", async () => {
+    const tresFalhas = videoDoX({ n: 91, views: 300_000, postadoHa: 5, descobertoHa: 1 });
+    const sinais = new Map<string, SinaisDaFila>([
+      ...SINAIS_BASE,
+      [tresFalhas.id, gravados({ legendFailures: 3 })],
+    ]);
+    const candidatos = [GRANDE_LENTO, RAPIDO, VELHO_LONGO, tresFalhas];
+    bancoFalso({ candidatos, sinais: linhasDe(sinais) });
+    // Dono: VELHO_LONGO (80 h, 200 s) e tresFalhas não são material.
+    expect(await loadRadarSupply("dono", { xTrendsOnly: true })).toEqual({ comVideo: 2, xTextComFrase: 0 });
+    expect(consultas).toEqual(["candidatos", "sinais"]);
+    // Revisão do 1e — UMA linha por leitura, com o motivo de cada exclusão
+    // (VELHO_LONGO sai pela idade, antes de chegar à duração).
+    expect(linhasForaDaFila()).toEqual([
+      linhaForaDaFila({ idade: 1, legenda: 1, duracao: 0 }, regrasDaFilaDoDono(), "suprimento"),
+    ]);
+    // Cliente: a contagem de antes, sem consulta aos sinais e sem a linha.
+    logs = [];
+    bancoFalso({ candidatos, sinais: linhasDe(sinais) });
+    expect(await loadRadarSupply("cliente-1")).toEqual({ comVideo: 4, xTextComFrase: 0 });
+    expect(consultas).toEqual(["candidatos"]);
+    expect(linhasForaDaFila()).toEqual([]);
+    // Dono sem a tabela: conta sem os sinais (o teto de idade real segue, pelo link).
+    bancoFalso({ candidatos, sinais: SEM_TABELA });
+    expect(await loadRadarSupply("dono", { xTrendsOnly: true })).toEqual({ comVideo: 3, xTextComFrase: 0 });
+    expect(linhasForaDaFila()).toEqual([
+      linhaForaDaFila({ idade: 1, legenda: 0, duracao: 0 }, regrasDaFilaDoDono(), "suprimento"),
+    ]);
+  });
+});
+
+describe("Fase 14 (1e) — flags", () => {
+  const RAIZ = process.cwd();
+  const ler = (rel: string) => readFileSync(join(RAIZ, rel), "utf8").replace(/\r\n/g, "\n");
+  /** O arquivo sem as linhas que são só comentário. */
+  const codigo = (rel: string) =>
+    ler(rel)
+      .split("\n")
+      .filter((linha) => !/^\s*(\/\/|\/\*|\*)/.test(linha))
+      .join("\n");
+  function arquivosQueUsam(padrao: RegExp): string[] {
+    const achados: string[] = [];
+    const varrer = (dir: string) => {
+      for (const nome of readdirSync(join(RAIZ, dir))) {
+        if (nome === "node_modules" || nome === "__tests__") continue;
+        const rel = `${dir}/${nome}`;
+        if (statSync(join(RAIZ, rel)).isDirectory()) varrer(rel);
+        else if (nome.endsWith(".ts") && !nome.endsWith(".test.ts") && padrao.test(codigo(rel))) {
+          achados.push(rel);
+        }
+      }
+    };
+    varrer("src");
+    varrer("trigger");
+    return achados.sort();
+  }
+
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("as três flags só são lidas no piloto automático", () => {
+    expect(arquivosQueUsam(/\bRADAR_(?:REAL_AGE|MAX_TWEET_AGE_HOURS|RANK_V2)\b/)).toEqual([
+      "src/intelligence/radar-autopilot.ts",
+    ]);
+  });
+
+  it(".env.example documenta as três com o default (só nomes e valores)", () => {
+    const env = ler(".env.example");
+    expect(env).toMatch(/^# RADAR_REAL_AGE=on\s/m);
+    expect(env).toMatch(/^# RADAR_MAX_TWEET_AGE_HOURS=72\s/m);
+    expect(env).toMatch(/^# RADAR_RANK_V2=on\s/m);
+  });
+
+  it("defaults: idade real ligada, teto de 72 h, ordem nova ligada; valor torto cai no default", () => {
+    flagsNoDefault();
+    expect(regrasDaFilaDoDono()).toEqual({ idadeReal: true, idadeMaximaH: 72, ordemNova: "on" });
+    const aviso = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.stubEnv("RADAR_RANK_V2", "ligado");
+    vi.stubEnv("RADAR_MAX_TWEET_AGE_HOURS", "muito");
+    vi.stubEnv("RADAR_REAL_AGE", "talvez");
+    expect(regrasDaFilaDoDono()).toEqual({ idadeReal: true, idadeMaximaH: 72, ordemNova: "on" });
+    expect(aviso).toHaveBeenCalledTimes(3);
+    aviso.mockRestore();
+    vi.stubEnv("RADAR_RANK_V2", "shadow");
+    vi.stubEnv("RADAR_MAX_TWEET_AGE_HOURS", "48");
+    vi.stubEnv("RADAR_REAL_AGE", "off");
+    expect(regrasDaFilaDoDono()).toEqual({ idadeReal: false, idadeMaximaH: 48, ordemNova: "shadow" });
   });
 });

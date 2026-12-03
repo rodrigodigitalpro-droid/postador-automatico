@@ -22,6 +22,7 @@ import {
   isOwnerAccount,
   xTrendsOnlyFor,
   isXTrendCandidate,
+  isTrustedXAuthor,
   xTrendsHoldSince,
   shouldHoldForXTrendsOnly,
   xTrendsSkipLine,
@@ -32,6 +33,10 @@ import {
   pickAutoRadarCandidate,
   summarizeRadarSupply,
 } from "../../intelligence/radar-autopilot.js";
+import {
+  DEFAULT_X_WATCHLIST,
+  X_WATCHLIST_BANCO,
+} from "../../intelligence/x-watchlist.js";
 
 const OWNER = "user-dono";
 const ENV_DONO = { VIRAL_RADAR_USER_ID: ` ${OWNER} ` };
@@ -153,6 +158,86 @@ describe("M-239 — isXTrendCandidate (X + vídeo + tema IA)", () => {
         cand({ title: "Golaço no último minuto da final", author: "@futebolbr" })
       )
     ).toBe(false);
+  });
+});
+
+// Fase 14 (1b) — a watchlist ganhou um BANCO de contas (X_WATCHLIST_BANCO).
+// Ele amplia o que a varredura LÊ, não em quem a régua CONFIA: só as sementes
+// (DEFAULT_X_WATCHLIST) dispensam a prova de tema de IA.
+describe("Fase 14 (1b) — conta do banco NÃO é autor confiável", () => {
+  /** Post que só passa se o AUTOR for confiável: nenhum termo de IA no texto. */
+  const SO_LINK = "🤯 https://t.co/x";
+  const ROBO = "This robot just did a backflip on stage";
+
+  it("semente passa só pelo autor; conta do banco, com o MESMO post, não passa", () => {
+    for (const h of DEFAULT_X_WATCHLIST) {
+      expect(isTrustedXAuthor(`@${h}`), h).toBe(true);
+      expect(isXTrendCandidate(cand({ title: SO_LINK, author: `@${h}` })), h).toBe(true);
+    }
+    for (const h of X_WATCHLIST_BANCO) {
+      expect(isTrustedXAuthor(`@${h}`), h).toBe(false);
+      expect(isTrustedXAuthor(h.toUpperCase()), h).toBe(false);
+      // O handle também não vale como sinal de IA (nem LumaLabsAI, nem aisearchio).
+      expect(isXTrendCandidate(cand({ title: SO_LINK, author: `@${h}` })), h).toBe(false);
+      expect(isXTrendCandidate(cand({ title: ROBO, author: `@${h}` })), h).toBe(false);
+    }
+  });
+
+  it("o banco é outra lista: nenhuma conta dele está entre as sementes", () => {
+    const sementes = new Set(DEFAULT_X_WATCHLIST.map((h) => h.toLowerCase()));
+    expect(X_WATCHLIST_BANCO.filter((h) => sementes.has(h.toLowerCase()))).toEqual([]);
+    expect(X_WATCHLIST_BANCO.length).toBeGreaterThan(0);
+  });
+
+  it("post de conta do banco passa quando o TEXTO traz sinal forte de IA", () => {
+    for (const h of X_WATCHLIST_BANCO) {
+      expect(
+        isXTrendCandidate(
+          cand({ title: "New AI video model turns one photo into a clip", author: `@${h}` })
+        ),
+        h
+      ).toBe(true);
+    }
+  });
+
+  it("isTrustedXAuthor: com ou sem @, sem diferenciar maiúsculas; vazio e nulo não são confiáveis", () => {
+    expect(isTrustedXAuthor("@openai")).toBe(true);
+    expect(isTrustedXAuthor("  GeminiApp ")).toBe(true);
+    expect(isTrustedXAuthor("@OpenAI_fake")).toBe(false);
+    expect(isTrustedXAuthor("")).toBe(false);
+    expect(isTrustedXAuthor("@")).toBe(false);
+    expect(isTrustedXAuthor(null)).toBe(false);
+    expect(isTrustedXAuthor(undefined)).toBe(false);
+  });
+
+  const doBanco = cand({ id: "banco", author: "@TheHumanoidHub", title: ROBO, score: 90_000 });
+
+  it("a premissa do caso: o post do banco não tem termo de IA", () => {
+    expect(hasStrongAiSignal(`${doBanco.title} ${doBanco.author}`)).toBe(false);
+  });
+
+  it("conta de CLIENTE não muda: sem xTrendsOnly, o vídeo da conta do banco é um candidato como outro qualquer", () => {
+    const r = pickAutoRadarCandidate([doBanco], [], 0, new Date());
+    expect(r.candidate?.id).toBe("banco");
+    expect(summarizeRadarSupply([doBanco])).toEqual({ comVideo: 1, xTextComFrase: 0 });
+  });
+
+  it("conta do DONO (xTrendsOnly): o mesmo vídeo não é elegível nem conta no estoque", () => {
+    const r = pickAutoRadarCandidate([doBanco], [], 0, new Date(), [], null, {
+      xTrendsOnly: true,
+    });
+    expect(r.candidate).toBeNull();
+    expect(summarizeRadarSupply([doBanco], { xTrendsOnly: true })).toEqual({
+      comVideo: 0,
+      xTextComFrase: 0,
+    });
+    // Com tema de IA no texto, a mesma conta do banco entra na fila do dono.
+    const comIa = { ...doBanco, id: "banco-ia", title: "OpenAI robot demo is wild" };
+    expect(
+      pickAutoRadarCandidate([doBanco, comIa], [], 0, new Date(), [], null, {
+        xTrendsOnly: true,
+      }).candidate?.id
+    ).toBe("banco-ia");
   });
 });
 

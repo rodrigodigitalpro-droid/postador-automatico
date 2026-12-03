@@ -469,6 +469,8 @@ export async function deleteMyAccount(): Promise<DeleteAccountResult> {
       await tx.delete(enqueueRunSlots).where(inArray(enqueueRunSlots.runId, runIds));
       await tx.delete(enqueueRuns).where(eq(enqueueRuns.userId, userId));
       await tx.delete(dmReplies).where(eq(dmReplies.userId, userId));
+      // Fase 14 (1c) — viral_candidate_signals (sinais do radar, um por candidato)
+      // sai junto: a FK da migration 0024 é ON DELETE CASCADE.
       await tx.delete(viralCandidates).where(eq(viralCandidates.userId, userId));
       await tx.delete(commentDrafts).where(eq(commentDrafts.userId, userId));
       await tx.delete(commentTargets).where(eq(commentTargets.userId, userId));

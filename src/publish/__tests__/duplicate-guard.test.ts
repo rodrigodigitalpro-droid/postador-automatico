@@ -126,6 +126,138 @@ describe("M-197 camada 1 — identidade exata", () => {
   });
 });
 
+// ============================================================
+// Fase 14 (1a) — O MESMO CLIPE EM OUTRA RESOLUÇÃO É O MESMO CLIPE.
+//
+// No CDN do X cada resolução do vídeo é um ARQUIVO diferente:
+//   …/amplify_video/<id da mídia>/vid/avc1/3840x2160/QzsNFSPZ4tgvA6Wk.mp4
+//   …/amplify_video/<id da mídia>/vid/avc1/1920x1080/AOJycmAanmT2M7O0.mp4
+// A chave "media:" era host + caminho inteiro e só funcionava porque todo
+// mundo gravava a MESMA variante (a principal do fxtwitter, que é a maior). A
+// varredura passou a gravar a melhor variante de até 1080p (x-watchlist.ts);
+// o painel (web/lib/x-video.ts) e as linhas gravadas antes seguem com a
+// principal, que chega a 4K. Mesmo clipe, duas URLs — e a trava deixava o
+// piloto publicar o mesmo vídeo de novo.
+//
+// As URLs de vídeo abaixo são as REAIS do post 2127736393896227082 (fonte em
+// 4K), lidas do fxtwitter em 01/12/2026. Os textos são de exemplo.
+// ============================================================
+const MIDIA_4K = "2127733620643352577";
+const VARIANTE_4K = `https://video.twimg.com/amplify_video/${MIDIA_4K}/vid/avc1/3840x2160/QzsNFSPZ4tgvA6Wk.mp4?tag=29`;
+const VARIANTE_1080 = `https://video.twimg.com/amplify_video/${MIDIA_4K}/vid/avc1/1920x1080/AOJycmAanmT2M7O0.mp4?tag=29`;
+const VARIANTE_360 = `https://video.twimg.com/amplify_video/${MIDIA_4K}/vid/avc1/640x360/gJFFmX9rBzoD_A-7.mp4?tag=29`;
+const LISTA_M3U8 = `https://video.twimg.com/amplify_video/${MIDIA_4K}/pl/VqR_HNzXkvYw2L94.m3u8?tag=29&v=418`;
+const POST_4K = "https://x.com/BytePlusGlobal/status/2127736393896227082";
+
+describe("Fase 14 (1a) — a chave do vídeo do X é a mídia, não a variante", () => {
+  it("a mesma mídia em 3840x2160 e em 1920x1080 tem a MESMA chave", () => {
+    const chave = `video.twimg.com/amplify_video/${MIDIA_4K}`;
+    expect(normalizeMediaKey(VARIANTE_4K)).toBe(chave);
+    expect(normalizeMediaKey(VARIANTE_1080)).toBe(chave);
+    expect(normalizeMediaKey(VARIANTE_360)).toBe(chave);
+    // A lista de streaming da mesma mídia também.
+    expect(normalizeMediaKey(LISTA_M3U8)).toBe(chave);
+  });
+
+  it("PEGA O CASO: o link colado no painel (principal, 4K) e o mesmo post achado pela varredura (1080p) colidem", () => {
+    // O dono cola o link de compartilhamento (?s=46): a source_url difere da
+    // canônica, então o dedup por URL não segura. Sobra a chave do vídeo.
+    const colado = {
+      videoUrl: VARIANTE_4K,
+      title: "Our new video model is rolling out today.",
+      sourceUrl: `${POST_4K}?s=46`,
+    };
+    const daVarredura = {
+      videoUrl: VARIANTE_1080,
+      title: "Our new video model is rolling out today.",
+      sourceUrl: POST_4K,
+    };
+    const col = findIdentityCollision(daVarredura, [colado]);
+    expect(col, "o mesmo vídeo em outra resolução deveria colidir").not.toBeNull();
+    expect(col!.key).toBe(`media:video.twimg.com/amplify_video/${MIDIA_4K}`);
+    // Vale nos dois sentidos: a linha antiga (4K) contra a nova (1080p) e o contrário.
+    expect(findIdentityCollision(colado, [daVarredura])?.key).toBe(col!.key);
+  });
+
+  it("quote-tweet de um vídeo já usado colide, mesmo com outro texto e outra URL de post", () => {
+    const usado = { videoUrl: VARIANTE_4K, title: "Our new video model is rolling out today.", sourceUrl: POST_4K };
+    const citando = {
+      videoUrl: VARIANTE_1080,
+      title: "This is wild, look at the motion.",
+      sourceUrl: "https://x.com/curador/status/2127801234567890123",
+    };
+    expect(findIdentityCollision(citando, [usado])?.key.startsWith("media:")).toBe(true);
+  });
+
+  it("ids de mídia diferentes NÃO colidem — nem com a mesma resolução e o mesmo nome de arquivo", () => {
+    const outraMidia = VARIANTE_1080.replace(MIDIA_4K, "2127733620643352578");
+    expect(normalizeMediaKey(outraMidia)).not.toBe(normalizeMediaKey(VARIANTE_1080));
+    expect(
+      findIdentityCollision({ videoUrl: outraMidia }, [{ videoUrl: VARIANTE_1080 }])
+    ).toBeNull();
+    // Id que é só o COMEÇO de outro não casa: a chave é o id inteiro.
+    const prefixo = VARIANTE_1080.replace(MIDIA_4K, MIDIA_4K.slice(0, -1));
+    expect(
+      findIdentityCollision({ videoUrl: prefixo }, [{ videoUrl: VARIANTE_4K }])
+    ).toBeNull();
+  });
+
+  it("vale para o vídeo enviado pelo usuário (ext_tw_video, com /pu/ no caminho)", () => {
+    const grande =
+      "https://video.twimg.com/ext_tw_video/2084093069323104256/pu/vid/avc1/1080x1920/aBcDeFgHiJkLmNoP.mp4?tag=12";
+    const pequena =
+      "https://video.twimg.com/ext_tw_video/2084093069323104256/pu/vid/avc1/480x852/QrStUvWxYz012345.mp4?tag=12";
+    expect(normalizeMediaKey(grande)).toBe(
+      "video.twimg.com/ext_tw_video/2084093069323104256"
+    );
+    expect(normalizeMediaKey(pequena)).toBe(normalizeMediaKey(grande));
+  });
+
+  it("famílias diferentes do CDN com o mesmo número não se misturam", () => {
+    const amplify = `https://video.twimg.com/amplify_video/${MIDIA_4K}/vid/avc1/1280x720/a.mp4`;
+    const enviado = `https://video.twimg.com/ext_tw_video/${MIDIA_4K}/pu/vid/avc1/1280x720/a.mp4`;
+    expect(normalizeMediaKey(amplify)).not.toBe(normalizeMediaKey(enviado));
+  });
+
+  it("GIF (tweet_video) não tem variante: a chave é o próprio arquivo, como antes", () => {
+    expect(
+      normalizeMediaKey("https://video.twimg.com/tweet_video/GifDeExemplo0001.mp4")
+    ).toBe("video.twimg.com/tweet_video/gifdeexemplo0001.mp4");
+    expect(
+      findIdentityCollision(
+        { videoUrl: "https://video.twimg.com/tweet_video/GifDeExemplo0002.mp4" },
+        [{ videoUrl: "https://video.twimg.com/tweet_video/GifDeExemplo0001.mp4" }]
+      )
+    ).toBeNull();
+  });
+
+  it("fora do CDN do X nada muda: host + caminho inteiro", () => {
+    expect(
+      normalizeMediaKey("https://v.redd.it/xyz/DASH_720.mp4?source=fallback")
+    ).toBe("v.redd.it/xyz/dash_720.mp4");
+    // Host parecido não ganha a redução (não é o CDN do X).
+    expect(
+      normalizeMediaKey(
+        `https://video.twimg.com.exemplo.net/amplify_video/${MIDIA_4K}/vid/avc1/1280x720/a.mp4`
+      )
+    ).toBe(
+      `video.twimg.com.exemplo.net/amplify_video/${MIDIA_4K}/vid/avc1/1280x720/a.mp4`
+    );
+    // Caminho do CDN que não é de vídeo conhecido fica como está — a família
+    // tem de ser o COMEÇO do caminho, não um trecho no meio dele.
+    expect(normalizeMediaKey("https://pbs.twimg.com/media/Foto123.jpg?name=large")).toBe(
+      "pbs.twimg.com/media/foto123.jpg"
+    );
+    expect(
+      normalizeMediaKey(
+        `https://video.twimg.com/outra_familia/7/amplify_video/${MIDIA_4K}/vid/avc1/1280x720/a.mp4`
+      )
+    ).toBe(
+      `video.twimg.com/outra_familia/7/amplify_video/${MIDIA_4K}/vid/avc1/1280x720/a.mp4`
+    );
+  });
+});
+
 describe("M-197 camada 2 — semelhança da legenda final", () => {
   it("a tokenização do M-185 sozinha NÃO liga as grafias do modelo", () => {
     // Este é o defeito que a expansão conserta — documentado como teste pra

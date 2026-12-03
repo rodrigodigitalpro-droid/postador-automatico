@@ -1,7 +1,7 @@
 // trigger/discover-viral-clips.ts
 // M-205 — `task` além de `schedules`: o trabalho da varredura virou task
 // NORMAL (disparável por API/painel) e o cron ficou como casca que a invoca.
-import { schedules, task, logger } from "@trigger.dev/sdk";
+import { schedules, task, tasks, logger } from "@trigger.dev/sdk";
 import { and, eq, desc } from "drizzle-orm";
 import { db } from "../src/db/client.js";
 import { socialAccounts, viralCandidates, radarRuns } from "../src/db/schema.js";
@@ -10,7 +10,12 @@ import { envInt } from "../src/config/env.js";
 // M-119c — o juiz+fraseador virou módulo compartilhado (src/intelligence/
 // radar-phrase.ts): o radar-autopilot gera a MESMA frase quando o candidato
 // entrou sem ela. Comportamento idêntico ao local antigo.
-import { judgeAndPhraseBatch } from "../src/intelligence/radar-phrase.js";
+// Fase 14 (1d) — no regime X_TRENDS_ONLY do dono a varredura pede o juiz da
+// DESCOBERTA (números, classe, nota, critério (d) com prova visual).
+import {
+  judgeAndPhraseBatch,
+  type JudgeVerdict,
+} from "../src/intelligence/radar-phrase.js";
 import {
   passesHeuristicQuality,
   fetchYouTubeViewCounts,
@@ -21,6 +26,8 @@ import {
   overCapIds,
   parseCsvEnv,
   judgeDownDefaultRelevant,
+  judgeRejectedFailReason,
+  radarRoundOf,
   DEFAULT_SUBREDDITS,
   DEFAULT_YT_QUERIES,
   DEFAULT_YT_QUERIES_SURGING,
@@ -31,7 +38,14 @@ import {
   NEW_CANDIDATES_CAP,
   EXPIRED_FAIL_REASON,
   type RadarCandidate,
+  type RadarRound,
 } from "../src/intelligence/viral-radar.js";
+// Fase 14 (1d) — a pré-nota da leitura (item 1a) decide quem entra quando há
+// mais achado do que vaga, e quem fica entre dois posts do mesmo assunto.
+import {
+  compararPorPreScore,
+  ordenarPorPreScore,
+} from "../src/intelligence/radar-prescore.js";
 // M-185 — DIVERSIDADE DENTRO DA VARREDURA: quando a watchlist traz N posts
 // sobre o MESMO evento (caso real: vários sobre a coalizão de IA aberta),
 // agrupamos por assunto e mantemos só o de MAIOR score. Os demais entram como
@@ -39,8 +53,10 @@ import {
 import { groupByTopic } from "../src/intelligence/topic-overlap.js";
 // M-168 — watchlist do X (fxtwitter): a fonte que replica o fluxo manual
 // comprovado, depois que o Reddit negou a API (request 18088301, 21/07).
+// Fase 14 (1b, revisão) — a varredura com MEMÓRIA (runXWatchlistSweep) no
+// lugar da casca fetchXWatchlistCandidates; ver o passo 1.
 import {
-  fetchXWatchlistCandidates,
+  runXWatchlistSweep,
   DEFAULT_X_WATCHLIST,
 } from "../src/intelligence/x-watchlist.js";
 // M-195 — FONTES ABERTAS: descobrem por TEMA, não por lista de contas. Existem
@@ -52,12 +68,24 @@ import { fetchHnAlgoliaCandidates } from "../src/intelligence/hn-algolia-discove
 import { envFlag } from "../src/config/env.js";
 import {
   isXTrendCandidate,
+  radarOwnerId,
   xTrendsOnlyFor,
   xTrendsSkipLine,
 } from "../src/orchestration/x-trends-only.js";
+// Fase 14 (1c) — os sinais da leitura e a conta LIDA de cada candidato vão para
+// a tabela de apoio viral_candidate_signals (ver o passo 4). O módulo tem o
+// próprio try/catch: sem a tabela, a varredura segue como antes.
+import {
+  saveSignals,
+  signalsFromCandidate,
+} from "../src/intelligence/radar-signals.js";
 // M-182b — a pauta de comentários não tem cron próprio (teto de 10 schedules
 // do plano); é disparada no fim deste run. Ver o comentário no passo 6.
 import { mountCommentAgendaTask } from "./mount-comment-agenda.js";
+// Fase 14 (1f) — a reposição do dono no fim da varredura (passo 7) é disparada
+// pelo id da task: o import é só de tipo, para a varredura não carregar o
+// planejamento inteiro (montagens, geração) só para pedir um disparo.
+import type { enqueueForActiveAccountsRunTask } from "./enqueue-for-active-accounts.js";
 
 /** Score mínimo do Reddit (upvotes) pra um post entrar no radar. Env sobrepõe. */
 const REDDIT_MIN_SCORE = Number(process.env.VIRAL_REDDIT_MIN_SCORE ?? "150");
@@ -66,10 +94,20 @@ const REDDIT_MIN_SCORE = Number(process.env.VIRAL_REDDIT_MIN_SCORE ?? "150");
 const MAX_NEW_PER_RUN = 20;
 
 /**
+ * O veredito do juiz como a varredura o usa. `relevant` e `phrase` vêm sempre;
+ * a nota, a classe, a pontuação e a marca `judged` são do juiz da descoberta
+ * (Fase 14, 1d) e faltam quando o juiz caiu — aí o veredito é só o default
+ * por fonte, montado aqui mesmo.
+ */
+type Veredito = Pick<JudgeVerdict, "relevant" | "phrase"> &
+  Partial<Omit<JudgeVerdict, "relevant" | "phrase">>;
+
+/**
  * discover-viral-clips — O RADAR (M-111): descoberta automática DIÁRIA de vídeos
  * virais de IA prontos pra recontextualizar num tweet-reel.
  *
- * Agendada (1x/dia). Também disparável manualmente.
+ * Agendada (até 6x/dia desde a Fase 14 — ver a casca do cron no fim do
+ * arquivo). Também disparável manualmente.
  *
  * FONTES (todas DE GRAÇA), em ordem de prioridade editorial: watchlist do X
  * via fxtwitter (M-168 — réplica do fluxo manual comprovado: candidatos 'x' e
@@ -124,13 +162,19 @@ const MAX_NEW_PER_RUN = 20;
 /** M-213 — payload opcional da varredura (todos os chamadores podem passar {}). */
 export interface DiscoverViralClipsPayload {
   /**
-   * Deslocamento da semente de rotação. A guarda passa 1: cron (07:00 UTC) e
-   * guarda (11:00 UTC) caem na MESMA janela de 6h → mesma semente → as 16
-   * queries que o dedup acabou de esgotar. Deslocar varre outro trecho.
+   * Deslocamento da semente de rotação. A guarda passa 1: cron (08:30 UTC;
+   * eram 07:00) e guarda (11:00 UTC) caem na MESMA janela de 6h → mesma
+   * semente → as 16 queries que o dedup acabou de esgotar. Deslocar varre
+   * outro trecho.
    */
   seedOffset?: number;
   /** Quem disparou — vai para radar_runs. Ausente = 'manual' (painel). */
   trigger?: "cron" | "guard" | "manual";
+  /**
+   * Fase 14 (1d) — rodada do cron: a principal (08:30 UTC) ou uma das horas
+   * extras. Só a casca do cron manda; guarda e painel não têm rodada.
+   */
+  rodada?: RadarRound;
 }
 
 export const discoverViralClipsRunTask = task({
@@ -138,10 +182,20 @@ export const discoverViralClipsRunTask = task({
   // A varredura bate em 4-6 fontes externas + juiz; o teto generoso evita
   // que uma fonte lenta mate a varredura inteira.
   maxDuration: 900,
+  // Fase 14 (1d) — UMA VARREDURA POR VEZ. Com 6 horas de cron, a guarda
+  // (11:00 UTC) e o "Vasculhar agora" do painel, duas varreduras podiam
+  // rodar juntas: as duas leriam o mesmo dedup por URL antes de qualquer
+  // insert, julgariam os MESMOS posts (juiz pago em dobro) e as duas veriam
+  // "a completa de hoje ainda não rodou". Em fila, a segunda começa depois
+  // que a primeira gravou: enxerga os candidatos e a memória dela. (Mesmo
+  // recurso do enqueue-content.)
+  queue: { concurrencyLimit: 1 },
   run: async (payload: DiscoverViralClipsPayload) => {
     const inicio = Date.now();
     const seedOffset = payload?.seedOffset ?? 0;
     const gatilho = payload?.trigger ?? "manual";
+    // Fase 14 (1d) — hora extra do cron (não é a das 08:30 UTC)?
+    const rodadaExtra = gatilho === "cron" && payload?.rodada === "extra";
     const userId = process.env.VIRAL_RADAR_USER_ID?.trim();
     if (!userId) {
       // v1 sem env = radar desligado. No-op explícito (não é falha).
@@ -171,6 +225,29 @@ export const discoverViralClipsRunTask = task({
       );
     }
 
+    // ── 0. O que este dono JÁ TEM (o dedup por source_url do passo 2) ──
+    // Puxa os source_url que já temos pra este dono (qualquer status — não
+    // re-descobrir algo já triado/usado/descartado).
+    //
+    // Fase 14 (1d, revisão) — LIDO ANTES DAS FONTES, de propósito. Esta é a
+    // primeira consulta que pode derrubar a varredura (não tem try/catch: sem
+    // saber o que já existe, não há dedup). Depois da leitura das fontes, o
+    // banco de dados fora do ar custava a leitura do X inteira a cada tentativa
+    // (até 300 s), para nada — com 6 rodadas por dia e as repetições do
+    // Trigger.dev (3 da task × 3 da casca), até 54 leituras do X num dia. E a
+    // memória da varredura do X é gravada no fim da leitura: um erro passageiro
+    // aqui deixava gravada uma "completa de hoje" que não terminou, e a
+    // repetição da rodada principal virava rodízio, sem a pauta de comentários.
+    // Lido antes, o erro derruba a tentativa em milissegundos, sem ler fonte
+    // nenhuma e sem gravar a memória. O que entrar no banco de dados durante a
+    // leitura (link colado no painel, ponte) fica fora desta lista: o ON
+    // CONFLICT DO NOTHING dos INSERTs do passo 4 segura.
+    const existingRows = await db
+      .select({ sourceUrl: viralCandidates.sourceUrl })
+      .from(viralCandidates)
+      .where(eq(viralCandidates.userId, userId));
+    const knownUrls = new Set(existingRows.map((r) => r.sourceUrl));
+
     // ── 1. FETCH das fontes (falha isolada por fonte, já tratada dentro) ──
     const subreddits = parseCsvEnv(
       process.env.VIRAL_SUBREDDITS,
@@ -184,11 +261,36 @@ export const discoverViralClipsRunTask = task({
 
     // M-168 — watchlist do X (default LIGADA; VIRAL_X_WATCHLIST_ENABLED=0
     // desliga, VIRAL_X_WATCHLIST sobrepõe as contas via CSV).
-    const xWatchlist = envFlag("VIRAL_X_WATCHLIST_ENABLED", true)
-      ? await fetchXWatchlistCandidates(
-          parseCsvEnv(process.env.VIRAL_X_WATCHLIST, DEFAULT_X_WATCHLIST)
-        )
-      : [];
+    //
+    // Fase 14 (1b, revisão) — A VARREDURA TEM MEMÓRIA. A casca que estava aqui
+    // (fetchXWatchlistCandidates) fazia sempre varredura completa e não levava
+    // nada de uma para a outra: o rodízio nunca rodava em produção e, quando o
+    // orçamento da leitura acabava, ficava sem tentativa sempre o mesmo fim de
+    // fila. runXWatchlistSweep lê a varredura anterior (tabela
+    // x_watchlist_sweeps), põe na frente quem ficou sem leitura e decide o
+    // tipo: a 1ª do dia lê TODAS (até 300 s); as outras — guarda e horas
+    // extras do cron — leem pendentes + quentes + rodízio até onde couber em
+    // 150 s, que é o que segura o custo com várias varreduras por dia.
+    // "Vasculhar agora" (gatilho manual) segue lendo todas: o dono pediu.
+    // Sem a tabela, ou com VIRAL_X_SWEEP_MEMORY=off, é a varredura de antes.
+    //
+    // Fase 14 (1d) — …menos nas HORAS EXTRAS do cron: sem a memória não há
+    // como saber que a completa de hoje já rodou, e as 6 varreduras do dia
+    // seriam todas completas (até 300 s cada, com a pauta de comentários
+    // disparada em todas). `completaSemMemoria: false` faz a hora extra, sem
+    // memória, ser de rodízio; a completa fica na rodada principal, na guarda
+    // e no painel, como antes. Com a memória de pé quem decide é ela — se a
+    // das 08:30 não rodou, a 1ª hora extra do dia é a completa.
+    const xLeitura = envFlag("VIRAL_X_WATCHLIST_ENABLED", true)
+      ? await runXWatchlistSweep({
+          userId,
+          sementes: parseCsvEnv(process.env.VIRAL_X_WATCHLIST, DEFAULT_X_WATCHLIST),
+          seedOffset,
+          completa: gatilho === "manual" ? true : undefined,
+          completaSemMemoria: !rodadaExtra,
+        })
+      : null;
+    const xWatchlist = xLeitura?.candidatos ?? [];
 
     // ── M-195 — FONTES ABERTAS: descoberta por RELEVÂNCIA, não por lista ──
     //
@@ -250,13 +352,8 @@ export const discoverViralClipsRunTask = task({
     });
 
     // ── 2. DEDUP por source_url (contra os já existentes deste usuário) ──
-    // Puxa os source_url que já temos pra este dono (qualquer status — não
-    // re-descobrir algo já triado/usado/descartado).
-    const existingRows = await db
-      .select({ sourceUrl: viralCandidates.sourceUrl })
-      .from(viralCandidates)
-      .where(eq(viralCandidates.userId, userId));
-    const knownUrls = new Set(existingRows.map((r) => r.sourceUrl));
+    // A lista do que o dono já tem (knownUrls) foi lida no passo 0, antes das
+    // fontes.
 
     // M-111b — filtro heurístico barato ANTES do dedup: derruba spam óbvio
     // (título ilegível pro público / farm de hashtag) sem gastar juiz de IA.
@@ -277,8 +374,12 @@ export const discoverViralClipsRunTask = task({
     // IMPORTANTE: roda APÓS a heurística (evita gastar groupBy em spam) e
     // ANTES do dedup por URL (o dedup remove o já visto; o group remove o
     // duplicado dentro da MESMA varredura).
+    //
+    // Fase 14 (1d) — no regime do dono, "o melhor do grupo" é o de maior
+    // PRÉ-NOTA (o que está estourando agora), não o que juntou mais views em
+    // dois dias. Fora do regime (X_TRENDS_ONLY=off) segue o maior score.
     const { winners: heuristicGrouped, dismissed: dismissedByTopic } =
-      groupByTopic(heuristicPass);
+      groupByTopic(heuristicPass, xOnly ? compararPorPreScore : undefined);
     if (dismissedByTopic.length > 0) {
       logger.info(
         "[radar] M-185: candidatos descartados por assunto duplicado na varredura",
@@ -296,6 +397,14 @@ export const discoverViralClipsRunTask = task({
     let fresh = dedupeCandidates(heuristicGrouped, knownUrls);
     // M-213 — quantos caíram no dedup por URL (telemetria radar_runs).
     const dedupedByUrl = heuristicGrouped.length - fresh.length;
+    // Fase 14 (1d) — A FILA PELA PRÉ-NOTA, ANTES DO TETO. O teto abaixo corta
+    // o FIM da lista, e a lista vinha na ordem das contas lidas: com mais de
+    // 20 achados, quem ficava de fora era simplesmente a última conta — podia
+    // ser o vídeo que mais estava crescendo. Agora o que sobra para a próxima
+    // varredura é o de menor pré-nota. Só no regime do dono (lá todo candidato
+    // é vídeo do X e traz os sinais); com X_TRENDS_ONLY=off a ordem é a de
+    // antes, com as fontes na sequência da concatenação.
+    if (xOnly) fresh = ordenarPorPreScore(fresh);
     // Teto de custo: no máximo N novos por run (o Gemini gera as frases em lote).
     if (fresh.length > MAX_NEW_PER_RUN) {
       fresh = fresh.slice(0, MAX_NEW_PER_RUN);
@@ -308,12 +417,17 @@ export const discoverViralClipsRunTask = task({
     // M-111b — o mesmo lote decide relevância E frase. Juiz indisponível
     // (429/sem chave) → fail-open: todos passam SEM frase (as heurísticas já
     // seguraram o spam óbvio; o humano continua sendo o gate final no painel).
-    let verdicts: Array<{ relevant: boolean; phrase: string | null }> =
-      fresh.map(() => ({ relevant: true, phrase: null }));
+    //
+    // Fase 14 (1d) — no regime do dono o lote vai ao juiz da DESCOBERTA: cada
+    // item com os números da leitura, critério (d) só com prova visual,
+    // classe e nota na resposta, temperatura 0,2 (radar-phrase.ts; a flag
+    // RADAR_JUDGE_V2 desliga). Com X_TRENDS_ONLY=off o lote mistura fontes e
+    // posts de texto — segue no juiz de antes.
+    let verdicts: Veredito[] = fresh.map(() => ({ relevant: true, phrase: null }));
     let phrasesGenerated = 0;
     if (fresh.length > 0) {
       try {
-        verdicts = await judgeAndPhraseBatch(fresh);
+        verdicts = await judgeAndPhraseBatch(fresh, { descobertaDoDono: xOnly });
         phrasesGenerated = verdicts.filter((v) => v.phrase).length;
       } catch (err) {
         // M-111c/M-168 — juiz caído: descoberta ABERTA (YouTube e watchlist
@@ -332,25 +446,32 @@ export const discoverViralClipsRunTask = task({
         }));
       }
     }
-    const judged = fresh.filter((_, i) => verdicts[i].relevant);
-    const rejectedByJudge = fresh.length - judged.length;
-    const phrases = fresh
-      .map((_, i) => verdicts[i])
-      .filter((v) => v.relevant)
-      .map((v) => v.phrase);
+    // Cada candidato com o veredito dele (o juiz devolve o lote alinhado).
+    const julgados = fresh.map((c, i) => ({
+      c,
+      v: verdicts[i] ?? { relevant: false, phrase: null },
+    }));
+    const aprovados = julgados.filter(({ v }) => v.relevant);
+    // Fase 14 (1d) — reprovado PELO JUIZ: o modelo devolveu veredito do item
+    // (`judged`) e disse não. O item que ficou no default por fonte — juiz
+    // caído, ou resposta sem aquele item — não foi julgado por ninguém: não
+    // entra aqui, não é gravado e volta na varredura seguinte.
+    const reprovados = julgados.filter(
+      ({ v }) => !v.relevant && v.judged === true
+    );
+    const rejectedByJudge = fresh.length - aprovados.length;
     if (rejectedByJudge > 0) {
       logger.info("discover-viral-clips: rejeitados pelo juiz de relevância", {
         rejectedByJudge,
       });
     }
-    fresh = judged;
+    fresh = aprovados.map(({ c }) => c);
 
     // ── 4. INSERT como 'new' (a fonte é creditada; nada publica) ──
     let inserted = 0;
-    for (let i = 0; i < fresh.length; i++) {
-      const c = fresh[i];
+    for (const { c, v } of aprovados) {
       try {
-        await db
+        const [linha] = await db
           .insert(viralCandidates)
           .values({
             userId,
@@ -362,18 +483,102 @@ export const discoverViralClipsRunTask = task({
             author: c.author,
             score: c.score,
             thumbnailUrl: c.thumbnailUrl,
-            suggestedPhrase: phrases[i] ?? null,
+            suggestedPhrase: v.phrase ?? null,
             status: "new",
           })
           // Dedup no banco (UNIQUE user_id+source_url): corrida entre runs ou
           // com o candidato manual vira no-op silencioso, não erro.
-          .onConflictDoNothing();
+          .onConflictDoNothing()
+          // Fase 14 (1c) — o id do candidato que ACABOU de entrar, para gravar
+          // os sinais dele. No conflito não volta linha: o candidato já
+          // existia e os sinais da descoberta dele ficam como estão.
+          .returning({ id: viralCandidates.id });
         inserted++;
+        // Fase 14 (1c) — os sinais da leitura (data real do post, números,
+        // velocidade, pré-nota) e a conta LIDA saem da memória da varredura e
+        // vão para viral_candidate_signals. É a conta lida gravada que faz a
+        // conta que rende por repost virar "quente" no rodízio. Nunca lança:
+        // sem a tabela, ou com RADAR_SIGNALS=off, o candidato entra do mesmo
+        // jeito; fonte que não mede sinais (YouTube, Reddit…) não grava nada.
+        // Fase 14 (1d) — junto vão a classe e a nota que o juiz deu: é com a
+        // nota que o piloto automático ordena a fila (item 1e). Juiz de antes,
+        // ou resposta sem os campos, não grava nenhuma das duas.
+        if (linha) {
+          await saveSignals(linha.id, {
+            ...signalsFromCandidate(c),
+            judgeClass: v.judgeClass,
+            judgeScore: v.judgeScore,
+          });
+        }
       } catch (err) {
         // Um insert com conflito/erro não derruba o lote (ex.: corrida de dedup).
         logger.warn("discover-viral-clips: insert de candidato falhou", {
           sourceUrl: c.sourceUrl,
           error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+
+    // ── 4b. Fase 14 (1d) — O REPROVADO PELO JUIZ FICA GRAVADO, como dispensado ──
+    // Antes ele não era gravado: com 6 varreduras por dia o mesmo post voltava
+    // ao juiz de 3 em 3 horas (lote pago de novo) e, com a temperatura de
+    // antes, podia entrar numa delas por sorte. Gravado como 'dismissed', com
+    // o motivo, ele cai no dedup por URL do passo 2 e o veredito vale de uma
+    // vez. O MESMO onConflictDoNothing dos aprovados: se a linha já existe
+    // (link colado no painel, corrida com outra varredura), nada é regravado.
+    //
+    // NÃO É MATERIAL — fica fora de tudo que conta oferta: o teto de 'new'
+    // vivos e o piloto automático só leem status 'new'; as contas quentes do
+    // rodízio pulam o dispensado (loadHotXAuthors); a guarda diária só conta
+    // candidato utilizável; e o painel /radar lista 'new' e 'failed'. Vai sem
+    // frase de propósito: se o dono colar o mesmo link, o painel revive a
+    // linha e o juiz do painel julga de novo, como sempre fez.
+    //
+    // Só no regime do dono: com X_TRENDS_ONLY=off quem julga é o juiz de
+    // antes (temperatura 0,9) e o reprovado segue voltando no dia seguinte,
+    // como era. RADAR_PERSIST_REJECTED=off desliga a gravação.
+    let rejectedPersisted = 0;
+    if (xOnly && envFlag("RADAR_PERSIST_REJECTED", true)) {
+      for (const { c, v } of reprovados) {
+        try {
+          const [linha] = await db
+            .insert(viralCandidates)
+            .values({
+              userId,
+              sourcePlatform: c.sourcePlatform,
+              sourceUrl: c.sourceUrl,
+              videoUrl: c.videoUrl,
+              audioUrl: c.audioUrl,
+              title: c.title,
+              author: c.author,
+              score: c.score,
+              thumbnailUrl: c.thumbnailUrl,
+              status: "dismissed",
+              failReason: judgeRejectedFailReason(v.note, v.judgeClass),
+            })
+            .onConflictDoNothing()
+            .returning({ id: viralCandidates.id });
+          if (linha) {
+            rejectedPersisted++;
+            // Os sinais do reprovado também ficam (leitura, classe e nota):
+            // é com eles que se confere depois se o juiz está barrando certo.
+            await saveSignals(linha.id, {
+              ...signalsFromCandidate(c),
+              judgeClass: v.judgeClass,
+              judgeScore: v.judgeScore,
+            });
+          }
+        } catch (err) {
+          // Não gravar o reprovado só o devolve ao juiz na próxima varredura.
+          logger.warn("discover-viral-clips: gravação do reprovado pelo juiz falhou", {
+            sourceUrl: c.sourceUrl,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+      if (rejectedPersisted > 0) {
+        logger.info("discover-viral-clips: reprovados pelo juiz gravados como dispensados", {
+          rejectedPersisted,
         });
       }
     }
@@ -418,19 +623,78 @@ export const discoverViralClipsRunTask = task({
     // ESQUECE (sem triggerAndWait): a pauta é independente — se ela falhar, a
     // descoberta do radar já está persistida e o retorno abaixo segue honesto.
     // Falha do próprio disparo só loga (nunca derruba o run do radar).
+    //
+    // Fase 14 (1d) — SÓ NA VARREDURA COMPLETA DO DIA E NO "VASCULHAR AGORA".
+    // A pauta é diária: com 6 horas de cron ela seria montada 6 vezes (leitura
+    // do Instagram, rascunhos por IA e até 10 itens novos a cada vez). O
+    // critério é o da própria leitura do X: `leitura.completa` é true na 1ª
+    // varredura do dia de Brasília e quando o painel pede; nas de rodízio —
+    // horas extras e a varredura de resgate da guarda — é false. Sem a
+    // leitura do X (fonte desligada) vale a rodada: toda execução menos a
+    // hora extra do cron, que é como era antes. (Repetição da rodada principal
+    // depois de erro do banco de dados segue completa: ver o passo 0.)
+    const varreduraCompleta = xLeitura
+      ? xLeitura.leitura.completa
+      : !rodadaExtra;
     let commentAgendaRunId: string | null = null;
-    try {
-      const handle = await mountCommentAgendaTask.trigger();
-      commentAgendaRunId = handle.id;
+    if (gatilho === "manual" || varreduraCompleta) {
+      try {
+        const handle = await mountCommentAgendaTask.trigger();
+        commentAgendaRunId = handle.id;
+        logger.info(
+          "[comment-agenda] M-182b: pauta de comentários disparada pelo radar",
+          { runId: handle.id }
+        );
+      } catch (err) {
+        logger.warn(
+          "[comment-agenda] M-182b: disparo da pauta falhou (o radar segue OK)",
+          { error: err instanceof Error ? err.message : String(err) }
+        );
+      }
+    } else {
       logger.info(
-        "[comment-agenda] M-182b: pauta de comentários disparada pelo radar",
-        { runId: handle.id }
+        "[comment-agenda] pauta de comentários não disparada: esta não é a varredura completa do dia",
+        { gatilho, rodada: payload?.rodada ?? null }
       );
-    } catch (err) {
-      logger.warn(
-        "[comment-agenda] M-182b: disparo da pauta falhou (o radar segue OK)",
-        { error: err instanceof Error ? err.message : String(err) }
-      );
+    }
+
+    // ── 7. Fase 14 (1f) — REPOSIÇÃO DO DONO NO MESMO DIA ──
+    // O material que esta varredura trouxe ficava parado até o planejamento
+    // do dia seguinte. Agora, no fim de cada varredura que NÃO é a das 08:30
+    // UTC (o planejamento de todas as contas roda às 09:00 logo depois) nem a
+    // da guarda (que replaneja ela mesma em seguida), o planejamento roda SÓ
+    // para a conta do dono e repõe o que falta hoje: horas extras do cron e
+    // "Vasculhar agora". Só no regime X_TRENDS_ONLY do dono (a conta desta
+    // varredura É o dono) e com RADAR_REPLAN_ROUNDS ligada.
+    //
+    // Dispara e ESQUECE (sem triggerAndWait): esta task roda uma por vez, e
+    // esperar o planejamento aqui seguraria a fila das varreduras. O
+    // planejamento também roda um por vez — duas reposições seguidas não
+    // montam a mesma janela. Falha do disparo só loga: a descoberta já está
+    // gravada e o retorno abaixo segue honesto.
+    let reposicaoRunId: string | null = null;
+    if (
+      (gatilho === "manual" || rodadaExtra) &&
+      xOnly &&
+      envFlag("RADAR_REPLAN_ROUNDS", true)
+    ) {
+      try {
+        const handle = await tasks.trigger<typeof enqueueForActiveAccountsRunTask>(
+          "enqueue-for-active-accounts-run",
+          { somenteUserId: userId }
+        );
+        reposicaoRunId = handle.id;
+        logger.info("discover-viral-clips: Fase 14 (1f) — reposição do dono disparada", {
+          runId: handle.id,
+          gatilho,
+          rodada: payload?.rodada ?? null,
+        });
+      } catch (err) {
+        logger.warn(
+          "discover-viral-clips: Fase 14 (1f) — disparo da reposição do dono falhou (a varredura segue OK)",
+          { error: err instanceof Error ? err.message : String(err) }
+        );
+      }
     }
 
     const result = {
@@ -442,7 +706,11 @@ export const discoverViralClipsRunTask = task({
       inserted,
       phrasesGenerated,
       expired,
+      // Fase 14 (1d) — reprovados pelo juiz gravados como dispensados.
+      rejectedPersisted,
       commentAgendaRunId,
+      // Fase 14 (1f) — o planejamento só do dono, quando esta varredura o pediu.
+      reposicaoRunId,
     };
     // M-213 — TELEMETRIA: uma linha por varredura (cron / guarda / manual).
     // Separa "rodou e achou 0" de "não rodou" — em 9 de 22 dias o radar
@@ -486,17 +754,47 @@ export const discoverViralClipsRunTask = task({
  * `triggerAndWait` para o run do cron refletir o resultado real da varredura:
  * se a task de trabalho falhar, o cron falha junto e aparece no painel em vez
  * de sumir em silêncio.
+ *
+ * Fase 14 (1d) — VARREDURA CONTÍNUA: 6 HORAS NUM SCHEDULE SÓ (o plano tem 10
+ * schedules e o projeto usa 9; um cron pode ter várias horas). Em Brasília:
+ * 22h30, 5h30, 9h30, 13h30, 16h30 e 19h30.
+ *   • 08:30 UTC é a rodada PRINCIPAL: a 1ª varredura do dia de Brasília (lê
+ *     todas as contas), antes do planejamento das 09:00 UTC. É a que existia
+ *     (eram 07:00 UTC) e roda sempre.
+ *   • As outras cinco são HORAS EXTRAS (varredura de rodízio, até 150 s): só
+ *     trabalham com RADAR_ROUNDS ligada E no regime X_TRENDS_ONLY do dono.
+ *     Desligadas, a casca retorna aqui mesmo — sem disparar a task de
+ *     trabalho, sem ler nada e sem gastar tempo. Com X_TRENDS_ONLY=off a
+ *     varredura busca também YouTube, Reddit e as fontes abertas: seis por dia
+ *     gastariam quase toda a cota diária do YouTube, por isso as horas extras
+ *     desligam junto (mesma regra do banco de contas do X).
+ * A guarda diária (11:00 UTC) e o "Vasculhar agora" seguem disparando a task
+ * de trabalho direto; a fila dela (uma por vez) impede duas varreduras juntas.
  */
 export const discoverViralClipsTask = schedules.task({
   id: "discover-viral-clips",
-  // 1x/dia às 07:00 UTC (antes do pico de geração das 09:00 — dá tempo do
-  // humano triar candidatos antes de montar reels no dia).
-  cron: "0 7 * * *",
-  run: async () => {
-    const r = await discoverViralClipsRunTask.triggerAndWait({ trigger: "cron" });
+  cron: "30 1,8,12,16,19,22 * * *",
+  run: async (payload) => {
+    // A rodada sai do horário AGENDADO (não do relógio): atraso na fila não
+    // transforma a principal em extra.
+    const rodada = radarRoundOf(payload?.timestamp);
+    if (
+      rodada === "extra" &&
+      !(envFlag("RADAR_ROUNDS", true) && xTrendsOnlyFor(radarOwnerId()))
+    ) {
+      logger.info(
+        "discover-viral-clips: hora extra do cron desligada (RADAR_ROUNDS=off ou fora do regime X_TRENDS_ONLY do dono) — nada a fazer"
+      );
+      return { enabled: false, skipped: true, rodada };
+    }
+    const r = await discoverViralClipsRunTask.triggerAndWait({
+      trigger: "cron",
+      rodada,
+    });
     logger.info("discover-viral-clips: varredura disparada pelo cron", {
       ok: r.ok,
       runId: r.id,
+      rodada,
     });
     if (!r.ok) throw new Error(`varredura falhou: ${JSON.stringify(r.error)}`);
     return r.output;

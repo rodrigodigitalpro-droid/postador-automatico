@@ -47,7 +47,9 @@
 //   6. expiração de itens 'new' com mais de 3 dias
 //
 // AGENDAMENTO: sem cron próprio (M-182b) — disparada no fim do
-// discover-viral-clips (07:00 UTC / 04:00 BRT).
+// discover-viral-clips. Desde a Fase 14 (1d) a varredura roda várias vezes por
+// dia e a pauta sai SÓ da varredura completa do dia (08:30 UTC / 05:30 BRT) e
+// do "Vasculhar agora" do painel: segue diária, como era às 07:00 UTC.
 //
 // KILL-SWITCH: env COMMENT_AGENDA=0 desliga a task completamente (default on).
 //
@@ -120,6 +122,10 @@ export const mountCommentAgendaTask = task({
   // M-242 — a leitura do X ficou compassada (2,5 s entre contas + retentativa):
   // ~+75 s por run. Sem teto próprio a task herdava 300 s e já rodava com
   // mediana de 163 s (auditoria de 14/09) — estouraria.
+  // Fase 14 (1b, revisão) — com a fonte X ligada (COMMENT_AGENDA_X=on), a
+  // leitura do X da pauta tem orçamento PRÓPRIO de 120 s e modo fixo
+  // (X_AGENDA_BUDGET_MS / X_AGENDA_READ_MODE em x-watchlist.ts): as flags do
+  // radar (VIRAL_X_SWEEP_BUDGET_MS de 300 s, VIRAL_X_READ_MODE) não mexem aqui.
   maxDuration: 600,
   run: async () => {
     // ── Kill-switch (COMMENT_AGENDA=0 desliga completamente) ──

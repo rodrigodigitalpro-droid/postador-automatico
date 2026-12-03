@@ -192,8 +192,17 @@ describe("fase 14 (2a) — o caminho do radar tolera 503 do Gemini", () => {
   it("juiz da descoberta: primário 503 → reserva na hora → veredito (antes: varredura sem juiz)", async () => {
     sdk(soAReservaResponde(VEREDITO));
     const out = await judgeAndPhraseBatch(CANDIDATO);
+    // Desde o item 1d (merge das Etapas 1 e 2) o veredito traz classe, nota e
+    // `judged`; o juiz de antes (sem descobertaDoDono) deixa classe e nota vazias.
     expect(out).toEqual([
-      { relevant: true, phrase: "O Sora agora é de graça", note: null },
+      {
+        relevant: true,
+        phrase: "O Sora agora é de graça",
+        note: null,
+        judgeClass: null,
+        judgeScore: null,
+        judged: true,
+      },
     ]);
     expect(chamadas).toEqual([GEMINI_PRIMARY_MODEL, GEMINI_FALLBACK_MODEL]);
     expect(sleeper).not.toHaveBeenCalled();

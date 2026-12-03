@@ -49,12 +49,19 @@
 // errado, modelo aposentado, sem acesso) não pode deixar a legenda pior que sem
 // reserva — ver transcreverFalaDoClipe.
 //
+// Revisão da integração das Etapas 1 e 2 — o "falhou" que vem da COTA DO DIA
+// (o primário sem cota e a reserva dizendo "sem fala" no lugar dele, ou os dois
+// modelos sem cota) leva a marca `semCota`: a montagem devolve o candidato à
+// fila SEM contar a falha (legend_failures), porque a falta de cota não é
+// defeito do candidato — ver transcreverFalaDoClipe.
+//
 // Nunca lança: todo erro vira { kind: "falhou", motivo }.
 import { GoogleGenerativeAI, type GenerateContentResult } from "@google/generative-ai";
 import { z } from "zod";
 import {
   isOverloadError,
   isQuotaError,
+  readQuotaInfo,
   withModelFallback,
   type ModelFallbackOptions,
 } from "./model-fallback.js";
@@ -75,7 +82,17 @@ export interface SubtitleSegment {
 export type TranscricaoResultado =
   | { kind: "legendas"; segments: SubtitleSegment[] }
   | { kind: "sem-fala" }
-  | { kind: "falhou"; motivo: string };
+  | {
+      kind: "falhou";
+      motivo: string;
+      /**
+       * Revisão da integração das Etapas 1 e 2 — a falha veio da cota gratuita
+       * do DIA do Gemini, não do clipe (ver transcreverFalaDoClipe). Ausente =
+       * qualquer outra falha (API fora, cota por minuto, resposta fora do
+       * contrato…).
+       */
+      semCota?: true;
+    };
 
 /**
  * M-235 — teto da mídia inline. A requisição inline do Gemini aceita ~20MB;
@@ -326,6 +343,20 @@ function statusDeRecusa(err: unknown): 400 | 403 | 404 | null {
 }
 
 /**
+ * Revisão da integração das Etapas 1 e 2 — o erro é falta da cota gratuita do
+ * DIA? Vale o 429 com o detalhe "PerDay" (readQuotaInfo, M-222) e o erro que o
+ * disjuntor do M-222 lança quando os dois modelos já estão marcados no processo
+ * ("cota diária esgotada em …"). A cota POR MINUTO não entra: ela passa em
+ * segundos e a rodada seguinte não esbarra nela. É a régua do "sem-cota" da
+ * conferência visual do clipe (ehCotaDiariaEsgotada, em visual-qa.ts).
+ */
+function ehCotaDoDia(err: unknown): boolean {
+  if (!isQuotaError(err)) return false;
+  if (readQuotaInfo(err).daily) return true;
+  return /cota diária esgotada/i.test(err instanceof Error ? err.message : String(err));
+}
+
+/**
  * M-240 — transcreve + traduz a fala do clipe em UMA chamada Gemini.
  * NUNCA lança: qualquer falha → { kind: "falhou", motivo }.
  *
@@ -374,6 +405,23 @@ function statusDeRecusa(err: unknown): 400 | 403 | 404 | null {
  * segura mais o reel. `opcoes.trechosDeFala` é a nova tentativa pedida por ele:
  * o prompt leva os trechos em que a fala foi medida (buildSubtitlePrompt). Sem
  * opções, a requisição é byte a byte a de antes.
+ *
+ * Revisão da integração das Etapas 1 e 2 — a marca `semCota` no "falhou". A
+ * montagem conta a falha passageira da legenda (legend_failures: com 2 o
+ * candidato perde prioridade para sempre, com 3 sai da fila automática), e num
+ * dia em que o primário fica sem a cota do DIA o mesmo vídeo voltava à
+ * montagem a cada reposição e somava falhas sem ter defeito nenhum: a reserva
+ * diz "sem fala" (a regra acima vira "falhou") e a 2ª tentativa, no mesmo
+ * processo, cai no disjuntor do M-222 e dá o mesmo. Leva a marca o "falhou":
+ *   • do "sem fala" da reserva quando o primário estava sem a cota do DIA — o
+ *     429 dele disse "por dia", ou o disjuntor o pulou sem chamar (com
+ *     `primaryFirst` é a única razão para o primário não ser chamado) — e não
+ *     recusou por sobrecarga na mesma chamada (aí vale a sobrecarga, como no
+ *     motivo; a tentativa seguinte, já no disjuntor, leva a marca);
+ *   • do erro que sobrou da escada quando ele é falta da cota do DIA (os dois
+ *     modelos sem cota; ehCotaDoDia).
+ * Sobrecarga, cota por minuto, recusa do modelo e resposta fora do contrato
+ * seguem sem a marca (e são contadas), como o "erro-api" da conferência visual.
  */
 export async function transcreverFalaDoClipe(
   audio: Buffer,
@@ -401,10 +449,16 @@ export async function transcreverFalaDoClipe(
   // Diz se a reserva respondeu no lugar dele por causa do 503 ou por cota (o
   // motivo do "falhou" e, na revisão do 2d, se vale refazer sem a reserva).
   let primarioSobrecarregado = false;
+  // Revisão da integração das Etapas 1 e 2 — o primário chegou a ser chamado?
+  // E recusou por falta da cota do DIA? (a marca `semCota` — ver o comentário
+  // da função)
+  let primarioChamado = false;
+  let primarioSemCotaDoDia = false;
   try {
     const genAI = new GoogleGenerativeAI(apiKey);
     const chamar = async (modelName: string): Promise<GenerateContentResult> => {
       usedModel = modelName;
+      if (modelName === primary) primarioChamado = true;
       try {
         return await genAI
           .getGenerativeModel({
@@ -420,6 +474,7 @@ export async function transcreverFalaDoClipe(
           ]);
       } catch (err) {
         if (modelName === primary && isOverloadError(err)) primarioSobrecarregado = true;
+        if (modelName === primary && ehCotaDoDia(err)) primarioSemCotaDoDia = true;
         throw err;
       }
     };
@@ -457,12 +512,17 @@ export async function transcreverFalaDoClipe(
       // "Sem fala" dito pela reserva no lugar do primário — por sobrecarga ou,
       // desde a revisão do 2d, por cota: não libera o reel (ver o comentário da
       // função).
+      // Revisão da integração das Etapas 1 e 2 — se quem tirou o primário foi
+      // a cota do DIA, a falha leva a marca `semCota`.
+      const semCota =
+        !primarioSobrecarregado && (primarioSemCotaDoDia || !primarioChamado);
       return {
         kind: "falhou",
         motivo:
           `${usedModel} respondeu "sem fala" no lugar do ${primary}, que ` +
           `${primarioSobrecarregado ? "recusou por sobrecarga" : "estava sem cota"} — ` +
           'o "sem fala" da reserva não foi medido; veredito não confirmado',
+        ...(semCota ? { semCota: true as const } : {}),
       };
     }
     return veredito;
@@ -470,6 +530,8 @@ export async function transcreverFalaDoClipe(
     return {
       kind: "falhou",
       motivo: `${usedModel}: ${err instanceof Error ? err.message : String(err)}`.slice(0, 300),
+      // Revisão da integração das Etapas 1 e 2 — os dois modelos sem a cota do DIA.
+      ...(ehCotaDoDia(err) ? { semCota: true as const } : {}),
     };
   }
 }
