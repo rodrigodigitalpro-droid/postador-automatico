@@ -24,6 +24,8 @@
 // PURO: sem I/O. Só lê env (injetável nos testes).
 
 import { envFlag } from "../config/env.js";
+// P-0009 (OR2) — o regime playbook mantém os cortes do M-239.
+import { ownerRegime } from "./owner-regime.js";
 import {
   TECHNICAL_DOMAIN_TERMS,
   AI_CORE_WORD_TERMS,
@@ -82,7 +84,10 @@ export function xTrendsOnlyFor(
   userId: string | null | undefined,
   env: Record<string, string | undefined> = process.env
 ): boolean {
-  return xTrendsOnlyEnabled() && isOwnerAccount(userId, env);
+  // P-0009 (Playbook §8.18.2, OR2) — A TRAVA DO RISCO: com OWNER_REGIME=
+  // playbook, X_TRENDS_ONLY=off NÃO religa os geradores antigos na conta do
+  // dono; os cortes do M-239 continuam de pé sem mexer em quem pergunta.
+  return (xTrendsOnlyEnabled() || ownerRegime(env) === "playbook") && isOwnerAccount(userId, env);
 }
 
 /**
@@ -224,7 +229,8 @@ export function xTrendsSkipLine(lane: string): string {
 export function xTrendsHoldSince(
   env: Record<string, string | undefined> = process.env
 ): { ownerId: string; since: Date } | null {
-  if (!xTrendsOnlyEnabled()) return null;
+  // P-0009 (OR2) — o mesmo critério do xTrendsOnlyFor.
+  if (!xTrendsOnlyEnabled() && ownerRegime(env) !== "playbook") return null;
   const ownerId = radarOwnerId(env);
   if (!ownerId) return null;
   const raw = env[X_TRENDS_ONLY_SINCE_ENV]?.trim() || X_TRENDS_ONLY_SINCE_DEFAULT;
