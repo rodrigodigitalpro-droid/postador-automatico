@@ -215,7 +215,9 @@ const PROIBIDOS: Array<[string, RegExp]> = [
   ["promete-post", /vou fazer (um )?post|em breve (um )?post/i],
   ["promessa", /\b(segredo|vai acabar com tudo|dinheiro f[aá]cil|ganhe seguidores|garantid[oa])\b/i],
   ["pergunta-generica", /e voc[eê],? o que acha|conta aqui embaixo|comenta a[ií] embaixo/i],
-  ["segue", /\bsegue o perfil\b|\bsegue para receber\b|s[oó] para quem segue/i],
+  // "segue o perfil" como pedido; "quem não segue o perfil" (o modelo 6 da
+  // §11.3.5, que só informa) não é convite para seguir.
+  ["segue", /(?<!n[aã]o )\bsegue o perfil\b|\bsegue para receber\b|s[oó] para quem segue/i],
   ["especialista", /\bespecialista\b/i],
   ["emoji-generico", /📩|👉|🙏|❤️|🔥|🚀/u],
   ["travessao", /[—–]/],
@@ -237,6 +239,13 @@ export function conferirTexto(
      * são "URL inventada" para a trava anti-slop.
      */
     permitidos?: ReadonlyArray<string | null | undefined>;
+    /**
+     * O texto é do MOTOR e fala da DM com a verdade (o convite com a trava
+     * aberta, a DM, a resposta pública depois do envio ou da falha):
+     * a trava DM_DELIVERY_RE da IA não vale aqui — é a mesma inversão de
+     * honestidade do M-114 (a IA nunca promete; o motor diz porque é fato).
+     */
+    entregaReal?: boolean;
   } = {}
 ): string | null {
   for (const [motivo, re] of PROIBIDOS) {
@@ -256,7 +265,9 @@ export function conferirTexto(
   for (const p of opts.permitidos ?? []) {
     if (p && p.trim()) paraSlop = paraSlop.split(p.trim()).join("a fonte");
   }
-  const slop = detectHardSlopInText(paraSlop);
+  const slop = detectHardSlopInText(paraSlop).filter(
+    (v) => !(opts.entregaReal && v === "cta:entrega-dm-comentario")
+  );
   if (slop.length > 0) return `anti-slop:${slop[0]}`;
   return null;
 }

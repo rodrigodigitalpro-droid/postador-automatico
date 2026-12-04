@@ -251,7 +251,10 @@ async function responderFalhaPublica(input: {
 }): Promise<"publicada" | "ensaio" | "pulada"> {
   const aviso = input.ss.respostas.avisoIa;
   const escolhido = escolherSemRepetir(RESPOSTA_PUBLICA_FALHA, input.recentes);
-  const falha = escolhido ? conferirTexto(escolhido.texto, "resposta_publica") : "repeticao";
+  // O modelo de falha fala da DM com a verdade ("não saiu"): é texto do motor.
+  const falha = escolhido
+    ? conferirTexto(escolhido.texto, "resposta_publica", { entregaReal: true })
+    : "repeticao";
   const texto = escolhido && !falha ? comAviso(escolhido.texto, aviso) : null;
 
   if (input.emEnsaio) {
@@ -590,7 +593,9 @@ export const commentDmTask = schedules.task({
               for (const comment of paraEnviar) {
                 if (jaEnsaiados.has(comment.id)) continue;
                 const pubOk = escolherSemRepetir(RESPOSTA_PUBLICA_ENVIADA, recentesPublicas);
-                const falhaPub = pubOk ? conferirTexto(pubOk.texto, "resposta_publica") : "repeticao";
+                const falhaPub = pubOk
+                  ? conferirTexto(pubOk.texto, "resposta_publica", { entregaReal: true })
+                  : "repeticao";
                 await db.insert(ensaioSocialSelling).values([
                   {
                     id: randomUUID(),
@@ -785,7 +790,9 @@ export const commentDmTask = schedules.task({
               const escolhido = ss.commentDm.respostaPublica
                 ? escolherSemRepetir(RESPOSTA_PUBLICA_ENVIADA, recentesPublicas)
                 : null;
-              const falhaPub = escolhido ? conferirTexto(escolhido.texto, "resposta_publica") : "calada";
+              const falhaPub = escolhido
+                ? conferirTexto(escolhido.texto, "resposta_publica", { entregaReal: true })
+                : "calada";
               if (!escolhido || falhaPub) {
                 await db
                   .update(dmReplies)

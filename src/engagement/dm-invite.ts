@@ -151,7 +151,7 @@ export function resolverConvite(input: {
   for (const m of ordem) {
     const texto = preencher(m.texto, { PALAVRA: palavra, material, link });
     if (!texto) continue;
-    if (conferirTexto(texto, "dm", { palavraPermitida: palavra, permitidos: [link] })) continue;
+    if (conferirTexto(texto, "dm", { palavraPermitida: palavra, permitidos: [link], entregaReal: true })) continue;
     return {
       caption: inserirConvite(input.caption, texto),
       dmKeyword: palavra,
@@ -198,7 +198,11 @@ export function montarDm(input: {
     linha_de_verdade: linhaDeVerdade,
   });
   if (!texto) return { texto: null, templateId: m.id, conferencia: "campo-faltando" };
-  const falha = conferirTexto(texto, "dm", { palavraPermitida: input.palavra, permitidos: [input.link, fonte] });
+  const falha = conferirTexto(texto, "dm", {
+    palavraPermitida: input.palavra,
+    permitidos: [input.link, fonte],
+    entregaReal: true,
+  });
   if (falha) return { texto: null, templateId: m.id, conferencia: falha };
   return { texto, templateId: m.id };
 }

@@ -431,3 +431,32 @@ describe("RB87 — a DM", () => {
     expect(assuntoDoPost("#publi · Ganho comissão\nLegenda automática em 1 clique.\n\nCorpo")).toBe("Legenda automática em 1 clique");
   });
 });
+
+describe("a promessa de DM que o motor escreve depois da entrega real", () => {
+  it("a trava da IA barra 'mandei no direct' por padrão e libera com entregaReal", () => {
+    const t = "Mandei no direct. Se não aparecer, pode estar em Solicitações de mensagem.";
+    expect(conferirTexto(t, "resposta_publica")).toMatch(/entrega-dm/);
+    expect(conferirTexto(t, "resposta_publica", { entregaReal: true })).toBeNull();
+  });
+
+  it("todos os modelos de resposta pública (envio e falha) passam na conferência", async () => {
+    const { RESPOSTA_PUBLICA_ENVIADA, RESPOSTA_PUBLICA_FALHA } = await import("../brand-reply-templates.js");
+    for (const m of RESPOSTA_PUBLICA_ENVIADA) expect([m.id, conferirTexto(m.texto, "resposta_publica", { entregaReal: true })]).toEqual([m.id, null]);
+    for (const m of RESPOSTA_PUBLICA_FALHA) expect([m.id, conferirTexto(m.texto, "resposta_publica", { entregaReal: true })]).toEqual([m.id, null]);
+  });
+
+  it("os 3 convites passam com a palavra e o link", async () => {
+    const { CONVITES, preencher: p } = await import("../brand-reply-templates.js");
+    for (const m of CONVITES) {
+      const t = p(m.texto, { PALAVRA: "LEGENDAS", material: "o link da Submagic", link: "https://postador.example/r/abc" })!;
+      expect([m.id, conferirTexto(t, "dm", { palavraPermitida: "LEGENDAS", permitidos: ["https://postador.example/r/abc"], entregaReal: true })]).toEqual([m.id, null]);
+    }
+  });
+});
+
+describe("proibido 'segue o perfil'", () => {
+  it("barra o pedido, não a frase que só informa", () => {
+    expect(conferirTexto("Segue o perfil para mais", "resposta")).toBe("segue");
+    expect(conferirTexto("Quem não segue o perfil pode receber em Solicitações de mensagem.", "resposta_publica", { entregaReal: true })).toBeNull();
+  });
+});
