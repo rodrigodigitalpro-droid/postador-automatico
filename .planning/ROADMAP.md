@@ -26,6 +26,7 @@
 - [x] **Phase 13: Landing Page e Deploy** — Landing page com vídeo institucional + deploy Vercel em produção (código pronto; deploy é ação manual — ver web/DEPLOY.md)
 - [ ] **Phase 14: Varredura contínua e vídeo que se entende** — em andamento: Etapas 0, 1 e 2 no ar (01–02/12/2026), Etapa 3 em andamento (3d em curso; liga só com o OK do dono nas amostras), Etapa 4 pendente
 - [ ] **Phase 15: Regras da marca para o robô** — em andamento: Prioridade 1 (M-271, M-272, M-273, migration 0026) no ar em 04/12/2026 (robô 20261204.1), conferência em produção pendente; Prioridade 2 (M-274, M-275, W-72) planejada
+- [ ] **Phase 16: Produtor do Playbook** — em andamento: etapa 1 (Threads Demo em texto) codada e em ensaio na branch `fase-16/produtor-playbook`; etapas 2 (carrossel) e 3 (Reel e Short sem rosto, corte dos tweet-reels) a seguir
 
 ---
 
@@ -145,6 +146,17 @@ Plans:
   1. Migration 0026 registrada em `_migrations_applied`; `publication_metric_snapshots` recebendo linhas de 24 h e 7 d nas 3 redes, com `hours_after_publish` entre 24 e 30 (e entre 168 e 174)
   2. Vídeo do avatar enviado pelo painel nasce com `has_ai_avatar` e as marcas escolhidas; post do radar nasce com `seed_type = outlier_terceiro`
   3. Post com avatar publicado com `ai_label_sent = true` e `ai_label_check` lido na coleta seguinte; nos 5 primeiros, conferir no app que o rótulo aparece (Instagram e Threads)
+
+### Phase 16: Produtor do Playbook
+**Goal**: O robô monta os posts da marca pelas regras do Playbook (vaga da grade, pauta, captura real, texto no molde, legenda da §5, conferência), no lugar dos geradores antigos e, na etapa 3, dos tweet-reels — só na conta do dono
+**Milestone**: v2.0
+**Depends on**: Phase 15; §8.18 do Playbook aprovada pelo dono em 04/12/2026 (vale para 3 deploys, cada um depois do Revisor aprovar o ensaio)
+**Requirements**: — (M-279 no `docs/MELHORIAS.md`, Ciclo "Fase 16")
+**Spec**: Playbook de @inteligenciafelix §8.18 (cofre Agency Machine)
+**Etapas** (situação em 04/12/2026):
+- [ ] Etapa 1 — Threads Demo em texto (migration 0029, OWNER_REGIME, parametros_marca, PRODUTOR_ENSAIO, núcleo comum) — codada; ensaio de 6 textos feito fora da produção, aguardando o Revisor; deploy 1 pré-aprovado depois do Revisor, com o Threads reconectado
+- [ ] Etapa 2 — carrossel Demo no Instagram com captura real
+- [ ] Etapa 3 — Reel e Short Demo sem rosto e saída dos tweet-reels
 
 ---
 

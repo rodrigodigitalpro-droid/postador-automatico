@@ -1,0 +1,371 @@
+{
+  "parametros_marca": {
+    "noticia_ligada": false,
+    "grade": {
+      "instagram": {
+        "demo": 2,
+        "noticia": 0,
+        "do_zero": 2,
+        "por_tras": 1
+      },
+      "shorts": {
+        "demo": 1,
+        "noticia": 0,
+        "do_zero": 1,
+        "por_tras": 1
+      },
+      "threads": {
+        "demo": 2,
+        "noticia": 0,
+        "do_zero": 1,
+        "por_tras": 2
+      }
+    },
+    "formatos_instagram": {
+      "reel": 3,
+      "carrossel": 2,
+      "imagem_unica": 0
+    },
+    "threads_video": false,
+    "threads_carrossel": false,
+    "horarios": {
+      "instagram": {
+        "seg": "12:00",
+        "ter": "12:00",
+        "qua": "12:00",
+        "qui": "12:00",
+        "sex": "12:00"
+      },
+      "shorts": {
+        "ter": "11:00",
+        "qua": "11:00",
+        "qui": "11:00"
+      },
+      "threads": {
+        "seg": "08:00",
+        "ter": "08:00",
+        "qua": "08:00",
+        "qui": "08:00",
+        "sex": "08:00"
+      }
+    },
+    "janelas": {
+      "instagram": [
+        {
+          "dias": [
+            "ter",
+            "qua",
+            "qui"
+          ],
+          "horas": [
+            "11:00-15:00",
+            "18:00-23:00"
+          ]
+        },
+        {
+          "dias": [
+            "seg",
+            "sex"
+          ],
+          "horas": [
+            "11:00-15:00"
+          ]
+        }
+      ],
+      "shorts": [
+        {
+          "dias": [
+            "ter",
+            "qua",
+            "qui"
+          ],
+          "horas": [
+            "10:00-13:00",
+            "20:00-22:00"
+          ]
+        }
+      ],
+      "threads": [
+        {
+          "dias": [
+            "seg",
+            "ter",
+            "qua",
+            "qui",
+            "sex"
+          ],
+          "horas": [
+            "06:00-11:00"
+          ]
+        }
+      ]
+    },
+    "moldes_ativos": {
+      "demo": {
+        "D1": 1,
+        "D2": 1
+      },
+      "noticia": {
+        "N1": 1,
+        "N2": 1
+      },
+      "do_zero": {
+        "Z1": 1,
+        "Z2": 1
+      },
+      "por_tras": {
+        "P1": 1,
+        "P2": 1
+      }
+    },
+    "duracao_alvo_s": {
+      "shorts": [
+        45,
+        58
+      ],
+      "instagram": [
+        35,
+        55
+      ],
+      "threads": [
+        35,
+        45
+      ]
+    },
+    "slides_padrao": {
+      "noticia": 6,
+      "demo": 7,
+      "demo_lista": 10,
+      "do_zero": 6,
+      "por_tras": 8
+    },
+    "series": [],
+    "afiliados": {
+      "submagic": {
+        "ativo": false,
+        "link": "[INSERIR]",
+        "cupom": "[INSERIR]"
+      },
+      "opusclip": {
+        "ativo": false,
+        "link": "[INSERIR]",
+        "cupom": null
+      },
+      "elevenlabs": {
+        "ativo": false,
+        "link": "[INSERIR]",
+        "cupom": null
+      }
+    },
+    "v1_1": {
+      "fase_video": "sem_avatar",
+      "avatar_ligado": false,
+      "voz": {
+        "ligada": false,
+        "motor": "kokoro",
+        "voz_id": null,
+        "teste_aprovado_em": null
+      },
+      "duracao_alvo_s_sem_voz": {
+        "shorts": [
+          36,
+          45
+        ],
+        "instagram": [
+          35,
+          45
+        ],
+        "threads": [
+          35,
+          40
+        ]
+      },
+      "grade": {
+        "instagram": {
+          "demo": 2,
+          "noticia": 0,
+          "do_zero": 2,
+          "por_tras": 0,
+          "por_tras_robo": 1
+        },
+        "shorts": {
+          "demo": 1,
+          "noticia": 0,
+          "do_zero": 1,
+          "por_tras": 0,
+          "por_tras_robo": 1
+        },
+        "threads": {
+          "demo": 2,
+          "noticia": 0,
+          "do_zero": 1,
+          "por_tras": 0,
+          "por_tras_robo": 2
+        }
+      },
+      "moldes_ativos": {
+        "demo": {
+          "D1": 1,
+          "D2s": 1
+        },
+        "noticia": {
+          "N1": 1,
+          "N2": 1
+        },
+        "do_zero": {
+          "Z1": 1,
+          "Z2s": 1
+        },
+        "por_tras": {
+          "P1": 0,
+          "P2": 0
+        },
+        "por_tras_robo": {
+          "PR1": 1,
+          "PR2": 1
+        }
+      },
+      "slides_padrao": {
+        "noticia": 6,
+        "demo": 7,
+        "demo_lista": 10,
+        "do_zero": 6,
+        "por_tras": 0
+      },
+      "gatilho_volta_avatar": {
+        "receita_base": "recebida",
+        "custo_degrau2_usd": 76,
+        "cambio": "ptax_venda_ultimo_dia_util_do_mes",
+        "meses_fechados": 1,
+        "avisado_em": null
+      }
+    },
+    "vagas_semana": {
+      "instagram": {
+        "seg": "carrossel_do_zero",
+        "ter": "reel_demo",
+        "qua": "carrossel_demo",
+        "qui": "reel_do_zero",
+        "sex": "reel_por_tras_robo"
+      },
+      "shorts": {
+        "ter": "demo",
+        "qua": "por_tras_robo",
+        "qui": "do_zero"
+      },
+      "threads": {
+        "seg": "do_zero",
+        "ter": "demo",
+        "qua": "por_tras_robo",
+        "qui": "demo",
+        "sex": "por_tras_robo"
+      }
+    },
+    "produtor": {
+      "threads_texto": {
+        "demo": "publica"
+      },
+      "carrossel": {
+        "demo": "off"
+      },
+      "reel_short": {
+        "demo": "off"
+      },
+      "ensaio_por_rodada": {
+        "threads_texto": 3,
+        "carrossel": 3,
+        "reel_short": 2
+      }
+    },
+    "ponte_tweet_reel": {
+      "ligada": true,
+      "redes": [
+        "instagram",
+        "facebook",
+        "tiktok",
+        "youtube"
+      ]
+    },
+    "fontes_oficiais": [
+      "support.google.com",
+      "labs.google",
+      "elevenlabs.io",
+      "opus.pro",
+      "help.opus.pro",
+      "runway.com",
+      "help.runwayml.com",
+      "submagic.co",
+      "about.fb.com",
+      "creators.instagram.com"
+    ],
+    "ferramentas_saida_fotorrealista": [
+      "runway",
+      "higgsfield",
+      "nano_banana",
+      "google_flow",
+      "seedance"
+    ]
+  },
+  "brand_pautas": [
+    {
+      "id": "BP-01",
+      "linha": "demo",
+      "formatos": [
+        "threads_texto",
+        "reel_short"
+      ],
+      "molde": "G-Resultado",
+      "gancho": "50 créditos de vídeo grátis por dia: o que o Google mostra",
+      "sementeTipo": "lancamento",
+      "sementeUrl": "https://support.google.com/flow/answer/16526234",
+      "fontes": [
+        "https://support.google.com/flow/answer/16526234"
+      ],
+      "ferramenta": "Google Flow",
+      "textoThreads": "O Google dá 50 créditos grátis por dia no Flow, segundo a página de ajuda. Você já usou os seus hoje?",
+      "fecho": "dá para gerar o B-roll do dia sem pagar nada, dentro dos créditos grátis.",
+      "status": "ativa",
+      "usadaEm": null
+    },
+    {
+      "id": "BP-02",
+      "linha": "demo",
+      "formatos": [
+        "threads_texto",
+        "carrossel"
+      ],
+      "molde": "G-Limite",
+      "gancho": "Plano grátis tem limite",
+      "sementeTipo": "lancamento",
+      "sementeUrl": "https://help.runwayml.com/hc/en-us/articles/50404627334547-Free-plan-details",
+      "fontes": [
+        "https://help.runwayml.com/hc/en-us/articles/50404627334547-Free-plan-details",
+        "https://support.google.com/flow/answer/16526234"
+      ],
+      "ferramenta": "Runway",
+      "textoThreads": "Plano grátis tem limite. O do Flow é 50 créditos por dia; o da Runway, 125 uma vez só. Qual limite já te travou?",
+      "fecho": "dá para fazer o primeiro vídeo sem gastar, sabendo onde cada plano grátis para.",
+      "status": "ativa",
+      "usadaEm": null
+    },
+    {
+      "id": "BP-21",
+      "linha": "demo",
+      "formatos": [
+        "threads_texto"
+      ],
+      "molde": "G-Pergunta",
+      "gancho": "Qual ferramenta você largou no plano grátis?",
+      "sementeTipo": "lancamento",
+      "sementeUrl": "https://support.google.com/flow/answer/16526234",
+      "fontes": [
+        "https://support.google.com/flow/answer/16526234"
+      ],
+      "ferramenta": "Google Flow",
+      "textoThreads": "Todo plano grátis tem um limite. O do Flow é 50 créditos por dia. Qual ferramenta de IA você largou quando o grátis acabou?",
+      "fecho": "saber o limite antes evita perder o vídeo no meio.",
+      "status": "ativa",
+      "usadaEm": null
+    }
+  ]
+}
