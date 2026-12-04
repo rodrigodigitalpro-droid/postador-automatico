@@ -111,7 +111,7 @@ Conferido na documentação da Meta (04/12/2026): o Instagram aceita `is_ai_gene
 
 O dono suspendeu os vídeos com avatar até a receita pagar HeyGen + ElevenLabs. Vale a v1.1 para a Prioridade 2 e o que vier depois: §8.10 (`fase_video: sem_avatar`, `avatar_ligado: false`, voz desligada, `duracao_alvo_s_sem_voz`, `grade` com `por_tras: 0` e `por_tras_robo`, `gatilho_volta_avatar`), §8.10.1 (o gatilho só avisa, nunca liga), §8.15 (vídeo sem rosto, layouts LV1–LV3, regras dormentes) e a linha "Por trás do robô".
 
-**Ajuste proposto ao que já está no ar (M-276), esperando o OK do dono:**
+**Ajuste ao que já estava no ar (M-276): aprovado pelo dono em 04/12/2026 ("Sim, faça e deploye", com o YouTube declarando IA só nos vídeos do radar e com avatar) e no ar no robô 20261204.2:**
 1. "Enviar meu vídeo": a caixa "É o avatar de IA" passa a vir desmarcada. Marcada por padrão, um vídeo sem avatar sairia com o rótulo de IA (RB53s e RB54s pedem que não saia).
 2. Marcas: aceitar a linha `por_tras_robo` e os moldes D2s, Z2s, PR1 e PR2.
 3. YouTube: a v1.1 pede `containsSyntheticMedia=false` sem avatar, sem voz e sem cena fotorrealista (RB55s), e `true` no trecho de terceiro fotorrealista do radar (RB55t). Isso muda a decisão de 04/12 de manter `true` em todo Short; precisa da decisão do dono. Sem marca de "trecho fotorrealista" no post, a opção segura no curto prazo é: `true` nos tweet-reels do radar (vídeo de terceiro) e `false` no resto.
