@@ -154,16 +154,21 @@ export async function sendPrivateReply(
     message_id?: string;
     recipient_id?: string;
     id?: string;
-    error?: { code?: number; message?: string };
+    error?: { code?: number; error_subcode?: number; message?: string };
   };
 
   if (!res.ok || data.error) {
+    const sub = data.error?.error_subcode;
     const err = new Error(
-      `sendPrivateReply falhou [${data.error?.code ?? res.status}]: ${
-        data.error?.message ?? res.statusText
-      }`
+      `sendPrivateReply falhou [${data.error?.code ?? res.status}${
+        typeof sub === "number" ? `/${sub}` : ""
+      }]: ${data.error?.message ?? res.statusText}`
     );
-    Object.assign(err, { metaErrorCode: data.error?.code ?? res.status });
+    // P-0008/T-04 (D5) — o subcódigo vai junto do código (getMetaErrorSubcode).
+    Object.assign(err, {
+      metaErrorCode: data.error?.code ?? res.status,
+      ...(typeof sub === "number" ? { metaErrorSubcode: sub } : {}),
+    });
     throw err;
   }
 

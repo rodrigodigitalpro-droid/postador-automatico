@@ -97,6 +97,20 @@ export function getMetaErrorCode(err: unknown): number | undefined {
 }
 
 /**
+ * P-0008/T-04 (D5) — subcódigo do erro Meta (`error.error_subcode`), anexado
+ * como `metaErrorSubcode` por quem lê a resposta (ex.: sendPrivateReply).
+ * Mesmo contrato do getMetaErrorCode: undefined quando não veio.
+ * Ex.: 200/2018028 = destinatário sem papel no app (Standard Access).
+ */
+export function getMetaErrorSubcode(err: unknown): number | undefined {
+  if (err && typeof err === "object" && "metaErrorSubcode" in err) {
+    const sub = (err as { metaErrorSubcode: unknown }).metaErrorSubcode;
+    return typeof sub === "number" ? sub : undefined;
+  }
+  return undefined;
+}
+
+/**
  * Classifica erro da Meta API e lança exceção apropriada.
  * - Fatal → AbortTaskRunError (não retenta)
  * - Rate/daily-limit e transitórios → Error normal (Trigger.dev retenta)
