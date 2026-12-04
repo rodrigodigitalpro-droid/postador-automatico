@@ -14,6 +14,7 @@ import {
   uuid,
   index,
   uniqueIndex,
+  jsonb,
 } from "drizzle-orm/pg-core";
 
 // Espelho 1:1 e READ-ONLY de web/db/schema.ts `users` (tabela 'user').
@@ -135,6 +136,12 @@ export const socialAccounts = pgTable(
     // rastreável e o cron comment-dm responde no direct quem comenta a keyword.
     // Default FALSE: conta existente não entra no funil sem ação do cliente.
     commentDmEnabled: boolean("comment_dm_enabled").default(false).notNull(),
+    // ── P-0008/T-05 (Playbook §11.5, §8.17.3; migração 0028) — o bloco do
+    // social selling POR CONTA (respostas, comment_dm, pauta_terceiros) e os
+    // registros do robô (app_review_aprovada_em, entrega_confirmada_em,
+    // papeis_lidos_em, desligado_em...). NULL = comportamento de hoje.
+    // Lido e validado por src/engagement/social-selling-config.ts.
+    socialSelling: jsonb("social_selling"),
     // M-119c #radar-no-piloto — reels do radar no piloto (espelha web/db).
     // true = no dia de reel, candidato 'new' do radar com vídeo baixável vira
     // tweet-reel automático (crédito da fonte na legenda); false = radar só
@@ -250,6 +257,18 @@ export const publications = pgTable(
     // commercial: nenhum | afiliado | publi | recebido (+ o programa).
     commercial: text("commercial").notNull().default("nenhum"),
     affiliateProgram: text("affiliate_program"),
+    // ── P-0008/T-05 (Playbook §8.17.3; migração 0028) — campos do post que o
+    // social selling usa (RB76, RB80, RB82 a RB87). A fonte é sourceUrl; o
+    // comercial e o programa são commercial e affiliateProgram (Fase 15).
+    ferramenta: text("ferramenta"),
+    custo: text("custo"),
+    capturaEm: timestamp("captura_em", { withTimezone: true }),
+    // cta_tipo: link | convite | comenta_area | segue (uma chamada só, §5.4).
+    ctaTipo: text("cta_tipo"),
+    // dm_material: o que a DM entrega ("o link da Submagic"); sem ele, sem convite.
+    dmMaterial: text("dm_material"),
+    // dm_confirmacao: o post de confirmação da entrega (RB82, RB83).
+    dmConfirmacao: boolean("dm_confirmacao").notNull().default(false),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at")
       .defaultNow()
@@ -430,6 +449,14 @@ export const commentReplies = pgTable(
     commentUsername: text("comment_username"),
     replyText: text("reply_text"),
     status: text("status").notNull().default("replied"),
+    // ── P-0008/T-05 (RB72, RB77, RB78, RB80, RB103; migração 0028). Status
+    // novos no mesmo texto: silencio | conferir_fonte | ao_dono.
+    intencao: text("intencao"),
+    motorUsado: text("motor_usado"),
+    templateId: text("template_id"),
+    conferencia: text("conferencia"),
+    area: text("area"),
+    replyCommentId: text("reply_comment_id"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },
   (t) => [
@@ -948,3 +975,32 @@ export const publicationMetricSnapshots = pgTable(
 
 export type PublicationMetricSnapshot = typeof publicationMetricSnapshots.$inferSelect;
 export type NewPublicationMetricSnapshot = typeof publicationMetricSnapshots.$inferInsert;
+
+// ============================================================
+// P-0008/T-05 — ENSAIO DO SOCIAL SELLING (passos 4 e 6; migração 0028)
+// Com SOCIAL_SELLING_ENSAIO ligado, o robô classifica, escolhe o modelo, monta
+// a resposta, a DM e a resposta pública, confere (RB103) e grava AQUI, sem
+// publicar e sem chamar a Meta. Nunca em comment_replies nem em dm_replies
+// (o comment_id único delas bloquearia o comentário para sempre). Nada lê
+// esta tabela para decidir envio. tipo: resposta | dm | resposta_publica
+// ============================================================
+
+export const ensaioSocialSelling = pgTable(
+  "ensaio_social_selling",
+  {
+    id: text("id").primaryKey(),
+    socialAccountId: text("social_account_id").notNull(),
+    publicationId: text("publication_id"),
+    commentId: text("comment_id").notNull(),
+    tipo: text("tipo").notNull(),
+    texto: text("texto"),
+    templateId: text("template_id"),
+    intencao: text("intencao"),
+    conferencia: text("conferencia"),
+    criadoEm: timestamp("criado_em", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    index("ensaio_social_selling_comment_idx").on(t.commentId, t.tipo),
+    index("ensaio_social_selling_account_idx").on(t.socialAccountId, t.criadoEm),
+  ],
+);
