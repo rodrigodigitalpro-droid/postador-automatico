@@ -1,6 +1,6 @@
 # Fase 15 — Regras da marca para o robô (o que o loop precisa)
 
-> **Status:** plano aprovado pelo dono em 04/12/2026 ("Aprovo, pode fazer", com as recomendações das perguntas abaixo). Prioridade 1 codada e testada na branch `fase-15/regras-da-marca`; a migration 0026 e o deploy esperam o OK do dono.
+> **Status:** plano aprovado pelo dono em 04/12/2026 ("Aprovo, pode fazer", com as recomendações das perguntas abaixo). Prioridade 1 no ar em 04/12/2026 com o OK do dono ("Pode aplicar e deployar"): migration 0026 aplicada, motor na versão 20261204.1, painel no master 56a6dcf (Vercel).
 > **Origem:** Playbook de Conteúdo aprovado de @inteligenciafelix (cofre Agency Machine, §8 e §9.1) e os requisitos do painel (Fontes de Dados, blocos A1–A5 e D1–D15). O cofre é só leitura; esta fase é a ponte para o código.
 > **Diretriz do dono:** o que já existe no Postador é referência, não regra. Nada do zero: tudo entra nas tabelas, tasks e páginas que já existem.
 

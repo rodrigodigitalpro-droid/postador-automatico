@@ -25,7 +25,7 @@
 - [x] **Phase 12: Histórico e Notificações** — Histórico de publicações, métricas básicas, emails transacionais (falha, token expirado, trial expirando)
 - [x] **Phase 13: Landing Page e Deploy** — Landing page com vídeo institucional + deploy Vercel em produção (código pronto; deploy é ação manual — ver web/DEPLOY.md)
 - [ ] **Phase 14: Varredura contínua e vídeo que se entende** — em andamento: Etapas 0, 1 e 2 no ar (01–02/12/2026), Etapa 3 em andamento (3d em curso; liga só com o OK do dono nas amostras), Etapa 4 pendente
-- [ ] **Phase 15: Regras da marca para o robô** — em andamento: Prioridade 1 (M-271, M-272, M-273, migration 0026) codada na branch `fase-15/regras-da-marca`, aguardando o OK do dono para a migration e o deploy; Prioridade 2 (M-274, M-275, W-72) planejada
+- [ ] **Phase 15: Regras da marca para o robô** — em andamento: Prioridade 1 (M-271, M-272, M-273, migration 0026) no ar em 04/12/2026 (robô 20261204.1), conferência em produção pendente; Prioridade 2 (M-274, M-275, W-72) planejada
 
 ---
 
@@ -139,7 +139,7 @@ Plans:
 **Requirements**: — (itens M-271…M-275 e W-72 no `docs/MELHORIAS.md`, Ciclo "Fase 15")
 **Spec**: `.planning/phases/15-regras-da-marca-e-loop/15-ESPEC.md`
 **Etapas** (situação em 04/12/2026):
-- [ ] Prioridade 1 — retratos de 24 h e 7 d (M-271), marcas por post (M-272), rótulo de IA pela API (M-273), migration 0026 — codada e testada na branch `fase-15/regras-da-marca`; aplicar a migration e fazer o deploy com o OK do dono
+- [ ] Prioridade 1 — retratos de 24 h e 7 d (M-271), marcas por post (M-272), rótulo de IA pela API (M-273), migration 0026 — no ar em 04/12/2026 (migration aplicada, robô 20261204.1, painel na Vercel); falta a conferência dos critérios 1 a 3
 - [ ] Prioridade 2 — arquivo de parâmetros (M-274), conferência antes de publicar (M-275), ROI no `/insights` (W-72) — planejada
 **Success Criteria**:
   1. Migration 0026 registrada em `_migrations_applied`; `publication_metric_snapshots` recebendo linhas de 24 h e 7 d nas 3 redes, com `hours_after_publish` entre 24 e 30 (e entre 168 e 174)
