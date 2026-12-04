@@ -78,6 +78,11 @@ import {
 } from "../src/orchestration/refresh-token-core.js";
 import { detectCtaViolationsInText } from "../src/generation/quality-gate.js";
 import { stripSystemAppends } from "../src/publish/strip-system-appends.js";
+// P-0009/T-02 — a ponte dos tweet-reels (OR4) e a resposta própria do produtor (RB45).
+import { playbookRegimeFor } from "../src/orchestration/owner-regime.js";
+import { redeDaPonte } from "../src/brand/ponte.js";
+import { ThreadsApiClient } from "../src/publish/threads-client.js";
+import { envFlag as envFlagProdutor } from "../src/config/env.js";
 // M-227 — primeiro comentário pós-publicação (flag FIRST_COMMENT, best-effort).
 import {
   maybePostFirstComment,
@@ -580,6 +585,28 @@ export const publishApprovedRunTask = task({
         // nessas redes (risco de duplicata): marcamos 'failed' com aviso.
         const uncertainProcessing = buildUncertainProcessingSet(targetRows);
 
+        // P-0009/T-02 (Playbook §8.18.2, OR4) — a ponte dos tweet-reels do
+        // dono: com o regime playbook, o tweet-reel (semente de terceiro do
+        // radar, sem origem do produtor) só vai às redes de
+        // parametros_marca.ponte_tweet_reel.redes; a rede fora da lista fica
+        // 'skipped' com o motivo. Fora do regime, nada muda.
+        let ponteRedes: string[] | null = null;
+        if (pub.origem !== "produtor" && pub.seedType === "outlier_terceiro") {
+          try {
+            const [contaPonte] = await db
+              .select({ parametrosMarca: socialAccounts.parametrosMarca })
+              .from(socialAccounts)
+              .where(eq(socialAccounts.id, pub.socialAccountId))
+              .limit(1);
+            const pm = playbookRegimeFor(pub.userId, contaPonte?.parametrosMarca);
+            if (pm) ponteRedes = pm.ponte_tweet_reel.ligada ? pm.ponte_tweet_reel.redes : [];
+          } catch (err) {
+            logger.warn("[produtor] ponte: parametros_marca não lidos (segue como hoje)", {
+              error: err instanceof Error ? err.message : String(err),
+            });
+          }
+        }
+
         let igMediaId: string | null = null;
         let anyPublished = false;
         let igError: unknown = null;
@@ -626,6 +653,22 @@ export const publishApprovedRunTask = task({
               "publish-approved: alvo em estado INCERTO (processing de run morto) — NÃO republicado",
               { publicationId: pub.id, platform }
             );
+            continue;
+          }
+          // P-0009 (OR4) — rede fora da ponte do tweet-reel → skipped.
+          if (ponteRedes && !ponteRedes.includes(redeDaPonte(platform))) {
+            await db
+              .update(publicationTargets)
+              .set({
+                status: "skipped",
+                failureReason: `ponte do tweet-reel: ${platform} fora de ponte_tweet_reel.redes (Playbook §8.18.2, OR4)`,
+              })
+              .where(
+                and(
+                  eq(publicationTargets.publicationId, pub.id),
+                  eq(publicationTargets.platform, platform)
+                )
+              );
             continue;
           }
           // Formato não suportado pela rede → skipped (não é falha).
@@ -988,6 +1031,29 @@ export const publishApprovedRunTask = task({
 
           anyPublished = true;
           publishedPlatformList.push(platform); // M-143 — e-mail honesto
+          // P-0009/T-02 (RB45) — a resposta do próprio perfil ao texto do
+          // produtor no Threads, com PRODUTOR_THREADS_RESPOSTA (padrão off).
+          // Best-effort: falha só loga e o post segue publicado.
+          if (
+            platform === "threads" &&
+            pub.origem === "produtor" &&
+            mediaId &&
+            !semId &&
+            account &&
+            envFlagProdutor("PRODUTOR_THREADS_RESPOSTA", false)
+          ) {
+            const resposta = (pub.conferenciaMarca as { resposta_propria?: string | null } | null)?.resposta_propria;
+            if (resposta) {
+              try {
+                await new ThreadsApiClient(account.platformAccountId, decryptToken(account.accessToken)).publishReply(resposta, mediaId);
+              } catch (err) {
+                logger.warn("[produtor] resposta própria no Threads falhou (o post segue)", {
+                  publicationId: pub.id,
+                  error: err instanceof Error ? err.message : String(err),
+                });
+              }
+            }
+          }
           if (platform === "instagram") igMediaId = semId ? null : mediaId;
           // M-227 — primeiro comentário do próprio perfil (pergunta fechada).
           // Só IG feed via Meta direta (o id do Zernio não é um ig-media-id) e

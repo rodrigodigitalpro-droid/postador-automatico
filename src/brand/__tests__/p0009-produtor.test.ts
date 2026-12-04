@@ -132,3 +132,359 @@ describe("§8.18.5 — PRODUTOR_ENSAIO e as duas travas", () => {
     expect(modoEfetivo(params(), "threads_texto", "por_tras_robo")).toBe("off");
   });
 });
+
+// ── §8.18.6 — o núcleo comum ──────────────────────────────────────────────
+import { vagasDoDia, diaDaSemana, agoraBrt } from "../vagas.js";
+import { escolherPauta, PAUTAS_ETAPA_1, type Pauta } from "../pautas.js";
+import { numeroNaFonte, numerosDoTexto } from "../conferir-fonte.js";
+import { montarLegendaThreads, HONESTIDADE_DEMO } from "../legenda.js";
+import { conferirThreadsDemo, semTravessao } from "../conferencia.js";
+import { dominioOficial, motivoPaginaInutil, capturarPagina } from "../../media/page-capture.js";
+import { lerRedacao, promptThreadsDemo } from "../redacao.js";
+import { redeDaPonte } from "../ponte.js";
+
+const comThreads = (modo: "off" | "ensaio" | "publica") => {
+  const p = clone(PARAMETROS_MARCA_INICIAIS) as { produtor: Record<string, Record<string, string>> };
+  p.produtor.threads_texto.demo = modo;
+  return lerParametrosMarca(p).params!;
+};
+
+describe("vagasDoDia (RB10, RB11)", () => {
+  it("terça e quinta têm a vaga de Threads Demo às 8 h; segunda é Do zero (fora da etapa)", () => {
+    expect(diaDaSemana("2026-12-08")).toBe("ter");
+    const ter = vagasDoDia(comThreads("ensaio"), "2026-12-08");
+    expect(ter).toEqual([{ rede: "threads", formato: "threads_texto", linha: "demo", vaga: "demo", hora: "08:00", modo: "ensaio" }]);
+    expect(vagasDoDia(comThreads("ensaio"), "2026-12-10").map((v) => v.rede)).toEqual(["threads"]);
+    expect(vagasDoDia(comThreads("ensaio"), "2026-12-07")).toEqual([]);
+  });
+
+  it("formato off ⇒ 0 vagas; Notícia com noticia_ligada = false ⇒ 0 vagas", () => {
+    expect(vagasDoDia(comThreads("off"), "2026-12-08")).toEqual([]);
+    const p = clone(PARAMETROS_MARCA_INICIAIS) as Record<string, any>;
+    p.produtor.threads_texto = { demo: "ensaio", noticia: "ensaio" };
+    p.vagas_semana.threads.ter = "noticia";
+    p.v1_1.grade.threads = { demo: 1, noticia: 1, do_zero: 1, por_tras: 0, por_tras_robo: 2 };
+    const params = lerParametrosMarca(p).params!;
+    expect(vagasDoDia(params, "2026-12-08")).toEqual([]);
+  });
+
+  it("agoraBrt converte para Brasília", () => {
+    expect(agoraBrt(new Date("2026-12-08T10:00:00Z"))).toEqual({ data: "2026-12-08", hora: "07:00" });
+  });
+});
+
+describe("escolherPauta (RB01, RB09)", () => {
+  const p = (o: Partial<Pauta>): Pauta => ({ ...PAUTAS_ETAPA_1[0], ...o });
+  it("a menos usada, da linha e do formato; pausada e aguarda_grade_b nunca entram", () => {
+    const lista = [
+      p({ id: "A", usadaEm: new Date("2026-12-01") }),
+      p({ id: "B", usadaEm: null, status: "pausada" }),
+      p({ id: "C", usadaEm: null, status: "aguarda_grade_b" }),
+      p({ id: "D", usadaEm: new Date("2026-11-20") }),
+    ];
+    expect(escolherPauta(lista, { linha: "demo", formato: "threads_texto" })?.id).toBe("D");
+  });
+
+  it("a mesma ferramenta não volta em 7 dias; excluir troca de pauta", () => {
+    const lista = [p({ id: "A", ferramenta: "Google Flow" }), p({ id: "B", ferramenta: "Runway" })];
+    expect(escolherPauta(lista, { linha: "demo", formato: "threads_texto", ferramentasRecentes: ["google flow"] })?.id).toBe("B");
+    expect(escolherPauta(lista, { linha: "demo", formato: "threads_texto", excluir: ["A", "B"] })).toBeNull();
+  });
+
+  it("a carga da etapa 1 tem BP-01, BP-02 e BP-21, todas Demo com fonte oficial", () => {
+    expect(PAUTAS_ETAPA_1.map((x) => x.id)).toEqual(["BP-01", "BP-02", "BP-21"]);
+    for (const x of PAUTAS_ETAPA_1) {
+      expect(x.formatos).toContain("threads_texto");
+      expect(dominioOficial(x.fontes[0], PARAMETROS_MARCA_INICIAIS.fontes_oficiais)).toBe(true);
+    }
+  });
+});
+
+describe("numeroNaFonte (RB04, RB47)", () => {
+  it("'50 créditos' presente na página ⇒ passa; ausente ⇒ bloqueia", () => {
+    expect(numeroNaFonte("O Flow dá 50 créditos por dia?", "You get 50 credits daily").ok).toBe(true);
+    expect(numeroNaFonte("O Flow dá 50 créditos por dia?", "You get 100 credits")).toEqual({ ok: false, faltando: [50] });
+  });
+
+  it("'50' não casa '150'; '10 mil' casa '10,000'; número dentro da URL não conta", () => {
+    expect(numeroNaFonte("são 50", "plan with 150 credits").ok).toBe(false);
+    expect(numeroNaFonte("10 mil créditos", "10,000 credits per month").ok).toBe(true);
+    expect(numerosDoTexto("veja https://x.com/a/16526234 hoje")).toEqual([]);
+  });
+});
+
+describe("montarLegendaThreads (§5, RB45, LG08)", () => {
+  const base = { corpo: "O Google dá 50 créditos por dia no Flow, segundo a página. Você já usou os seus?", urlFonte: "https://support.google.com/flow/answer/16526234", fecho: "dá para gerar o B-roll do dia sem pagar." };
+
+  it("sem relação comercial: corpo, URL, honestidade, fecho e a última linha da marca por último", () => {
+    const { principal, resposta } = montarLegendaThreads(base);
+    expect(principal.split("\n\n")).toEqual([
+      base.corpo,
+      `Página oficial: ${base.urlFonte}`,
+      HONESTIDADE_DEMO,
+      "O que isso muda para o seu conteúdo: dá para gerar o B-roll do dia sem pagar.",
+      "Feito por IA. Avisado. Com fonte.",
+    ]);
+    expect(resposta).toBeNull();
+  });
+
+  it("com afiliado ativo: a 1ª linha #publi (§5.1)", () => {
+    expect(montarLegendaThreads({ ...base, afiliadoAtivo: true }).principal.startsWith("#publi · Ganho comissão")).toBe(true);
+  });
+
+  it("resposta própria ligada: o fecho sai do texto e vai na resposta (RB45)", () => {
+    const r = montarLegendaThreads({ ...base, respostaPropria: true });
+    expect(r.principal).not.toContain("O que isso muda");
+    expect(r.resposta).toBe("O que muda para o seu conteúdo: dá para gerar o B-roll do dia sem pagar.");
+    expect(r.principal.endsWith("Feito por IA. Avisado. Com fonte.")).toBe(true);
+  });
+});
+
+describe("conferência (§8.18.10)", () => {
+  const PAGINA = "Flow gives you 50 credits daily, with or without a subscription. ".repeat(5);
+  const conf = (corpo: string, extra: Partial<Parameters<typeof conferirThreadsDemo>[0]> = {}) => {
+    const leg = montarLegendaThreads({ corpo, urlFonte: "https://support.google.com/flow/answer/16526234", fecho: "dá para gerar o B-roll." });
+    return conferirThreadsDemo({
+      principal: leg.principal,
+      resposta: leg.resposta,
+      corpo,
+      urlFonte: "https://support.google.com/flow/answer/16526234",
+      textoDaPagina: PAGINA,
+      linha: "demo",
+      noticiaLigada: false,
+      commercial: "nenhum",
+      respostaPropria: false,
+      ...extra,
+    });
+  };
+
+  it("o texto certo passa", () => {
+    expect(conf("O Flow dá 50 créditos por dia, segundo a página. Você usa os seus?")).toEqual({ bloqueia: [], remonta: [], marca: [] });
+  });
+
+  it("a) Notícia desligada e post comercial sem #publi bloqueiam", () => {
+    expect(conf("O Flow dá 50 créditos?", { linha: "noticia" }).bloqueia.join()).toMatch(/RB11/);
+    expect(conf("O Flow dá 50 créditos?", { commercial: "afiliado" }).bloqueia.join()).toMatch(/RB32/);
+  });
+
+  it("RB47 número fora da página bloqueia; RB48 sensacionalismo remonta; RB49 quase-clone bloqueia", () => {
+    expect(conf("O Flow dá 80 créditos?").bloqueia.join()).toMatch(/RB47/);
+    expect(conf("O segredo que ninguém conta: 50 créditos?").remonta.join()).toMatch(/RB48/);
+    expect(conf("O Flow dá 50 créditos?", { anteriores: ["x"], quaseClone: () => "x" }).bloqueia.join()).toMatch(/RB49/);
+  });
+
+  it("RB52: o travessão é trocado por vírgula; corpo sem pergunta ou longo remonta", () => {
+    expect(semTravessao("Flow — 50 créditos")).toBe("Flow, 50 créditos");
+    expect(conf("O Flow dá 50 créditos por dia.").remonta.join()).toMatch(/pergunta/);
+    expect(conf(`${"a".repeat(210)}?`).remonta.join()).toMatch(/200/);
+  });
+
+  it("LG08: acima de 500 caracteres remonta; com a trava fechada, 'comenta FLOW' remonta", () => {
+    expect(conf(`O Flow dá 50 créditos? ${"b ".repeat(150)}?`).remonta.join()).toMatch(/LG08|200/);
+    expect(conf("Comenta FLOW: o Flow dá 50 créditos?").remonta.join()).toMatch(/trava fechada/);
+  });
+});
+
+describe("captura e redação", () => {
+  it("domínio fora de fontes_oficiais ⇒ recusa; sem destino ⇒ recusa", async () => {
+    expect(dominioOficial("https://support.google.com/flow/answer/1", ["support.google.com"])).toBe(true);
+    expect(dominioOficial("https://evil.com/support.google.com", ["support.google.com"])).toBe(false);
+    expect(dominioOficial("http://support.google.com/x", ["support.google.com"])).toBe(false);
+    expect(await capturarPagina("https://evil.com/x", { fontesOficiais: ["support.google.com"], destino: { tipo: "pasta", caminho: "." } })).toEqual({
+      ok: false,
+      motivo: "domínio fora de fontes_oficiais: https://evil.com/x",
+    });
+    expect((await capturarPagina("https://support.google.com/x", { fontesOficiais: ["support.google.com"] })).ok).toBe(false);
+  });
+
+  it("página com erro ou sem texto ⇒ null com o motivo, nunca parcial", () => {
+    expect(motivoPaginaInutil("x".repeat(500), 404)).toMatch(/404/);
+    expect(motivoPaginaInutil("Sign in", 200)).toMatch(/texto suficiente/);
+    expect(motivoPaginaInutil("conteúdo ".repeat(40), 200)).toBeNull();
+  });
+
+  it("o prompt carrega a página do dia e as regras; a resposta é lida do JSON", () => {
+    const pr = promptThreadsDemo({ pauta: PAUTAS_ETAPA_1[0], textoDaPagina: "50 credits daily", urlFonte: "https://support.google.com/flow/answer/16526234", motivoReescrita: "RB48" });
+    expect(pr).toContain("50 credits daily");
+    expect(pr).toContain("nunca travessão");
+    expect(pr).toContain("RB48");
+    expect(lerRedacao('```json\n{"corpo":"A?","fecho":"B"}\n```')).toEqual({ corpo: "A?", fecho: "B" });
+    expect(lerRedacao("não é json")).toBeNull();
+  });
+
+  it("a ponte: o Story segue a rede do feed", () => {
+    expect(redeDaPonte("instagram_story")).toBe("instagram");
+    expect(redeDaPonte("threads")).toBe("threads");
+  });
+});
+
+// ── §8.18.7 — etapa 1: o fluxo, a gravação, o gancho e a publicação ─────
+import { montarThreadsDemo } from "../produtor-threads.js";
+import { gravarPecaThreads, type ProdutorStore, type LinhaEnsaio, type PublicacaoProdutor } from "../gravar-post.js";
+import { ganchoProdutorThreads } from "../gancho-threads.js";
+
+const PAGINA_FLOW = "Manage your Google Flow credits. You get 50 credits daily, with or without a subscription. ".repeat(4);
+const capOk = async (url: string) => ({
+  ok: true as const,
+  captura: { url, urlFinal: url, capturaEm: "2026-12-08T10:00:00Z", texto: PAGINA_FLOW, arquivo: "C:/ensaio/x.png" },
+});
+const resposta = (corpo: string, fecho = "dá para gerar o B-roll do dia sem pagar.") => JSON.stringify({ corpo, fecho });
+
+describe("montarThreadsDemo", () => {
+  const base = () => ({ params: comThreads("ensaio"), pautas: PAUTAS_ETAPA_1, respostaPropria: false, capturar: capOk });
+
+  it("texto certo: 1 chamada, passa na conferência e termina na linha da marca", async () => {
+    const peca = await montarThreadsDemo({ ...base(), gerar: async () => resposta("O Flow dá 50 créditos por dia, segundo a página. Você já usou os seus?") });
+    expect(peca.bloqueado).toBe(false);
+    expect(peca.geminiChamadas).toBe(1);
+    expect(peca.pauta?.id).toBe("BP-01");
+    expect(peca.principal!.endsWith("Feito por IA. Avisado. Com fonte.")).toBe(true);
+  });
+
+  it("texto de 520 ⇒ remonta 1 vez; ainda longo ⇒ bloqueia (nunca sai cortado)", async () => {
+    let n = 0;
+    const peca = await montarThreadsDemo({
+      ...base(),
+      gerar: async () => {
+        n++;
+        return resposta(`O Flow dá 50 créditos? ${"palavra ".repeat(50)}?`);
+      },
+    });
+    expect(n).toBe(2);
+    expect(peca.bloqueado).toBe(true);
+  });
+
+  it("sem página lida ⇒ troca de pauta 1 vez; sem outra ⇒ vazio com o motivo", async () => {
+    const peca = await montarThreadsDemo({
+      ...base(),
+      capturar: async () => ({ ok: false as const, motivo: "página respondeu 404" }),
+      gerar: async () => resposta("x?"),
+    });
+    expect(peca.tentativas).toEqual(["BP-01", "BP-02"]);
+    expect(peca.bloqueado).toBe(true);
+    expect(peca.motivo).toMatch(/404/);
+    expect(peca.geminiChamadas).toBe(0);
+  });
+
+  it("página falsa sem o número ⇒ RB47, troca de pauta e 0 posts", async () => {
+    const peca = await montarThreadsDemo({
+      ...base(),
+      capturar: async (url) => ({ ok: true as const, captura: { url, urlFinal: url, capturaEm: "x", texto: "nada de números aqui ".repeat(20), arquivo: null } }),
+      gerar: async () => resposta("O Flow dá 50 créditos por dia?"),
+    });
+    expect(peca.bloqueado).toBe(true);
+    expect(peca.motivo).toMatch(/RB47/);
+    expect(peca.tentativas.length).toBe(2);
+  });
+});
+
+/** store de mentira: vagas com único, contagem de inserções. */
+function storeFalso() {
+  const ensaio: LinhaEnsaio[] = [];
+  const pubs: PublicacaoProdutor[] = [];
+  const vagas = new Map<string, { status: string; motivo?: string | null }>();
+  const store: ProdutorStore = {
+    async gravarEnsaio(l) { ensaio.push(l); },
+    async reservarVaga(v) {
+      const k = `${v.socialAccountId}|${v.rede}|${v.dataBrt}|${v.vaga}`;
+      if (vagas.has(k)) return null;
+      vagas.set(k, { status: "montando" });
+      return k;
+    },
+    async gravarPublicacao(p) { pubs.push(p); return `pub-${pubs.length}`; },
+    async marcarVaga(id, c) { vagas.set(id, { status: c.status, motivo: c.motivo }); },
+    async marcarPautaUsada() {},
+  };
+  return { store, ensaio, pubs, vagas };
+}
+
+describe("gravarPecaThreads (§8.18.5 e §8.18.6)", () => {
+  const vaga = { rede: "threads" as const, formato: "threads_texto" as const, linha: "demo" as const, vaga: "demo", hora: "08:00", modo: "ensaio" as const };
+  const conta = { socialAccountId: "ig-1", userId: DONO, autoPublishMode: "auto" };
+  const pecaOk = () => montarThreadsDemo({ params: comThreads("ensaio"), pautas: PAUTAS_ETAPA_1, respostaPropria: false, capturar: capOk, gerar: async () => resposta("O Flow dá 50 créditos por dia, segundo a página. Você já usou os seus?") });
+
+  it("ensaio: 1 linha em ensaio_produtor, 0 publicações e 0 vagas", async () => {
+    const f = storeFalso();
+    await gravarPecaThreads({ peca: await pecaOk(), modo: "ensaio", store: f.store, conta, vaga, dataBrt: "2026-12-08", scheduledFor: new Date(), duracaoMs: 1 });
+    expect(f.ensaio.length).toBe(1);
+    expect(f.pubs.length).toBe(0);
+    expect(f.vagas.size).toBe(0);
+    expect(f.ensaio[0].marcas).toMatchObject({ brand_line: "demo", seed_type: "lancamento", source_url: "https://support.google.com/flow/answer/16526234", fase_video: "sem_avatar" });
+  });
+
+  it("publica: 1 vaga = 1 post; a 2ª chamada da mesma vaga não cria nada", async () => {
+    const f = storeFalso();
+    const a = await gravarPecaThreads({ peca: await pecaOk(), modo: "publica", store: f.store, conta, vaga, dataBrt: "2026-12-08", scheduledFor: new Date(), duracaoMs: 1 });
+    const b = await gravarPecaThreads({ peca: await pecaOk(), modo: "publica", store: f.store, conta, vaga, dataBrt: "2026-12-08", scheduledFor: new Date(), duracaoMs: 1 });
+    expect(a.gravado).toBe("publicacao");
+    expect(b.gravado).toBe("vaga_tomada");
+    expect(f.pubs.length).toBe(1);
+    expect(f.pubs[0].status).toBe("approved");
+    expect(f.pubs[0].marcas).toMatchObject({ origem: "produtor" });
+  });
+
+  it("bloqueado: a vaga fica falhou com o motivo e 0 publicação", async () => {
+    const f = storeFalso();
+    const peca = await pecaOk();
+    peca.bloqueado = true;
+    peca.motivo = "RB47: número fora da página oficial (80)";
+    const r = await gravarPecaThreads({ peca, modo: "publica", store: f.store, conta, vaga, dataBrt: "2026-12-08", scheduledFor: new Date(), duracaoMs: 1 });
+    expect(r.gravado).toBe("falhou");
+    expect(f.pubs.length).toBe(0);
+    expect([...f.vagas.values()][0]).toEqual({ status: "falhou", motivo: "RB47: número fora da página oficial (80)" });
+  });
+});
+
+describe("o gancho no enqueue-threads-text (§8.18.7)", () => {
+  const params = clone(PARAMETROS_MARCA_INICIAIS) as { produtor: Record<string, Record<string, string>> };
+  params.produtor.threads_texto.demo = "ensaio";
+  const env = { VIRAL_RADAR_USER_ID: DONO, OWNER_REGIME: "playbook" };
+  const deps = (agora: string, extra: Partial<Parameters<typeof ganchoProdutorThreads>[0]> = {}) => {
+    const disparos: unknown[] = [];
+    const logs: string[] = [];
+    return {
+      disparos,
+      logs,
+      d: {
+        agora: new Date(agora),
+        env,
+        listarContas: async () => [{ id: "ig-1", userId: DONO, parametrosMarca: params }],
+        vagaExiste: async () => false,
+        disparar: async (p: unknown) => { disparos.push(p); },
+        log: (l: string) => logs.push(l),
+        ...extra,
+      },
+    };
+  };
+
+  it("terça às 07:00 BRT ⇒ 1 disparo, com a chave de idempotência da vaga", async () => {
+    const t = deps("2026-12-08T10:00:00Z");
+    expect(await ganchoProdutorThreads(t.d)).toEqual({ disparos: 1 });
+    expect(t.disparos[0]).toMatchObject({ socialAccountId: "ig-1", dataBrt: "2026-12-08", idempotencyKey: "produtor:ig-1:threads:2026-12-08:demo" });
+  });
+
+  it("segunda ⇒ 0 (vaga Do zero, fora desta etapa); terça às 05:00 ⇒ 0 (mais de 1 h antes); vaga já gravada ⇒ 0", async () => {
+    expect((await ganchoProdutorThreads(deps("2026-12-07T10:00:00Z").d)).disparos).toBe(0);
+    expect((await ganchoProdutorThreads(deps("2026-12-08T08:00:00Z").d)).disparos).toBe(0);
+    expect((await ganchoProdutorThreads(deps("2026-12-08T10:00:00Z", { vagaExiste: async () => true }).d)).disparos).toBe(0);
+  });
+
+  it("cliente ou regime x_trends ⇒ 0 disparos", async () => {
+    expect((await ganchoProdutorThreads(deps("2026-12-08T10:00:00Z", { listarContas: async () => [{ id: "c", userId: "cliente", parametrosMarca: params }] }).d)).disparos).toBe(0);
+    expect((await ganchoProdutorThreads(deps("2026-12-08T10:00:00Z", { env: { VIRAL_RADAR_USER_ID: DONO } }).d)).disparos).toBe(0);
+  });
+
+  it("falha do gancho (consulta, trigger) ⇒ 1 linha [produtor] no log, 0 disparos, nunca lança", async () => {
+    const t = deps("2026-12-08T10:00:00Z", { listarContas: async () => { throw new Error("banco fora"); } });
+    expect(await ganchoProdutorThreads(t.d)).toEqual({ disparos: 0 });
+    expect(t.logs).toEqual(["[produtor] gancho do Threads falhou, o run segue: banco fora"]);
+    const u = deps("2026-12-08T10:00:00Z", { disparar: async () => { throw new Error("trigger falhou"); } });
+    expect((await ganchoProdutorThreads(u.d)).disparos).toBe(0);
+    expect(u.logs[0]).toMatch(/^\[produtor\]/);
+  });
+
+  it("parametros_marca recusado pelo Zod ⇒ 0 disparos, sem lançar", async () => {
+    const t = deps("2026-12-08T10:00:00Z", { listarContas: async () => [{ id: "ig-1", userId: DONO, parametrosMarca: { produtor: "x" } }] });
+    expect((await ganchoProdutorThreads(t.d)).disparos).toBe(0);
+  });
+});

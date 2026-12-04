@@ -88,6 +88,8 @@ export interface PublishablePublication {
   hasAiAvatar?: boolean | null;
   /** M-276 — tipo da semente (outlier_terceiro = vídeo de terceiro do radar). */
   seedType?: string | null;
+  /** P-0009 — 'produtor' para o post do produtor do Playbook. */
+  origem?: string | null;
   /**
    * M-204 — variante do reel cortada em 59s com a CTA queimada, gerada na
    * montagem quando o reel passa dos 60s. Presente = é ELA que vai pro Story;

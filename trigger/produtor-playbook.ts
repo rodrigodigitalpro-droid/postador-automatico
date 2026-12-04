@@ -1,0 +1,186 @@
+// trigger/produtor-playbook.ts
+//
+// P-0009/T-02 — o PRODUTOR do Playbook de @inteligenciafelix (§8.18.6), etapa 1:
+// Threads em texto da linha Demo (§8.18.7).
+//
+// `task` comum (NÃO schedules.task): zero relógio novo. Quem dispara é o gancho
+// no começo do `enqueue-threads-text`. Só para a conta do dono, com o regime
+// `playbook` e `parametros_marca` válido; o modo (ensaio ou publica) vem das
+// duas travas da §8.18.5 (PRODUTOR_ENSAIO e produtor.threads_texto.demo).
+//
+// Captura: a página oficial no Chrome da máquina do Trigger.dev; em ensaio de
+// produção, o print vai ao R2 sob o prefixo `ensaio/`. A Meta NUNCA é chamada
+// aqui: quem publica é o publish-approved, só com a publicação gravada.
+import { task, logger } from "@trigger.dev/sdk";
+import { randomUUID } from "node:crypto";
+import { and, desc, eq, gte, isNotNull } from "drizzle-orm";
+import { db } from "../src/db/client.js";
+import {
+  brandPautas,
+  ensaioProdutor,
+  produtorVagas,
+  publications,
+  socialAccounts,
+} from "../src/db/schema.js";
+import { playbookRegimeFor, modoEfetivo } from "../src/orchestration/owner-regime.js";
+import { montarThreadsDemo } from "../src/brand/produtor-threads.js";
+import { gravarPecaThreads, type ProdutorStore } from "../src/brand/gravar-post.js";
+import type { VagaDoDia } from "../src/brand/vagas.js";
+import type { Pauta } from "../src/brand/pautas.js";
+import { capturarPagina } from "../src/media/page-capture.js";
+import { geradorGemini } from "../src/brand/redacao.js";
+import { uploadToR2 } from "../src/r2-client.js";
+import { findNearClonedWinner } from "../src/intelligence/threads-performance.js";
+import { envFlag } from "../src/config/env.js";
+
+export interface ProdutorPayload {
+  socialAccountId: string;
+  vaga: VagaDoDia;
+  dataBrt: string;
+}
+
+/** O store em produção (Drizzle). */
+export const storeProdutor: ProdutorStore = {
+  async gravarEnsaio(l) {
+    await db.insert(ensaioProdutor).values({ id: randomUUID(), ...l });
+  },
+  async reservarVaga(v) {
+    const rows = await db
+      .insert(produtorVagas)
+      .values({ id: randomUUID(), ...v, status: "montando" })
+      .onConflictDoNothing()
+      .returning({ id: produtorVagas.id });
+    return rows[0]?.id ?? null;
+  },
+  async gravarPublicacao(p) {
+    const id = randomUUID();
+    const m = p.marcas as Record<string, string | null>;
+    await db.insert(publications).values({
+      id,
+      userId: p.userId,
+      socialAccountId: p.socialAccountId,
+      format: "text",
+      caption: p.caption,
+      hashtags: null,
+      status: p.status,
+      scheduledFor: p.scheduledFor,
+      targetPlatforms: JSON.stringify(["threads"]),
+      origem: "produtor",
+      pautaId: p.pautaId,
+      brandLine: "demo",
+      seedType: m.seed_type ?? null,
+      seedUrl: p.seedUrl,
+      sourceUrl: p.sourceUrl,
+      ferramenta: p.ferramenta,
+      hasAiAvatar: false,
+      commercial: "nenhum",
+      faseVideo: "sem_avatar",
+      vozLigada: false,
+      capturas: p.capturas,
+      conferenciaMarca: p.conferencia,
+      qualityNotes: "[produtor] Threads Demo (P-0009, etapa 1)",
+    });
+    return id;
+  },
+  async marcarVaga(id, campos) {
+    await db.update(produtorVagas).set(campos).where(eq(produtorVagas.id, id));
+  },
+  async marcarPautaUsada(pautaId) {
+    await db.update(brandPautas).set({ usadaEm: new Date() }).where(eq(brandPautas.id, pautaId));
+  },
+};
+
+/** A hora da vaga (HH:MM em Brasília) no dia dataBrt → instante UTC. */
+export function instanteDaVaga(dataBrt: string, hora: string): Date {
+  // Brasília sem horário de verão: UTC-3.
+  return new Date(`${dataBrt}T${hora}:00-03:00`);
+}
+
+export const produtorPlaybook = task({
+  id: "produtor-playbook",
+  queue: { concurrencyLimit: 1 },
+  maxDuration: 900,
+  run: async (payload: ProdutorPayload) => {
+    const inicio = Date.now();
+    const [conta] = await db
+      .select()
+      .from(socialAccounts)
+      .where(eq(socialAccounts.id, payload.socialAccountId))
+      .limit(1);
+    if (!conta) return { ok: false, motivo: "conta não encontrada" };
+    const params = playbookRegimeFor(conta.userId, conta.parametrosMarca);
+    if (!params) return { ok: false, motivo: "fora do regime playbook ou parametros_marca inválido" };
+    const modo = modoEfetivo(params, "threads_texto", "demo");
+    if (modo === "off") return { ok: false, motivo: "produtor.threads_texto.demo = off" };
+
+    const pautasDb = await db.select().from(brandPautas);
+    const pautas: Pauta[] = pautasDb.map((p) => ({
+      id: p.id,
+      linha: p.linha,
+      formatos: Array.isArray(p.formatos) ? (p.formatos as string[]) : [],
+      molde: p.molde,
+      gancho: p.gancho,
+      sementeTipo: p.sementeTipo,
+      sementeUrl: p.sementeUrl,
+      fontes: Array.isArray(p.fontes) ? (p.fontes as string[]) : [],
+      ferramenta: p.ferramenta,
+      textoThreads: p.textoThreads,
+      fecho: p.fecho,
+      status: p.status,
+      usadaEm: p.usadaEm,
+    }));
+    // sem repetir a ferramenta dos últimos 7 dias
+    const semana = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+    const recentes = await db
+      .select({ f: publications.ferramenta, c: publications.caption })
+      .from(publications)
+      .where(
+        and(
+          eq(publications.socialAccountId, conta.id),
+          eq(publications.origem, "produtor"),
+          gte(publications.createdAt, semana),
+          isNotNull(publications.caption)
+        )
+      )
+      .orderBy(desc(publications.createdAt))
+      .limit(30);
+
+    const prefixo = modo === "ensaio" ? `ensaio/${payload.dataBrt}` : `produtor/${payload.dataBrt}`;
+    const peca = await montarThreadsDemo({
+      params,
+      pautas,
+      ferramentasRecentes: recentes.map((r) => r.f ?? "").filter(Boolean),
+      respostaPropria: envFlag("PRODUTOR_THREADS_RESPOSTA", false),
+      capturar: (url, pauta) =>
+        capturarPagina(url, {
+          fontesOficiais: params.fontes_oficiais,
+          destino: { tipo: "r2", enviar: (chave, png) => uploadToR2(`${prefixo}/${chave}`, png, "image/png") },
+          nomeArquivo: `${pauta.id}-${Date.now()}.png`,
+        }),
+      gerar: geradorGemini(),
+      anteriores: recentes.map((r) => r.c ?? ""),
+      quaseClone: (t, ant) => findNearClonedWinner(t, [...ant]),
+    });
+
+    const r = await gravarPecaThreads({
+      peca,
+      modo,
+      store: storeProdutor,
+      conta: { socialAccountId: conta.id, userId: conta.userId, autoPublishMode: conta.autoPublishMode },
+      vaga: payload.vaga,
+      dataBrt: payload.dataBrt,
+      scheduledFor: instanteDaVaga(payload.dataBrt, payload.vaga.hora),
+      duracaoMs: Date.now() - inicio,
+    });
+    logger.info("[produtor] Threads Demo", {
+      socialAccountId: conta.id,
+      modo,
+      gravado: r.gravado,
+      pauta: peca.pauta?.id,
+      bloqueado: peca.bloqueado,
+      motivo: peca.motivo,
+      geminiChamadas: peca.geminiChamadas,
+    });
+    return { ok: !peca.bloqueado, modo, gravado: r.gravado, pauta: peca.pauta?.id ?? null, motivo: peca.motivo };
+  },
+});

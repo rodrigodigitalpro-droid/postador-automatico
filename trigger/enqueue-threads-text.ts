@@ -31,6 +31,11 @@ import {
   hasHardSlop,
 } from "../src/generation/anti-slop-guard.js";
 import { buildPublicationRow } from "../src/orchestration/publication-row.js";
+// P-0009/T-02 (Playbook §8.18.7) — o gancho do produtor, sem relógio novo.
+import { ganchoProdutorThreads } from "../src/brand/gancho-threads.js";
+import { produtorPlaybook } from "./produtor-playbook.js";
+import { produtorVagas } from "../src/db/schema.js";
+import { radarOwnerId } from "../src/orchestration/x-trends-only.js";
 import {
   resolveThreadsTextIntervalHours,
   isThreadsTextDue,
@@ -79,6 +84,53 @@ export const enqueueThreadsTextTask = schedules.task({
   maxDuration: 900,
   run: async () => {
     const runStartMs = Date.now();
+
+    // P-0009/T-02 (Playbook §8.18.7) — O GANCHO DO PRODUTOR vem ANTES da
+    // janela, da saída sem cadência e do pulo da conta sem cadência: a vaga
+    // de Threads Demo (terça e quinta, 8 h) dispara a task produtor-playbook
+    // até 1 h antes. Só a conta do dono, com OWNER_REGIME=playbook e
+    // parametros_marca válido. NUNCA interrompe o run: dentro do gancho, toda
+    // falha vira 1 linha [produtor] no log.
+    try {
+      await ganchoProdutorThreads({
+        agora: new Date(),
+        async listarContas() {
+          const dono = radarOwnerId();
+          if (!dono) return [];
+          return db
+            .select({ id: socialAccounts.id, userId: socialAccounts.userId, parametrosMarca: socialAccounts.parametrosMarca })
+            .from(socialAccounts)
+            .where(
+              and(
+                eq(socialAccounts.userId, dono),
+                eq(socialAccounts.platform, "instagram"),
+                eq(socialAccounts.isActive, true)
+              )
+            );
+        },
+        async vagaExiste(socialAccountId, rede, dataBrt, vaga) {
+          const [v] = await db
+            .select({ id: produtorVagas.id })
+            .from(produtorVagas)
+            .where(
+              and(
+                eq(produtorVagas.socialAccountId, socialAccountId),
+                eq(produtorVagas.rede, rede),
+                eq(produtorVagas.dataBrt, dataBrt),
+                eq(produtorVagas.vaga, vaga)
+              )
+            )
+            .limit(1);
+          return Boolean(v);
+        },
+        async disparar({ idempotencyKey, ...payload }) {
+          await produtorPlaybook.trigger(payload, { idempotencyKey });
+        },
+        log: (linha) => logger.warn(linha),
+      });
+    } catch (err) {
+      logger.warn(`[produtor] gancho falhou fora do esperado, o run segue: ${err instanceof Error ? err.message : String(err)}`);
+    }
     // Passos opcionais da escada só rodam com folga de relógio (review):
     // conserto (2 chamadas) até 8min de run; fresca (2 chamadas) até 6min.
     const elapsedMs = () => Date.now() - runStartMs;

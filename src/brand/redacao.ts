@@ -1,0 +1,91 @@
+/**
+ * redacao — P-0009/T-02 (Playbook §8.18.6, §4.3, §2.6, GA1 a GA6, §8.8): o
+ * texto do post, em 1 chamada ao Gemini no plano grátis, com um prompt curto
+ * feito das regras. Sem juiz de IA: quem decide é a conferência determinística.
+ * No máximo 1 reescrita, com o motivo da conferência.
+ *
+ * O texto da página oficial lida no dia vai no prompt: o modelo só pode usar
+ * número e plano que estejam lá (RB04, RB47).
+ */
+import { GoogleGenerativeAI } from "@google/generative-ai";
+import { withModelFallback, GEMINI_PRIMARY_MODEL } from "../generation/model-fallback.js";
+import type { Pauta } from "./pautas.js";
+
+export interface Redacao {
+  corpo: string;
+  fecho: string;
+}
+
+const MOLDES: Record<string, string> = {
+  "G-Resultado": "resultado + ferramenta + custo real (o que a página mostra)",
+  "G-Pergunta": "pergunta com o nome da ferramenta",
+  "G-Limite": "o que a página oficial mostra sobre o limite do plano grátis",
+  "G-Lista": "número + o que é + para quem",
+};
+
+/** O prompt da redação do Threads Demo. PURO. */
+export function promptThreadsDemo(input: {
+  pauta: Pauta;
+  textoDaPagina: string;
+  urlFonte: string;
+  motivoReescrita?: string | null;
+}): string {
+  const p = input.pauta;
+  const molde = MOLDES[p.molde ?? ""] ?? MOLDES["G-Resultado"];
+  const pagina = input.textoDaPagina.replace(/\s+/g, " ").slice(0, 6000);
+  return [
+    "Você escreve UM texto curto para o Threads do perfil @inteligenciafelix (IA para quem cria conteúdo).",
+    "Português do Brasil, frases curtas, tom direto e honesto, sem exagero.",
+    `Pauta: ${p.gancho ?? p.id}. Ferramenta: ${p.ferramenta ?? "(a da página)"}.`,
+    `Molde do gancho: ${molde}.`,
+    p.textoThreads ? `Referência de formato (não copie; use só o que a página confirma): ${p.textoThreads}` : "",
+    `Página oficial lida hoje (${input.urlFonte}):`,
+    `"""${pagina}"""`,
+    "Regras:",
+    "- corpo com UMA ideia, menos de 180 caracteres, terminando em pergunta (ponto de interrogação no fim);",
+    "- todo número e todo nome de plano TEM de estar escrito na página acima; sem número na página, não use número;",
+    "- diga 'segundo a página' ou 'pela página oficial' quando citar o que a ferramenta oferece;",
+    "- nunca 'testei', 'usei', 'na minha experiência', 'segredo', promessa de dinheiro, caixa alta de manchete;",
+    "- nunca travessão; use ponto ou vírgula;",
+    "- nunca peça para comentar uma palavra nem prometa mandar nada por direct;",
+    "- o fecho responde 'o que isso muda para o seu conteúdo' em uma frase concreta, sem número novo.",
+    input.motivoReescrita ? `A versão anterior foi recusada por: ${input.motivoReescrita}. Corrija isso.` : "",
+    'Responda SÓ com JSON: {"corpo": "...", "fecho": "..."}',
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+/** Lê o JSON da resposta. null se não veio o formato. PURO. */
+export function lerRedacao(raw: string): Redacao | null {
+  const limpo = raw.trim().replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/, "");
+  const ini = limpo.indexOf("{");
+  const fim = limpo.lastIndexOf("}");
+  if (ini < 0 || fim <= ini) return null;
+  try {
+    const o = JSON.parse(limpo.slice(ini, fim + 1)) as { corpo?: unknown; fecho?: unknown };
+    if (typeof o.corpo !== "string" || typeof o.fecho !== "string") return null;
+    const corpo = o.corpo.trim();
+    const fecho = o.fecho.trim();
+    return corpo && fecho ? { corpo, fecho } : null;
+  } catch {
+    return null;
+  }
+}
+
+export type Gerador = (prompt: string) => Promise<string>;
+
+/** O gerador real: Gemini no plano grátis, com o fallback de modelo da casa. */
+export function geradorGemini(apiKey: string | undefined = process.env.GEMINI_API_KEY): Gerador {
+  return async (prompt) => {
+    if (!apiKey) throw new Error("GEMINI_API_KEY ausente");
+    return withModelFallback(async (modelName) => {
+      const model = new GoogleGenerativeAI(apiKey).getGenerativeModel({
+        model: modelName,
+        generationConfig: { temperature: 0.6, responseMimeType: "application/json" },
+      });
+      const res = await model.generateContent(prompt);
+      return res.response.text();
+    }, GEMINI_PRIMARY_MODEL);
+  };
+}

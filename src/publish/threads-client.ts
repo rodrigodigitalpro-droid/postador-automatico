@@ -98,6 +98,33 @@ export class ThreadsApiClient {
     return this.publishContainer(containerId);
   }
 
+  /**
+   * P-0009/T-02 (Playbook §8.18.7, RB45, LG08) — o texto do produtor sai
+   * INTEIRO: sem fitThreadsText (que corta o fim com "…" e apagaria a última
+   * linha "Feito por IA. Avisado. Com fonte."). Acima de 500 caracteres, lança
+   * e nada sai (a conferência já remonta ou bloqueia antes).
+   */
+  async publishTextExato(text: string): Promise<string> {
+    if (text.length > 500) {
+      throw new Error(`Threads: texto do produtor com ${text.length} caracteres (teto 500); não publicado`);
+    }
+    const containerId = await this.createContainer({ media_type: "TEXT", text });
+    return this.publishContainer(containerId);
+  }
+
+  /**
+   * P-0009/T-02 (RB45) — a resposta do próprio perfil ao post: container TEXT
+   * com reply_to_id. Best-effort no chamador (falha não muda o post).
+   */
+  async publishReply(text: string, replyToId: string): Promise<string> {
+    const containerId = await this.createContainer({
+      media_type: "TEXT",
+      text: fitThreadsText(text),
+      reply_to_id: replyToId,
+    });
+    return this.publishContainer(containerId);
+  }
+
   /** Post com UMA imagem + texto. */
   async publishImage(imageUrl: string, text: string): Promise<string> {
     const containerId = await this.createLabeledContainer({

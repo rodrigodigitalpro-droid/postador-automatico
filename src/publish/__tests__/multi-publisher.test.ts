@@ -9,6 +9,8 @@ const threadsMocks = vi.hoisted(() => ({
   publishImage: vi.fn(async () => "th-image"),
   publishVideo: vi.fn(async () => "th-video"),
   publishText: vi.fn(async () => "th-text"),
+  // P-0009/T-02 — o texto do produtor sai inteiro.
+  publishTextExato: vi.fn(async (_t: string) => "th-exato"),
   // Fase 15 (M-273) — rótulo de IA (o dispatcher liga/desliga e lê o resultado).
   setAiLabel: vi.fn(),
   aiLabelSent: null as boolean | null,
@@ -267,5 +269,53 @@ describe("publishToPlatform — plataformas sem automação", () => {
         publishToPlatform(p, pub({ format: "reel", mediaUrl: "v.mp4" }), account)
       ).rejects.toBeInstanceOf(PlatformUnavailableError);
     }
+  });
+});
+
+
+// ── P-0009/T-02 (Playbook §8.18.7, RB45, LG08) — o Threads do produtor ────
+describe("publishToPlatform — Threads do produtor sai inteiro", () => {
+  const conta = { platformAccountId: "th-1", accessToken: "tok", refreshToken: null };
+  const LINHA = "Feito por IA. Avisado. Com fonte.";
+  const texto = `O Flow dá 50 créditos por dia, segundo a página. Você já usou os seus?
+
+Página oficial: https://support.google.com/flow/answer/16526234
+
+O que a página oficial mostra; não testei à mão.
+
+${LINHA}`;
+  beforeEach(() => vi.clearAllMocks());
+
+  it("origem produtor + texto: a legenda inteira, sem buildThreadsCaption, com a última linha por último", async () => {
+    const id = await publishToPlatform(
+      "threads",
+      { id: "p1", format: "text", caption: texto, hashtags: null, mediaUrl: null, mediaUrls: null, origem: "produtor" },
+      conta
+    );
+    expect(id).toBe("th-exato");
+    expect(threadsMocks.publishTextExato).toHaveBeenCalledWith(texto);
+    expect(threadsMocks.publishText).not.toHaveBeenCalled();
+    expect((threadsMocks.publishTextExato.mock.calls[0][0] as string).endsWith(LINHA)).toBe(true);
+  });
+
+  it("acima de 500: o alvo falha e nada sai", async () => {
+    await expect(
+      publishToPlatform(
+        "threads",
+        { id: "p2", format: "text", caption: "a".repeat(510), hashtags: null, mediaUrl: null, mediaUrls: null, origem: "produtor" },
+        conta
+      )
+    ).rejects.toThrow(/500/);
+    expect(threadsMocks.publishTextExato).not.toHaveBeenCalled();
+  });
+
+  it("post de cliente (sem origem): segue em buildThreadsCaption + publishText", async () => {
+    await publishToPlatform(
+      "threads",
+      { id: "p3", format: "text", caption: "texto do cliente", hashtags: null, mediaUrl: null, mediaUrls: null },
+      conta
+    );
+    expect(threadsMocks.publishText).toHaveBeenCalled();
+    expect(threadsMocks.publishTextExato).not.toHaveBeenCalled();
   });
 });

@@ -220,6 +220,18 @@ export async function publishToPlatform(
         if (report) report.aiLabelSent = client.aiLabelSent;
         return id;
       };
+      // P-0009/T-02 (Playbook §8.18.7) — o texto do produtor sai INTEIRO, sem
+      // buildThreadsCaption (que corta o miolo e leva o link para o fim) e sem
+      // fitThreadsText (que corta o fim). Acima de 500: o alvo falha e nada sai.
+      if (pub.origem === "produtor" && pub.format === "text") {
+        const texto = (pub.caption ?? "").trim();
+        if (texto.length > 500) {
+          throw new PlatformUnavailableError(
+            `texto do produtor com ${texto.length} caracteres passa do teto de 500 do Threads; nada foi publicado`
+          );
+        }
+        return done(await client.publishTextExato(texto));
+      }
       // Threads é TEXT-FIRST: legenda ENXUTA (hook + CTA, sem o bloco de
       // hashtags do IG), não o cross-post cru. Ver buildThreadsCaption.
       const threadsCaption = buildThreadsCaption(pub.caption, pub.hashtags);
