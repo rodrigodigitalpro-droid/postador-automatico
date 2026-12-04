@@ -5,6 +5,7 @@
  *
  * Funções PURAS ou com dependências injetadas, para testar sem banco nem Meta.
  */
+import { matchesKeyword } from "./comment-dm.js";
 
 /**
  * D1 — comentário com QUALQUER linha em dm_replies (enviando, sent, failed,
@@ -187,4 +188,25 @@ export function corteDaReservaIncerta(agora: Date): Date {
  */
 export function contaNoTeto(r: ResultadoDm): boolean {
   return r.tipo === "enviado" || r.tipo === "falhou";
+}
+
+// ── D10 — resposta pública dupla ──────────────────────────────────────────
+
+
+/**
+ * D10 — o `reply-comments` roda dentro do `comment-dm` e não olhava a
+ * dm_replies nem a dm_keyword: quem comentava a palavra recebia a resposta
+ * do comment-dm E outra do reply-comments. Tira da resposta pública (sem
+ * gravar nada) o comentário que casa a `dm_keyword` do post ou que já tem
+ * linha em dm_replies. Roda ANTES da classificação/geração da resposta.
+ */
+export function semComentarioDoFunilDm<T extends { id: string; text: string | null | undefined }>(
+  comentarios: readonly T[],
+  dmKeyword: string | null | undefined,
+  idsComLinhaDm: Iterable<string>
+): T[] {
+  const doFunil = new Set(idsComLinhaDm);
+  return comentarios.filter(
+    (c) => !doFunil.has(c.id) && !(dmKeyword && matchesKeyword(c.text, dmKeyword))
+  );
 }

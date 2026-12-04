@@ -208,3 +208,33 @@ describe("D6 — o teto por execução conta tentativas", () => {
     expect(contaNoTeto({ tipo: "permissao", metaCode: 200, metaSubcode: null, gravado: true })).toBe(false);
   });
 });
+
+import { semComentarioDoFunilDm } from "../dm-dispatch.js";
+
+describe("D10 — sem resposta pública dupla", () => {
+  it("(f) 'LINK' num post com dm_keyword LINK: 0 respostas do reply-comments", () => {
+    const comentarios = [
+      { id: "c1", text: "LINK" },
+      { id: "c2", text: "quero o link por favor" },
+      { id: "c3", text: "que ferramenta incrível" },
+    ];
+    expect(semComentarioDoFunilDm(comentarios, "LINK", []).map((c) => c.id)).toEqual(["c3"]);
+  });
+
+  it("comentário com linha na dm_replies também sai, mesmo sem a palavra", () => {
+    const comentarios = [
+      { id: "c1", text: "valeu!" },
+      { id: "c2", text: "show" },
+    ];
+    expect(semComentarioDoFunilDm(comentarios, "LINK", ["c1"]).map((c) => c.id)).toEqual(["c2"]);
+  });
+
+  it("post sem dm_keyword: só a dm_replies pesa ('linkedin' nunca casa 'link')", () => {
+    const comentarios = [
+      { id: "c1", text: "LINK" },
+      { id: "c2", text: "me acha no linkedin" },
+    ];
+    expect(semComentarioDoFunilDm(comentarios, null, []).map((c) => c.id)).toEqual(["c1", "c2"]);
+    expect(semComentarioDoFunilDm(comentarios, "LINK", []).map((c) => c.id)).toEqual(["c2"]);
+  });
+});

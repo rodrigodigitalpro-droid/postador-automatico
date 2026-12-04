@@ -7,7 +7,10 @@ import {
   publications,
   socialAccounts,
   commentReplies,
+  dmReplies,
 } from "../src/db/schema.js";
+// P-0008/T-04 (D10) — não responder em público o comentário do funil DM.
+import { semComentarioDoFunilDm } from "../src/engagement/dm-dispatch.js";
 import { decryptToken } from "../src/crypto/token-crypto.js";
 import { loadActiveStrategy } from "../src/orchestration/strategy-loader.js";
 import {
@@ -112,6 +115,8 @@ export async function runReplyComments(opts?: {
           id: publications.id,
           caption: publications.caption,
           platformMediaId: publications.platformMediaId,
+          // P-0008/T-04 (D10) — a palavra do funil comentário→DM do post.
+          dmKeyword: publications.dmKeyword,
         })
         .from(publications)
         .where(
@@ -167,8 +172,22 @@ export async function runReplyComments(opts?: {
           throw err;
         }
 
-        const candidates = comments.filter((c) =>
+        const elegiveis = comments.filter((c) =>
           shouldReplyToComment(c, account.platformUsername)
+        );
+        if (elegiveis.length === 0) continue;
+
+        // P-0008/T-04 (D10) — o comentário do funil DM (casa a dm_keyword do
+        // post ou já tem linha em dm_replies) é do comment-dm: pula sem gravar,
+        // ANTES de gerar resposta. Sem isto saíam duas respostas públicas.
+        const comLinhaDm = await db
+          .select({ commentId: dmReplies.commentId })
+          .from(dmReplies)
+          .where(inArray(dmReplies.commentId, elegiveis.map((c) => c.id)));
+        const candidates = semComentarioDoFunilDm(
+          elegiveis,
+          pub.dmKeyword,
+          comLinhaDm.map((r) => r.commentId)
         );
         if (candidates.length === 0) continue;
 
