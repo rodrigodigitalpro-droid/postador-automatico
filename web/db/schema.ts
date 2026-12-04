@@ -199,6 +199,10 @@ export const socialAccounts = pgTable(
     // papeis_lidos_em, desligado_em...). NULL = comportamento de hoje.
     // Lido e validado por src/engagement/social-selling-config.ts.
     socialSelling: jsonb('social_selling'),
+    // ── P-0009/T-02 (Playbook §8.18.3; migração 0029) — o bloco de parâmetros
+    // da marca (§8.10 + bloco do produtor). NULL = o robô como hoje. Lido e
+    // validado por src/brand/parametros-marca.ts.
+    parametrosMarca: jsonb('parametros_marca'),
     // ── M-119c #radar-no-piloto — reels do radar no piloto automático ──
     // Quando true, no dia em que o rodízio escolhe reel e existe candidato 'new'
     // do Radar de Virais (M-111) com vídeo BAIXÁVEL, o motor monta o tweet-reel
@@ -354,6 +358,18 @@ export const publications = pgTable(
     dmMaterial: text('dm_material'),
     // dm_confirmacao: o post de confirmação da entrega (RB82, RB83).
     dmConfirmacao: boolean('dm_confirmacao').notNull().default(false),
+    // ── P-0009/T-02 (Playbook §8.18.4; migração 0029) — marcas do produtor.
+    // origem: 'produtor' ou nulo (manual, tweet-reel e geradores antigos).
+    origem: text('origem'),
+    pautaId: text('pauta_id'),
+    capturas: jsonb('capturas'),
+    conferenciaMarca: jsonb('conferencia_marca'),
+    marcasVideo: jsonb('marcas_video'),
+    marcasImagem: jsonb('marcas_imagem'),
+    faseVideo: text('fase_video'),
+    vozLigada: boolean('voz_ligada'),
+    vozId: text('voz_id'),
+    aiLabelRequired: boolean('ai_label_required').notNull().default(false),
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at')
       .defaultNow()
@@ -1348,3 +1364,92 @@ export const ensaioSocialSelling = pgTable(
     index('ensaio_social_selling_account_idx').on(t.socialAccountId, t.criadoEm),
   ],
 );
+
+// ============================================================
+// P-0009/T-02 — O PRODUTOR DO PLAYBOOK (§8.18.3 a §8.18.5; migração 0029)
+// ============================================================
+
+/** Uma vaga, um post (único em conta + rede + data + vaga). */
+export const produtorVagas = pgTable(
+  'produtor_vagas',
+  {
+    id: text('id').primaryKey(),
+    socialAccountId: text('social_account_id').notNull(),
+    rede: text('rede').notNull(),
+    dataBrt: text('data_brt').notNull(),
+    vaga: text('vaga').notNull(),
+    /** reservada | montando | pronta | falhou */
+    status: text('status').notNull(),
+    publicationId: text('publication_id'),
+    motivo: text('motivo'),
+    criadoEm: timestamp('criado_em', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [
+    uniqueIndex('produtor_vagas_conta_rede_data_vaga_idx').on(
+      t.socialAccountId,
+      t.rede,
+      t.dataBrt,
+      t.vaga,
+    ),
+  ],
+);
+
+/** O Banco de Pautas legível pelo robô. */
+export const brandPautas = pgTable('brand_pautas', {
+  id: text('id').primaryKey(),
+  linha: text('linha').notNull(),
+  formatos: jsonb('formatos').notNull(),
+  molde: text('molde'),
+  gancho: text('gancho'),
+  sementeTipo: text('semente_tipo'),
+  sementeUrl: text('semente_url'),
+  fontes: jsonb('fontes'),
+  ferramenta: text('ferramenta'),
+  textoThreads: text('texto_threads'),
+  fecho: text('fecho'),
+  /** ativa | pausada | aguarda_grade_b */
+  status: text('status').notNull().default('ativa'),
+  usadaEm: timestamp('usada_em', { withTimezone: true }),
+  criadoEm: timestamp('criado_em', { withTimezone: true }).defaultNow().notNull(),
+});
+
+/** O ensaio do produtor (§8.18.5). Nada lê esta tabela para decidir publicação. */
+export const ensaioProdutor = pgTable(
+  'ensaio_produtor',
+  {
+    id: text('id').primaryKey(),
+    socialAccountId: text('social_account_id').notNull(),
+    etapa: integer('etapa').notNull(),
+    rede: text('rede').notNull(),
+    formato: text('formato').notNull(),
+    linha: text('linha').notNull(),
+    molde: text('molde'),
+    pautaId: text('pauta_id'),
+    vagaData: text('vaga_data'),
+    texto: text('texto'),
+    legenda: text('legenda'),
+    slides: jsonb('slides'),
+    mediaCaminhos: jsonb('media_caminhos'),
+    marcas: jsonb('marcas'),
+    conferencia: jsonb('conferencia'),
+    bloqueado: boolean('bloqueado').notNull().default(false),
+    motivo: text('motivo'),
+    geminiChamadas: integer('gemini_chamadas').notNull().default(0),
+    duracaoMs: integer('duracao_ms'),
+    criadoEm: timestamp('criado_em', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [index('ensaio_produtor_conta_idx').on(t.socialAccountId, t.criadoEm)],
+);
+
+/** RB65 — toda mudança de parâmetro da marca. */
+export const parametrosMarcaHistorico = pgTable('parametros_marca_historico', {
+  id: text('id').primaryKey(),
+  socialAccountId: text('social_account_id').notNull(),
+  chave: text('chave').notNull(),
+  antes: jsonb('antes'),
+  depois: jsonb('depois'),
+  regra: text('regra'),
+  numero: text('numero'),
+  quem: text('quem').notNull(),
+  criadoEm: timestamp('criado_em', { withTimezone: true }).defaultNow().notNull(),
+});
