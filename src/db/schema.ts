@@ -441,7 +441,9 @@ export const commentReplies = pgTable(
 // M-114 #comment-to-DM — idempotência do funil comentário→direct (espelha web).
 // O motor LÊ (comentários já atendidos) e ESCREVE (sent/failed). Mesmo padrão do
 // comment_replies: uniqueIndex em commentId trava 1 DM por comentário.
-// status: 'sent' (link enviado no direct) | 'failed' (fail_reason preenchido).
+// status: 'enviando' (reserva gravada ANTES do envio, P-0008 D2/D9) | 'sent'
+// (link enviado no direct) | 'failed' (fail_reason preenchido) | 'incerto'
+// (reserva 'enviando' com mais de 1 h: nunca reenvia).
 export const dmReplies = pgTable(
   "dm_replies",
   {
@@ -451,9 +453,30 @@ export const dmReplies = pgTable(
     userId: text("user_id").notNull(),
     status: text("status").notNull(),
     failReason: text("fail_reason"),
+    // sent_at: quando a linha nasceu (desde o P-0008, a hora da RESERVA,
+    // antes do envio; a D9 usa esta hora para achar reservas antigas).
     sentAt: timestamp("sent_at", { withTimezone: true }).defaultNow().notNull(),
+    // ── P-0008/T-04 (Playbook §8.17.1; migração 0027) ──
+    // D4 — os dois ids que a Meta devolve, separados (nunca um no lugar do
+    // outro): message_id só vem do campo message_id da resposta.
+    messageId: text("message_id"),
+    recipientIgsid: text("recipient_igsid"),
+    commentUsername: text("comment_username"),
+    // D3/D5 — código e subcódigo do erro da Meta (null quando não houve erro).
+    metaCode: integer("meta_code"),
+    metaSubcode: integer("meta_subcode"),
+    // Passos 5 e 6 (RB83, RB88, RB103) — ainda sem uso no passo 3.
+    templateId: text("template_id"),
+    publicReplyText: text("public_reply_text"),
+    publicReplyId: text("public_reply_id"),
+    publicReplyStatus: text("public_reply_status"),
+    conferencia: text("conferencia"),
   },
-  (t) => [index("dm_replies_publication_idx").on(t.publicationId)]
+  (t) => [
+    index("dm_replies_publication_idx").on(t.publicationId),
+    // D9 — varredura das reservas 'enviando' antigas.
+    index("dm_replies_status_sent_at_idx").on(t.status, t.sentAt),
+  ]
 );
 
 // M-53 — roteiros de vídeo (espelha web/db/schema.ts). O motor ESCREVE aqui

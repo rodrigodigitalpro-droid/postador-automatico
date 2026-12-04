@@ -501,8 +501,10 @@ export const commentReplies = pgTable(
 // tabela antes de mandar o direct — comentário já com linha aqui NÃO recebe
 // segundo DM. status:
 //   'sent'   → private reply enviado com sucesso (link no direct)
-//   'failed' → falha ao enviar (fail_reason preenchido). Retry natural só
-//              acontece quando NÃO gravou linha (falha de infra antes do INSERT).
+//   'failed' → falha ao enviar (fail_reason, meta_code e meta_subcode).
+// P-0008/T-04 (D1, D2, D9): a linha nasce como 'enviando' ANTES do envio e
+// vira 'sent' ou 'failed'; QUALQUER linha exclui o comentário de novo envio;
+// 'enviando' com mais de 1 h vira 'incerto' (nunca reenvia).
 // ============================================================
 
 export const dmReplies = pgTable(
@@ -513,13 +515,34 @@ export const dmReplies = pgTable(
     commentId: text('comment_id').notNull().unique(),
     publicationId: text('publication_id').notNull(),
     userId: text('user_id').notNull(),
-    /** 'sent' | 'failed' */
+    /** 'enviando' (reserva antes do envio) | 'sent' | 'failed' | 'incerto' (P-0008, D2/D9) */
     status: text('status').notNull(),
     /** Motivo da falha legível (null quando status='sent'). */
     failReason: text('fail_reason'),
+    // sent_at: quando a linha nasceu (desde o P-0008, a hora da RESERVA,
+    // antes do envio; a D9 usa esta hora para achar reservas antigas).
     sentAt: timestamp('sent_at', { withTimezone: true }).defaultNow().notNull(),
+    // ── P-0008/T-04 (Playbook §8.17.1; migração 0027) ──
+    // D4 — os dois ids que a Meta devolve, separados (nunca um no lugar do
+    // outro): message_id só vem do campo message_id da resposta.
+    messageId: text('message_id'),
+    recipientIgsid: text('recipient_igsid'),
+    commentUsername: text('comment_username'),
+    // D3/D5 — código e subcódigo do erro da Meta (null quando não houve erro).
+    metaCode: integer('meta_code'),
+    metaSubcode: integer('meta_subcode'),
+    // Passos 5 e 6 (RB83, RB88, RB103) — ainda sem uso no passo 3.
+    templateId: text('template_id'),
+    publicReplyText: text('public_reply_text'),
+    publicReplyId: text('public_reply_id'),
+    publicReplyStatus: text('public_reply_status'),
+    conferencia: text('conferencia'),
   },
-  (t) => [index('dm_replies_publication_idx').on(t.publicationId)],
+  (t) => [
+    index('dm_replies_publication_idx').on(t.publicationId),
+    // D9 — varredura das reservas 'enviando' antigas.
+    index('dm_replies_status_sent_at_idx').on(t.status, t.sentAt),
+  ],
 );
 
 // ============================================================
