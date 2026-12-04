@@ -54,7 +54,7 @@ export const storeProdutor: ProdutorStore = {
   },
   async gravarPublicacao(p) {
     const id = randomUUID();
-    const m = p.marcas as Record<string, string | null>;
+    const seedType = typeof p.marcas.seed_type === "string" ? p.marcas.seed_type : null;
     await db.insert(publications).values({
       id,
       userId: p.userId,
@@ -68,7 +68,7 @@ export const storeProdutor: ProdutorStore = {
       origem: "produtor",
       pautaId: p.pautaId,
       brandLine: "demo",
-      seedType: m.seed_type ?? null,
+      seedType,
       seedUrl: p.seedUrl,
       sourceUrl: p.sourceUrl,
       ferramenta: p.ferramenta,
@@ -113,7 +113,7 @@ export const produtorPlaybook = task({
     const modo = modoEfetivo(params, "threads_texto", "demo");
     if (modo === "off") return { ok: false, motivo: "produtor.threads_texto.demo = off" };
 
-    const pautasDb = await db.select().from(brandPautas);
+    const pautasDb = await db.select().from(brandPautas).where(eq(brandPautas.status, "ativa"));
     const pautas: Pauta[] = pautasDb.map((p) => ({
       id: p.id,
       linha: p.linha,
