@@ -35,6 +35,7 @@ import {
   semLinhaGravada,
   atenderComReserva,
   corteDaReservaIncerta,
+  contaNoTeto,
   type DmStore,
   type Classificador,
 } from "../src/engagement/dm-dispatch.js";
@@ -334,6 +335,8 @@ export const commentDmTask = schedules.task({
             );
 
             if (r.tipo === "ja_reservado") continue;
+            // P-0008/T-04 (D6) — o teto de 10 por execução conta tentativas.
+            if (contaNoTeto(r)) dmsThisRun++;
             if (r.tipo === "permissao") {
               permissionDenied++;
               logger.error(
@@ -364,7 +367,6 @@ export const commentDmTask = schedules.task({
             }
 
             sent++;
-            dmsThisRun++;
             logger.info("comment-dm: link enviado no direct", {
               socialAccountId: account.id,
               publicationId: pub.id,

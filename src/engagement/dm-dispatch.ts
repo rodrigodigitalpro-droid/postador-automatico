@@ -179,3 +179,12 @@ export const RESERVA_INCERTA_APOS_MS = 60 * 60 * 1000;
 export function corteDaReservaIncerta(agora: Date): Date {
   return new Date(agora.getTime() - RESERVA_INCERTA_APOS_MS);
 }
+
+/**
+ * D6 — o teto de DMs por execução (10 por conta) conta TENTATIVAS, não só
+ * sucessos: enviada e falha somam; reserva que não voltou não chamou a Meta,
+ * e permissão/rate-limit encerram a conta ou o ciclo.
+ */
+export function contaNoTeto(r: ResultadoDm): boolean {
+  return r.tipo === "enviado" || r.tipo === "falhou";
+}

@@ -196,3 +196,15 @@ describe("D3 — erro de permissão no envio grava failed", () => {
     ]);
   });
 });
+
+import { contaNoTeto } from "../dm-dispatch.js";
+
+describe("D6 — o teto por execução conta tentativas", () => {
+  it("enviada e falha somam; reserva tomada, permissão e rate-limit não", () => {
+    expect(contaNoTeto({ tipo: "enviado", messageId: null, recipientId: null, gravado: true })).toBe(true);
+    expect(contaNoTeto({ tipo: "falhou", metaCode: 100, metaSubcode: null, gravado: true })).toBe(true);
+    expect(contaNoTeto({ tipo: "ja_reservado" })).toBe(false);
+    expect(contaNoTeto({ tipo: "rate_limit", metaCode: 4 })).toBe(false);
+    expect(contaNoTeto({ tipo: "permissao", metaCode: 200, metaSubcode: null, gravado: true })).toBe(false);
+  });
+});
