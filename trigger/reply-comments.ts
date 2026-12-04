@@ -8,7 +8,12 @@ import {
   socialAccounts,
   commentReplies,
   dmReplies,
+  ensaioSocialSelling,
 } from "../src/db/schema.js";
+// P-0008/T-05 (passo 4) — respostas pelos modelos da marca, por conta.
+import { lerSocialSelling, ensaioLigado } from "../src/engagement/social-selling-config.js";
+import { planejarResposta, semAviso } from "../src/engagement/brand-reply-plan.js";
+import { registraAlerta } from "../src/notifications/alert-log.js";
 // P-0008/T-04 (D10) — não responder em público o comentário do funil DM.
 import { semComentarioDoFunilDm } from "../src/engagement/dm-dispatch.js";
 import { decryptToken } from "../src/crypto/token-crypto.js";
@@ -47,6 +52,8 @@ export interface ReplyCommentsResult {
   permissionDenied: number;
   canned: number;
   prefiltered: number;
+  /** P-0008/T-05 — comentários que o ensaio montou e gravou sem publicar */
+  ensaiados: number;
 }
 
 /**
@@ -96,6 +103,8 @@ export async function runReplyComments(opts?: {
   let permissionDenied = 0;
   let canned = 0;
   let prefiltered = 0;
+  // P-0008/T-05 — comentários que o ensaio montou (sem publicar).
+  let ensaiados = 0;
   // M-224 — resposta pronta (sem LLM) para emoji/elogio curto. Default OFF.
   const cannedEnabled = envFlag("COMMENT_REPLY_CANNED", false);
   // M-224 — pré-filtro por comments_count. Default ON; "off" volta ao antigo.
@@ -105,6 +114,13 @@ export async function runReplyComments(opts?: {
 
   outer: for (const account of accounts) {
     let repliesThisRun = 0;
+    // P-0008/T-05 (passo 4) — conta com o bloco social_selling responde pelos
+    // modelos da marca (RB72 a RB81); sem o bloco, tudo como hoje.
+    const ss = lerSocialSelling(account.socialSelling);
+    if (ss && !ss.respostas.ligado) continue; // respostas desligadas na conta
+    const pelosModelos = ss !== null && ss.respostas.motor === "modelos";
+    const emEnsaio = pelosModelos && ensaioLigado();
+    const maxRespostas = ss ? ss.respostas.maxPorExecucao : MAX_REPLIES_PER_RUN;
     try {
       const token = decryptToken(account.accessToken);
       const strategy = await loadActiveStrategy(account.userId);
@@ -115,6 +131,14 @@ export async function runReplyComments(opts?: {
           id: publications.id,
           caption: publications.caption,
           platformMediaId: publications.platformMediaId,
+          // P-0008/T-05 — os campos do post que as respostas usam (RB76, RB80).
+          permalink: publications.permalink,
+          ferramenta: publications.ferramenta,
+          custo: publications.custo,
+          sourceUrl: publications.sourceUrl,
+          capturaEm: publications.capturaEm,
+          commercial: publications.commercial,
+          ctaTipo: publications.ctaTipo,
           // P-0008/T-04 (D10) — a palavra do funil comentário→DM do post.
           dmKeyword: publications.dmKeyword,
         })
@@ -137,7 +161,7 @@ export async function runReplyComments(opts?: {
         : null;
 
       for (const pub of pubs) {
-        if (repliesThisRun >= MAX_REPLIES_PER_RUN) break;
+        if (repliesThisRun >= maxRespostas) break;
         if (passouDoPrazo()) {
           logger.warn("reply-comments: prazo do ciclo atingido — encerrando", {
             replied,
@@ -199,8 +223,28 @@ export async function runReplyComments(opts?: {
           .where(inArray(commentReplies.commentId, ids));
         const processedSet = new Set(processed.map((p) => p.commentId));
 
+        // P-0008/T-05 (passo 4) — pelos modelos: ensaio ou de verdade.
+        if (pelosModelos && ss) {
+          const r = await responderPelosModelos({
+            account,
+            pub,
+            comentarios: candidates.filter((c) => !processedSet.has(c.id)),
+            ss,
+            emEnsaio,
+            token,
+            vagas: maxRespostas - repliesThisRun,
+          });
+          repliesThisRun += r.respondidos;
+          replied += emEnsaio ? 0 : r.respondidos;
+          skipped += r.semResposta;
+          failed += r.falhas;
+          ensaiados += r.ensaiados;
+          if (r.rateLimited) break outer;
+          continue;
+        }
+
         for (const comment of candidates) {
-          if (repliesThisRun >= MAX_REPLIES_PER_RUN) break;
+          if (repliesThisRun >= maxRespostas) break;
           if (passouDoPrazo()) break outer;
           if (processedSet.has(comment.id)) continue;
 
@@ -287,9 +331,182 @@ export async function runReplyComments(opts?: {
     }
   }
 
-  const result = { replied, skipped, failed, permissionDenied, canned, prefiltered };
+  const result = { replied, skipped, failed, permissionDenied, canned, prefiltered, ensaiados };
   logger.info("reply-comments: concluído", result);
   return result;
+}
+
+/**
+ * P-0008/T-05 (passo 4) — responde os comentários de UM post pelos modelos da
+ * marca (RB72 a RB81, RB103). Em ensaio (SOCIAL_SELLING_ENSAIO, default
+ * ligado), monta, confere e grava em ensaio_social_selling, sem publicar e
+ * sem tocar em comment_replies. Fora do ensaio, publica o `replied` e grava
+ * todo destino em comment_replies (status, intencao, motor_usado...).
+ */
+async function responderPelosModelos(input: {
+  account: { id: string; userId: string };
+  pub: {
+    id: string;
+    permalink: string | null;
+    ferramenta: string | null;
+    custo: string | null;
+    sourceUrl: string | null;
+    capturaEm: Date | null;
+    commercial: string;
+    ctaTipo: string | null;
+  };
+  comentarios: Array<{ id: string; text: string; username: string | null }>;
+  ss: NonNullable<ReturnType<typeof lerSocialSelling>>;
+  emEnsaio: boolean;
+  token: string;
+  vagas: number;
+}): Promise<{
+  respondidos: number;
+  semResposta: number;
+  falhas: number;
+  ensaiados: number;
+  rateLimited: boolean;
+  reclamacoes: number;
+}> {
+  const { account, pub, ss, emEnsaio } = input;
+  const out = { respondidos: 0, semResposta: 0, falhas: 0, ensaiados: 0, rateLimited: false, reclamacoes: 0 };
+  if (input.comentarios.length === 0 || input.vagas <= 0) return out;
+  const aviso = ss.respostas.avisoIa;
+  const n = ss.respostas.semRepetirUltimas;
+
+  // RB78 — as últimas N respostas da conta e as do mesmo post (sem o aviso).
+  const daConta = await db
+    .select({ t: commentReplies.replyText })
+    .from(commentReplies)
+    .where(and(eq(commentReplies.socialAccountId, account.id), isNotNull(commentReplies.replyText)))
+    .orderBy(desc(commentReplies.createdAt))
+    .limit(n);
+  const doPost = await db
+    .select({ t: commentReplies.replyText })
+    .from(commentReplies)
+    .where(and(eq(commentReplies.publicationId, pub.id), isNotNull(commentReplies.replyText)));
+  const recentes: string[] = [...daConta, ...doPost].map((r) => semAviso(r.t, aviso));
+  let jaEnsaiados = new Set<string>();
+  if (emEnsaio) {
+    const doEnsaio = await db
+      .select({ t: ensaioSocialSelling.texto })
+      .from(ensaioSocialSelling)
+      .where(
+        and(
+          eq(ensaioSocialSelling.socialAccountId, account.id),
+          eq(ensaioSocialSelling.tipo, "resposta"),
+          isNotNull(ensaioSocialSelling.texto)
+        )
+      )
+      .orderBy(desc(ensaioSocialSelling.criadoEm))
+      .limit(n);
+    recentes.push(...doEnsaio.map((r) => semAviso(r.t, aviso)));
+    // O ensaio não repete o mesmo comentário a cada ciclo.
+    const vistos = await db
+      .select({ c: ensaioSocialSelling.commentId })
+      .from(ensaioSocialSelling)
+      .where(
+        and(
+          eq(ensaioSocialSelling.tipo, "resposta"),
+          inArray(ensaioSocialSelling.commentId, input.comentarios.map((c) => c.id))
+        )
+      );
+    jaEnsaiados = new Set(vistos.map((v) => v.c));
+  }
+
+  for (const comment of input.comentarios) {
+    if (out.respondidos >= input.vagas) break;
+    if (jaEnsaiados.has(comment.id)) continue;
+    const plano = planejarResposta({
+      texto: comment.text,
+      post: pub,
+      recentes,
+      aviso,
+      donoNome: ss.respostas.donoNome,
+    });
+    if (plano.contaReclamacao) out.reclamacoes++;
+
+    if (emEnsaio) {
+      await db.insert(ensaioSocialSelling).values({
+        id: randomUUID(),
+        socialAccountId: account.id,
+        publicationId: pub.id,
+        commentId: comment.id,
+        tipo: "resposta",
+        texto: plano.texto,
+        templateId: plano.templateId,
+        intencao: plano.intencao,
+        conferencia: [plano.status, plano.conferencia, plano.area ? `area:${plano.area}` : null]
+          .filter(Boolean)
+          .join(" | "),
+      });
+      out.ensaiados++;
+      if (plano.status === "replied" && plano.texto) {
+        recentes.push(semAviso(plano.texto, aviso));
+        out.respondidos++;
+      }
+      continue;
+    }
+
+    const linha = {
+      id: randomUUID(),
+      socialAccountId: account.id,
+      publicationId: pub.id,
+      commentId: comment.id,
+      commentText: comment.text.slice(0, 1000),
+      commentUsername: comment.username,
+      intencao: plano.intencao,
+      motorUsado: "modelos",
+      templateId: plano.templateId,
+      conferencia: plano.conferencia,
+      area: plano.area,
+    };
+
+    if (plano.status !== "replied" || !plano.texto) {
+      await db
+        .insert(commentReplies)
+        .values({ ...linha, replyText: null, status: plano.status })
+        .onConflictDoNothing();
+      out.semResposta++;
+      // RB73 d — publi ou parceria: a única intenção que sobe ao dono. O card
+      // "Alertas" do painel mostra só o assunto: o link e o trecho vão nele.
+      if (plano.status === "ao_dono") {
+        await registraAlerta({
+          source: "social-selling",
+          severity: "info",
+          userId: account.userId,
+          subject: `Proposta de publi ou parceria em ${pub.permalink ?? "um post"}: "${comment.text.slice(0, 80)}"`,
+          html: `<p>Comentário de @${comment.username ?? "?"} pedindo publi ou parceria. O robô não respondeu: é decisão sua.</p><p>Post: ${pub.permalink ?? "(sem link)"}</p>`,
+        });
+      }
+      continue;
+    }
+
+    let replyId: string;
+    try {
+      replyId = await postCommentReply(comment.id, plano.texto, input.token);
+    } catch (err) {
+      const code = getMetaErrorCode(err);
+      if (code !== undefined && isRateLimitMetaError(code)) {
+        out.rateLimited = true;
+        return out;
+      }
+      out.falhas++;
+      logger.error("reply-comments: falha ao publicar resposta pelo modelo", {
+        socialAccountId: account.id,
+        commentId: comment.id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      continue;
+    }
+    await db
+      .insert(commentReplies)
+      .values({ ...linha, replyText: plano.texto, status: "replied", replyCommentId: replyId })
+      .onConflictDoNothing();
+    recentes.push(semAviso(plano.texto, aviso));
+    out.respondidos++;
+  }
+  return out;
 }
 
 /**

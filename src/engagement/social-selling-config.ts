@@ -20,6 +20,8 @@ export interface SocialSellingConfig {
     maxPorExecucao: number;
     janelaPostDias: number;
     semRepetirUltimas: number;
+    /** nome do dono nos modelos (c) 1 e 4 ("avatar de IA do {dono_nome}") */
+    donoNome: string | null;
   };
   commentDm: {
     appReviewAprovadaEm: string | null;
@@ -78,6 +80,7 @@ export function lerSocialSelling(raw: unknown): SocialSellingConfig | null {
       maxPorExecucao: num(resp.max_por_execucao, 8),
       janelaPostDias: num(resp.janela_post_dias, 7),
       semRepetirUltimas: num(resp.sem_repetir_ultimas, 20),
+      donoNome: str(resp.dono_nome),
     },
     commentDm: {
       appReviewAprovadaEm: str(dm.app_review_aprovada_em),

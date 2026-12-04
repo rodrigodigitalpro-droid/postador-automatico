@@ -79,7 +79,7 @@ export function resolveDmFunnel(input: {
  * Normaliza texto para comparação de keyword: sem acento, caixa baixa,
  * pontuação virando espaço. Assim "Link!", "LINK", "línk" batem todos. PURA.
  */
-function normalizeForMatch(text: string): string {
+export function normalizeForMatch(text: string): string {
   return text
     .normalize("NFD")
     // remove diacríticos (acentos) da forma NFD — U+0300..U+036F
