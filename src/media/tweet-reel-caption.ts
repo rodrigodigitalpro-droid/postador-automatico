@@ -42,9 +42,7 @@ export const LINHA_FINAL_DA_MARCA = "Feito por IA. Avisado. Com fonte.";
 export function comLinhaFinalDaMarca(caption: string): string {
   const base = (caption ?? "").trimEnd();
   if (base.endsWith(LINHA_FINAL_DA_MARCA)) return base;
-  return base ? `${base}
-
-${LINHA_FINAL_DA_MARCA}` : LINHA_FINAL_DA_MARCA;
+  return base ? `${base}\n\n${LINHA_FINAL_DA_MARCA}` : LINHA_FINAL_DA_MARCA;
 }
 
 /** Subconjunto do input que o bloco de CRÉDITO usa (M-129). */
