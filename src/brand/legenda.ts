@@ -38,7 +38,11 @@ export function montarLegendaThreads(t: ThreadsDemoTexto): { principal: string; 
   linhas.push(t.corpo.trim());
   linhas.push(`Página oficial: ${t.urlFonte.trim()}`);
   linhas.push(HONESTIDADE_DEMO);
-  const fecho = t.fecho.trim().replace(/^o que (isso )?muda para o seu conteúdo:\s*/i, "");
+  const semPrefixo = t.fecho.trim().replace(/^o que (isso )?muda para o seu conteúdo:\s*/i, "");
+  // depois dos dois pontos, minúscula (salvo sigla ou nome: 2ª letra maiúscula)
+  const fecho = /^[A-ZÁÉÍÓÚÂÊÔÃÕÇ][a-záéíóúâêôãõç]/.test(semPrefixo)
+    ? semPrefixo.charAt(0).toLowerCase() + semPrefixo.slice(1)
+    : semPrefixo;
   if (!t.respostaPropria) linhas.push(`${FECHO_PREFIXO} ${fecho}`);
   linhas.push(LINHA_FINAL_DA_MARCA);
   return {

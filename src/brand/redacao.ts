@@ -8,7 +8,7 @@
  * número e plano que estejam lá (RB04, RB47).
  */
 import { GoogleGenerativeAI } from "@google/generative-ai";
-import { withModelFallback, GEMINI_PRIMARY_MODEL } from "../generation/model-fallback.js";
+import { withModelFallback, GEMINI_PRIMARY_MODEL, GEMINI_FALLBACK_MODEL } from "../generation/model-fallback.js";
 import type { Pauta } from "./pautas.js";
 
 export interface Redacao {
@@ -86,6 +86,8 @@ export function geradorGemini(apiKey: string | undefined = process.env.GEMINI_AP
       });
       const res = await model.generateContent(prompt);
       return res.response.text();
-    }, GEMINI_PRIMARY_MODEL);
+      // Tolera a sobrecarga do Gemini (503) trocando para o modelo reserva,
+      // como o caminho do radar (Fase 14, 2a).
+    }, GEMINI_PRIMARY_MODEL, GEMINI_FALLBACK_MODEL, { overload: true });
   };
 }

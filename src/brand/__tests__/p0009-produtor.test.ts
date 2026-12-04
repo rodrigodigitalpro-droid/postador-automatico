@@ -488,3 +488,29 @@ describe("o gancho no enqueue-threads-text (§8.18.7)", () => {
     expect((await ganchoProdutorThreads(t.d)).disparos).toBe(0);
   });
 });
+
+describe("ajustes do ensaio", () => {
+  it("a 1ª fonte que não abre: tenta a próxima fonte oficial da mesma pauta", async () => {
+    const urls: string[] = [];
+    const peca = await montarThreadsDemo({
+      params: comThreads("ensaio"),
+      pautas: [PAUTAS_ETAPA_1[1]],
+      respostaPropria: false,
+      capturar: async (url) => {
+        urls.push(url);
+        return url.includes("runwayml") ? { ok: false as const, motivo: "página respondeu 403" } : capOk(url);
+      },
+      gerar: async () => resposta("Segundo a página, o Flow dá 50 créditos por dia. Qual limite já te travou?"),
+    });
+    expect(urls.length).toBe(2);
+    expect(peca.bloqueado).toBe(false);
+    expect(peca.urlFonte).toBe("https://support.google.com/flow/answer/16526234");
+  });
+
+  it("o fecho começa em minúscula depois dos dois pontos (sigla fica)", () => {
+    const a = montarLegendaThreads({ corpo: "x?", urlFonte: "https://a.b", fecho: "Isso ajuda." }).principal;
+    expect(a).toContain("conteúdo: isso ajuda.");
+    const b = montarLegendaThreads({ corpo: "x?", urlFonte: "https://a.b", fecho: "IA ajuda." }).principal;
+    expect(b).toContain("conteúdo: IA ajuda.");
+  });
+});

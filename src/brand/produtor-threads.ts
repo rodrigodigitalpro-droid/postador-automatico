@@ -70,15 +70,28 @@ export async function montarThreadsDemo(input: {
     excluir.push(pauta.id);
     peca.tentativas.push(pauta.id);
     peca.pauta = pauta;
-    const url = pauta.fontes[0] ?? pauta.sementeUrl;
-    if (!url) {
+    // As fontes oficiais da pauta, na ordem: a 1ª que abrir é a página lida
+    // no dia (e a URL que vai no texto). Nenhuma abriu: troca de pauta.
+    const urls = [...new Set([...pauta.fontes, ...(pauta.sementeUrl ? [pauta.sementeUrl] : [])])];
+    if (urls.length === 0) {
       peca.motivo = `${pauta.id}: sem fonte oficial`;
       continue;
     }
+    let cap: Awaited<ReturnType<typeof input.capturar>> | null = null;
+    let url = urls[0];
+    const falhas: string[] = [];
+    for (const u of urls) {
+      const c = await input.capturar(u, pauta);
+      if (c.ok) {
+        cap = c;
+        url = u;
+        break;
+      }
+      falhas.push(c.motivo);
+    }
     peca.urlFonte = url;
-    const cap = await input.capturar(url, pauta);
-    if (!cap.ok) {
-      peca.motivo = `${pauta.id}: ${cap.motivo}`;
+    if (!cap || !cap.ok) {
+      peca.motivo = `${pauta.id}: ${falhas.join("; ")}`;
       peca.captura = null;
       continue; // sem página lida, o texto não sai (no Threads não há L1)
     }
