@@ -20,7 +20,7 @@ import {
   publishPageReel,
 } from "./facebook-client.js";
 import { ThreadsApiClient, buildThreadsCaption } from "./threads-client.js";
-import { publishShort } from "./youtube-client.js";
+import { publishShort, buildShortStatus } from "./youtube-client.js";
 import {
   publishViaZernio,
   zernioEnabled,
@@ -32,6 +32,7 @@ import {
   type PublishablePublication,
 } from "../orchestration/publish-approved-core.js";
 import { resolvePublishMediaUrl } from "./audio-policy.js";
+import { wantsAiLabel } from "./ai-label.js";
 
 /** Conta conectada mínima para publicar (token já decifrado). */
 export interface ConnectedAccount {
@@ -54,6 +55,15 @@ export interface ConnectedAccount {
 export const STORY_MAX_SECONDS = 60;
 
 export class PlatformUnavailableError extends Error {}
+
+/**
+ * Fase 15 (M-273) — o que o publish devolve além do id: se o rótulo de IA
+ * foi enviado (true), recusado e o post saiu sem ele (false) ou se não havia
+ * rótulo a enviar (null). O chamador grava em publication_targets.
+ */
+export interface PublishReport {
+  aiLabelSent: boolean | null;
+}
 
 /** Faz o parse do JSON `mediaUrls` da publicação → lista de URLs (ou null). */
 function parseCarouselUrls(pub: PublishablePublication): string[] | null {
@@ -97,9 +107,13 @@ function linkedinMediaItems(pub: PublishablePublication): ZernioMediaItem[] {
 export async function publishToPlatform(
   platform: Platform,
   pub: PublishablePublication,
-  account: ConnectedAccount
+  account: ConnectedAccount,
+  report?: PublishReport
 ): Promise<string> {
   const caption = buildFullCaption(pub.caption, pub.hashtags);
+  // Fase 15 (M-273) — rótulo de IA só em post com avatar e flag ligada.
+  const aiLabel = wantsAiLabel(pub);
+  if (report) report.aiLabelSent = null;
 
   switch (platform) {
     case "instagram": {
@@ -107,7 +121,10 @@ export async function publishToPlatform(
         account.platformAccountId,
         account.accessToken
       );
-      return publishApprovedPublication(pub, client);
+      client.setAiLabel(aiLabel);
+      const igId = await publishApprovedPublication(pub, client);
+      if (report) report.aiLabelSent = client.aiLabelSent;
+      return igId;
     }
 
     case "instagram_story": {
@@ -152,7 +169,11 @@ export async function publishToPlatform(
         account.platformAccountId,
         account.accessToken
       );
-      return igStory.publishStory(storyUrl);
+      // Fase 15 (M-273; RB59 [A VALIDAR]) — rótulo também no container do Story.
+      igStory.setAiLabel(aiLabel);
+      const storyId = await igStory.publishStory(storyUrl);
+      if (report) report.aiLabelSent = igStory.aiLabelSent;
+      return storyId;
     }
 
     case "facebook": {
@@ -194,11 +215,16 @@ export async function publishToPlatform(
         account.platformAccountId,
         account.accessToken
       );
+      client.setAiLabel(aiLabel);
+      const done = (id: string): string => {
+        if (report) report.aiLabelSent = client.aiLabelSent;
+        return id;
+      };
       // Threads é TEXT-FIRST: legenda ENXUTA (hook + CTA, sem o bloco de
       // hashtags do IG), não o cross-post cru. Ver buildThreadsCaption.
       const threadsCaption = buildThreadsCaption(pub.caption, pub.hashtags);
       if (pub.format === "reel" && pub.mediaUrl) {
-        return client.publishVideo(pub.mediaUrl, threadsCaption);
+        return done(await client.publishVideo(pub.mediaUrl, threadsCaption));
       }
       // Carrossel NATIVO no Threads — antes ia só a capa, agora sobe o carrossel
       // inteiro (o client limita a 7). Degrada graciosamente: 1 imagem vira post
@@ -206,18 +232,18 @@ export async function publishToPlatform(
       if (pub.format === "carousel") {
         const urls = parseCarouselUrls(pub);
         if (urls && urls.length >= 2) {
-          return client.publishCarousel(urls, threadsCaption);
+          return done(await client.publishCarousel(urls, threadsCaption));
         }
         if (urls && urls.length === 1) {
-          return client.publishImage(urls[0], threadsCaption);
+          return done(await client.publishImage(urls[0], threadsCaption));
         }
       }
       const imageUrl =
         pub.format === "carousel" ? firstCarouselUrl(pub) : pub.mediaUrl;
       if (imageUrl) {
-        return client.publishImage(imageUrl, threadsCaption);
+        return done(await client.publishImage(imageUrl, threadsCaption));
       }
-      return client.publishText(threadsCaption);
+      return done(await client.publishText(threadsCaption));
     }
 
     case "youtube": {
@@ -240,7 +266,13 @@ export async function publishToPlatform(
           "Canal do YouTube sem refresh token — reconecte em Configurações."
         );
       }
-      return publishShort(ytMediaUrl, caption, account.refreshToken);
+      const ytId = await publishShort(ytMediaUrl, caption, account.refreshToken);
+      // Fase 15 (M-273) — o YouTube declara conteúdo sintético em todo Short
+      // (Frente-3); no post com avatar isso é o rótulo exigido (RB55).
+      if (report && pub.hasAiAvatar === true) {
+        report.aiLabelSent = buildShortStatus().containsSyntheticMedia;
+      }
+      return ytId;
     }
 
     case "tiktok": {

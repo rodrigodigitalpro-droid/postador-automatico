@@ -331,7 +331,13 @@ export async function publishShort(
 
 interface YouTubeVideoListItem {
   id?: string;
-  status?: { uploadStatus?: string; rejectionReason?: string };
+  status?: {
+    uploadStatus?: string;
+    rejectionReason?: string;
+    containsSyntheticMedia?: boolean;
+  };
+  // Fase 15 (M-271/M-261) — part=statistics na MESMA chamada (custo igual).
+  statistics?: { viewCount?: string; likeCount?: string; commentCount?: string };
   contentDetails?: {
     regionRestriction?: { allowed?: string[]; blocked?: string[] };
   };
@@ -341,6 +347,41 @@ export interface YouTubeComplianceStatus {
   videoId: string;
   blocked: boolean;
   reason: string | null;
+  /** Fase 15 — números do vídeo (null quando a API não devolveu). */
+  stats?: YouTubeVideoStats | null;
+  /**
+   * Fase 15 (M-273) — leitura de volta do rótulo de IA
+   * (status.containsSyntheticMedia); null = a API não devolveu o campo.
+   */
+  containsSyntheticMedia?: boolean | null;
+}
+
+export interface YouTubeVideoStats {
+  views: number | null;
+  likes: number | null;
+  comments: number | null;
+}
+
+const toCount = (v: string | undefined): number | null => {
+  if (v === undefined || v === null) return null;
+  const n = Number(v);
+  return Number.isFinite(n) && n >= 0 ? Math.round(n) : null;
+};
+
+/**
+ * PURA — Fase 15 (M-271/M-261): views, curtidas e comentários do item do
+ * videos.list (part=statistics; a API devolve string). null sem o bloco.
+ */
+export function parseYouTubeStats(
+  item: YouTubeVideoListItem
+): YouTubeVideoStats | null {
+  const st = item.statistics;
+  if (!st) return null;
+  return {
+    views: toCount(st.viewCount),
+    likes: toCount(st.likeCount),
+    comments: toCount(st.commentCount),
+  };
 }
 
 /** ~quantos códigos de região cobrem "o mundo todo" (a lista tem ~249). */
@@ -381,7 +422,8 @@ export function parseYouTubeBlockage(
 
 /**
  * Consulta o status de conformidade de até 50 vídeos numa ÚNICA chamada
- * (videos.list part=status,contentDetails — 1 unidade de quota). Lança em
+ * (videos.list part=status,contentDetails,statistics — 1 unidade de quota;
+ * Fase 15: também devolve views/curtidas/comentários e o rótulo de IA). Lança em
  * falha de auth/rede (o chamador isola por conta). Token NUNCA logado.
  */
 export async function fetchYouTubeComplianceStatuses(
@@ -392,7 +434,7 @@ export async function fetchYouTubeComplianceStatuses(
   const accessToken = await refreshAccessToken(refreshToken);
   const url =
     `https://www.googleapis.com/youtube/v3/videos` +
-    `?part=status,contentDetails&id=${videoIds.slice(0, 50).join(",")}`;
+    `?part=status,contentDetails,statistics&id=${videoIds.slice(0, 50).join(",")}`;
   const res = await fetch(url, {
     headers: { Authorization: `Bearer ${accessToken}` },
     signal: AbortSignal.timeout(30_000),
@@ -407,7 +449,17 @@ export async function fetchYouTubeComplianceStatuses(
     );
   }
   const byId = new Map(
-    (data.items ?? []).map((i) => [i.id ?? "", parseYouTubeBlockage(i)])
+    (data.items ?? []).map((i) => [
+      i.id ?? "",
+      {
+        ...parseYouTubeBlockage(i),
+        stats: parseYouTubeStats(i),
+        containsSyntheticMedia:
+          typeof i.status?.containsSyntheticMedia === "boolean"
+            ? i.status.containsSyntheticMedia
+            : null,
+      },
+    ])
   );
   // Vídeo que SUMIU da resposta (deletado/privado por enforcement) também é
   // sinal de problema — reportado como bloqueado com motivo próprio.

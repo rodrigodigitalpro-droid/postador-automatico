@@ -1,7 +1,7 @@
 // trigger/collect-insights.ts
 import { schedules, logger } from "@trigger.dev/sdk";
 import { randomUUID } from "node:crypto";
-import { and, eq, gte, inArray, isNotNull, desc } from "drizzle-orm";
+import { and, eq, gte, inArray, isNotNull, isNull, desc } from "drizzle-orm";
 import { db } from "../src/db/client.js";
 import {
   publications,
@@ -9,6 +9,7 @@ import {
   publicationTargets,
   followerSnapshots,
   users,
+  publicationMetricSnapshots,
 } from "../src/db/schema.js";
 import { fetchYouTubeComplianceStatuses } from "../src/publish/youtube-client.js";
 // M-209 — alerta gravado em system_alerts antes da entrega por e-mail.
@@ -26,6 +27,20 @@ import {
 import { decryptToken } from "../src/crypto/token-crypto.js";
 import { selectInsightsBatchPerAccount } from "../src/intelligence/insights-selection.js";
 import { envFlag } from "../src/config/env.js";
+// Fase 15 (M-271) — retratos fixos de 24 h e 7 d.
+import {
+  buildSnapshotRows,
+  isInSnapshotWindow,
+  type SnapshotCheckpoint,
+  type SnapshotMetrics,
+  type SnapshotPlatform,
+} from "../src/intelligence/metric-snapshots.js";
+// Fase 15 (M-273) — leitura de volta do rótulo de IA.
+import {
+  fetchMetaAiLabel,
+  youtubeAiLabelCheck,
+  type AiLabelCheck,
+} from "../src/publish/ai-label.js";
 
 const BATCH_LIMIT = 40;
 /**
@@ -36,6 +51,81 @@ const PER_ACCOUNT_LIMIT = 20;
 const RECENT_HOURS = 72;
 /** Janela de coleta: posts publicados nos últimos N dias (engajamento ainda cresce). */
 const COLLECT_WINDOW_DAYS = 30;
+
+/**
+ * Fase 15 (M-271) — marcos já gravados por (post, rede). Lê só os posts que
+ * estão numa janela de marco. Falha (ex.: migração 0026 ainda não aplicada)
+ * → mapa vazio + aviso; a gravação em seguida também falha em silêncio, e a
+ * coleta normal segue igual.
+ */
+async function loadTakenSnapshots(
+  publicationIds: string[]
+): Promise<Map<string, SnapshotCheckpoint[]>> {
+  const taken = new Map<string, SnapshotCheckpoint[]>();
+  if (publicationIds.length === 0) return taken;
+  try {
+    const rows = await db
+      .select({
+        publicationId: publicationMetricSnapshots.publicationId,
+        platform: publicationMetricSnapshots.platform,
+        checkpoint: publicationMetricSnapshots.checkpoint,
+      })
+      .from(publicationMetricSnapshots)
+      .where(inArray(publicationMetricSnapshots.publicationId, publicationIds));
+    for (const r of rows) {
+      const key = `${r.publicationId}:${r.platform}`;
+      const list = taken.get(key) ?? [];
+      list.push(r.checkpoint as SnapshotCheckpoint);
+      taken.set(key, list);
+    }
+  } catch (err) {
+    logger.warn("collect-insights: M-271 — retratos não lidos (migração 0026?)", {
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+  return taken;
+}
+
+/**
+ * Fase 15 (M-271) — grava os retratos que vencem agora para um post numa
+ * rede. Nunca lança (a coleta não pode cair por causa do retrato). Devolve
+ * quantos marcos foram gravados.
+ */
+async function recordSnapshots(input: {
+  publicationId: string;
+  platform: SnapshotPlatform;
+  publishedAt: Date | null;
+  metrics: SnapshotMetrics;
+  taken: Map<string, SnapshotCheckpoint[]>;
+}): Promise<number> {
+  const rows = buildSnapshotRows({
+    publicationId: input.publicationId,
+    platform: input.platform,
+    publishedAt: input.publishedAt,
+    now: new Date(),
+    metrics: input.metrics,
+    taken: input.taken.get(`${input.publicationId}:${input.platform}`) ?? [],
+    newId: () => randomUUID(),
+  });
+  if (rows.length === 0) return 0;
+  try {
+    await db.insert(publicationMetricSnapshots).values(rows).onConflictDoNothing();
+    logger.info("collect-insights: M-271 — retrato gravado", {
+      publicationId: input.publicationId,
+      platform: input.platform,
+      checkpoints: rows.map((r) => r.checkpoint),
+      hoursAfterPublish: rows[0].hoursAfterPublish,
+    });
+    return rows.length;
+  } catch (err) {
+    logger.warn("collect-insights: M-271 — retrato não gravado", {
+      publicationId: input.publicationId,
+      platform: input.platform,
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return 0;
+  }
+}
 
 /**
  * collect-insights — Fase 3: coleta métricas de performance das publicações.
@@ -95,10 +185,23 @@ export const collectInsightsTask = schedules.task({
       )
       .orderBy(desc(publications.publishedAt));
 
+    // Fase 15 (M-271) — post com marco de 24 h/7 d vencendo entra SEMPRE.
+    const snapshotNow = new Date();
+    const inSnapshotWindow = (c: { publishedAt: Date | null }) =>
+      isInSnapshotWindow(c.publishedAt, snapshotNow);
     const rows = selectInsightsBatchPerAccount(
       candidates.map((c) => ({ ...c, groupKey: c.socialAccountId })),
-      { now: new Date(), recentHours: RECENT_HOURS, perAccountLimit: PER_ACCOUNT_LIMIT }
+      {
+        now: new Date(),
+        recentHours: RECENT_HOURS,
+        perAccountLimit: PER_ACCOUNT_LIMIT,
+        alwaysInclude: inSnapshotWindow,
+      }
     );
+    const igTaken = await loadTakenSnapshots(
+      rows.filter(inSnapshotWindow).map((r) => r.id)
+    );
+    let snapshotsRecorded = 0;
 
     logger.info("collect-insights: lote selecionado", {
       count: rows.length,
@@ -173,6 +276,22 @@ export const collectInsightsTask = schedules.task({
           })
           .where(eq(publications.id, pub.id));
 
+        snapshotsRecorded += await recordSnapshots({
+          publicationId: pub.id,
+          platform: "instagram",
+          publishedAt: pub.publishedAt,
+          metrics: {
+            views: isReel ? metrics.views ?? null : null,
+            reach: metrics.reach,
+            likes: metrics.likes,
+            comments: metrics.comments,
+            saves: metrics.saves,
+            shares: metrics.shares,
+            avgWatchMs: isReel ? metrics.avgWatchMs ?? null : null,
+          },
+          taken: igTaken,
+        });
+
         collected++;
         logger.info("collect-insights: métricas coletadas", {
           publicationId: pub.id,
@@ -244,7 +363,15 @@ export const collectInsightsTask = schedules.task({
       // carimbo do IG — proxy aceitável de "coletado há quanto tempo".
       const threadsRows = selectInsightsBatchPerAccount(
         threadsCandidates.map((c) => ({ ...c, groupKey: c.userId })),
-        { now: new Date(), recentHours: RECENT_HOURS, perAccountLimit: PER_ACCOUNT_LIMIT }
+        {
+          now: new Date(),
+          recentHours: RECENT_HOURS,
+          perAccountLimit: PER_ACCOUNT_LIMIT,
+          alwaysInclude: inSnapshotWindow,
+        }
+      );
+      const threadsTaken = await loadTakenSnapshots(
+        threadsRows.filter(inSnapshotWindow).map((r) => r.publicationId)
       );
 
       logger.info("collect-insights: lote Threads selecionado", {
@@ -320,6 +447,21 @@ export const collectInsightsTask = schedules.task({
               .where(eq(publications.id, t.publicationId));
           }
 
+          // Fase 15 (M-271) — no Threads o número do loop é views (a coleta
+          // grava views em `reach`; aqui vai na coluna certa do retrato).
+          snapshotsRecorded += await recordSnapshots({
+            publicationId: t.publicationId,
+            platform: "threads",
+            publishedAt: t.publishedAt,
+            metrics: {
+              views: metrics.reach,
+              likes: metrics.likes,
+              comments: metrics.comments,
+              shares: metrics.shares,
+            },
+            taken: threadsTaken,
+          });
+
           threadsCollected++;
           logger.info("collect-insights: métricas do Threads coletadas", {
             publicationId: t.publicationId,
@@ -368,6 +510,10 @@ export const collectInsightsTask = schedules.task({
           publicationId: publicationTargets.publicationId,
           videoId: publicationTargets.platformMediaId,
           userId: publications.userId,
+          // Fase 15 — idade do Short (retrato) e rótulo de IA a conferir.
+          publishedAt: publicationTargets.publishedAt,
+          aiLabelSent: publicationTargets.aiLabelSent,
+          aiLabelCheck: publicationTargets.aiLabelCheck,
         })
         .from(publicationTargets)
         .innerJoin(
@@ -420,6 +566,59 @@ export const collectInsightsTask = schedules.task({
             refresh
           );
           youtubeChecked += statuses.length;
+
+          // Fase 15 (M-271/M-261) — views, curtidas e comentários do Short
+          // (mesma chamada do videos.list) nas colunas por rede e no retrato;
+          // e (M-273) a leitura de volta do rótulo de IA.
+          const ytTaken = await loadTakenSnapshots(
+            targets.filter(inSnapshotWindow).map((t) => t.publicationId)
+          );
+          for (const s of statuses) {
+            if (s.blocked) continue;
+            const target = targets.find((t) => t.videoId === s.videoId);
+            if (!target) continue;
+            try {
+              const labelCheck: AiLabelCheck | null =
+                target.aiLabelSent === true && target.aiLabelCheck === null
+                  ? youtubeAiLabelCheck(s.containsSyntheticMedia)
+                  : null;
+              if (s.stats || labelCheck) {
+                await db
+                  .update(publicationTargets)
+                  .set({
+                    ...(s.stats
+                      ? {
+                          reach: s.stats.views,
+                          likes: s.stats.likes,
+                          comments: s.stats.comments,
+                        }
+                      : {}),
+                    ...(labelCheck
+                      ? { aiLabelCheck: labelCheck, aiLabelCheckedAt: new Date() }
+                      : {}),
+                  })
+                  .where(eq(publicationTargets.id, target.targetId));
+              }
+              if (s.stats) {
+                snapshotsRecorded += await recordSnapshots({
+                  publicationId: target.publicationId,
+                  platform: "youtube",
+                  publishedAt: target.publishedAt,
+                  metrics: {
+                    views: s.stats.views,
+                    likes: s.stats.likes,
+                    comments: s.stats.comments,
+                  },
+                  taken: ytTaken,
+                });
+              }
+            } catch (err) {
+              logger.warn("collect-insights: Fase 15 — números do Short não gravados (segue)", {
+                publicationId: target.publicationId,
+                error: err instanceof Error ? err.message : String(err),
+              });
+            }
+          }
 
           const blockedNow: string[] = [];
           for (const s of statuses) {
@@ -475,6 +674,122 @@ export const collectInsightsTask = schedules.task({
       }
     } catch (err) {
       logger.error("collect-insights: varredura de bloqueio do YouTube falhou", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+
+    // ── Fase 15 (M-273; RB57): LEITURA DE VOLTA DO RÓTULO DE IA (Meta) ──
+    // Alvos do Instagram (feed e Story) e do Threads em que o rótulo foi
+    // ENVIADO e ainda não conferido. Uma leitura por alvo; `falso` num post
+    // com avatar → alerta ao dono. `nao_verificavel` (a API não devolve o
+    // campo) não é falha. O YouTube é conferido no bloco do M-139 acima.
+    let aiLabelChecked = 0;
+    let aiLabelFalse = 0;
+    try {
+      const labelTargets = await db
+        .select({
+          targetId: publicationTargets.id,
+          publicationId: publicationTargets.publicationId,
+          platform: publicationTargets.platform,
+          mediaId: publicationTargets.platformMediaId,
+          userId: publications.userId,
+          socialAccountId: publications.socialAccountId,
+        })
+        .from(publicationTargets)
+        .innerJoin(
+          publications,
+          eq(publicationTargets.publicationId, publications.id)
+        )
+        .where(
+          and(
+            inArray(publicationTargets.platform, [
+              "instagram",
+              "instagram_story",
+              "threads",
+            ]),
+            eq(publicationTargets.status, "published"),
+            eq(publicationTargets.aiLabelSent, true),
+            isNull(publicationTargets.aiLabelCheck),
+            isNotNull(publicationTargets.platformMediaId),
+            gte(publicationTargets.publishedAt, cutoff)
+          )
+        )
+        .limit(BATCH_LIMIT);
+
+      const tokenCache = new Map<string, string | null>();
+      const tokenFor = async (
+        kind: "meta" | "threads",
+        id: string
+      ): Promise<string | null> => {
+        const key = `${kind}:${id}`;
+        if (tokenCache.has(key)) return tokenCache.get(key) ?? null;
+        const [acc] =
+          kind === "meta"
+            ? await db
+                .select({ accessToken: socialAccounts.accessToken, isActive: socialAccounts.isActive })
+                .from(socialAccounts)
+                .where(eq(socialAccounts.id, id))
+                .limit(1)
+            : await db
+                .select({ accessToken: socialAccounts.accessToken, isActive: socialAccounts.isActive })
+                .from(socialAccounts)
+                .where(
+                  and(
+                    eq(socialAccounts.userId, id),
+                    eq(socialAccounts.platform, "threads"),
+                    eq(socialAccounts.isActive, true)
+                  )
+                )
+                .limit(1);
+        const token =
+          acc && acc.isActive && acc.accessToken ? decryptToken(acc.accessToken) : null;
+        tokenCache.set(key, token);
+        return token;
+      };
+
+      for (const t of labelTargets) {
+        try {
+          const platform = t.platform as "instagram" | "instagram_story" | "threads";
+          const token =
+            platform === "threads"
+              ? await tokenFor("threads", t.userId)
+              : await tokenFor("meta", t.socialAccountId);
+          if (!token) continue;
+          const check = await fetchMetaAiLabel(platform, t.mediaId!, token);
+          await db
+            .update(publicationTargets)
+            .set({ aiLabelCheck: check, aiLabelCheckedAt: new Date() })
+            .where(eq(publicationTargets.id, t.targetId));
+          aiLabelChecked++;
+          if (check === "falso") {
+            aiLabelFalse++;
+            const [owner] = await db
+              .select({ email: users.email })
+              .from(users)
+              .where(eq(users.id, t.userId))
+              .limit(1);
+            await registraAlerta({
+              source: "collect-insights",
+              severity: "warn",
+              userId: t.userId,
+              to: owner?.email ?? null,
+              subject: `⚠️ Postador: post com avatar sem o rótulo de IA no ${platform}`,
+              html:
+                `<div style="font-family:sans-serif;font-size:14px;color:#111">` +
+                `<p>O robô pediu o rótulo de IA ao publicar, mas a rede <b>${platform}</b> devolveu o post SEM o rótulo.</p>` +
+                `<p>Marque o rótulo à mão no app da rede e confira os próximos posts com avatar. Se repetir, desligue o envio com <code>AI_LABEL_API=off</code> até a causa ser vista.</p></div>`,
+            });
+          }
+        } catch (err) {
+          logger.warn("collect-insights: M-273 — leitura do rótulo falhou (segue)", {
+            publicationId: t.publicationId,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+    } catch (err) {
+      // Antes da migração 0026 as colunas não existem: a leitura só não roda.
+      logger.warn("collect-insights: M-273 — leitura dos rótulos de IA pulada", {
         error: err instanceof Error ? err.message : String(err),
       });
     }
@@ -542,6 +857,10 @@ export const collectInsightsTask = schedules.task({
       // M-139 — verificação de bloqueio pós-publicação no YouTube.
       youtubeChecked,
       youtubeBlocked,
+      // Fase 15 — retratos de 24 h/7 d gravados e rótulos de IA conferidos.
+      snapshotsRecorded,
+      aiLabelChecked,
+      aiLabelFalse,
     };
     logger.info("collect-insights: concluído", result);
     return result;

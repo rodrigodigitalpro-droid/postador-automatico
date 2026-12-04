@@ -82,6 +82,11 @@ export interface PublishablePublication {
    */
   durationSeconds?: number | null;
   /**
+   * Fase 15 (M-273) — o avatar de IA aparece no post: liga o rótulo de IA
+   * pela API (Instagram/Threads). Opcional para não quebrar fixtures antigas.
+   */
+  hasAiAvatar?: boolean | null;
+  /**
    * M-204 — variante do reel cortada em 59s com a CTA queimada, gerada na
    * montagem quando o reel passa dos 60s. Presente = é ELA que vai pro Story;
    * o feed continua recebendo o reel inteiro via mediaUrl.

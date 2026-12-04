@@ -60,6 +60,8 @@ import { fetchXPostForPrint, TWIMG_RE } from "../src/media/x-post-print.js";
 // alcance de repost sem transformação desde jul/2025; a opinião/contexto conta
 // como conteúdo original. Helper puro + fallback determinístico.
 import { resolvePrintTake } from "../src/media/tweet-print-take.js";
+// Fase 15 (M-272) — semente do post do radar (a linha não é chutada).
+import { radarSeedMarks } from "../src/brand/post-marks.js";
 
 /** Baixa uma imagem do CDN oficial do X (pbs/video.twimg.com) pro temp.
  *  Falha → undefined (o card cai no monograma / o slide é pulado — nunca
@@ -524,6 +526,9 @@ export const assembleTweetPrint = task({
         status: payload.requestedStatus ?? "pending",
         scheduledFor,
         targetPlatforms: JSON.stringify(targetPlatforms),
+        // Fase 15 (M-272) — semente: o post viral de terceiro (RB03:
+        // semente, nunca fonte). Linha e molde ficam vazios de propósito.
+        ...radarSeedMarks(candidate.sourceUrl),
         createdAt: now,
         updatedAt: now,
       });

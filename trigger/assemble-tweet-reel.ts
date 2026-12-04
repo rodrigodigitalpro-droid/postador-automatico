@@ -141,6 +141,8 @@ import {
   type RadarClipOutcome,
 } from "../src/generation/visual-qa.js";
 import { isOwnerAccount } from "../src/orchestration/x-trends-only.js";
+// Fase 15 (M-272) — semente do post do radar (a linha não é chutada).
+import { radarSeedMarks } from "../src/brand/post-marks.js";
 
 /** Teto de download do clipe (anti-abuso; DASH/mp4 de reels/short cabem folgados). */
 const MAX_VIDEO_BYTES = 200 * 1024 * 1024;
@@ -1229,6 +1231,9 @@ export const assembleTweetReel = task({
         // em "on"; nos outros casos a chave nem entra no INSERT (pilar NULL, como
         // sempre foi no tweet-reel).
         ...(destinoDoClipe.classe ? { pillar: destinoDoClipe.classe } : {}),
+        // Fase 15 (M-272) — semente: o post viral de terceiro (RB03:
+        // semente, nunca fonte). Linha e molde ficam vazios de propósito.
+        ...radarSeedMarks(candidate.sourceUrl),
         createdAt: now,
         updatedAt: now,
       });

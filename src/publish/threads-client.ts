@@ -69,14 +69,29 @@ export function buildThreadsCaption(
 }
 
 export class ThreadsApiClient {
+  /**
+   * Fase 15 (M-273; RB23, RB54) — pedir o rótulo "AI info" do Threads
+   * (`is_made_with_ai=true`) no container. Ligado pelo chamador só em post com
+   * avatar de IA e com a flag `AI_LABEL_API` ligada.
+   */
+  private aiLabel = false;
+  /** true = aceito; false = recusado e o post saiu sem; null = nada a enviar. */
+  aiLabelSent: boolean | null = null;
+
   constructor(
     private threadsUserId: string,
     private accessToken: string
   ) {}
 
+  /** Fase 15 (M-273) — liga/desliga o rótulo de IA nos próximos containers. */
+  setAiLabel(on: boolean): void {
+    this.aiLabel = on;
+    this.aiLabelSent = null;
+  }
+
   /** Post de texto puro. */
   async publishText(text: string): Promise<string> {
-    const containerId = await this.createContainer({
+    const containerId = await this.createLabeledContainer({
       media_type: "TEXT",
       text: fitThreadsText(text),
     });
@@ -85,7 +100,7 @@ export class ThreadsApiClient {
 
   /** Post com UMA imagem + texto. */
   async publishImage(imageUrl: string, text: string): Promise<string> {
-    const containerId = await this.createContainer({
+    const containerId = await this.createLabeledContainer({
       media_type: "IMAGE",
       image_url: imageUrl,
       text: fitThreadsText(text),
@@ -95,7 +110,7 @@ export class ThreadsApiClient {
 
   /** Post com vídeo + texto (processamento assíncrono → poll de status). */
   async publishVideo(videoUrl: string, text: string): Promise<string> {
-    const containerId = await this.createContainer({
+    const containerId = await this.createLabeledContainer({
       media_type: "VIDEO",
       video_url: videoUrl,
       text: fitThreadsText(text),
@@ -149,7 +164,8 @@ export class ThreadsApiClient {
       await this.waitContainerReady(childId, 3_000);
     }
     // 2. container CAROUSEL agregando os filhos (ordem = ordem do CSV) + legenda.
-    const carouselId = await this.createContainer({
+    // Fase 15 — o rótulo de IA vai SÓ no pai (no item dá erro; RB54).
+    const carouselId = await this.createLabeledContainer({
       media_type: "CAROUSEL",
       children: childIds.join(","),
       text: fitThreadsText(text),
@@ -159,6 +175,34 @@ export class ThreadsApiClient {
   }
 
   // --- privados ---
+
+  /**
+   * Fase 15 (M-273) — cria o container pedindo o rótulo de IA quando ligado.
+   * PLANO B: recusa com [100] (depois das retentativas do M-176) → cria de
+   * novo SEM o campo e registra `aiLabelSent = false`; o chamador avisa o
+   * dono. O campo vem do changelog da Meta citado por bibliotecas de
+   * terceiros (a página oficial não foi aberta em 04/12/2026) — daí o plano B.
+   */
+  private async createLabeledContainer(
+    params: Record<string, string>
+  ): Promise<string> {
+    if (!this.aiLabel) return this.createContainer(params);
+    try {
+      const id = await this.createContainer({
+        ...params,
+        is_made_with_ai: "true",
+      });
+      this.aiLabelSent = true;
+      return id;
+    } catch (err) {
+      if (getMetaErrorCode(err) !== 100) throw err;
+      console.warn(
+        "[threads] M-273: container recusado com o rótulo de IA [100] — criando sem o campo"
+      );
+      this.aiLabelSent = false;
+      return this.createContainer(params);
+    }
+  }
 
   private async createContainer(
     params: Record<string, string>

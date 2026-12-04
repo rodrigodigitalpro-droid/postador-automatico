@@ -7,6 +7,15 @@ import { Video, X, Loader2, UploadCloud } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { getVideoUploadUrl, createVideoPost } from '@/app/(dashboard)/actions';
+import { MOLD_LINE, OPENING_MOLDS, type BrandLine } from '@/lib/post-marks';
+
+// Fase 15 (M-272) — rótulos das 4 linhas editoriais (Playbook §2).
+const LINE_LABELS: Record<BrandLine, string> = {
+  demo: 'Demo',
+  noticia: 'Notícia com fonte',
+  do_zero: 'Do zero aos 100 mil',
+  por_tras: 'Por trás do avatar',
+};
 
 // W-41 — "Enviar meu vídeo": o usuário sobe o vídeo (clone do Flow / gravação
 // própria) e o motor faz DUAS coisas: (1) EDITA o vídeo (legenda karaokê,
@@ -29,6 +38,14 @@ export function UploadVideoButton({ className }: { className?: string }) {
   const [topic, setTopic] = useState('');
   const [busy, setBusy] = useState(false);
   const [stage, setStage] = useState('');
+  // Fase 15 (M-272/M-273) — marcas do post. O avatar de IA começa marcado
+  // (é o caso do vídeo do Flow); desmarque para gravação própria — marcado,
+  // o post sai com o rótulo de IA da rede.
+  const [hasAiAvatar, setHasAiAvatar] = useState(true);
+  const [brandLine, setBrandLine] = useState<BrandLine | ''>('');
+  const [openingMold, setOpeningMold] = useState('');
+  const [seriesName, setSeriesName] = useState('');
+  const [episodeNumber, setEpisodeNumber] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
 
   function reset() {
@@ -36,6 +53,11 @@ export function UploadVideoButton({ className }: { className?: string }) {
     setTopic('');
     setBusy(false);
     setStage('');
+    setHasAiAvatar(true);
+    setBrandLine('');
+    setOpeningMold('');
+    setSeriesName('');
+    setEpisodeNumber('');
   }
   function close() {
     if (!busy) {
@@ -74,7 +96,13 @@ export function UploadVideoButton({ className }: { className?: string }) {
       }
 
       setStage('Escrevendo a legenda com IA...');
-      const created = await createVideoPost(presign.publicUrl, topic.trim());
+      const created = await createVideoPost(presign.publicUrl, topic.trim(), {
+        hasAiAvatar,
+        brandLine: brandLine || null,
+        openingMold: openingMold || null,
+        seriesName,
+        episodeNumber,
+      });
       if (!created.success) {
         toast.error(created.error);
         setBusy(false);
@@ -105,7 +133,7 @@ export function UploadVideoButton({ className }: { className?: string }) {
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-md rounded-xl border bg-card p-5 shadow-2xl">
+          <div className="max-h-[90vh] w-full max-w-md overflow-y-auto rounded-xl border bg-card p-5 shadow-2xl">
             <div className="mb-3 flex items-center justify-between">
               <h3 className="font-heading text-base font-semibold">Enviar meu vídeo</h3>
               <button
@@ -152,6 +180,97 @@ export function UploadVideoButton({ className }: { className?: string }) {
                 className="mt-1 min-h-[70px] text-base md:text-sm"
               />
             </div>
+
+            {/* Fase 15 (M-272/M-273) — marcas do post para o loop de aprendizado. */}
+            <label className="mt-3 flex items-start gap-2 text-xs">
+              <input
+                type="checkbox"
+                checked={hasAiAvatar}
+                onChange={(e) => setHasAiAvatar(e.target.checked)}
+                disabled={busy}
+                className="mt-0.5"
+              />
+              <span>
+                <span className="font-medium">É o avatar de IA</span>
+                <span className="block text-muted-foreground">
+                  O post sai com o rótulo de IA do Instagram, do Threads e do YouTube. Desmarque
+                  se for uma gravação sua de verdade.
+                </span>
+              </span>
+            </label>
+
+            <details className="mt-3 rounded-lg border border-border p-3 text-xs">
+              <summary className="cursor-pointer text-muted-foreground">
+                Linha, molde e série (opcional)
+              </summary>
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                <label className="flex flex-col gap-1">
+                  <span className="text-muted-foreground">Linha</span>
+                  <select
+                    value={brandLine}
+                    onChange={(e) => {
+                      const v = e.target.value as BrandLine | '';
+                      setBrandLine(v);
+                      if (openingMold && v && MOLD_LINE[openingMold as keyof typeof MOLD_LINE] !== v) {
+                        setOpeningMold('');
+                      }
+                    }}
+                    disabled={busy}
+                    className="rounded-md border border-border bg-background px-2 py-1.5 text-base md:text-xs"
+                  >
+                    <option value="">Sem linha</option>
+                    {(Object.keys(LINE_LABELS) as BrandLine[]).map((l) => (
+                      <option key={l} value={l}>
+                        {LINE_LABELS[l]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="text-muted-foreground">Molde de abertura</span>
+                  <select
+                    value={openingMold}
+                    onChange={(e) => {
+                      const m = e.target.value;
+                      setOpeningMold(m);
+                      if (m) setBrandLine(MOLD_LINE[m as keyof typeof MOLD_LINE]);
+                    }}
+                    disabled={busy}
+                    className="rounded-md border border-border bg-background px-2 py-1.5 text-base md:text-xs"
+                  >
+                    <option value="">Sem molde</option>
+                    {OPENING_MOLDS.filter((m) => !brandLine || MOLD_LINE[m] === brandLine).map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="text-muted-foreground">Série</span>
+                  <input
+                    value={seriesName}
+                    onChange={(e) => setSeriesName(e.target.value)}
+                    disabled={busy}
+                    maxLength={80}
+                    placeholder="Ex.: Semana N"
+                    className="rounded-md border border-border bg-background px-2 py-1.5 text-base md:text-xs"
+                  />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="text-muted-foreground">Episódio</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={999}
+                    value={episodeNumber}
+                    onChange={(e) => setEpisodeNumber(e.target.value)}
+                    disabled={busy || !seriesName.trim()}
+                    className="rounded-md border border-border bg-background px-2 py-1.5 text-base md:text-xs"
+                  />
+                </label>
+              </div>
+            </details>
 
             <div className="mt-4 flex items-center justify-end gap-2">
               <Button variant="outline" size="sm" onClick={close} disabled={busy}>

@@ -735,6 +735,9 @@ describe("fase 14 (2c) — quem NÃO confere: flag off, conta de cliente, sem do
     "mediaUrl",
     "qualityNotes",
     "scheduledFor",
+    // Fase 15 (M-272) — a semente do post do radar (não é o pilar do 2c).
+    "seedType",
+    "seedUrl",
     "socialAccountId",
     "status",
     "storyMediaUrl",

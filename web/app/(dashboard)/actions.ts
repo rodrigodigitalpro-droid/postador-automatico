@@ -41,6 +41,8 @@ import { getCreditAccounting, startOfCurrentMonth } from '@/lib/credit-accountin
 import { checkCustomContentCta, checkPublicationCta } from '@/lib/cta-check';
 // W-50 — catch devolvem só mensagem escrita para o usuário (nunca err.message cru).
 import { UserFacingError, toUserMessage } from '@/lib/action-error';
+// Fase 15 (M-272) — marcas da marca por post (espelho de src/brand/post-marks.ts).
+import { normalizePostMarks, type PostMarksInput } from '@/lib/post-marks';
 
 // ============================================================
 // HELPERS
@@ -869,6 +871,9 @@ export type CreateVideoPostResult = { success: true } | { success: false; error:
 export async function createVideoPost(
   videoUrl: string,
   topic: string,
+  // Fase 15 (M-272) — linha, molde, série/episódio e se é o avatar de IA.
+  // Opcional: valor inválido vira null (nunca trava o envio).
+  marksInput?: PostMarksInput,
 ): Promise<CreateVideoPostResult> {
   const session = await auth.api.getSession({ headers: await headers() });
   if (!session?.user?.id) {
@@ -971,6 +976,9 @@ export async function createVideoPost(
         hashtags: hashtagStr,
         mediaUrl: videoUrl,
         status: 'pending',
+        // Fase 15 (M-272/M-273) — marcas do post; `hasAiAvatar` liga o rótulo
+        // de IA pela API na publicação.
+        ...normalizePostMarks(marksInput ?? {}),
       });
 
       // W-41 — modo TALKING-HEAD: dispara a edição do reel ANIMADO v4 na nuvem

@@ -314,6 +314,27 @@ export const publications = pgTable(
     // ["instagram","threads"]). Null = ["instagram"] (compat. retroativa).
     // O resultado POR plataforma vive em publication_targets.
     targetPlatforms: text('target_platforms'),
+    // ── Fase 15 (M-272) — MARCAS DA MARCA POR POST (Playbook §8.11). Todas
+    // opcionais; validadas em src/brand/post-marks.ts (espelho no painel em
+    // web/lib/post-marks.ts). Migração 0026.
+    // brandLine: demo | noticia | do_zero | por_tras.
+    brandLine: text('brand_line'),
+    // openingMold: D1 | D2 | N1 | N2 | Z1 | Z2 | P1 | P2 (Playbook §4.2).
+    openingMold: text('opening_mold'),
+    // seedType: noticia | lancamento | outlier_terceiro | bastidor; seedUrl:
+    // endereço ou origem da semente (post viral é semente, nunca fonte — RB03).
+    seedType: text('seed_type'),
+    seedUrl: text('seed_url'),
+    // sourceUrl: fonte PRIMÁRIA que vai na tela e na legenda (RB02).
+    sourceUrl: text('source_url'),
+    seriesName: text('series_name'),
+    episodeNumber: integer('episode_number'),
+    // hasAiAvatar: o avatar de IA aparece (vídeo, foto realista ou voz) — liga
+    // o rótulo de IA pela API (M-273; RB23, RB53–RB55).
+    hasAiAvatar: boolean('has_ai_avatar').notNull().default(false),
+    // commercial: nenhum | afiliado | publi | recebido (+ o programa).
+    commercial: text('commercial').notNull().default('nenhum'),
+    affiliateProgram: text('affiliate_program'),
     createdAt: timestamp('created_at').defaultNow().notNull(),
     updatedAt: timestamp('updated_at')
       .defaultNow()
@@ -367,6 +388,12 @@ export const publicationTargets = pgTable(
     likes: integer('likes'),
     comments: integer('comments'),
     shares: integer('shares'),
+    // Fase 15 (M-273) — rótulo de IA pela API: enviado no container (null =
+    // post sem avatar, nada a enviar) e o que a rede devolveu na leitura:
+    // ok | falso | nao_verificavel. Migração 0026.
+    aiLabelSent: boolean('ai_label_sent'),
+    aiLabelCheck: text('ai_label_check'),
+    aiLabelCheckedAt: timestamp('ai_label_checked_at', { withTimezone: true }),
     createdAt: timestamp('created_at').defaultNow().notNull(),
   },
   (t) => [
@@ -1203,3 +1230,42 @@ export const viralCandidateSignals = pgTable('viral_candidate_signals', {
 
 export type ViralCandidateSignals = typeof viralCandidateSignals.$inferSelect;
 export type NewViralCandidateSignals = typeof viralCandidateSignals.$inferInsert;
+
+// ============================================================
+// Fase 15 (M-271) — RETRATOS FIXOS DE 24 h E 7 d POR POST E REDE
+// O collect-insights sobrescreve as métricas a cada 6 h; aqui o número fica
+// congelado no marco (regra em src/intelligence/metric-snapshots.ts). Uma
+// linha por (post, rede, marco), nunca reescrita. Migração 0026.
+// platform: instagram | threads | youtube · checkpoint: 24h | 7d
+// ============================================================
+
+export const publicationMetricSnapshots = pgTable(
+  'publication_metric_snapshots',
+  {
+    id: text('id').primaryKey(),
+    publicationId: text('publication_id').notNull(),
+    platform: text('platform').notNull(),
+    checkpoint: text('checkpoint').notNull(),
+    views: integer('views'),
+    reach: integer('reach'),
+    likes: integer('likes'),
+    comments: integer('comments'),
+    saves: integer('saves'),
+    shares: integer('shares'),
+    avgWatchMs: integer('avg_watch_ms'),
+    hoursAfterPublish: real('hours_after_publish').notNull(),
+    collectedAt: timestamp('collected_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (t) => [
+    uniqueIndex('publication_metric_snapshots_pub_platform_cp_idx').on(
+      t.publicationId,
+      t.platform,
+      t.checkpoint,
+    ),
+  ],
+);
+
+export type PublicationMetricSnapshot = typeof publicationMetricSnapshots.$inferSelect;
+export type NewPublicationMetricSnapshot = typeof publicationMetricSnapshots.$inferInsert;

@@ -47,6 +47,7 @@ import {
 import {
   publishToPlatform,
   PlatformUnavailableError,
+  type PublishReport,
 } from "../src/publish/multi-publisher.js";
 // M-217 — media_publish sem resposta confiável: nunca republica às cegas.
 import {
@@ -702,6 +703,8 @@ export const publishApprovedRunTask = task({
 
           // M-216 — o id da rede sai do try; o UPDATE de sucesso roda FORA dele.
           let mediaId: string | null = null;
+          // Fase 15 (M-273) — se o rótulo de IA foi enviado nesta rede.
+          const publishReport: PublishReport = { aiLabelSent: null };
           try {
             // AUD-F2 — marca o alvo 'processing' ANTES de bater na rede (guard:
             // só de 'pending'). Se o run morrer no meio da chamada, o target fica
@@ -738,7 +741,8 @@ export const publishApprovedRunTask = task({
                     refreshToken: account!.refreshToken
                       ? decryptToken(account!.refreshToken)
                       : null,
-                  }
+                  },
+              publishReport
             );
 
           } catch (targetErr) {
@@ -942,6 +946,8 @@ export const publishApprovedRunTask = task({
                 platformMediaId: semId ? null : mediaId,
                 failureReason: null,
                 publishedAt: new Date(),
+                // Fase 15 (M-273) — null = post sem avatar (nada a enviar).
+                aiLabelSent: publishReport.aiLabelSent,
               })
               .where(
                 and(
@@ -961,6 +967,22 @@ export const publishApprovedRunTask = task({
               userId: pub.userId,
               subject: `Post publicado no ${platform} mas não registrado`,
               html: `<p>A rede <b>${platform}</b> publicou (id <code>${mediaId}</code>) mas o banco falhou ao gravar o alvo: <i>${msg.slice(0, 200)}</i>. O alvo NÃO foi marcado como falha; confira o post na rede.</p>`,
+            });
+          }
+
+          // Fase 15 (M-273; RB23) — a rede recusou o rótulo de IA e o post com
+          // avatar saiu SEM ele (plano B do cliente): o dono fica sabendo.
+          if (publishReport.aiLabelSent === false) {
+            logger.warn("publish-approved: M-273 — post com avatar saiu SEM o rótulo de IA da rede", {
+              publicationId: pub.id,
+              platform,
+            });
+            await registraAlerta({
+              source: "publish-approved",
+              severity: "warn",
+              userId: pub.userId,
+              subject: `Post com avatar saiu sem o rótulo de IA no ${platform}`,
+              html: `<p>A rede <b>${platform}</b> recusou o campo do rótulo de IA ao criar o post, e o robô publicou sem ele para não perder o horário. O selo "AVATAR DE IA" na tela continua lá, mas o rótulo oficial da rede não foi aplicado. Se acontecer de novo, desligue o envio com <code>AI_LABEL_API=off</code> e marque o rótulo à mão no app.</p>`,
             });
           }
 

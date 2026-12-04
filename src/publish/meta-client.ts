@@ -51,10 +51,29 @@ interface PublishHint {
 }
 
 export class MetaApiClient {
+  /**
+   * Fase 15 (M-273; RB23, RB53) — pedir o rótulo de IA da Meta
+   * (`is_ai_generated=true`) no container. Ligado pelo chamador só em post com
+   * avatar de IA (`has_ai_avatar`) e com a flag `AI_LABEL_API` ligada.
+   */
+  private aiLabel = false;
+  /**
+   * Resultado do envio do rótulo no último container rotulável: true = foi
+   * aceito; false = a Meta recusou o campo e o post saiu SEM ele (plano B);
+   * null = não havia rótulo a enviar.
+   */
+  aiLabelSent: boolean | null = null;
+
   constructor(
     private igUserId: string,
     private accessToken: string
   ) {}
+
+  /** Fase 15 (M-273) — liga/desliga o rótulo de IA nos próximos containers. */
+  setAiLabel(on: boolean): void {
+    this.aiLabel = on;
+    this.aiLabelSent = null;
+  }
 
   /**
    * Publica imagem única.
@@ -65,7 +84,7 @@ export class MetaApiClient {
    * redes" até o ciclo seguinte. Mesma paciência do reel (M-83).
    */
   async publishImage(imageUrl: string, caption: string): Promise<string> {
-    const containerId = await this.createMediaContainer({
+    const containerId = await this.createLabeledContainer({
       image_url: imageUrl,
       caption,
     });
@@ -89,8 +108,9 @@ export class MetaApiClient {
       childIds.push(childId);
     }
 
-    // Step 2: Criar container pai
-    const carouselId = await this.createMediaContainer({
+    // Step 2: Criar container pai. Fase 15 — o rótulo de IA vai SÓ no pai
+    // (nos filhos com is_carousel_item a Meta devolve erro; RB53).
+    const carouselId = await this.createLabeledContainer({
       media_type: "CAROUSEL",
       children: childIds.join(","),
       caption,
@@ -125,7 +145,7 @@ export class MetaApiClient {
     if (coverUrl) {
       containerParams.cover_url = coverUrl;
     }
-    const containerId = await this.createMediaContainer(containerParams);
+    const containerId = await this.createLabeledContainer(containerParams);
 
     // Step 2: Poll até FINISHED (usa retry.onThrow do Trigger.dev)
     await retry.onThrow(
@@ -176,7 +196,7 @@ export class MetaApiClient {
    * inclusive a paciência do M-171 pro "media not ready" (9007).
    */
   async publishStory(videoUrl: string): Promise<string> {
-    const containerId = await this.createMediaContainer({
+    const containerId = await this.createLabeledContainer({
       media_type: "STORIES",
       video_url: videoUrl,
     });
@@ -208,6 +228,34 @@ export class MetaApiClient {
   }
 
   // --- Métodos privados ---
+
+  /**
+   * Fase 15 (M-273) — cria o container pedindo o rótulo de IA quando ligado.
+   * PLANO B: se a Meta recusar com [100] (parâmetro inválido), cria de novo
+   * SEM o campo e registra `aiLabelSent = false` — o post não deixa de sair
+   * por causa do rótulo; o selo na tela continua obrigatório (RB23) e o dono
+   * é avisado pelo chamador. Qualquer outro erro propaga como antes.
+   */
+  private async createLabeledContainer(
+    params: Record<string, string>
+  ): Promise<string> {
+    if (!this.aiLabel) return this.createMediaContainer(params);
+    try {
+      const id = await this.createMediaContainer({
+        ...params,
+        is_ai_generated: "true",
+      });
+      this.aiLabelSent = true;
+      return id;
+    } catch (err) {
+      if (getMetaErrorCode(err) !== 100) throw err;
+      console.warn(
+        "[meta] M-273: container recusado com o rótulo de IA [100] — criando sem o campo"
+      );
+      this.aiLabelSent = false;
+      return this.createMediaContainer(params);
+    }
+  }
 
   /**
    * M-83/M-171 — media_publish com paciência pro "media not ready"

@@ -29,6 +29,12 @@ export interface InsightsSelectionOptions {
   recentHours?: number;
   /** Cota por conta preenchida pelo rodízio (os recentes podem excedê-la). */
   perAccountLimit: number;
+  /**
+   * Fase 15 (M-271) — itens que entram SEMPRE, como os recentes (ex.: post
+   * com retrato de 7 d vencendo; sem isto ele podia ficar fora do rodízio e
+   * perder o marco).
+   */
+  alwaysInclude?: (item: InsightsCandidate) => boolean;
 }
 
 const time = (d: Date | null): number => (d ? d.getTime() : 0);
@@ -51,7 +57,9 @@ export function selectInsightsBatchPerAccount<T extends InsightsCandidate>(
   const selected: T[] = [];
   for (const list of byGroup.values()) {
     const recent = list.filter(
-      (i) => i.publishedAt !== null && i.publishedAt.getTime() >= recentCutoff
+      (i) =>
+        (i.publishedAt !== null && i.publishedAt.getTime() >= recentCutoff) ||
+        (opts.alwaysInclude?.(i) ?? false)
     );
     const rest = list
       .filter((i) => !recent.includes(i))

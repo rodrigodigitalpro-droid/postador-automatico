@@ -9,6 +9,9 @@ const threadsMocks = vi.hoisted(() => ({
   publishImage: vi.fn(async () => "th-image"),
   publishVideo: vi.fn(async () => "th-video"),
   publishText: vi.fn(async () => "th-text"),
+  // Fase 15 (M-273) — rótulo de IA (o dispatcher liga/desliga e lê o resultado).
+  setAiLabel: vi.fn(),
+  aiLabelSent: null as boolean | null,
 }));
 const coreMocks = vi.hoisted(() => ({
   publishApprovedPublication: vi.fn(async () => "ig-media-id"),
@@ -27,6 +30,11 @@ vi.mock("../threads-client.js", async (importOriginal) => {
 });
 vi.mock("../youtube-client.js", () => ({
   publishShort: ytMocks.publishShort,
+  buildShortStatus: () => ({
+    privacyStatus: "public",
+    selfDeclaredMadeForKids: false,
+    containsSyntheticMedia: true,
+  }),
 }));
 // Mantém buildFullCaption REAL (usado pelo dispatcher) e mocka só o publicador IG.
 vi.mock("../../orchestration/publish-approved-core.js", async (importOriginal) => {
