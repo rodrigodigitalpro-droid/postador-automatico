@@ -128,14 +128,25 @@ export function buildDmMessage(trackedUrl: string): string {
  * Espelha o padrão de fetch/timeout/erro do meta-client (AbortSignal.timeout,
  * classificação por metaErrorCode). Lança em erro da API — o chamador (cron)
  * classifica o código (permissão ausente / rate-limit) e trata. O accessToken
- * NUNCA é logado. Retorna o id da mensagem/thread quando disponível.
+ * NUNCA é logado.
+ *
+ * P-0008/T-04 (D4) — devolve os DOIS ids que a Meta manda, separados e sem
+ * trocar um pelo outro: `messageId` só do campo `message_id` (é ele que prova
+ * a entrega, RB83) e `recipientId` do `recipient_id` (o IGSID de quem recebeu).
+ * Antes era `message_id ?? id ?? recipient_id`: um id só, que podia ser o do
+ * destinatário.
  */
+export interface PrivateReplyResult {
+  messageId: string | null;
+  recipientId: string | null;
+}
+
 export async function sendPrivateReply(
   igUserId: string,
   commentId: string,
   message: string,
   accessToken: string
-): Promise<string> {
+): Promise<PrivateReplyResult> {
   const url = `${META_GRAPH_BASE}/${igUserId}/messages`;
   const res = await fetch(url, {
     method: "POST",
@@ -172,5 +183,9 @@ export async function sendPrivateReply(
     throw err;
   }
 
-  return data.message_id ?? data.id ?? data.recipient_id ?? "";
+  return {
+    messageId: typeof data.message_id === "string" && data.message_id ? data.message_id : null,
+    recipientId:
+      typeof data.recipient_id === "string" && data.recipient_id ? data.recipient_id : null,
+  };
 }

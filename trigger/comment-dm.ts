@@ -221,8 +221,10 @@ export const commentDmTask = schedules.task({
             if (dmsThisRun >= MAX_DMS_PER_RUN) break;
             if (alreadySet.has(comment.id)) continue;
 
+            // P-0008/T-04 (D4) — os dois ids da Meta, separados.
+            let enviado: { messageId: string | null; recipientId: string | null };
             try {
-              await sendPrivateReply(igUserId, comment.id, dmMessage, token);
+              enviado = await sendPrivateReply(igUserId, comment.id, dmMessage, token);
             } catch (err) {
               const code = getMetaErrorCode(err);
               if (code !== undefined && PERMISSION_ERROR_CODES.has(code)) {
@@ -268,6 +270,8 @@ export const commentDmTask = schedules.task({
               publicationId: pub.id,
               userId: pub.userId,
               status: "sent",
+              messageId: enviado.messageId,
+              recipientIgsid: enviado.recipientId,
             });
             sent++;
             dmsThisRun++;

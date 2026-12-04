@@ -37,3 +37,29 @@ describe("D5 — subcódigo do erro da Meta", () => {
     expect(getMetaErrorSubcode(null)).toBeUndefined();
   });
 });
+
+describe("D4 — message_id e recipient_id separados", () => {
+  it("(c) envio certo: os dois ids, cada um no seu campo", async () => {
+    vi.stubGlobal("fetch", respostaMeta(true, { recipient_id: "igsid-9", message_id: "mid-1" }));
+    expect(await sendPrivateReply("ig", "c1", "oi", "tok")).toEqual({
+      messageId: "mid-1",
+      recipientId: "igsid-9",
+    });
+  });
+
+  it("(d) resposta só com recipient_id: message_id nulo (nada confirma entrega)", async () => {
+    vi.stubGlobal("fetch", respostaMeta(true, { recipient_id: "igsid-9" }));
+    expect(await sendPrivateReply("ig", "c1", "oi", "tok")).toEqual({
+      messageId: null,
+      recipientId: "igsid-9",
+    });
+  });
+
+  it("o campo genérico id nunca vira message_id", async () => {
+    vi.stubGlobal("fetch", respostaMeta(true, { id: "thread-1" }));
+    expect(await sendPrivateReply("ig", "c1", "oi", "tok")).toEqual({
+      messageId: null,
+      recipientId: null,
+    });
+  });
+});
