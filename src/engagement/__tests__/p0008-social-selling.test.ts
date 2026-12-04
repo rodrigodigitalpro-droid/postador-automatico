@@ -204,3 +204,100 @@ describe("planejarResposta", () => {
     expect(semAviso("Robô, sim. · resposta do robô", AVISO)).toBe("Robô, sim.");
   });
 });
+
+// ── Passo 5 — a trava, o desligar sozinho e a D7 ──────────────────────────
+import {
+  travaAberta,
+  linkReal,
+  motivoDesligarPorErro,
+  falhaContaNoLimiar,
+  motivoDesligarPeloLimiar,
+  programaLiberado,
+  confirmaEntrega,
+} from "../dm-guard.js";
+import { parseStatusPermissao, parseQuantosPapeis, leituraDoAppVence } from "../meta-app-status.js";
+
+describe("RB82 — a trava", () => {
+  const cfg = (o: Record<string, unknown> = {}) => lerSocialSelling({ comment_dm: o })!;
+  it("fechada sem App Review, sem link real ou com a chave desligada", () => {
+    expect(travaAberta(cfg(), { commentDmEnabled: true, link: "https://x.co" })).toBe(false);
+    expect(travaAberta(cfg({ app_review_aprovada_em: "2026-12-10" }), { commentDmEnabled: true, link: "[INSERIR link]" })).toBe(false);
+    expect(travaAberta(cfg({ app_review_aprovada_em: "2026-12-10" }), { commentDmEnabled: false, link: "https://x.co" })).toBe(false);
+    expect(travaAberta(cfg({ app_review_aprovada_em: "2026-12-10" }), { commentDmEnabled: true, link: "https://x.co" })).toBe(true);
+    expect(linkReal("ftp://x")).toBe(false);
+  });
+});
+
+describe("RB91 — desligar sozinho (§8.17.2 ponto 3 e decisão 26)", () => {
+  it.each([
+    [200, 2018028, true],
+    [1, 99, true],
+    [100, 2534029, true],
+    [3, null, true],
+    [10, null, true],
+    [200, null, true],
+    [10, 2534022, false],
+    [100, 2534025, false],
+    [551, null, false],
+    [4, null, false],
+  ])("erro %s/%s desliga no mesmo ciclo: %s", (code, sub, desliga) => {
+    expect(motivoDesligarPorErro(code, sub) !== null).toBe(desliga);
+  });
+
+  it("decisão 26: quais falhas contam no limiar", () => {
+    expect(falhaContaNoLimiar(10, 2534022)).toBe(false);
+    expect(falhaContaNoLimiar(100, 2534025)).toBe(false);
+    expect(falhaContaNoLimiar(551, null)).toBe(false);
+    expect(falhaContaNoLimiar(613, null)).toBe(false);
+    expect(falhaContaNoLimiar(null, null)).toBe(true);
+    expect(falhaContaNoLimiar(1, 99)).toBe(true);
+  });
+
+  const t = (status: string, metaCode: number | null = null, metaSubcode: number | null = null) => ({ status, metaCode, metaSubcode });
+
+  it("com 10 ou mais no dia: 10% das que contam desliga", () => {
+    const dia = [...Array(9).fill(t("sent")), t("failed")];
+    expect(motivoDesligarPeloLimiar(dia, 10)).toMatch(/10%/);
+    const naoConta = [...Array(9).fill(t("sent")), t("failed", 551)];
+    expect(motivoDesligarPeloLimiar(naoConta, 10)).toBeNull();
+  });
+
+  it("abaixo de 10: só 3 falhas que contam seguidas desligam (uma 551 sozinha não)", () => {
+    expect(motivoDesligarPeloLimiar([t("failed", 551)], 10)).toBeNull();
+    expect(motivoDesligarPeloLimiar([t("sent"), t("failed"), t("failed")], 10)).toBeNull();
+    expect(motivoDesligarPeloLimiar([t("failed"), t("failed"), t("failed")], 10)).toMatch(/3 falhas/);
+    expect(motivoDesligarPeloLimiar([t("failed"), t("enviando"), t("incerto")], 10)).toBeNull();
+  });
+});
+
+describe("RB93 e RB83", () => {
+  it("programa de afiliado só com afiliados.<programa>.ativo", () => {
+    const c = lerSocialSelling({ afiliados: { Submagic: { ativo: true }, opusclip: { ativo: false } } })!;
+    expect(programaLiberado(c, { commercial: "afiliado", affiliateProgram: "submagic" })).toBe(true);
+    expect(programaLiberado(c, { commercial: "afiliado", affiliateProgram: "opusclip" })).toBe(false);
+    expect(programaLiberado(c, { commercial: "afiliado", affiliateProgram: null })).toBe(false);
+    expect(programaLiberado(c, { commercial: "nenhum" })).toBe(true);
+  });
+
+  it("a entrega só se confirma com message_id, post de confirmação e conta sem papel", () => {
+    const c = lerSocialSelling({ comment_dm: { contas_com_papel: ["@teste_app"] } })!;
+    const base = { cfg: c, messageId: "mid", postDeConfirmacao: true, comentarista: "fulana", proprioPerfil: "inteligenciafelix" };
+    expect(confirmaEntrega(base)).toBe(true);
+    expect(confirmaEntrega({ ...base, messageId: null })).toBe(false);
+    expect(confirmaEntrega({ ...base, postDeConfirmacao: false })).toBe(false);
+    expect(confirmaEntrega({ ...base, comentarista: "teste_app" })).toBe(false);
+    expect(confirmaEntrega({ ...base, comentarista: "InteligenciaFelix" })).toBe(false);
+  });
+
+  it("leitura diária do app: status da permissão, papéis e a trava de 24 h", () => {
+    expect(parseStatusPermissao({ data: [{ permission: "instagram_manage_messages", status: "live" }] })).toBe("live");
+    expect(parseStatusPermissao({ data: [{ permission: "instagram_manage_messages", status: "unapproved" }] })).toBe("unapproved");
+    expect(parseStatusPermissao({ data: [] })).toBe("unapproved");
+    expect(parseStatusPermissao({ error: {} })).toBeNull();
+    expect(parseQuantosPapeis({ data: [{}, {}] })).toBe(2);
+    const agora = new Date("2026-12-05T00:00:00Z");
+    expect(leituraDoAppVence(null, agora)).toBe(true);
+    expect(leituraDoAppVence("2026-12-04T01:00:00Z", agora)).toBe(false);
+    expect(leituraDoAppVence("2026-12-03T23:00:00Z", agora)).toBe(true);
+  });
+});

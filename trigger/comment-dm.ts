@@ -17,9 +17,10 @@
 // derruba a task — loga acionável por conta e segue. Rate-limit da Meta encerra
 // o ciclo (próximo retoma). O accessToken NUNCA é logado.
 import { schedules, logger } from "@trigger.dev/sdk";
+import { randomUUID } from "node:crypto";
 import { and, eq, gte, lt, isNotNull, desc, inArray } from "drizzle-orm";
 import { db } from "../src/db/client.js";
-import { publications, socialAccounts, dmReplies } from "../src/db/schema.js";
+import { publications, socialAccounts, dmReplies, ensaioSocialSelling } from "../src/db/schema.js";
 import { decryptToken } from "../src/crypto/token-crypto.js";
 import {
   fetchComments,
@@ -40,6 +41,31 @@ import {
   type Classificador,
 } from "../src/engagement/dm-dispatch.js";
 import { registraAlerta } from "../src/notifications/alert-log.js";
+// P-0008/T-05 (passo 5) — a trava, o desligar sozinho e a D7, por conta.
+import {
+  lerSocialSelling,
+  ensaioLigado,
+  type SocialSellingConfig,
+} from "../src/engagement/social-selling-config.js";
+import {
+  motivoDesligarPorErro,
+  motivoDesligarPeloLimiar,
+  programaLiberado,
+  confirmaEntrega,
+} from "../src/engagement/dm-guard.js";
+import { leituraDoAppVence, lerStatusDoApp, type StatusDoApp } from "../src/engagement/meta-app-status.js";
+import {
+  desligarComentarioDm,
+  gravarRegistroCommentDm,
+  tentativasDmDoDia,
+} from "../src/engagement/dm-desligar.js";
+import {
+  RESPOSTA_PUBLICA_FALHA,
+  comAviso,
+  conferirTexto,
+  escolherSemRepetir,
+} from "../src/engagement/brand-reply-templates.js";
+import { semAviso } from "../src/engagement/brand-reply-plan.js";
 import {
   getMetaErrorCode,
   getMetaErrorSubcode,
@@ -161,6 +187,143 @@ async function marcarReservasIncertas(agora: Date): Promise<number> {
 }
 
 /**
+ * P-0008/T-05 — as últimas respostas públicas do funil DM da conta (sem o
+ * aviso), para o sorteio sem repetir (RB78). Em ensaio, também as do ensaio.
+ */
+async function respostasPublicasRecentes(
+  accountId: string,
+  aviso: string,
+  n: number,
+  emEnsaio: boolean
+): Promise<string[]> {
+  const pubs = await db
+    .select({ id: publications.id })
+    .from(publications)
+    .where(eq(publications.socialAccountId, accountId));
+  const ids = pubs.map((p) => p.id);
+  const reais =
+    ids.length === 0
+      ? []
+      : await db
+          .select({ t: dmReplies.publicReplyText })
+          .from(dmReplies)
+          .where(and(inArray(dmReplies.publicationId, ids), isNotNull(dmReplies.publicReplyText)))
+          .orderBy(desc(dmReplies.sentAt))
+          .limit(n);
+  const ensaio = emEnsaio
+    ? await db
+        .select({ t: ensaioSocialSelling.texto })
+        .from(ensaioSocialSelling)
+        .where(
+          and(
+            eq(ensaioSocialSelling.socialAccountId, accountId),
+            eq(ensaioSocialSelling.tipo, "resposta_publica"),
+            isNotNull(ensaioSocialSelling.texto)
+          )
+        )
+        .orderBy(desc(ensaioSocialSelling.criadoEm))
+        .limit(n)
+    : [];
+  return [...reais, ...ensaio].map((r) => semAviso(r.t, aviso));
+}
+
+/**
+ * P-0008/T-05 — RB90 (chave desligada com convite publicado), RB93 (programa
+ * de afiliado inativo) e D8 (falha de envio): o comentário NÃO recebe DM; sai
+ * UMA resposta pública do modelo de falha da §11.3.5, que aponta para o link
+ * da legenda. Idempotente pelo comment_id (a linha em dm_replies). Em ensaio,
+ * monta, confere e grava em ensaio_social_selling, sem publicar.
+ * `linhaJaExiste` = a D8: a linha 'failed' já foi gravada pela reserva.
+ */
+async function responderFalhaPublica(input: {
+  ss: SocialSellingConfig;
+  emEnsaio: boolean;
+  accountId: string;
+  pub: { id: string; userId: string };
+  comment: { id: string; username: string | null };
+  status: "chave_desligada" | "programa_inativo" | "failed";
+  linhaJaExiste: boolean;
+  recentes: string[];
+  token: string;
+}): Promise<"publicada" | "ensaio" | "pulada"> {
+  const aviso = input.ss.respostas.avisoIa;
+  const escolhido = escolherSemRepetir(RESPOSTA_PUBLICA_FALHA, input.recentes);
+  const falha = escolhido ? conferirTexto(escolhido.texto, "resposta_publica") : "repeticao";
+  const texto = escolhido && !falha ? comAviso(escolhido.texto, aviso) : null;
+
+  if (input.emEnsaio) {
+    const ja = await db
+      .select({ id: ensaioSocialSelling.id })
+      .from(ensaioSocialSelling)
+      .where(and(eq(ensaioSocialSelling.commentId, input.comment.id), eq(ensaioSocialSelling.tipo, "resposta_publica")))
+      .limit(1);
+    if (ja.length > 0) return "pulada";
+    await db.insert(ensaioSocialSelling).values({
+      id: randomUUID(),
+      socialAccountId: input.accountId,
+      publicationId: input.pub.id,
+      commentId: input.comment.id,
+      tipo: "resposta_publica",
+      texto,
+      templateId: escolhido?.id ?? null,
+      intencao: input.status,
+      conferencia: falha,
+    });
+    if (escolhido && texto) input.recentes.push(escolhido.texto);
+    return "ensaio";
+  }
+
+  let linhaId: string | null = null;
+  if (input.linhaJaExiste) {
+    const [l] = await db
+      .select({ id: dmReplies.id, pr: dmReplies.publicReplyStatus })
+      .from(dmReplies)
+      .where(eq(dmReplies.commentId, input.comment.id))
+      .limit(1);
+    if (!l || l.pr) return "pulada"; // a resposta de falha sai UMA vez
+    linhaId = l.id;
+  } else {
+    const rows = await db
+      .insert(dmReplies)
+      .values({
+        commentId: input.comment.id,
+        publicationId: input.pub.id,
+        userId: input.pub.userId,
+        commentUsername: input.comment.username,
+        status: input.status,
+      })
+      .onConflictDoNothing({ target: dmReplies.commentId })
+      .returning({ id: dmReplies.id });
+    if (rows.length === 0) return "pulada";
+    linhaId = rows[0].id;
+  }
+
+  if (!input.ss.commentDm.respostaPublica || !escolhido || !texto) {
+    await db
+      .update(dmReplies)
+      .set({ publicReplyStatus: "calada", conferencia: falha ?? "resposta_publica_desligada" })
+      .where(eq(dmReplies.id, linhaId));
+    return "pulada";
+  }
+  try {
+    const replyId = await postCommentReply(input.comment.id, texto, input.token);
+    await db
+      .update(dmReplies)
+      .set({ publicReplyText: texto, publicReplyId: replyId, publicReplyStatus: "enviada", templateId: escolhido.id })
+      .where(eq(dmReplies.id, linhaId));
+    input.recentes.push(escolhido.texto);
+    return "publicada";
+  } catch (err) {
+    // Se essa resposta falhar, nada se repete (o comentário já tem linha).
+    await db
+      .update(dmReplies)
+      .set({ publicReplyStatus: "falhou", conferencia: (err instanceof Error ? err.message : String(err)).slice(0, 200) })
+      .where(eq(dmReplies.id, linhaId));
+    return "pulada";
+  }
+}
+
+/**
  * comment-dm — funil comentário→direct (M-114).
  *
  * M-224 — também é o RELÓGIO do reply-comments (que deixou de ser
@@ -216,10 +379,32 @@ export const commentDmTask = schedules.task({
     let prefiltered = 0;
     // M-224 — rate-limit da Meta neste ciclo: as respostas ficam para o próximo.
     let rateLimited = false;
+    // P-0008/T-05 (passo 5) — a leitura diária do app (uma por execução, no
+    // ciclo :00) e as chaves desligadas pelo robô neste ciclo.
+    let statusDoApp: StatusDoApp | null = null;
+    let desligadas = 0;
+    let semDm = 0;
+    const emEnsaio = ensaioLigado();
 
     outer: for (const account of accounts) {
       let dmsThisRun = 0;
+      // P-0008/T-05 — o bloco social_selling da conta (null = como hoje).
+      const ss = lerSocialSelling(account.socialSelling);
       try {
+        // RB83 (1) — leitura diária do status do app, sem relógio novo: no
+        // ciclo :00, quando papeis_lidos_em tem mais de 24 h.
+        if (ss && coldSweep && leituraDoAppVence(ss.commentDm.papeisLidosEm, new Date())) {
+          statusDoApp ??= await lerStatusDoApp();
+          const agoraIso = new Date().toISOString();
+          await gravarRegistroCommentDm(account.id, {
+            papeis_lidos_em: agoraIso,
+            papeis_n: statusDoApp.papeis,
+            permissao_status: statusDoApp.permissao,
+            ...(statusDoApp.permissao === "live" && !ss.commentDm.appReviewAprovadaEm
+              ? { app_review_aprovada_em: agoraIso }
+              : {}),
+          });
+        }
         const token = decryptToken(account.accessToken);
         // igUserId da conta = platformAccountId (o {ig-user-id} do endpoint).
         const igUserId = account.platformAccountId;
@@ -232,6 +417,10 @@ export const commentDmTask = schedules.task({
             platformMediaId: publications.platformMediaId,
             dmKeyword: publications.dmKeyword,
             trackedUrl: publications.trackedUrl,
+            // P-0008/T-05 — RB83 e RB93.
+            dmConfirmacao: publications.dmConfirmacao,
+            commercial: publications.commercial,
+            affiliateProgram: publications.affiliateProgram,
           })
           .from(publications)
           .where(
@@ -310,6 +499,32 @@ export const commentDmTask = schedules.task({
             already.map((r) => r.commentId)
           );
 
+          // P-0008/T-05 — RB90 (chave desligada) e RB93 (programa inativo):
+          // nenhuma DM nova; quem comentou a palavra recebe o modelo de falha.
+          if (ss && (!account.commentDmEnabled || !programaLiberado(ss, pub))) {
+            const recentes = await respostasPublicasRecentes(
+              account.id,
+              ss.respostas.avisoIa,
+              ss.respostas.semRepetirUltimas,
+              emEnsaio
+            );
+            for (const comment of pendentes) {
+              const r = await responderFalhaPublica({
+                ss,
+                emEnsaio,
+                accountId: account.id,
+                pub,
+                comment: { id: comment.id, username: comment.username ?? null },
+                status: !account.commentDmEnabled ? "chave_desligada" : "programa_inativo",
+                linhaJaExiste: false,
+                recentes,
+                token,
+              });
+              if (r !== "pulada") semDm++;
+            }
+            continue;
+          }
+
           const dmMessage = buildDmMessage(pub.trackedUrl);
 
           for (const comment of pendentes) {
@@ -337,6 +552,30 @@ export const commentDmTask = schedules.task({
             if (r.tipo === "ja_reservado") continue;
             // P-0008/T-04 (D6) — o teto de 10 por execução conta tentativas.
             if (contaNoTeto(r)) dmsThisRun++;
+
+            // P-0008/T-05 (passo 5, D7) — depois de gravar 'failed', a regra
+            // de desligar sozinho (RB91 + decisão 26), no mesmo ciclo.
+            if (ss && (r.tipo === "falhou" || r.tipo === "permissao")) {
+              const motivo =
+                motivoDesligarPorErro(r.metaCode, r.metaSubcode) ??
+                motivoDesligarPeloLimiar(
+                  await tentativasDmDoDia(account.id),
+                  ss.commentDm.desligaSe.falhaPctDia
+                );
+              if (motivo) {
+                const desligou = await desligarComentarioDm({
+                  accountId: account.id,
+                  userId: account.userId,
+                  motivo,
+                });
+                if (desligou) desligadas++;
+                logger.warn("comment-dm: RB91 — comentário→DM desligado pelo robô", {
+                  socialAccountId: account.id,
+                  motivo,
+                });
+                continue outer; // sem DM nova nesta conta
+              }
+            }
             if (r.tipo === "permissao") {
               permissionDenied++;
               logger.error(
@@ -367,6 +606,28 @@ export const commentDmTask = schedules.task({
             }
 
             sent++;
+            // P-0008/T-05 — RB83 (3): a 1ª DM com message_id a quem não tem
+            // papel no app, num post de confirmação, confirma a entrega.
+            if (
+              ss &&
+              r.gravado &&
+              confirmaEntrega({
+                cfg: ss,
+                messageId: r.messageId,
+                postDeConfirmacao: pub.dmConfirmacao,
+                comentarista: comment.username ?? null,
+                proprioPerfil: account.platformUsername,
+              })
+            ) {
+              const agoraIso = new Date().toISOString();
+              await gravarRegistroCommentDm(account.id, {
+                entrega_confirmada_em: agoraIso,
+                entrega_message_id: r.messageId,
+              });
+              ss.commentDm.entregaConfirmadaEm = agoraIso;
+              ss.commentDm.entregaMessageId = r.messageId;
+              logger.info("comment-dm: RB83 — entrega da DM confirmada", { socialAccountId: account.id });
+            }
             logger.info("comment-dm: link enviado no direct", {
               socialAccountId: account.id,
               publicationId: pub.id,
@@ -437,6 +698,10 @@ export const commentDmTask = schedules.task({
       prefiltered,
       // P-0008/T-04 (D9) — reservas que viraram 'incerto' neste ciclo.
       incertos,
+      // P-0008/T-05 — chaves desligadas pelo robô (RB91) e comentários da
+      // palavra atendidos sem DM (RB90/RB93), reais ou em ensaio.
+      desligadas,
+      semDm,
       replies,
     };
     logger.info("comment-dm: concluído", result);

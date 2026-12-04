@@ -14,6 +14,8 @@ import {
 import { lerSocialSelling, ensaioLigado } from "../src/engagement/social-selling-config.js";
 import { planejarResposta, semAviso } from "../src/engagement/brand-reply-plan.js";
 import { registraAlerta } from "../src/notifications/alert-log.js";
+// P-0008/T-05 (passo 5) — RB73 b: reclamação de DM conta para a RB91.
+import { desligarComentarioDm } from "../src/engagement/dm-desligar.js";
 // P-0008/T-04 (D10) — não responder em público o comentário do funil DM.
 import { semComentarioDoFunilDm } from "../src/engagement/dm-dispatch.js";
 import { decryptToken } from "../src/crypto/token-crypto.js";
@@ -239,6 +241,14 @@ export async function runReplyComments(opts?: {
           skipped += r.semResposta;
           failed += r.falhas;
           ensaiados += r.ensaiados;
+          // RB91 — 1 reclamação de "não chegou" desliga o comentário→DM.
+          if (r.reclamacoes >= Math.max(1, ss.commentDm.desligaSe.reclamacoes)) {
+            await desligarComentarioDm({
+              accountId: account.id,
+              userId: account.userId,
+              motivo: `${r.reclamacoes} reclamação(ões) de DM que não chegou nos comentários`,
+            });
+          }
           if (r.rateLimited) break outer;
           continue;
         }
