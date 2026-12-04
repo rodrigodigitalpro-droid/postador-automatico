@@ -61,10 +61,13 @@ import {
 } from "../src/engagement/dm-desligar.js";
 import {
   RESPOSTA_PUBLICA_FALHA,
+  RESPOSTA_PUBLICA_ENVIADA,
   comAviso,
   conferirTexto,
   escolherSemRepetir,
 } from "../src/engagement/brand-reply-templates.js";
+// P-0008/T-05 (passo 6) — a DM e a resposta pública da marca.
+import { montarDm, linkRedirect, assuntoDoPost } from "../src/engagement/dm-invite.js";
 import { semAviso } from "../src/engagement/brand-reply-plan.js";
 import {
   getMetaErrorCode,
@@ -421,6 +424,12 @@ export const commentDmTask = schedules.task({
             dmConfirmacao: publications.dmConfirmacao,
             commercial: publications.commercial,
             affiliateProgram: publications.affiliateProgram,
+            // P-0008/T-05 (passo 6) — os campos da DM da marca (RB87).
+            shortCode: publications.shortCode,
+            caption: publications.caption,
+            dmMaterial: publications.dmMaterial,
+            custo: publications.custo,
+            sourceUrl: publications.sourceUrl,
           })
           .from(publications)
           .where(
@@ -525,10 +534,118 @@ export const commentDmTask = schedules.task({
             continue;
           }
 
-          const dmMessage = buildDmMessage(pub.trackedUrl);
+          // P-0008/T-05 (passo 6) — RB87 com o bloco social_selling: só
+          // comentário de até 7 dias (janela_dm_dias), 1 DM por pessoa por
+          // post (pelo username; o IGSID só volta depois do envio), a DM pelos
+          // modelos da §11.3.4 com o link /r/ e a resposta pública da §11.3.5.
+          let paraEnviar = pendentes;
+          let dmDaMarca: ReturnType<typeof montarDm> | null = null;
+          let recentesPublicas: string[] = [];
+          if (ss) {
+            const corte = Date.now() - ss.commentDm.janelaDmDias * 24 * 60 * 60 * 1000;
+            const jaAtendidos = await db
+              .select({ u: dmReplies.commentUsername })
+              .from(dmReplies)
+              .where(and(eq(dmReplies.publicationId, pub.id), isNotNull(dmReplies.commentUsername)));
+            const pessoas = new Set(jaAtendidos.map((r) => (r.u ?? "").toLowerCase()));
+            paraEnviar = pendentes.filter((c) => {
+              const ts = c.timestamp ? Date.parse(c.timestamp) : NaN;
+              if (!Number.isFinite(ts) || ts < corte) return false;
+              const quem = (c.username ?? "").toLowerCase();
+              if (quem && pessoas.has(quem)) return false;
+              if (quem) pessoas.add(quem);
+              return true;
+            });
+            const link = linkRedirect(process.env.APP_URL ?? process.env.NEXT_PUBLIC_APP_URL, pub.shortCode) ?? pub.trackedUrl;
+            dmDaMarca = montarDm({
+              perfil: account.platformUsername ?? "",
+              palavra: pub.dmKeyword,
+              assunto: assuntoDoPost(pub.caption),
+              material: pub.dmMaterial,
+              link,
+              custo: pub.custo,
+              sourceUrl: pub.sourceUrl,
+              afiliado: pub.commercial === "afiliado",
+            });
+            recentesPublicas = await respostasPublicasRecentes(
+              account.id,
+              ss.respostas.avisoIa,
+              ss.respostas.semRepetirUltimas,
+              emEnsaio
+            );
 
-          for (const comment of pendentes) {
-            if (dmsThisRun >= MAX_DMS_PER_RUN) break;
+            // Ensaio: monta a DM e a resposta pública, confere e grava em
+            // ensaio_social_selling. Nunca chama a Meta, nunca dm_replies.
+            if (emEnsaio) {
+              const vistos = await db
+                .select({ c: ensaioSocialSelling.commentId })
+                .from(ensaioSocialSelling)
+                .where(
+                  and(
+                    eq(ensaioSocialSelling.tipo, "dm"),
+                    inArray(ensaioSocialSelling.commentId, paraEnviar.map((c) => c.id).concat("-"))
+                  )
+                );
+              const jaEnsaiados = new Set(vistos.map((v) => v.c));
+              for (const comment of paraEnviar) {
+                if (jaEnsaiados.has(comment.id)) continue;
+                const pubOk = escolherSemRepetir(RESPOSTA_PUBLICA_ENVIADA, recentesPublicas);
+                const falhaPub = pubOk ? conferirTexto(pubOk.texto, "resposta_publica") : "repeticao";
+                await db.insert(ensaioSocialSelling).values([
+                  {
+                    id: randomUUID(),
+                    socialAccountId: account.id,
+                    publicationId: pub.id,
+                    commentId: comment.id,
+                    tipo: "dm",
+                    texto: dmDaMarca.texto,
+                    templateId: dmDaMarca.templateId,
+                    intencao: "convite",
+                    conferencia: "conferencia" in dmDaMarca ? dmDaMarca.conferencia : null,
+                  },
+                  {
+                    id: randomUUID(),
+                    socialAccountId: account.id,
+                    publicationId: pub.id,
+                    commentId: comment.id,
+                    tipo: "resposta_publica",
+                    texto: pubOk && !falhaPub && dmDaMarca.texto ? comAviso(pubOk.texto, ss.respostas.avisoIa) : null,
+                    templateId: pubOk?.id ?? null,
+                    intencao: "convite",
+                    conferencia: dmDaMarca.texto ? falhaPub : "sem DM, sem resposta pública",
+                  },
+                ]);
+                if (pubOk && !falhaPub) recentesPublicas.push(pubOk.texto);
+                semDm++;
+              }
+              continue;
+            }
+
+            // RB103 — a DM não passou na conferência: não envia e grava o motivo.
+            if (!dmDaMarca.texto) {
+              for (const comment of paraEnviar) {
+                await db
+                  .insert(dmReplies)
+                  .values({
+                    commentId: comment.id,
+                    publicationId: pub.id,
+                    userId: pub.userId,
+                    commentUsername: comment.username ?? null,
+                    status: "failed",
+                    failReason: "a DM não passou na conferência (RB103); não enviada",
+                    conferencia: "conferencia" in dmDaMarca ? dmDaMarca.conferencia : null,
+                    templateId: dmDaMarca.templateId,
+                  })
+                  .onConflictDoNothing({ target: dmReplies.commentId });
+              }
+              continue;
+            }
+          }
+
+          const dmMessage = dmDaMarca?.texto ?? buildDmMessage(pub.trackedUrl);
+
+          for (const comment of paraEnviar) {
+            if (dmsThisRun >= (ss ? ss.commentDm.maxPorExecucao : MAX_DMS_PER_RUN)) break;
 
             // P-0008/T-04 (D2 + D9) — reserva 'enviando' ANTES de chamar a
             // Meta (onConflictDoNothing + returning): só envia se a reserva
@@ -562,6 +679,19 @@ export const commentDmTask = schedules.task({
                   await tentativasDmDoDia(account.id),
                   ss.commentDm.desligaSe.falhaPctDia
                 );
+              // D8 — na falha, UMA resposta pública do modelo de falha (o link
+              // está na legenda); se ela falhar, nada se repete.
+              await responderFalhaPublica({
+                ss,
+                emEnsaio: false,
+                accountId: account.id,
+                pub,
+                comment: { id: comment.id, username: comment.username ?? null },
+                status: "failed",
+                linhaJaExiste: true,
+                recentes: recentesPublicas,
+                token,
+              });
               if (motivo) {
                 const desligou = await desligarComentarioDm({
                   accountId: account.id,
@@ -593,7 +723,8 @@ export const commentDmTask = schedules.task({
             }
             if (r.tipo === "falhou") {
               // Falha "real" de envio: a reserva virou 'failed' com o motivo,
-              // o código e o subcódigo; o comentário não volta (D1).
+              // o código e o subcódigo; o comentário não volta (D1). Com o
+              // bloco, a D8 já respondeu em público acima.
               failed++;
               logger.error("comment-dm: falha ao enviar DM", {
                 socialAccountId: account.id,
@@ -636,6 +767,53 @@ export const commentDmTask = schedules.task({
             });
             // A resposta pública só sai com o 'sent' gravado (RB88).
             if (!r.gravado) continue;
+
+            // P-0008/T-05 (passo 6) — RB88 com o bloco: modelo da §11.3.5,
+            // variado (RB78), com o aviso (RB75), sem emoji; modelos
+            // esgotados → a resposta pública se cala e a DM já saiu.
+            if (ss) {
+              const [linha] = await db
+                .select({ id: dmReplies.id })
+                .from(dmReplies)
+                .where(eq(dmReplies.commentId, comment.id))
+                .limit(1);
+              if (!linha) continue;
+              await db
+                .update(dmReplies)
+                .set({ templateId: dmDaMarca?.templateId ?? null })
+                .where(eq(dmReplies.id, linha.id));
+              const escolhido = ss.commentDm.respostaPublica
+                ? escolherSemRepetir(RESPOSTA_PUBLICA_ENVIADA, recentesPublicas)
+                : null;
+              const falhaPub = escolhido ? conferirTexto(escolhido.texto, "resposta_publica") : "calada";
+              if (!escolhido || falhaPub) {
+                await db
+                  .update(dmReplies)
+                  .set({ publicReplyStatus: "calada", conferencia: falhaPub ?? "repeticao" })
+                  .where(eq(dmReplies.id, linha.id));
+                continue;
+              }
+              const texto = comAviso(escolhido.texto, ss.respostas.avisoIa);
+              try {
+                const replyId = await postCommentReply(comment.id, texto, token);
+                await db
+                  .update(dmReplies)
+                  .set({ publicReplyText: texto, publicReplyId: replyId, publicReplyStatus: "enviada" })
+                  .where(eq(dmReplies.id, linha.id));
+                recentesPublicas.push(escolhido.texto);
+                publicReplied++;
+              } catch (err) {
+                await db
+                  .update(dmReplies)
+                  .set({ publicReplyStatus: "falhou" })
+                  .where(eq(dmReplies.id, linha.id));
+                logger.warn("comment-dm: falha na resposta pública da marca (DM já enviada, segue)", {
+                  commentId: comment.id,
+                  error: err instanceof Error ? err.message : String(err),
+                });
+              }
+              continue;
+            }
 
             // Resposta pública curta (opcional, default ON): sinaliza que o
             // direct foi enviado. Best-effort — falha aqui NÃO desfaz o DM nem

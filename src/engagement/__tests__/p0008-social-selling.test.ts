@@ -301,3 +301,133 @@ describe("RB93 e RB83", () => {
     expect(leituraDoAppVence("2026-12-03T23:00:00Z", agora)).toBe(true);
   });
 });
+
+// ── Passo 6 — convite, palavra, DM e /r/ (RB84 a RB88) ──────────────────
+import {
+  derivarPalavra,
+  inserirConvite,
+  resolverConvite,
+  montarDm,
+  linkRedirect,
+  assuntoDoPost,
+  LINHA_FINAL_MARCA,
+} from "../dm-invite.js";
+
+const PROIBIDAS = ["LINK", "QUERO", "EU", "SIM", "MANDA", "EUQUERO"];
+
+describe("RB85 — a palavra do post", () => {
+  it("tira do material, sem acento, 4 a 12 letras, fora das proibidas e das usadas", () => {
+    expect(derivarPalavra({ dmMaterial: "o link da Submagic", ferramenta: null, proibidas: PROIBIDAS, usadas30d: [] })).toBe("SUBMAGIC");
+    expect(derivarPalavra({ dmMaterial: "as legendas automáticas", ferramenta: null, proibidas: PROIBIDAS, usadas30d: [] })).toBe("LEGENDAS");
+    expect(derivarPalavra({ dmMaterial: "as legendas", ferramenta: "Submagic", proibidas: PROIBIDAS, usadas30d: ["legendas"] })).toBe("SUBMAGIC");
+    expect(derivarPalavra({ dmMaterial: "o link", ferramenta: null, proibidas: PROIBIDAS, usadas30d: [] })).toBeNull();
+    expect(derivarPalavra({ dmMaterial: "a ferramentaextremamentelonga", ferramenta: null, proibidas: PROIBIDAS, usadas30d: [] })).toBeNull();
+  });
+});
+
+describe("RB86 — o convite na legenda", () => {
+  it("entra antes da última linha da marca; sem ela, no fim; não duplica", () => {
+    const c = "Comenta X que o robô te manda o link no direct.";
+    expect(inserirConvite(`Corpo do post.\n\n${LINHA_FINAL_MARCA}`, c)).toBe(`Corpo do post.\n\n${c}\n\n${LINHA_FINAL_MARCA}`);
+    expect(inserirConvite("Corpo do post.", c)).toBe(`Corpo do post.\n\n${c}`);
+    expect(inserirConvite(`Corpo.\n\n${c}`, c)).toBe(`Corpo.\n\n${c}`);
+  });
+
+  it("o /r/ só com base pública", () => {
+    expect(linkRedirect("https://app.postador.com.br/", "abc123")).toBe("https://app.postador.com.br/r/abc123");
+    expect(linkRedirect("http://localhost:3000", "abc")).toBeNull();
+    expect(linkRedirect(null, "abc")).toBeNull();
+  });
+});
+
+describe("RB82 + RB84 — resolverConvite", () => {
+  const aberta = lerSocialSelling({ comment_dm: { app_review_aprovada_em: "2026-12-20T00:00:00Z" } })!;
+  const base = {
+    cfg: aberta,
+    caption: `Legenda do post.\n\n${LINHA_FINAL_MARCA}`,
+    commentDmEnabled: true,
+    linkDestino: "https://www.submagic.co",
+    linkEscrito: "https://app.postador.com.br/r/abc123",
+    targetPlatforms: ["instagram"],
+    post: { dmMaterial: "o link da Submagic", ferramenta: "Submagic", commercial: "nenhum" },
+    convitesNaSemana: 0,
+    palavrasUsadas30d: [] as string[],
+    confirmacaoAberta: false,
+    rng: () => 0.9,
+  };
+
+  it("trava aberta, só Instagram: convite antes da linha final e post de confirmação", () => {
+    const d = resolverConvite(base);
+    expect(d.dmKeyword).toBe("SUBMAGIC");
+    expect(d.dmConfirmacao).toBe(true);
+    expect(d.ctaTipo).toBe("convite");
+    expect(d.caption.endsWith(`https://app.postador.com.br/r/abc123\n\n${LINHA_FINAL_MARCA}`)).toBe(true);
+    expect(d.caption).toContain("SUBMAGIC");
+  });
+
+  it.each([
+    ["trava fechada", { cfg: lerSocialSelling({})! }],
+    ["chave desligada", { commentDmEnabled: false }],
+    ["link [INSERIR]", { linkDestino: "[INSERIR link de afiliado]" }],
+    ["vai para o Threads também", { targetPlatforms: ["instagram", "threads"] }],
+    ["teto da semana", { convitesNaSemana: 2 }],
+    ["confirmação aberta", { confirmacaoAberta: true }],
+    ["sem material", { post: { dmMaterial: null } }],
+    ["afiliado inativo", { post: { dmMaterial: "o link", ferramenta: "Submagic", commercial: "afiliado", affiliateProgram: "submagic" } }],
+  ])("sem convite: %s", (_, mudanca) => {
+    const d = resolverConvite({ ...base, ...mudanca } as typeof base);
+    expect(d.dmKeyword).toBeNull();
+    expect(d.caption).toBe(base.caption);
+    expect(d.motivo).toBeTruthy();
+  });
+
+  it("entrega já confirmada: convite sem ser post de confirmação", () => {
+    const conf = lerSocialSelling({ comment_dm: { app_review_aprovada_em: "x", entrega_confirmada_em: "y" } })!;
+    const d = resolverConvite({ ...base, cfg: conf, confirmacaoAberta: true });
+    expect(d.dmKeyword).toBe("SUBMAGIC");
+    expect(d.dmConfirmacao).toBe(false);
+  });
+});
+
+describe("RB87 — a DM", () => {
+  const dm = {
+    perfil: "inteligenciafelix",
+    palavra: "LEGENDAS",
+    assunto: "legenda automática em 1 clique",
+    material: "o link da Submagic",
+    link: "https://app.postador.com.br/r/abc123",
+    custo: "grátis até 3 vídeos por mês",
+    sourceUrl: "https://www.submagic.co/pricing",
+    rng: () => 0,
+  };
+
+  it("sem afiliado: aviso na 1ª linha, uma ação, linha de verdade com o custo", () => {
+    const r = montarDm({ ...dm, afiliado: false });
+    expect(r.texto).toBe(
+      [
+        "Mensagem automática do robô do @inteligenciafelix.",
+        "Você comentou LEGENDAS no post sobre legenda automática em 1 clique. Aqui está o link da Submagic:",
+        "https://app.postador.com.br/r/abc123",
+        "Custo: grátis até 3 vídeos por mês, pela página oficial (submagic.co).",
+        "Este direct é automático e não é lido em tempo real.",
+      ].join("\n")
+    );
+  });
+
+  it("com afiliado: #publi na 1ª linha e o aviso na 2ª", () => {
+    const r = montarDm({ ...dm, afiliado: true, custo: null });
+    const linhas = (r.texto ?? "").split("\n");
+    expect(linhas[0]).toBe("#publi · Ganho comissão se você assinar por este link.");
+    expect(linhas[1]).toBe("Mensagem automática do robô do @inteligenciafelix.");
+    expect(r.texto).toContain("Não testei à mão: é o que a página oficial mostra.");
+  });
+
+  it("link [INSERIR] ou material faltando: não monta (RB103)", () => {
+    expect(montarDm({ ...dm, afiliado: false, link: "[INSERIR link]" }).texto).toBeNull();
+    expect(montarDm({ ...dm, afiliado: false, material: null }).texto).toBeNull();
+  });
+
+  it("o assunto é a 1ª linha da legenda sem a linha #publi", () => {
+    expect(assuntoDoPost("#publi · Ganho comissão\nLegenda automática em 1 clique.\n\nCorpo")).toBe("Legenda automática em 1 clique");
+  });
+});

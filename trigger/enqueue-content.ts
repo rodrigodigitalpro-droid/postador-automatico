@@ -1,7 +1,7 @@
 // trigger/enqueue-content.ts
 import { task, logger, AbortTaskRunError } from "@trigger.dev/sdk";
 import { randomUUID, createHash } from "crypto";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, gte, isNotNull, sql } from "drizzle-orm";
 import { ClientConfigSchema } from "../src/schemas/client-config.js";
 import { GeneratedContentSchema } from "../src/schemas/generated-content.js";
 import { produceMedia } from "../src/orchestration/produce-media.js";
@@ -11,6 +11,9 @@ import { buildPublicationRow } from "../src/orchestration/publication-row.js";
 import { parseAutoPublishMode } from "../src/orchestration/auto-publish-mode.js";
 import { buildTrackedLink } from "../src/intelligence/utm.js";
 import { resolveDmFunnel } from "../src/engagement/comment-dm.js";
+// P-0008/T-05 (passo 6) — o convite da marca, por conta (RB82, RB84 a RB86).
+import { lerSocialSelling } from "../src/engagement/social-selling-config.js";
+import { resolverConvite } from "../src/engagement/dm-invite.js";
 import {
   scoreContentQuality,
   QUALITY_GATE_THRESHOLD,
@@ -422,6 +425,8 @@ export const enqueueContentTask = task({
     // short code) para medir conversão. best-effort — nunca derruba o enqueue.
     let shortCode: string | null = null;
     let trackedUrl: string | null = null;
+    // P-0008/T-05 (passo 6) — o /r/<código> que o convite escreve na legenda.
+    let redirectUrl: string | null = null;
     if (editorial?.destinationUrl) {
       const appUrl =
         process.env.APP_URL ??
@@ -437,6 +442,7 @@ export const enqueueContentTask = task({
       if (link) {
         shortCode = link.shortCode;
         trackedUrl = link.trackedUrl;
+        redirectUrl = /localhost|127\.0\.0\.1/i.test(link.redirectUrl) ? null : link.redirectUrl;
       }
     }
 
@@ -460,12 +466,74 @@ export const enqueueContentTask = task({
     //   caminho da IA; este append é o caminho do MOTOR, honesto por construção.
     let dmKeyword: string | null = null;
     let captionBeforeDmAppend: string | null = null;
+    // P-0008/T-05 (passo 6) — campos do convite da marca a gravar no post.
+    let dmConfirmacao = false;
+    let ctaTipoConvite: string | null = null;
     if (trackedUrl) {
       const [dmAcct] = await db
-        .select({ commentDmEnabled: socialAccounts.commentDmEnabled })
+        .select({
+          commentDmEnabled: socialAccounts.commentDmEnabled,
+          socialSelling: socialAccounts.socialSelling,
+        })
         .from(socialAccounts)
         .where(eq(socialAccounts.id, clientConfig.socialAccountId))
         .limit(1);
+      const ss = lerSocialSelling(dmAcct?.socialSelling);
+      if (ss) {
+        // Conta com o bloco social_selling: o convite da marca (RB82 a RB86)
+        // no lugar do "Comenta LINK" — só com a trava aberta, só em post só
+        // do Instagram, até 2 por semana, com a palavra do material.
+        const agora = Date.now();
+        const semana = new Date(agora - 7 * 24 * 60 * 60 * 1000);
+        const mes = new Date(agora - 30 * 24 * 60 * 60 * 1000);
+        const comConvite = await db
+          .select({
+            dmKeyword: publications.dmKeyword,
+            createdAt: publications.createdAt,
+            dmConfirmacao: publications.dmConfirmacao,
+            status: publications.status,
+            publishedAt: publications.publishedAt,
+          })
+          .from(publications)
+          .where(
+            and(
+              eq(publications.socialAccountId, clientConfig.socialAccountId),
+              isNotNull(publications.dmKeyword),
+              gte(publications.createdAt, mes)
+            )
+          );
+        const decisao = resolverConvite({
+          cfg: ss,
+          caption: generatedContent.caption,
+          commentDmEnabled: dmAcct?.commentDmEnabled ?? false,
+          linkDestino: editorial?.destinationUrl ?? null,
+          linkEscrito: redirectUrl,
+          targetPlatforms: payload.targetPlatforms?.length ? payload.targetPlatforms : ["instagram"],
+          // Os campos do material (dm_material, ferramenta...) ainda não são
+          // preenchidos pela geração: sem eles, o post sai sem convite.
+          post: { dmMaterial: null, ferramenta: null, commercial: null, affiliateProgram: null },
+          convitesNaSemana: comConvite.filter((p) => p.createdAt >= semana).length,
+          palavrasUsadas30d: comConvite.map((p) => p.dmKeyword ?? "").filter(Boolean),
+          confirmacaoAberta: comConvite.some(
+            (p) =>
+              p.dmConfirmacao &&
+              (p.status !== "published" ||
+                (p.publishedAt !== null && p.publishedAt.getTime() >= semana.getTime()))
+          ),
+        });
+        if (decisao.dmKeyword) {
+          captionBeforeDmAppend = generatedContent.caption;
+          generatedContent = { ...generatedContent, caption: decisao.caption };
+          dmKeyword = decisao.dmKeyword;
+          dmConfirmacao = decisao.dmConfirmacao;
+          ctaTipoConvite = decisao.ctaTipo;
+        }
+        logger.info("enqueue-content: convite da marca (P-0008)", {
+          socialAccountId: clientConfig.socialAccountId,
+          dmKeyword: decisao.dmKeyword,
+          motivo: decisao.motivo,
+        });
+      } else {
       // resolveDmFunnel é a DECISÃO pura (opt-in + trackedUrl → append+keyword;
       // senão legenda intacta + keyword null). Mantém a lógica testada idêntica
       // à de produção.
@@ -490,6 +558,7 @@ export const enqueueContentTask = task({
           socialAccountId: clientConfig.socialAccountId,
           dmKeyword,
         });
+      }
       }
     }
 
@@ -775,6 +844,15 @@ export const enqueueContentTask = task({
       // review M-137 — id determinístico por run + onConflictDoNothing: o
       // attempt-retry do Trigger nunca cria uma 2ª linha pro mesmo slot.
       await db.insert(publications).values(row).onConflictDoNothing();
+    }
+
+    // P-0008/T-05 (passo 6) — o post com o convite da marca: chamada única
+    // (cta_tipo = convite) e, antes da entrega confirmada, post de confirmação.
+    if (ctaTipoConvite) {
+      await db
+        .update(publications)
+        .set({ ctaTipo: ctaTipoConvite, dmConfirmacao })
+        .where(eq(publications.id, payload.replacePublicationId ?? publicationId));
     }
 
     // M-137/M-166 — retentativa ÚNICA do slot SÓ pra formatos SEM conserto
