@@ -390,7 +390,7 @@ afterEach(() => {
 const CONSULTAS_DE_ANTES = [
   'select "id", "user_id", "source_platform", "source_url", "video_url", "audio_url", "title", "author", "score", "thumbnail_url", "suggested_phrase", "judge_note", "status", "fail_reason", "used_publication_id", "discovered_at" from "viral_candidates"',
   'update "viral_candidates"',
-  'select "access_token", "platform_account_id", "platform_username", "nicho", "schedule_times", "schedule_days", "posts_per_day", "default_platforms" from "social_accounts"',
+  'select "access_token", "platform_account_id", "platform_username", "nicho", "schedule_times", "schedule_days", "posts_per_day", "default_platforms", "social_selling" from "social_accounts"',
   'insert into "publications"',
   'update "viral_candidates"',
 ];

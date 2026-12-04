@@ -62,6 +62,9 @@ import { fetchXPostForPrint, TWIMG_RE } from "../src/media/x-post-print.js";
 import { resolvePrintTake } from "../src/media/tweet-print-take.js";
 // Fase 15 (M-272) — semente do post do radar (a linha não é chutada).
 import { radarSeedMarks } from "../src/brand/post-marks.js";
+// P-0009 — a última linha da marca na conta do bloco social_selling.
+import { comLinhaFinalDaMarca } from "../src/media/tweet-reel-caption.js";
+import { lerSocialSelling } from "../src/engagement/social-selling-config.js";
 
 /** Baixa uma imagem do CDN oficial do X (pbs/video.twimg.com) pro temp.
  *  Falha → undefined (o card cai no monograma / o slide é pulado — nunca
@@ -171,6 +174,8 @@ export const assembleTweetPrint = task({
           platformAccountId: socialAccounts.platformAccountId,
           platformUsername: socialAccounts.platformUsername,
           followSlideEnabled: socialAccounts.followSlideEnabled,
+          // P-0009 — a conta da marca (bloco social_selling) leva a linha final.
+          socialSelling: socialAccounts.socialSelling,
         })
         .from(socialAccounts)
         .where(
@@ -439,12 +444,14 @@ export const assembleTweetPrint = task({
           await uploadToR2(makeR2Key(clientId, "png"), buf, "image/png")
         );
       }
-      const caption = composeTweetReelCaption(generatedCopy, {
+      let caption = composeTweetReelCaption(generatedCopy, {
         phrase: phrase || tweetText.slice(0, 200),
         author: candidate.author,
         sourcePlatform: candidate.sourcePlatform,
         sourceUrl: candidate.sourceUrl,
       });
+      // P-0009 (Playbook §5.3) — a última linha da marca, só na conta do bloco.
+      if (lerSocialSelling(acc?.socialSelling)) caption = comLinhaFinalDaMarca(caption);
       // M-215 — nicho transliterado + denylist (ver assemble-tweet-reel).
       const hashtags =
         generatedCopy && generatedCopy.hashtags.length > 0

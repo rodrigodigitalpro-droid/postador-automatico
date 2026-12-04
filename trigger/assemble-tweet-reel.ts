@@ -143,6 +143,9 @@ import {
 import { isOwnerAccount } from "../src/orchestration/x-trends-only.js";
 // Fase 15 (M-272) — semente do post do radar (a linha não é chutada).
 import { radarSeedMarks } from "../src/brand/post-marks.js";
+// P-0009 — a última linha da marca na conta do bloco social_selling.
+import { comLinhaFinalDaMarca } from "../src/media/tweet-reel-caption.js";
+import { lerSocialSelling } from "../src/engagement/social-selling-config.js";
 
 /** Teto de download do clipe (anti-abuso; DASH/mp4 de reels/short cabem folgados). */
 const MAX_VIDEO_BYTES = 200 * 1024 * 1024;
@@ -423,6 +426,8 @@ export const assembleTweetReel = task({
           // M-128 — redes-padrão da conta: o reel do radar publica nas MESMAS
           // redes do post diário (fan-out do publish), sem seletor manual.
           defaultPlatforms: socialAccounts.defaultPlatforms,
+          // P-0009 — a conta da marca (bloco social_selling) leva a linha final.
+          socialSelling: socialAccounts.socialSelling,
         })
         .from(socialAccounts)
         .where(and(eq(socialAccounts.id, socialAccountId), eq(socialAccounts.userId, userId)))
@@ -859,12 +864,14 @@ export const assembleTweetReel = task({
         // Fase 14 (3b) — o gancho leigo da tela sai nesta MESMA chamada.
         ...(ganchoLeigo ? { ganchoNaTela: { maxPalavras: ganchoLeigoMaxPalavras() } } : {}),
       });
-      const caption = composeTweetReelCaption(generatedCopy, {
+      let caption = composeTweetReelCaption(generatedCopy, {
         phrase,
         author: candidate.author,
         sourcePlatform: candidate.sourcePlatform,
         sourceUrl: candidate.sourceUrl,
       });
+      // P-0009 (Playbook §5.3) — a última linha da marca, só na conta do bloco.
+      if (lerSocialSelling(acc?.socialSelling)) caption = comLinhaFinalDaMarca(caption);
 
       // M-237 — card final com pergunta fácil + emenda do replay. Flag
       // TWEET_REEL_END_CARD (default on). Sem CTA fechada na legenda

@@ -31,11 +31,27 @@ export interface TweetReelCaptionInput {
   sourceUrl: string;
 }
 
+/**
+ * P-0009 (Playbook §5.3) — a última linha fixa de todo post da marca. Só entra
+ * na conta com o bloco social_selling (a marca do dono); os clientes seguem
+ * como antes.
+ */
+export const LINHA_FINAL_DA_MARCA = "Feito por IA. Avisado. Com fonte.";
+
+/** PURA e idempotente — põe a linha final da marca no fim da legenda. */
+export function comLinhaFinalDaMarca(caption: string): string {
+  const base = (caption ?? "").trimEnd();
+  if (base.endsWith(LINHA_FINAL_DA_MARCA)) return base;
+  return base ? `${base}
+
+${LINHA_FINAL_DA_MARCA}` : LINHA_FINAL_DA_MARCA;
+}
+
 /** Subconjunto do input que o bloco de CRÉDITO usa (M-129). */
 export type TweetReelCreditInput = Omit<TweetReelCaptionInput, "phrase">;
 
 /**
- * M-129 — bloco de CRÉDITO da fonte ("🎥 via <autor> — <rede>" + "Fonte
+ * M-129 — bloco de CRÉDITO da fonte ("🎥 via <autor> · <rede>" + "Fonte
  * original: <url>"), extraído de buildTweetReelCaption pra legenda GERADA
  * (tweet-reel-copy) reusar o MESMO formato sem duplicar. O crédito NUNCA vem
  * da IA — o motor appenda este bloco deterministicamente. PURA.
@@ -45,8 +61,9 @@ export function buildSourceCreditBlock(input: TweetReelCreditInput): string {
   // M-151 — post de TEXTO (tweet-print) leva 💬 ("print de conversa"), clipe
   // de vídeo segue com 🎥. O crédito continua 100% determinístico.
   const emoji = input.sourcePlatform === "x-text" ? "💬" : "🎥";
+  // P-0009 (Playbook RB52) — sem travessão na legenda: "via @autor · X".
   const via = author
-    ? `${emoji} via ${author} — ${platformLabel(input.sourcePlatform)}`
+    ? `${emoji} via ${author} · ${platformLabel(input.sourcePlatform)}`
     : `${emoji} via ${platformLabel(input.sourcePlatform)}`;
   return `${via}\n\nFonte original: ${input.sourceUrl}`;
 }
