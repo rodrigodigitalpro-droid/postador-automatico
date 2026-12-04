@@ -5,8 +5,10 @@
  * oficial de cada rede:
  *   - Instagram: `is_ai_generated=true` no container (no carrossel, só no pai);
  *   - Threads:   `is_made_with_ai=true` no container (no carrossel, só no pai);
- *   - YouTube:   `status.containsSyntheticMedia=true` (já vai em todo Short
- *                desde 30/07 — ver buildShortStatus; decisão do dono mantida).
+ *   - YouTube:   `status.containsSyntheticMedia` — M-276 (Playbook v1.1, fase
+ *                sem avatar): true só com avatar ou no vídeo de terceiro do
+ *                radar (RB55t); false no resto (RB55s). Ver
+ *                youtubeNeedsSyntheticLabel.
  * O rótulo nunca substitui o selo na tela, e o selo nunca substitui o rótulo.
  *
  * Depois de publicar, a coleta lê o rótulo de volta (RB57) e grava em
@@ -29,6 +31,26 @@ export function aiLabelApiEnabled(): boolean {
 /** O post pede o rótulo de IA? Só com avatar e com a flag ligada. */
 export function wantsAiLabel(pub: { hasAiAvatar?: boolean | null }): boolean {
   return pub.hasAiAvatar === true && aiLabelApiEnabled();
+}
+
+/**
+ * M-276 — o Short pede `containsSyntheticMedia=true`? (Playbook v1.1 §8.15.6)
+ *   - com avatar de IA → sim (RB55);
+ *   - vídeo de terceiro trazido pelo radar (semente `outlier_terceiro`): o
+ *     robô ainda não sabe se a cena é fotorrealista feita por IA, então vai o
+ *     lado seguro, sim (RB55t);
+ *   - o resto (sem avatar, sem voz, sem cena fotorrealista gerada) → não
+ *     (RB55s; RB56s).
+ * `YOUTUBE_SYNTHETIC_ALL=on` volta a declarar em todo Short sem deploy (para
+ * o caso de o YouTube passar a rotular sozinho, RB56s). O kill-switch
+ * `YOUTUBE_DISABLE_SYNTHETIC_DECLARATION=true` continua desligando tudo.
+ */
+export function youtubeNeedsSyntheticLabel(pub: {
+  hasAiAvatar?: boolean | null;
+  seedType?: string | null;
+}): boolean {
+  if (envFlag("YOUTUBE_SYNTHETIC_ALL", false)) return true;
+  return pub.hasAiAvatar === true || pub.seedType === "outlier_terceiro";
 }
 
 /** Nome do campo do rótulo em cada rede da Meta. */

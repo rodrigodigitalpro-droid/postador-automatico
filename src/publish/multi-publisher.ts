@@ -32,7 +32,7 @@ import {
   type PublishablePublication,
 } from "../orchestration/publish-approved-core.js";
 import { resolvePublishMediaUrl } from "./audio-policy.js";
-import { wantsAiLabel } from "./ai-label.js";
+import { wantsAiLabel, youtubeNeedsSyntheticLabel } from "./ai-label.js";
 
 /** Conta conectada mínima para publicar (token já decifrado). */
 export interface ConnectedAccount {
@@ -266,11 +266,15 @@ export async function publishToPlatform(
           "Canal do YouTube sem refresh token — reconecte em Configurações."
         );
       }
-      const ytId = await publishShort(ytMediaUrl, caption, account.refreshToken);
-      // Fase 15 (M-273) — o YouTube declara conteúdo sintético em todo Short
-      // (Frente-3); no post com avatar isso é o rótulo exigido (RB55).
-      if (report && pub.hasAiAvatar === true) {
-        report.aiLabelSent = buildShortStatus().containsSyntheticMedia;
+      // M-276 (Playbook v1.1, RB55s/RB55t) — declara conteúdo sintético só
+      // com avatar ou no vídeo de terceiro do radar; o resto sai sem.
+      const synthetic = youtubeNeedsSyntheticLabel(pub);
+      const ytId = await publishShort(ytMediaUrl, caption, account.refreshToken, {
+        synthetic,
+      });
+      // M-273 — registra o rótulo enviado quando havia rótulo a enviar.
+      if (report && synthetic) {
+        report.aiLabelSent = buildShortStatus(true).containsSyntheticMedia;
       }
       return ytId;
     }

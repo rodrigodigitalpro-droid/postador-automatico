@@ -198,7 +198,7 @@ async function refreshAccessToken(refreshToken: string): Promise<string> {
  * Frente-3 (30/07/2026): inclui containsSyntheticMedia por padrão, com
  * kill-switch por env. Ver comentário inline para o raciocínio completo.
  */
-export function buildShortStatus(): {
+export function buildShortStatus(synthetic = true): {
   privacyStatus: string;
   selfDeclaredMadeForKids: boolean;
   containsSyntheticMedia: boolean;
@@ -228,8 +228,12 @@ export function buildShortStatus(): {
     // Kill-switch: YOUTUBE_DISABLE_SYNTHETIC_DECLARATION=true desliga a
     // declaração sem deploy (útil se a API mudar de comportamento ou se
     // o campo começar a causar rejeição em conteúdo não-IA).
+    //
+    // M-276 (Playbook v1.1, fase sem avatar; RB55s/RB55t): o chamador diz se
+    // ESTE Short pede a declaração (`synthetic`; default true = comportamento
+    // de antes). Ver youtubeNeedsSyntheticLabel em ai-label.ts.
     containsSyntheticMedia:
-      process.env.YOUTUBE_DISABLE_SYNTHETIC_DECLARATION !== "true",
+      synthetic && process.env.YOUTUBE_DISABLE_SYNTHETIC_DECLARATION !== "true",
   };
 }
 
@@ -242,7 +246,9 @@ export function buildShortStatus(): {
 export async function publishShort(
   videoUrl: string,
   caption: string,
-  refreshToken: string
+  refreshToken: string,
+  // M-276 — declarar conteúdo sintético neste Short? (default: sim, como antes)
+  opts: { synthetic?: boolean } = {}
 ): Promise<string> {
   const accessToken = await refreshAccessToken(refreshToken);
 
@@ -282,7 +288,7 @@ export async function publishShort(
       // sem custo extra). Melhora a categorização no algoritmo de descoberta.
       tags: extractHashtags(caption),
     },
-    status: buildShortStatus(),
+    status: buildShortStatus(opts.synthetic ?? true),
   };
 
   // Multipart related: JSON + binário.

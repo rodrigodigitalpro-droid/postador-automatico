@@ -14,7 +14,8 @@ const LINE_LABELS: Record<BrandLine, string> = {
   demo: 'Demo',
   noticia: 'Notícia com fonte',
   do_zero: 'Do zero aos 100 mil',
-  por_tras: 'Por trás do avatar',
+  por_tras_robo: 'Por trás do robô',
+  por_tras: 'Por trás do avatar (dormente)',
 };
 
 // W-41 — "Enviar meu vídeo": o usuário sobe o vídeo (clone do Flow / gravação
@@ -38,10 +39,10 @@ export function UploadVideoButton({ className }: { className?: string }) {
   const [topic, setTopic] = useState('');
   const [busy, setBusy] = useState(false);
   const [stage, setStage] = useState('');
-  // Fase 15 (M-272/M-273) — marcas do post. O avatar de IA começa marcado
-  // (é o caso do vídeo do Flow); desmarque para gravação própria — marcado,
-  // o post sai com o rótulo de IA da rede.
-  const [hasAiAvatar, setHasAiAvatar] = useState(true);
+  // Fase 15 (M-272/M-273) — marcas do post. M-276: o avatar de IA começa
+  // DESMARCADO (Playbook v1.1, fase sem avatar: sem avatar, o post sai sem o
+  // rótulo de IA da rede — RB53s/RB54s). Marque só quando o avatar aparece.
+  const [hasAiAvatar, setHasAiAvatar] = useState(false);
   const [brandLine, setBrandLine] = useState<BrandLine | ''>('');
   const [openingMold, setOpeningMold] = useState('');
   const [seriesName, setSeriesName] = useState('');
@@ -53,7 +54,7 @@ export function UploadVideoButton({ className }: { className?: string }) {
     setTopic('');
     setBusy(false);
     setStage('');
-    setHasAiAvatar(true);
+    setHasAiAvatar(false);
     setBrandLine('');
     setOpeningMold('');
     setSeriesName('');
@@ -193,8 +194,8 @@ export function UploadVideoButton({ className }: { className?: string }) {
               <span>
                 <span className="font-medium">É o avatar de IA</span>
                 <span className="block text-muted-foreground">
-                  O post sai com o rótulo de IA do Instagram, do Threads e do YouTube. Desmarque
-                  se for uma gravação sua de verdade.
+                  Marque só se o avatar aparece no vídeo: o post sai com o rótulo de IA do
+                  Instagram, do Threads e do YouTube.
                 </span>
               </span>
             </label>

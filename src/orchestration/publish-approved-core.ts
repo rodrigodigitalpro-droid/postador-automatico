@@ -86,6 +86,8 @@ export interface PublishablePublication {
    * pela API (Instagram/Threads). Opcional para não quebrar fixtures antigas.
    */
   hasAiAvatar?: boolean | null;
+  /** M-276 — tipo da semente (outlier_terceiro = vídeo de terceiro do radar). */
+  seedType?: string | null;
   /**
    * M-204 — variante do reel cortada em 59s com a CTA queimada, gerada na
    * montagem quando o reel passa dos 60s. Presente = é ELA que vai pro Story;

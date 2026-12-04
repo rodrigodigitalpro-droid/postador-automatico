@@ -349,3 +349,52 @@ describe("M-272 — marcas por post", () => {
     expect(radarSeedMarks(null)).toEqual({ seedType: "outlier_terceiro", seedUrl: null });
   });
 });
+
+// ── M-276 — Playbook v1.1, fase sem avatar ──────────────────────────────
+import { youtubeNeedsSyntheticLabel } from "../publish/ai-label.js";
+import { buildShortStatus } from "../publish/youtube-client.js";
+
+describe("M-276 — YouTube declara conteúdo sintético só quando a v1.1 pede", () => {
+  afterEach(() => {
+    delete process.env.YOUTUBE_SYNTHETIC_ALL;
+    delete process.env.YOUTUBE_DISABLE_SYNTHETIC_DECLARATION;
+  });
+
+  it("com avatar ou vídeo de terceiro do radar: sim (RB55, RB55t)", () => {
+    expect(youtubeNeedsSyntheticLabel({ hasAiAvatar: true })).toBe(true);
+    expect(youtubeNeedsSyntheticLabel({ seedType: "outlier_terceiro" })).toBe(true);
+  });
+
+  it("sem avatar e sem vídeo de terceiro: não (RB55s)", () => {
+    expect(youtubeNeedsSyntheticLabel({})).toBe(false);
+    expect(youtubeNeedsSyntheticLabel({ hasAiAvatar: false, seedType: "bastidor" })).toBe(false);
+  });
+
+  it("YOUTUBE_SYNTHETIC_ALL=on volta a declarar em todo Short sem deploy", () => {
+    process.env.YOUTUBE_SYNTHETIC_ALL = "on";
+    expect(youtubeNeedsSyntheticLabel({})).toBe(true);
+  });
+
+  it("buildShortStatus respeita o pedido do Short e o kill-switch", () => {
+    expect(buildShortStatus(false).containsSyntheticMedia).toBe(false);
+    expect(buildShortStatus(true).containsSyntheticMedia).toBe(true);
+    expect(buildShortStatus().containsSyntheticMedia).toBe(true);
+    process.env.YOUTUBE_DISABLE_SYNTHETIC_DECLARATION = "true";
+    expect(buildShortStatus(true).containsSyntheticMedia).toBe(false);
+  });
+});
+
+describe("M-276 — linha Por trás do robô e moldes da fase sem avatar", () => {
+  it("aceita a linha por_tras_robo e os moldes PR1/PR2, D2s e Z2s", () => {
+    expect(normalizePostMarks({ brandLine: "por_tras_robo" }).brandLine).toBe("por_tras_robo");
+    expect(normalizePostMarks({ openingMold: "PR2" }).brandLine).toBe("por_tras_robo");
+    expect(normalizePostMarks({ openingMold: "D2s" }).brandLine).toBe("demo");
+    expect(normalizePostMarks({ openingMold: "Z2s" }).brandLine).toBe("do_zero");
+  });
+
+  it("molde do robô com a linha do avatar (dormente) cai", () => {
+    const m = normalizePostMarks({ brandLine: "por_tras", openingMold: "PR1" });
+    expect(m.brandLine).toBe("por_tras");
+    expect(m.openingMold).toBeNull();
+  });
+});

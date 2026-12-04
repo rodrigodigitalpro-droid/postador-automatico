@@ -199,7 +199,9 @@ describe("publishToPlatform — YouTube Shorts (sem regressão)", () => {
     expect(ytMocks.publishShort).toHaveBeenCalledWith(
       "vid.mp4",
       expect.any(String),
-      "refresh-tok"
+      "refresh-tok",
+      // M-276 — sem avatar e sem semente do radar: Short sem declaração (RB55s).
+      { synthetic: false }
     );
     expect(id).toBe("yt-short");
   });
@@ -236,7 +238,9 @@ describe("publishToPlatform — YouTube Shorts (sem regressão)", () => {
     expect(ytMocks.publishShort).toHaveBeenCalledWith(
       "vid-clean.mp4",
       expect.any(String),
-      "refresh-tok"
+      "refresh-tok",
+      // M-276 — sem avatar e sem semente do radar: Short sem declaração (RB55s).
+      { synthetic: false }
     );
   });
 
@@ -249,7 +253,9 @@ describe("publishToPlatform — YouTube Shorts (sem regressão)", () => {
     expect(ytMocks.publishShort).toHaveBeenCalledWith(
       "vid.mp4",
       expect.any(String),
-      "refresh-tok"
+      "refresh-tok",
+      // M-276 — sem avatar e sem semente do radar: Short sem declaração (RB55s).
+      { synthetic: false }
     );
   });
 });

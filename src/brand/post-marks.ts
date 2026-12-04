@@ -11,24 +11,50 @@
  * PURO e testável.
  */
 
-/** As 4 linhas editoriais da marca (RB09). */
-export const BRAND_LINES = ["demo", "noticia", "do_zero", "por_tras"] as const;
+/**
+ * As linhas editoriais da marca (RB09). M-276 — Playbook v1.1 (fase sem
+ * avatar): `por_tras_robo` ("Por trás do robô") ocupa as vagas de `por_tras`
+ * ("Por trás do avatar"), que fica dormente mas segue aceita (volta com o
+ * degrau 2).
+ */
+export const BRAND_LINES = ["demo", "noticia", "do_zero", "por_tras", "por_tras_robo"] as const;
 export type BrandLine = (typeof BRAND_LINES)[number];
 
-/** Os 8 moldes de abertura aprovados (Playbook §4.2; decisão 12 do dono). */
-export const OPENING_MOLDS = ["D1", "D2", "N1", "N2", "Z1", "Z2", "P1", "P2"] as const;
+/**
+ * Moldes de abertura (Playbook §4.2): os 8 aprovados (decisão 12 do dono) e,
+ * M-276, os da fase sem avatar (v1.1): D2s e Z2s (versões sem avatar do D2 e
+ * do Z2) e PR1/PR2 (Por trás do robô). P1 e P2 dormem, mas seguem aceitos.
+ */
+export const OPENING_MOLDS = [
+  "D1",
+  "D2",
+  "D2s",
+  "N1",
+  "N2",
+  "Z1",
+  "Z2",
+  "Z2s",
+  "P1",
+  "P2",
+  "PR1",
+  "PR2",
+] as const;
 export type OpeningMold = (typeof OPENING_MOLDS)[number];
 
 /** A linha de cada molde (a 1ª letra do ID). */
 export const MOLD_LINE: Record<OpeningMold, BrandLine> = {
   D1: "demo",
   D2: "demo",
+  D2s: "demo",
   N1: "noticia",
   N2: "noticia",
   Z1: "do_zero",
   Z2: "do_zero",
+  Z2s: "do_zero",
   P1: "por_tras",
   P2: "por_tras",
+  PR1: "por_tras_robo",
+  PR2: "por_tras_robo",
 };
 
 /** Tipos de semente real (RB01). */
