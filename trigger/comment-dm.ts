@@ -17,7 +17,7 @@
 // derruba a task — loga acionável por conta e segue. Rate-limit da Meta encerra
 // o ciclo (próximo retoma). O accessToken NUNCA é logado.
 import { schedules, logger } from "@trigger.dev/sdk";
-import { and, eq, gte, isNotNull, desc, inArray } from "drizzle-orm";
+import { and, eq, gte, lt, isNotNull, desc, inArray } from "drizzle-orm";
 import { db } from "../src/db/client.js";
 import { publications, socialAccounts, dmReplies } from "../src/db/schema.js";
 import { decryptToken } from "../src/crypto/token-crypto.js";
@@ -31,9 +31,17 @@ import {
   sendPrivateReply,
 } from "../src/engagement/comment-dm.js";
 // P-0008/T-04 — conserto da gravação do comentário→DM (§8.17.1).
-import { semLinhaGravada } from "../src/engagement/dm-dispatch.js";
+import {
+  semLinhaGravada,
+  atenderComReserva,
+  corteDaReservaIncerta,
+  type DmStore,
+  type Classificador,
+} from "../src/engagement/dm-dispatch.js";
+import { registraAlerta } from "../src/notifications/alert-log.js";
 import {
   getMetaErrorCode,
+  getMetaErrorSubcode,
   isRateLimitMetaError,
 } from "../src/publish/error-classifier.js";
 import { envFlag } from "../src/config/env.js";
@@ -75,6 +83,83 @@ const PERMISSION_ERROR_CODES = new Set([3, 10, 200, 803]);
 const REPLY_DEADLINE_MS = 240_000;
 
 /**
+ * P-0008/T-04 (D2) — a dm_replies pelo Drizzle, para o atendimento com reserva.
+ */
+const dmStore: DmStore = {
+  async reservar(r) {
+    const rows = await db
+      .insert(dmReplies)
+      .values({
+        commentId: r.commentId,
+        publicationId: r.publicationId,
+        userId: r.userId,
+        commentUsername: r.commentUsername,
+        status: "enviando",
+      })
+      .onConflictDoNothing({ target: dmReplies.commentId })
+      .returning({ id: dmReplies.id });
+    return rows[0]?.id ?? null;
+  },
+  async concluir(id, campos) {
+    await db.update(dmReplies).set(campos).where(eq(dmReplies.id, id));
+  },
+  async liberar(id) {
+    await db
+      .delete(dmReplies)
+      .where(and(eq(dmReplies.id, id), eq(dmReplies.status, "enviando")));
+  },
+};
+
+const classificadorDm: Classificador = {
+  codigo: getMetaErrorCode,
+  subcodigo: getMetaErrorSubcode,
+  ehRateLimit: isRateLimitMetaError,
+  ehPermissao: (code) => PERMISSION_ERROR_CODES.has(code),
+};
+
+/**
+ * P-0008/T-04 (D9) — no ciclo :00, reserva 'enviando' com mais de 1 h vira
+ * 'incerto' (a DM pode ter saído e a gravação do resultado falhou) e o dono
+ * recebe um alerta. 'incerto' nunca reenvia e não conta como entrega nem como
+ * falha. Nunca lança.
+ */
+async function marcarReservasIncertas(agora: Date): Promise<number> {
+  try {
+    const rows = await db
+      .update(dmReplies)
+      .set({
+        status: "incerto",
+        failReason:
+          "reserva 'enviando' com mais de 1 h: a DM pode ter saído e a gravação do resultado falhou (não reenvia)",
+      })
+      .where(
+        and(
+          eq(dmReplies.status, "enviando"),
+          lt(dmReplies.sentAt, corteDaReservaIncerta(agora))
+        )
+      )
+      .returning({ commentId: dmReplies.commentId, userId: dmReplies.userId });
+    const porDono = new Map<string, number>();
+    for (const r of rows) porDono.set(r.userId, (porDono.get(r.userId) ?? 0) + 1);
+    for (const [userId, n] of porDono) {
+      await registraAlerta({
+        source: "comment-dm",
+        severity: "warn",
+        userId,
+        subject: `Comentário→DM: ${n} envio(s) em estado incerto (não serão reenviados)`,
+        html: `<p>${n} DM(s) ficaram sem o resultado gravado por mais de 1 hora. A mensagem pode ter saído. O robô não reenvia esses comentários; confira o direct se quiser.</p>`,
+      });
+    }
+    return rows.length;
+  } catch (err) {
+    logger.warn("comment-dm: D9 — varredura das reservas incertas falhou (segue)", {
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return 0;
+  }
+}
+
+/**
  * comment-dm — funil comentário→direct (M-114).
  *
  * M-224 — também é o RELÓGIO do reply-comments (que deixou de ser
@@ -102,6 +187,9 @@ export const commentDmTask = schedules.task({
     // M-224 — pré-filtro por comments_count. Default ON; "off" volta ao antigo.
     const prefilterEnabled = envFlag("COMMENTS_COUNT_PREFILTER", true);
     const startedAt = Date.now();
+
+    // P-0008/T-04 (D9) — no ciclo :00, reservas antigas viram 'incerto'.
+    const incertos = coldSweep ? await marcarReservasIncertas(new Date()) : 0;
 
     // Só Instagram (Private Replies são da Graph API do IG) E só contas que
     // optaram pelo funil (comment_dm_enabled=true).
@@ -226,65 +314,65 @@ export const commentDmTask = schedules.task({
           for (const comment of pendentes) {
             if (dmsThisRun >= MAX_DMS_PER_RUN) break;
 
-            // P-0008/T-04 (D4) — os dois ids da Meta, separados.
-            let enviado: { messageId: string | null; recipientId: string | null };
-            try {
-              enviado = await sendPrivateReply(igUserId, comment.id, dmMessage, token);
-            } catch (err) {
-              const code = getMetaErrorCode(err);
-              if (code !== undefined && PERMISSION_ERROR_CODES.has(code)) {
-                permissionDenied++;
-                logger.error(
-                  "comment-dm: permissão ausente ao enviar DM — adicione instagram_manage_messages e reconecte o Instagram; conta pulada",
-                  { socialAccountId: account.id, metaCode: code }
-                );
-                continue outer; // próxima conta
-              }
-              if (code !== undefined && isRateLimitMetaError(code)) {
-                logger.warn(
-                  "comment-dm: rate-limit ao enviar DM — encerrando ciclo",
-                  { metaCode: code }
-                );
-                rateLimited = true;
-                break outer;
-              }
-              // Falha "real" de envio: GRAVA 'failed' com motivo (não retenta
-              // eternamente o mesmo comentário problemático — só re-tenta se NÃO
-              // gravou, ex.: erro de infra antes deste ponto).
-              failed++;
-              await db.insert(dmReplies).values({
+            // P-0008/T-04 (D2 + D9) — reserva 'enviando' ANTES de chamar a
+            // Meta (onConflictDoNothing + returning): só envia se a reserva
+            // voltou; o resultado ATUALIZA a mesma linha (sent/failed), nunca
+            // insere outra. Gravação que falha depois do envio deixa a linha
+            // 'enviando' e o comentário nunca é reenviado (vira 'incerto').
+            const r = await atenderComReserva(
+              {
                 commentId: comment.id,
                 publicationId: pub.id,
                 userId: pub.userId,
-                status: "failed",
-                failReason: (err instanceof Error ? err.message : String(err)).slice(
-                  0,
-                  500
-                ),
+                commentUsername: comment.username ?? null,
+              },
+              dmStore,
+              // D4 — os dois ids da Meta, separados.
+              () => sendPrivateReply(igUserId, comment.id, dmMessage, token),
+              classificadorDm,
+              (msg, extra) => logger.error(`comment-dm: ${msg}`, extra)
+            );
+
+            if (r.tipo === "ja_reservado") continue;
+            if (r.tipo === "permissao") {
+              permissionDenied++;
+              logger.error(
+                "comment-dm: permissão ausente ao enviar DM — adicione instagram_manage_messages e reconecte o Instagram; conta pulada",
+                { socialAccountId: account.id, metaCode: r.metaCode, metaSubcode: r.metaSubcode }
+              );
+              continue outer; // próxima conta
+            }
+            if (r.tipo === "rate_limit") {
+              logger.warn("comment-dm: rate-limit ao enviar DM — encerrando ciclo", {
+                metaCode: r.metaCode,
               });
+              rateLimited = true;
+              break outer;
+            }
+            if (r.tipo === "falhou") {
+              // Falha "real" de envio: a reserva virou 'failed' com o motivo,
+              // o código e o subcódigo; o comentário não volta (D1).
+              failed++;
               logger.error("comment-dm: falha ao enviar DM", {
                 socialAccountId: account.id,
                 commentId: comment.id,
+                metaCode: r.metaCode,
+                metaSubcode: r.metaSubcode,
+                gravado: r.gravado,
               });
               continue;
             }
 
-            // Enviado: grava idempotência 'sent'.
-            await db.insert(dmReplies).values({
-              commentId: comment.id,
-              publicationId: pub.id,
-              userId: pub.userId,
-              status: "sent",
-              messageId: enviado.messageId,
-              recipientIgsid: enviado.recipientId,
-            });
             sent++;
             dmsThisRun++;
             logger.info("comment-dm: link enviado no direct", {
               socialAccountId: account.id,
               publicationId: pub.id,
               commentId: comment.id,
+              gravado: r.gravado,
             });
+            // A resposta pública só sai com o 'sent' gravado (RB88).
+            if (!r.gravado) continue;
 
             // Resposta pública curta (opcional, default ON): sinaliza que o
             // direct foi enviado. Best-effort — falha aqui NÃO desfaz o DM nem
@@ -345,6 +433,8 @@ export const commentDmTask = schedules.task({
       permissionDenied,
       publicReplied,
       prefiltered,
+      // P-0008/T-04 (D9) — reservas que viraram 'incerto' neste ciclo.
+      incertos,
       replies,
     };
     logger.info("comment-dm: concluído", result);

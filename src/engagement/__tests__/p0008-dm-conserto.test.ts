@@ -74,3 +74,108 @@ describe("D1 — qualquer linha gravada tira o comentário do envio", () => {
     ).toEqual(["c-novo"]);
   });
 });
+
+import {
+  atenderComReserva,
+  corteDaReservaIncerta,
+  type DmStore,
+  type Classificador,
+} from "../dm-dispatch.js";
+
+/** dm_replies de mentira: comment_id único, como no banco. */
+function bancoDeMentira(opts: { falharConcluir?: boolean } = {}) {
+  const linhas = new Map<string, { id: string; commentId: string; status: string; [k: string]: unknown }>();
+  let n = 0;
+  const store: DmStore = {
+    async reservar(r) {
+      if ([...linhas.values()].some((l) => l.commentId === r.commentId)) return null;
+      const id = `row-${++n}`;
+      linhas.set(id, { id, ...r, status: "enviando" });
+      return id;
+    },
+    async concluir(id, campos) {
+      if (opts.falharConcluir) throw new Error("banco fora do ar");
+      Object.assign(linhas.get(id)!, campos);
+    },
+    async liberar(id) {
+      linhas.delete(id);
+    },
+  };
+  return { store, linhas };
+}
+
+const classificar: Classificador = {
+  codigo: (e) => (e as { metaErrorCode?: number })?.metaErrorCode,
+  subcodigo: (e) => (e as { metaErrorSubcode?: number })?.metaErrorSubcode,
+  ehRateLimit: (c) => c === 4 || c === 17 || c === 32 || c === 613,
+  ehPermissao: (c) => [3, 10, 200, 803].includes(c),
+};
+const erroMeta = (code: number, sub?: number) =>
+  Object.assign(new Error(`[${code}]`), { metaErrorCode: code, ...(sub ? { metaErrorSubcode: sub } : {}) });
+const dados = { commentId: "c1", publicationId: "p1", userId: "u1", commentUsername: "fulano" };
+
+/** Um ciclo do cron para um comentário: filtro D1 + atendimento com reserva. */
+async function ciclo(store: DmStore, linhas: Map<string, { commentId: string }>, enviar: () => Promise<{ messageId: string | null; recipientId: string | null }>) {
+  const pendentes = semLinhaGravada([{ id: "c1" }], [...linhas.values()].map((l) => l.commentId));
+  if (pendentes.length === 0) return null;
+  return atenderComReserva(dados, store, enviar, classificar);
+}
+
+describe("D2 + D9 — reserva antes do envio", () => {
+  it("(a) 2 ciclos com envio que falha: 1 linha failed e 1 chamada de envio", async () => {
+    const { store, linhas } = bancoDeMentira();
+    const enviar = vi.fn(async () => {
+      throw erroMeta(100, 2534025);
+    });
+    const r1 = await ciclo(store, linhas, enviar);
+    const r2 = await ciclo(store, linhas, enviar);
+    expect(r1).toMatchObject({ tipo: "falhou", metaCode: 100, metaSubcode: 2534025, gravado: true });
+    expect(r2).toBeNull(); // o comentário não volta (D1)
+    expect(enviar).toHaveBeenCalledTimes(1);
+    expect([...linhas.values()]).toEqual([
+      expect.objectContaining({ commentId: "c1", status: "failed", metaCode: 100, metaSubcode: 2534025 }),
+    ]);
+  });
+
+  it("envio certo: a reserva vira sent com os dois ids (nunca uma 2ª linha)", async () => {
+    const { store, linhas } = bancoDeMentira();
+    const r = await atenderComReserva(dados, store, async () => ({ messageId: "mid", recipientId: "igsid" }), classificar);
+    expect(r).toEqual({ tipo: "enviado", messageId: "mid", recipientId: "igsid", gravado: true });
+    expect([...linhas.values()]).toEqual([
+      expect.objectContaining({ status: "sent", messageId: "mid", recipientIgsid: "igsid", commentUsername: "fulano" }),
+    ]);
+  });
+
+  it("(e) a gravação falha depois do envio: a linha fica enviando e 0 reenvios", async () => {
+    const { store, linhas } = bancoDeMentira({ falharConcluir: true });
+    const enviar = vi.fn(async () => ({ messageId: "mid", recipientId: "igsid" }));
+    const r1 = await ciclo(store, linhas, enviar);
+    const r2 = await ciclo(store, linhas, enviar);
+    expect(r1).toMatchObject({ tipo: "enviado", gravado: false });
+    expect(r2).toBeNull();
+    expect(enviar).toHaveBeenCalledTimes(1);
+    expect([...linhas.values()][0].status).toBe("enviando");
+  });
+
+  it("corrida: a reserva não volta → não chama a Meta", async () => {
+    const { store } = bancoDeMentira();
+    await store.reservar(dados); // outro ciclo pegou antes
+    const enviar = vi.fn(async () => ({ messageId: "m", recipientId: "r" }));
+    expect(await atenderComReserva(dados, store, enviar, classificar)).toEqual({ tipo: "ja_reservado" });
+    expect(enviar).not.toHaveBeenCalled();
+  });
+
+  it("rate-limit: a reserva é apagada (a Meta recusou; o comentário volta depois)", async () => {
+    const { store, linhas } = bancoDeMentira();
+    const r = await atenderComReserva(dados, store, async () => {
+      throw erroMeta(4);
+    }, classificar);
+    expect(r).toEqual({ tipo: "rate_limit", metaCode: 4 });
+    expect(linhas.size).toBe(0);
+  });
+
+  it("D9: o corte da reserva incerta é 1 hora antes de agora", () => {
+    const agora = new Date("2026-12-04T10:00:00Z");
+    expect(corteDaReservaIncerta(agora).toISOString()).toBe("2026-12-04T09:00:00.000Z");
+  });
+});
