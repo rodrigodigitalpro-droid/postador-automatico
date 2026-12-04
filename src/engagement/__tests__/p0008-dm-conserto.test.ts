@@ -179,3 +179,20 @@ describe("D2 + D9 — reserva antes do envio", () => {
     expect(corteDaReservaIncerta(agora).toISOString()).toBe("2026-12-04T09:00:00.000Z");
   });
 });
+
+describe("D3 — erro de permissão no envio grava failed", () => {
+  it("(b) erro 200/2018028: linha failed com meta_code 200 e o comentário não volta", async () => {
+    const { store, linhas } = bancoDeMentira();
+    const enviar = vi.fn(async () => {
+      throw erroMeta(200, 2018028);
+    });
+    const r1 = await ciclo(store, linhas, enviar);
+    const r2 = await ciclo(store, linhas, enviar);
+    expect(r1).toEqual({ tipo: "permissao", metaCode: 200, metaSubcode: 2018028, gravado: true });
+    expect(r2).toBeNull();
+    expect(enviar).toHaveBeenCalledTimes(1);
+    expect([...linhas.values()]).toEqual([
+      expect.objectContaining({ status: "failed", metaCode: 200, metaSubcode: 2018028 }),
+    ]);
+  });
+});

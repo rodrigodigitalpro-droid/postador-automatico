@@ -59,7 +59,7 @@ export type ResultadoDm =
   | { tipo: "enviado"; messageId: string | null; recipientId: string | null; gravado: boolean }
   /** falha de envio; a linha virou `failed` (ou ficou `enviando` se a gravação falhou) */
   | { tipo: "falhou"; metaCode: number | null; metaSubcode: number | null; gravado: boolean }
-  /** erro de permissão no envio: o cron pula a conta */
+  /** erro de permissão no envio: a linha vira `failed` (D3) e o cron pula a conta */
   | { tipo: "permissao"; metaCode: number; metaSubcode: number | null; gravado: boolean }
   /** rate-limit: a reserva foi apagada e o cron encerra o ciclo */
   | { tipo: "rate_limit"; metaCode: number };
@@ -80,6 +80,7 @@ const motivo = (err: unknown): string =>
  *   - sucesso → `sent` com os dois ids (D4); se essa atualização falhar, a
  *     linha fica `enviando` e o comentário NUNCA é reenviado (D9);
  *   - falha → `failed` com código e subcódigo (D5), atualizando a reserva;
+ *   - erro de permissão → `failed` com o código (D3) e o cron pula a conta;
  *   - rate-limit → apaga a reserva (a Meta recusou; nada saiu).
  * Nunca lança por erro de gravação depois do envio.
  */
@@ -116,15 +117,25 @@ export async function atenderComReserva(
       return { tipo: "rate_limit", metaCode: code };
     }
     if (code !== undefined && classificar.ehPermissao(code)) {
+      // D3 — erro de permissão NO ENVIO também grava 'failed' com o código e o
+      // subcódigo, antes de o cron pular a conta: o comentário não volta a
+      // cada ciclo e a regra de desligar sozinho (RB91, passo 5) enxerga o erro.
+      let gravado = true;
       try {
-        await store.liberar(reserva);
+        await store.concluir(reserva, {
+          status: "failed",
+          failReason: motivo(err),
+          metaCode: code,
+          metaSubcode: sub,
+        });
       } catch (e) {
-        log("dm: reserva não apagada no erro de permissão", {
+        gravado = false;
+        log("dm: erro de permissão não gravado (a linha fica enviando; nunca reenvia)", {
           commentId: dados.commentId,
           error: motivo(e),
         });
       }
-      return { tipo: "permissao", metaCode: code, metaSubcode: sub, gravado: false };
+      return { tipo: "permissao", metaCode: code, metaSubcode: sub, gravado };
     }
     let gravado = true;
     try {
