@@ -30,6 +30,8 @@ import {
   buildDmMessage,
   sendPrivateReply,
 } from "../src/engagement/comment-dm.js";
+// P-0008/T-04 — conserto da gravação do comentário→DM (§8.17.1).
+import { semLinhaGravada } from "../src/engagement/dm-dispatch.js";
 import {
   getMetaErrorCode,
   isRateLimitMetaError,
@@ -206,20 +208,23 @@ export const commentDmTask = schedules.task({
           );
           if (matched.length === 0) continue;
 
-          // Idempotência: descarta comentários que já receberam DM (ou já
-          // falharam com linha gravada — retry natural só sem linha).
+          // P-0008/T-04 (D1) — idempotência por QUALQUER linha gravada:
+          // enviando, sent, failed ou incerto. Antes só 'sent' contava, e o
+          // comentário que falhou voltava a cada ciclo (RB89).
           const ids = matched.map((c) => c.id);
           const already = await db
             .select({ commentId: dmReplies.commentId })
             .from(dmReplies)
-            .where(and(eq(dmReplies.status, "sent"), inArray(dmReplies.commentId, ids)));
-          const alreadySet = new Set(already.map((r) => r.commentId));
+            .where(inArray(dmReplies.commentId, ids));
+          const pendentes = semLinhaGravada(
+            matched,
+            already.map((r) => r.commentId)
+          );
 
           const dmMessage = buildDmMessage(pub.trackedUrl);
 
-          for (const comment of matched) {
+          for (const comment of pendentes) {
             if (dmsThisRun >= MAX_DMS_PER_RUN) break;
-            if (alreadySet.has(comment.id)) continue;
 
             // P-0008/T-04 (D4) — os dois ids da Meta, separados.
             let enviado: { messageId: string | null; recipientId: string | null };

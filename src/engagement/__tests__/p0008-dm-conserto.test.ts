@@ -63,3 +63,14 @@ describe("D4 — message_id e recipient_id separados", () => {
     });
   });
 });
+
+import { semLinhaGravada } from "../dm-dispatch.js";
+
+describe("D1 — qualquer linha gravada tira o comentário do envio", () => {
+  it("failed, enviando, sent e incerto excluem; só o sem linha segue", () => {
+    const comentarios = ["c-failed", "c-enviando", "c-sent", "c-incerto", "c-novo"].map((id) => ({ id }));
+    expect(
+      semLinhaGravada(comentarios, ["c-failed", "c-enviando", "c-sent", "c-incerto"]).map((c) => c.id)
+    ).toEqual(["c-novo"]);
+  });
+});
