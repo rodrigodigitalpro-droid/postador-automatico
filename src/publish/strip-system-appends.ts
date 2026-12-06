@@ -32,6 +32,37 @@ const SOURCE_CREDIT_VIA_RE = /^(?:🎥|💬) via .+$/gimu;
 const SOURCE_CREDIT_URL_RE =
   /^Fonte original: https?:\/\/(?:www\.)?(?:x\.com|twitter\.com|youtube\.com|youtu\.be|reddit\.com|redd\.it|v\.redd\.it|instagram\.com|tiktok\.com)\/\S*$/gimu;
 
+/**
+ * P-0009/T-02 (volta 1 do Revisor, item 1) — linha "Página oficial: <URL>" do
+ * produtor do Playbook (legenda.ts, §5.2, RB31). O motor escreve a URL da
+ * página oficial que o robô CAPTUROU no dia (nunca a IA). Sem este strip, o
+ * backstop M-73 barrava TODO post do produtor (url-inventada).
+ *
+ * ESTREITO igual ao crédito da fonte: só o formato exato, só https e só os
+ * domínios oficiais das ferramentas (o mesmo conjunto de
+ * PARAMETROS_MARCA_INICIAIS.fontes_oficiais). "Página oficial: https://golpe.xyz"
+ * ou a URL no meio do texto continuam presos.
+ */
+export const DOMINIOS_PAGINA_OFICIAL = [
+  "support.google.com",
+  "labs.google",
+  "elevenlabs.io",
+  "opus.pro",
+  "help.opus.pro",
+  "runway.com",
+  "help.runwayml.com",
+  "submagic.co",
+  "about.fb.com",
+  "creators.instagram.com",
+] as const;
+
+const OFFICIAL_PAGE_LINE_RE = new RegExp(
+  "^Página oficial: https://(?:www\\.)?(?:" +
+    DOMINIOS_PAGINA_OFICIAL.map((d) => d.replace(/\./g, "\\.")).join("|") +
+    ")/\\S*$",
+  "gimu"
+);
+
 /** Linha do funil comentário→DM (M-114, buildDmFunnelLine — formato exato). */
 const DM_FUNNEL_LINE_RE =
   /^💬 Comenta "[^"\n]+" que eu te mando o link no direct\.$/gimu;
@@ -45,5 +76,6 @@ export function stripSystemAppends(caption: string): string {
     .replace(SOURCE_CREDIT_VIA_RE, "")
     .replace(SOURCE_CREDIT_URL_RE, "")
     .replace(DM_FUNNEL_LINE_RE, "")
+    .replace(OFFICIAL_PAGE_LINE_RE, "")
     .trim();
 }

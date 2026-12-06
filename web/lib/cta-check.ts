@@ -134,6 +134,10 @@ const SOURCE_CREDIT_URL_RE =
   /^Fonte original: https?:\/\/(?:www\.)?(?:x\.com|twitter\.com|youtube\.com|youtu\.be|reddit\.com|redd\.it|v\.redd\.it|instagram\.com|tiktok\.com)\/\S*$/gimu;
 const DM_FUNNEL_LINE_RE =
   /^💬 Comenta "[^"\n]+" que eu te mando o link no direct\.$/gimu;
+// P-0009/T-02 — a linha "Página oficial: <URL>" do produtor do Playbook, só
+// com os domínios oficiais das ferramentas (espelho de DOMINIOS_PAGINA_OFICIAL).
+const OFFICIAL_PAGE_LINE_RE =
+  /^Página oficial: https:\/\/(?:www\.)?(?:support\.google\.com|labs\.google|elevenlabs\.io|opus\.pro|help\.opus\.pro|runway\.com|help\.runwayml\.com|submagic\.co|about\.fb\.com|creators\.instagram\.com)\/\S*$/gimu;
 
 /** Remove os blocos escritos deterministicamente pelo motor. PURA. */
 export function stripSystemAppends(caption: string): string {
@@ -141,6 +145,7 @@ export function stripSystemAppends(caption: string): string {
     .replace(SOURCE_CREDIT_VIA_RE, '')
     .replace(SOURCE_CREDIT_URL_RE, '')
     .replace(DM_FUNNEL_LINE_RE, '')
+    .replace(OFFICIAL_PAGE_LINE_RE, '')
     .trim();
 }
 
