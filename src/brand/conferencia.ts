@@ -83,6 +83,33 @@ const NOMES_DA_FERRAMENTA: Record<string, RegExp> = {
   edits: /\bedits\b/i,
 };
 
+/**
+ * T-03, pedido do dono (06/12): milhar escrito "10 mil", nunca "10k" nem
+ * "10.000"/"10,000". Devolve os trechos fora da regra. URL não conta. PURO.
+ */
+export function milharForaDaRegra(texto: string): string[] {
+  const semUrl = texto.replace(/https?:\/\/\S+/gi, " ");
+  const out: string[] = [];
+  for (const m of semUrl.matchAll(/\b\d+(?:[.,]\d+)?\s?[kK]\b/g)) out.push(m[0]);
+  for (const m of semUrl.matchAll(/\b\d{1,3}(?:[.,]000)+\b/g)) out.push(m[0]);
+  for (const m of semUrl.matchAll(/\b\d{4,}\b/g)) {
+    if (Number(m[0]) % 1000 === 0) out.push(m[0]);
+  }
+  return [...new Set(out)];
+}
+
+/**
+ * T-03, caso fraco do BP-07 ("é liberado para quem tem assinatura na página
+ * oficial?"): a pergunta não pode ser o corpo inteiro. Antes dela, uma frase
+ * com o fato da página; ou, na própria pergunta, um número. PURO.
+ */
+export function perguntaSemFato(corpo: string): boolean {
+  const t = corpo.trim();
+  const antes = t.replace(/[^.!?:]*\?$/, "").trim();
+  if (/[.!:]$/.test(antes) && antes.length >= 15) return false;
+  return !/\d/.test(t);
+}
+
 /** Outras ferramentas citadas no texto, além da do post (item 5). PURO. */
 export function outrasFerramentas(texto: string, ferramenta: string | null): string[] {
   const minha = (ferramenta ?? "").trim().toLowerCase();
@@ -155,6 +182,11 @@ export function conferirThreadsDemo(input: {
   // §3.1 e RB45 — o corpo do Threads.
   if (input.corpo.trim().length >= 200) r.remonta.push("§3.1: corpo com 200 caracteres ou mais");
   if (!input.corpo.trim().endsWith("?")) r.remonta.push("RB45: corpo não termina em pergunta");
+  else if (perguntaSemFato(input.corpo)) {
+    r.remonta.push("RB45: o corpo é só uma pergunta; antes dela, diga o fato concreto da página (número, limite ou o que a ferramenta faz)");
+  }
+  const milhar = milharForaDaRegra(textoIA);
+  if (milhar.length) r.remonta.push(`número com milhar fora da regra (${milhar.join(", ")}); escreva "10 mil", nunca "10k" nem "10.000"`);
   if (/\b[Cc]omenta\s+[A-ZÁÉÍÓÚÂÊÔÃÕÇ]{3,}/.test(p)) r.remonta.push("§11.3.1: convite com a trava fechada");
   // LG08 — a ordem e a última linha; o limite de 500.
   if (!p.includes(`Página oficial: ${input.urlFonte}`)) r.bloqueia.push("RB31: sem a URL da página oficial");

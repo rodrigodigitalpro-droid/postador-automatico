@@ -645,3 +645,49 @@ describe("volta 1 do Revisor", () => {
     expect(outrasFerramentas("um workflow de edição", "Runway")).toEqual([]);
   });
 });
+
+// ── T-03: ajustes aprovados pelo dono em 06/12 ────────────────────────────
+import { milharForaDaRegra, perguntaSemFato } from "../conferencia.js";
+
+describe("T-03: milhar e pergunta com fato", () => {
+  const URL_EL = "https://elevenlabs.io/pricing";
+  const PAG_EL = "Free $0 /mo. 10k credits per month. Commercial use not included. ".repeat(4);
+  const confEl = (corpo: string) => {
+    const leg = montarLegendaThreads({ corpo, urlFonte: URL_EL, fecho: "ajuda a testar vozes antes de pagar.", ferramenta: "ElevenLabs" });
+    return conferirThreadsDemo({
+      principal: leg.principal, resposta: leg.resposta, corpo, urlFonte: URL_EL, textoDaPagina: PAG_EL,
+      linha: "demo", ferramenta: "ElevenLabs", noticiaLigada: false, commercial: "nenhum", respostaPropria: false,
+    });
+  };
+
+  it("milhar: '10 mil' passa; '10k', '10K', '10.000', '10,000' e '10000' remontam", () => {
+    expect(milharForaDaRegra("são 10 mil créditos por mês")).toEqual([]);
+    expect(milharForaDaRegra("são 10k créditos")).toEqual(["10k"]);
+    expect(milharForaDaRegra("são 10 K créditos")).toEqual(["10 K"]);
+    expect(milharForaDaRegra("são 10.000 créditos")).toEqual(["10.000"]);
+    expect(milharForaDaRegra("são 10,000 créditos")).toEqual(["10,000"]);
+    expect(milharForaDaRegra("são 10000 créditos")).toEqual(["10000"]);
+    expect(milharForaDaRegra("em 2025, 125 créditos")).toEqual([]);
+    expect(milharForaDaRegra("veja https://x.com/a/10000k")).toEqual([]);
+    expect(confEl("Pela página, o uso grátis dá 10 mil créditos por mês na ElevenLabs. O que você cria com isso?").remonta).toEqual([]);
+    expect(confEl("Pela página, o uso grátis dá 10k créditos por mês na ElevenLabs. O que você cria com isso?").remonta.some((m) => m.includes("milhar"))).toBe(true);
+  });
+
+  it("o prompt manda escrever '10 mil' e pede fato antes da pergunta", () => {
+    const pr = promptThreadsDemo({ pauta: PAUTAS_ETAPA_1[0], textoDaPagina: "x", urlFonte: "https://support.google.com/flow/answer/16526234" });
+    expect(pr).toContain("'10 mil'");
+    expect(pr).toContain("nunca '10k'");
+    expect(pr).toContain("fato concreto da página");
+  });
+
+  it("pergunta: o caso fraco do BP-07 remonta; com o fato antes, passa", () => {
+    const fraco = "Nano Banana Pro é liberado para quem tem assinatura na página oficial?";
+    expect(perguntaSemFato(fraco)).toBe(true);
+    expect(perguntaSemFato("Segundo a página, o limite de imagens muda e reinicia por dia. Você já bateu nele?")).toBe(false);
+    expect(perguntaSemFato("O Flow dá 50 créditos por dia, segundo a página. Você já usou?")).toBe(false);
+    expect(perguntaSemFato("Você já usou os 50 créditos do Flow hoje?")).toBe(false);
+    expect(perguntaSemFato("Ok. Já usou?")).toBe(true);
+    const c = confEl("A ElevenLabs libera voz no uso grátis?");
+    expect(c.remonta.some((m) => m.includes("só uma pergunta"))).toBe(true);
+  });
+});
