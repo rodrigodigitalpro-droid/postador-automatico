@@ -32,7 +32,7 @@ function chaveLocal(): string | undefined {
 }
 
 it(
-  "ensaio Threads Demo: 1 texto por pauta da carga (BP-01 a BP-08 e BP-21)",
+  "ensaio Threads Demo: 1 texto por pauta da carga (BP-01, BP-03 a BP-07 e BP-21)",
   async () => {
     const rodada = Number(process.env.ENSAIO_RODADA ?? "1");
     const dirTexto = process.env.ENSAIO_DIR_TEXTO!;

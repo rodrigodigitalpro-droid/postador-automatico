@@ -193,8 +193,8 @@ describe("escolherPauta (RB01, RB09)", () => {
     expect(escolherPauta(lista, { linha: "demo", formato: "threads_texto", excluir: ["A", "B"] })).toBeNull();
   });
 
-  it("a carga da etapa 1 tem BP-01 a BP-08 e BP-21, todas Demo, com fontes oficiais só da própria ferramenta", () => {
-    expect(PAUTAS_ETAPA_1.map((x) => x.id)).toEqual(["BP-01", "BP-02", "BP-03", "BP-04", "BP-05", "BP-06", "BP-07", "BP-08", "BP-21"]);
+  it("a carga do deploy 1 tem BP-01, BP-03 a BP-07 e BP-21 (BP-02 e BP-08 fora), todas Demo, com fontes oficiais só da própria ferramenta", () => {
+    expect(PAUTAS_ETAPA_1.map((x) => x.id)).toEqual(["BP-01", "BP-03", "BP-04", "BP-05", "BP-06", "BP-07", "BP-21"]);
     for (const x of PAUTAS_ETAPA_1) {
       expect(x.linha).toBe("demo");
       expect(x.formatos).toContain("threads_texto");
@@ -373,7 +373,7 @@ describe("montarThreadsDemo", () => {
       capturar: async () => ({ ok: false as const, motivo: "página respondeu 404" }),
       gerar: async () => resposta("x?"),
     });
-    expect(peca.tentativas).toEqual(["BP-01", "BP-02"]);
+    expect(peca.tentativas).toEqual(["BP-01", "BP-03"]);
     expect(peca.bloqueado).toBe(true);
     expect(peca.motivo).toMatch(/404/);
     expect(peca.geminiChamadas).toBe(0);
@@ -508,29 +508,29 @@ describe("ajustes do ensaio", () => {
     const PAGINA_RUNWAY = "Free plan details. The Free plan includes 125 one-time credits. ".repeat(4);
     const peca = await montarThreadsDemo({
       params: comThreads("ensaio"),
-      pautas: [PAUTAS_ETAPA_1[1]],
+      pautas: [PAUTAS_ETAPA_1.find((x) => x.id === "BP-06")!],
       respostaPropria: false,
       capturar: async (url) => {
         urls.push(url);
-        return url.includes("runwayml")
+        return url.includes("runway.com/pricing")
           ? { ok: false as const, motivo: "página respondeu 403" }
           : { ok: true as const, captura: { url, urlFinal: url, capturaEm: "2026-12-08T10:00:00Z", texto: PAGINA_RUNWAY, arquivo: null } };
       },
       gerar: async () => resposta("Segundo a página, a Runway dá 125 créditos uma vez só. Qual limite já te travou?"),
     });
     expect(urls).toEqual([
-      "https://help.runwayml.com/hc/en-us/articles/50404627334547-Free-plan-details",
       "https://runway.com/pricing",
+      "https://help.runwayml.com/hc/en-us/articles/50404627334547-Free-plan-details",
     ]);
     expect(peca.bloqueado).toBe(false);
-    expect(peca.urlFonte).toBe("https://runway.com/pricing");
+    expect(peca.urlFonte).toBe("https://help.runwayml.com/hc/en-us/articles/50404627334547-Free-plan-details");
   });
 
   it("item 5: a Runway fora do ar nunca cai na página do Flow; a vaga troca de pauta", async () => {
     const urls: string[] = [];
     const peca = await montarThreadsDemo({
       params: comThreads("ensaio"),
-      pautas: [PAUTAS_ETAPA_1[1]],
+      pautas: [PAUTAS_ETAPA_1.find((x) => x.id === "BP-06")!],
       respostaPropria: false,
       capturar: async (url) => {
         urls.push(url);
@@ -638,7 +638,7 @@ describe("volta 1 do Revisor", () => {
     expect(fonteDaFerramenta(URL_FLOW, "Runway")).toBe(false);
     expect(fonteDaFerramenta("https://support.google.com/gemini/answer/16275805", "Google Flow")).toBe(false);
     expect(fonteDaFerramenta("https://runway.com.golpe.xyz/x", "Runway")).toBe(false);
-    expect(fontesDaPauta(PAUTAS_ETAPA_1[1]).every((u) => u.includes("runway"))).toBe(true);
+    expect(fontesDaPauta(PAUTAS_ETAPA_1.find((x) => x.id === "BP-06")!).every((u) => u.includes("runway"))).toBe(true);
     const c = confFlow("A Runway dá 50 créditos por dia, segundo a página. Você já usou?", "dá para testar.", "Runway");
     expect(c.bloqueia.some((m) => m.includes("não é da ferramenta"))).toBe(true);
     expect(outrasFerramentas("No Flow são 50; na Runway, 125. Qual te travou?", "Runway")).toEqual(["google flow"]);

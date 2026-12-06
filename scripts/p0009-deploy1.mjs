@@ -6,7 +6,7 @@
 //
 // Lê DATABASE_URL do ambiente (nunca imprime). O que faz no --aplicar:
 //   1) confere a pré-condição: a conta Threads do dono ATIVA (senão, para);
-//   2) carga de brand_pautas (BP-01 a BP-08 e BP-21) com ON CONFLICT DO NOTHING;
+//   2) carga de brand_pautas (BP-01, BP-03 a BP-07 e BP-21) com ON CONFLICT DO NOTHING;
 //   3) grava parametros_marca na conta Instagram do dono (só se estiver nula),
 //      com produtor.threads_texto.demo = publica, os outros formatos off, a
 //      ponte ligada e as redes da ponte SEM threads; guarda o valor antigo no

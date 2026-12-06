@@ -328,27 +328,6 @@
       "usadaEm": null
     },
     {
-      "id": "BP-02",
-      "linha": "demo",
-      "formatos": [
-        "threads_texto",
-        "carrossel"
-      ],
-      "molde": "G-Limite",
-      "gancho": "Uso grátis tem limite",
-      "sementeTipo": "lancamento",
-      "sementeUrl": "https://help.runwayml.com/hc/en-us/articles/50404627334547-Free-plan-details",
-      "fontes": [
-        "https://help.runwayml.com/hc/en-us/articles/50404627334547-Free-plan-details",
-        "https://runway.com/pricing"
-      ],
-      "ferramenta": "Runway",
-      "textoThreads": "Uso grátis tem limite. No Flow, 50 créditos por dia, com ou sem assinatura; na Runway, 125 uma vez só. Qual limite já te travou?",
-      "fecho": "dá para fazer o primeiro vídeo sem gastar, sabendo onde cada plano grátis para.",
-      "status": "ativa",
-      "usadaEm": null
-    },
-    {
       "id": "BP-03",
       "linha": "demo",
       "formatos": [
@@ -447,27 +426,6 @@
       "ferramenta": "Nano Banana Pro",
       "textoThreads": null,
       "fecho": "dá para fazer a capa do dia no grátis, mas o limite muda. Confira antes de planejar a semana.",
-      "status": "ativa",
-      "usadaEm": null
-    },
-    {
-      "id": "BP-08",
-      "linha": "demo",
-      "formatos": [
-        "reel_short",
-        "threads_texto"
-      ],
-      "molde": "G-Resultado",
-      "gancho": "Edits: o editor grátis da Meta para Reels",
-      "sementeTipo": "lancamento",
-      "sementeUrl": "https://about.fb.com/news/2025/04/introducing-edits/",
-      "fontes": [
-        "https://about.fb.com/news/2025/04/introducing-edits/",
-        "https://creators.instagram.com/blog/edits-one-year-anniversary"
-      ],
-      "ferramenta": "Edits",
-      "textoThreads": null,
-      "fecho": "editar no celular, de graça, segundo a página.",
       "status": "ativa",
       "usadaEm": null
     },
