@@ -603,6 +603,16 @@ describe("volta 1 do Revisor", () => {
     expect(c.remonta.some((m) => m.includes("nome de plano"))).toBe(true);
   });
 
+  it("volta 3: 'Plano' com P maiúsculo também é conferido", () => {
+    expect(planosForaDaPagina("Plano grátis tem limite.", PAG_FLOW)).toEqual(["plano grátis"]);
+    expect(planosForaDaPagina("Plano gratuito do Flow dá 50 créditos.", PAG_FLOW)).toEqual(["plano gratuito"]);
+    expect(planosForaDaPagina("Plano Grátis tem limite.", PAG_FLOW)).toEqual(["plano Grátis"]);
+    expect(planosForaDaPagina("Plano grátis tem limite.", "The Free plan includes 125 one-time credits")).toEqual([]);
+    expect(planosForaDaPagina("Plano de fundo azul.", PAG_FLOW)).toEqual([]);
+    const c = confFlow("Plano grátis tem limite: 50 créditos por dia no Flow, segundo a página. Você já usou?");
+    expect(c.remonta.some((m) => m.includes("nome de plano"))).toBe(true);
+  });
+
   it("item 3: fecho com 'garante' ou 'assegura' remonta", () => {
     expect(confFlow("O Flow dá 50 créditos por dia, segundo a página. Você já usou?", "isso garante seus vídeos todo dia.").remonta).toContain("RB48: promessa");
     expect(confFlow("O Flow dá 50 créditos por dia, segundo a página. Você já usou?", "assegura o B-roll do dia.").remonta).toContain("RB48: promessa");

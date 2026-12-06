@@ -50,7 +50,8 @@ export function semTravessao(texto: string): string {
  * "plano gratuito"); um plano com nome ("plano Starter") só passa se o nome
  * estiver na página. Devolve os nomes que faltam. PURO.
  */
-const PLANO_RE = /\bplanos?\s+(gr[aá]tis|gratuitos?|free|[A-Z][A-Za-z0-9+-]+)/g;
+// sem a flag i: com ela, o [A-Z] pegaria qualquer palavra depois de "plano"
+const PLANO_RE = /\b[Pp]lanos?\s+([Gg]r[aá]tis|[Gg]ratuitos?|[Ff]ree|[A-Z][A-Za-z0-9+-]+)/g;
 const GENERICOS = new Set(["pago", "pagos", "anual", "mensal", "certo", "inicial", "básico"]);
 const PAGINA_TEM_PLANO_GRATIS =
   /\bfree\s+(?:plan|tier|forever)\b|\bfree\s*\$\s*0\b|\bplano\s+(?:gr[aá]tis|gratuito)\b/i;
