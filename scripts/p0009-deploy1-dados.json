@@ -315,7 +315,7 @@
         "reel_short"
       ],
       "molde": "G-Resultado",
-      "gancho": "50 créditos de vídeo grátis por dia: o que o Google mostra",
+      "gancho": "50 créditos de vídeo grátis por dia: o que a página do Google mostra",
       "sementeTipo": "lancamento",
       "sementeUrl": "https://support.google.com/flow/answer/16526234",
       "fontes": [
@@ -323,7 +323,7 @@
       ],
       "ferramenta": "Google Flow",
       "textoThreads": "O Google dá 50 créditos grátis por dia no Flow, segundo a página de ajuda. Você já usou os seus hoje?",
-      "fecho": "dá para gerar o B-roll do dia sem pagar nada, dentro dos créditos grátis.",
+      "fecho": "dá para gerar o B-roll do dia sem pagar nada, dentro dos 50 créditos.",
       "status": "ativa",
       "usadaEm": null
     },
@@ -335,16 +335,139 @@
         "carrossel"
       ],
       "molde": "G-Limite",
-      "gancho": "Plano grátis tem limite",
+      "gancho": "Uso grátis tem limite",
       "sementeTipo": "lancamento",
       "sementeUrl": "https://help.runwayml.com/hc/en-us/articles/50404627334547-Free-plan-details",
       "fontes": [
         "https://help.runwayml.com/hc/en-us/articles/50404627334547-Free-plan-details",
-        "https://support.google.com/flow/answer/16526234"
+        "https://runway.com/pricing"
       ],
       "ferramenta": "Runway",
-      "textoThreads": "Plano grátis tem limite. O do Flow é 50 créditos por dia; o da Runway, 125 uma vez só. Qual limite já te travou?",
+      "textoThreads": "Uso grátis tem limite. No Flow, 50 créditos por dia, com ou sem assinatura; na Runway, 125 uma vez só. Qual limite já te travou?",
       "fecho": "dá para fazer o primeiro vídeo sem gastar, sabendo onde cada plano grátis para.",
+      "status": "ativa",
+      "usadaEm": null
+    },
+    {
+      "id": "BP-03",
+      "linha": "demo",
+      "formatos": [
+        "reel_short",
+        "threads_texto"
+      ],
+      "molde": "G-Pergunta",
+      "gancho": "O Submagic legenda o vídeo sozinho?",
+      "sementeTipo": "lancamento",
+      "sementeUrl": "https://www.submagic.co/pricing",
+      "fontes": [
+        "https://www.submagic.co/pricing"
+      ],
+      "ferramenta": "Submagic",
+      "textoThreads": null,
+      "fecho": "legenda queimada no vídeo sem editar palavra por palavra. O limite é o número de créditos do plano.",
+      "status": "ativa",
+      "usadaEm": null
+    },
+    {
+      "id": "BP-04",
+      "linha": "demo",
+      "formatos": [
+        "carrossel",
+        "threads_texto"
+      ],
+      "molde": "G-Limite",
+      "gancho": "OpusClip: 1 vídeo longo vira cortes. O limite do grátis",
+      "sementeTipo": "lancamento",
+      "sementeUrl": "https://www.opus.pro/pricing",
+      "fontes": [
+        "https://www.opus.pro/pricing",
+        "https://help.opus.pro/agent-opus/article/ao-faq-credits-faq"
+      ],
+      "ferramenta": "OpusClip",
+      "textoThreads": null,
+      "fecho": "1 vídeo longo vira vários curtos. No grátis, conte com a marca d'água.",
+      "status": "ativa",
+      "usadaEm": null
+    },
+    {
+      "id": "BP-05",
+      "linha": "demo",
+      "formatos": [
+        "reel_short",
+        "threads_texto"
+      ],
+      "molde": "G-Limite",
+      "gancho": "ElevenLabs: 10 mil créditos grátis. Mas sem uso comercial",
+      "sementeTipo": "lancamento",
+      "sementeUrl": "https://elevenlabs.io/pricing",
+      "fontes": [
+        "https://elevenlabs.io/pricing"
+      ],
+      "ferramenta": "ElevenLabs",
+      "textoThreads": null,
+      "fecho": "para testar voz, o grátis serve. Para post que ganha dinheiro, precisa de plano pago.",
+      "status": "ativa",
+      "usadaEm": null
+    },
+    {
+      "id": "BP-06",
+      "linha": "demo",
+      "formatos": [
+        "reel_short",
+        "threads_texto"
+      ],
+      "molde": "G-Limite",
+      "gancho": "Runway: 125 créditos grátis, uma vez só",
+      "sementeTipo": "lancamento",
+      "sementeUrl": "https://runway.com/pricing",
+      "fontes": [
+        "https://runway.com/pricing",
+        "https://help.runwayml.com/hc/en-us/articles/50404627334547-Free-plan-details"
+      ],
+      "ferramenta": "Runway",
+      "textoThreads": null,
+      "fecho": "dá para testar poucas cenas. Escolha o teste antes de gastar os 125.",
+      "status": "ativa",
+      "usadaEm": null
+    },
+    {
+      "id": "BP-07",
+      "linha": "demo",
+      "formatos": [
+        "carrossel",
+        "threads_texto"
+      ],
+      "molde": "G-Pergunta",
+      "gancho": "Nano Banana Pro: quantas imagens grátis por dia?",
+      "sementeTipo": "lancamento",
+      "sementeUrl": "https://support.google.com/gemini/answer/16275805",
+      "fontes": [
+        "https://support.google.com/gemini/answer/16275805"
+      ],
+      "ferramenta": "Nano Banana Pro",
+      "textoThreads": null,
+      "fecho": "dá para fazer a capa do dia no grátis, mas o limite muda. Confira antes de planejar a semana.",
+      "status": "ativa",
+      "usadaEm": null
+    },
+    {
+      "id": "BP-08",
+      "linha": "demo",
+      "formatos": [
+        "reel_short",
+        "threads_texto"
+      ],
+      "molde": "G-Resultado",
+      "gancho": "Edits: o editor grátis da Meta para Reels",
+      "sementeTipo": "lancamento",
+      "sementeUrl": "https://about.fb.com/news/2025/04/introducing-edits/",
+      "fontes": [
+        "https://about.fb.com/news/2025/04/introducing-edits/",
+        "https://creators.instagram.com/blog/edits-one-year-anniversary"
+      ],
+      "ferramenta": "Edits",
+      "textoThreads": null,
+      "fecho": "editar no celular, de graça, segundo a página.",
       "status": "ativa",
       "usadaEm": null
     },
@@ -362,7 +485,7 @@
         "https://support.google.com/flow/answer/16526234"
       ],
       "ferramenta": "Google Flow",
-      "textoThreads": "Todo plano grátis tem um limite. O do Flow é 50 créditos por dia. Qual ferramenta de IA você largou quando o grátis acabou?",
+      "textoThreads": "Todo uso grátis de IA tem um limite. No Flow, são 50 créditos por dia, com ou sem assinatura. Qual ferramenta de IA você largou quando o grátis acabou?",
       "fecho": "saber o limite antes evita perder o vídeo no meio.",
       "status": "ativa",
       "usadaEm": null

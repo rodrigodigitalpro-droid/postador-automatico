@@ -19,7 +19,7 @@ export interface Redacao {
 const MOLDES: Record<string, string> = {
   "G-Resultado": "resultado + ferramenta + custo real (o que a página mostra)",
   "G-Pergunta": "pergunta com o nome da ferramenta",
-  "G-Limite": "o que a página oficial mostra sobre o limite do plano grátis",
+  "G-Limite": "o que a página oficial mostra sobre o limite do uso grátis",
   "G-Lista": "número + o que é + para quem",
 };
 
@@ -44,11 +44,13 @@ export function promptThreadsDemo(input: {
     "Regras:",
     "- corpo com UMA ideia, menos de 180 caracteres, terminando em pergunta (ponto de interrogação no fim);",
     "- todo número e todo nome de plano TEM de estar escrito na página acima; sem número na página, não use número;",
+    "- nome de plano só como a página escreve; se a página não chama de 'plano grátis' ou 'free plan', escreva 'o uso grátis' ou 'sem assinatura', nunca 'plano grátis';",
+    `- fale só de ${p.ferramenta ?? "a ferramenta desta página"}; não cite outra ferramenta nem número de outra página;`,
     "- diga 'segundo a página' ou 'pela página oficial' quando citar o que a ferramenta oferece;",
-    "- nunca 'testei', 'usei', 'na minha experiência', 'segredo', promessa de dinheiro, caixa alta de manchete;",
+    "- nunca 'testei', 'não testei', 'usei', 'na minha experiência', 'segredo', promessa de dinheiro, caixa alta de manchete (a frase de honestidade o sistema põe);",
     "- nunca travessão; use ponto ou vírgula;",
     "- nunca peça para comentar uma palavra nem prometa mandar nada por direct;",
-    "- o fecho responde 'o que isso muda para o seu conteúdo' em uma frase concreta, sem número novo.",
+    "- o fecho responde 'o que isso muda para o seu conteúdo' em uma frase concreta, sem número novo e sem exagero: nunca 'garante', 'assegura', 'com certeza', 'nunca mais', 'sem limite'; diga o que dá para fazer ('dá para', 'ajuda a').",
     input.motivoReescrita ? `A versão anterior foi recusada por: ${input.motivoReescrita}. Corrija isso.` : "",
     'Responda SÓ com JSON: {"corpo": "...", "fecho": "..."}',
   ]

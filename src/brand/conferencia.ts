@@ -11,13 +11,14 @@
 import { numeroNaFonte } from "./conferir-fonte.js";
 import {
   FECHO_PREFIXO,
-  HONESTIDADE_DEMO,
+  honestidadeDemo,
   LIMITE_THREADS,
   PUBLI_1A_LINHA,
   RESPOSTA_PREFIXO,
 } from "./legenda.js";
 import { LINHA_FINAL_DA_MARCA } from "../media/tweet-reel-caption.js";
 import { detectHardSlopInText } from "../generation/anti-slop-guard.js";
+import { FONTES_DA_FERRAMENTA, ehFerramentaDoDono, fonteDaFerramenta } from "./pautas.js";
 
 export interface ResultadoConferencia {
   bloqueia: string[];
@@ -29,13 +30,64 @@ export interface ResultadoConferencia {
 const SENSACIONALISMO: Array<[string, RegExp]> = [
   ["acabar-com-tudo", /vai acabar com tudo|mudar tudo para sempre|ningu[eé]m (te )?conta|segredo/i],
   ["dinheiro-facil", /dinheiro f[aá]cil|ganhe dinheiro|renda extra|fique rico/i],
-  ["promessa", /garantid[oa]|100% (gr[aá]tis|garantido)|sem esfor[çc]o/i],
+  // volta 1 do Revisor, item 3: o fecho sem exagero ("garante", "assegura"...)
+  [
+    "promessa",
+    /\bgarant(?:e|em|ido|ida|idos|idas|ia|imos|ir|indo)\b|\bassegur\w*|\bcom certeza\b|\bsem erro\b|\bnunca mais\b|\bsem limites?\b|100% (gr[aá]tis|garantido)|sem esfor[çc]o/i,
+  ],
   ["testei-usei", /\b(testei|usei|gravei)\b(?<!n[aã]o testei)|na minha experi[eê]ncia/i],
 ];
 
 /** RB52 — troca o travessão por vírgula (o post segue, marcado). */
 export function semTravessao(texto: string): string {
   return texto.replace(/\s*[—–]\s*/g, ", ");
+}
+
+/**
+ * Volta 1 do Revisor, item 2: o NOME do plano que o texto cita tem de estar na
+ * página oficial lida no dia. "plano grátis/gratuito" só passa se a página
+ * mostrar um plano grátis com esse nome ("Free plan", "Free tier", "Free $0",
+ * "plano gratuito"); um plano com nome ("plano Starter") só passa se o nome
+ * estiver na página. Devolve os nomes que faltam. PURO.
+ */
+const PLANO_RE = /\bplanos?\s+(gr[aá]tis|gratuitos?|free|[A-Z][A-Za-z0-9+-]+)/g;
+const GENERICOS = new Set(["pago", "pagos", "anual", "mensal", "certo", "inicial", "básico"]);
+const PAGINA_TEM_PLANO_GRATIS =
+  /\bfree\s+(?:plan|tier|forever)\b|\bfree\s*\$\s*0\b|\bplano\s+(?:gr[aá]tis|gratuito)\b/i;
+
+export function planosForaDaPagina(texto: string, textoDaPagina: string): string[] {
+  const pagina = textoDaPagina.replace(/\s+/g, " ");
+  const faltando: string[] = [];
+  for (const m of texto.matchAll(PLANO_RE)) {
+    const nome = m[1];
+    if (GENERICOS.has(nome.toLowerCase())) continue;
+    if (/^(gr[aá]tis|gratuitos?|free)$/i.test(nome)) {
+      if (!PAGINA_TEM_PLANO_GRATIS.test(pagina)) faltando.push(`plano ${nome}`);
+      continue;
+    }
+    const re = new RegExp(`(^|[^A-Za-z0-9])${nome.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^A-Za-z0-9]|$)`, "i");
+    if (!re.test(pagina)) faltando.push(`plano ${nome}`);
+  }
+  return [...new Set(faltando)];
+}
+
+/** Os nomes de cada ferramenta do mapa, como aparecem no texto. */
+const NOMES_DA_FERRAMENTA: Record<string, RegExp> = {
+  "google flow": /\bflow\b/i,
+  runway: /\brunway\b/i,
+  elevenlabs: /\beleven\s?labs\b/i,
+  opusclip: /\bopus\s?clip\b/i,
+  submagic: /\bsubmagic\b/i,
+  "nano banana pro": /\bnano\s+banana\b/i,
+  edits: /\bedits\b/i,
+};
+
+/** Outras ferramentas citadas no texto, além da do post (item 5). PURO. */
+export function outrasFerramentas(texto: string, ferramenta: string | null): string[] {
+  const minha = (ferramenta ?? "").trim().toLowerCase();
+  return Object.entries(NOMES_DA_FERRAMENTA)
+    .filter(([nome, re]) => nome !== minha && re.test(texto))
+    .map(([nome]) => nome);
 }
 
 export function conferirThreadsDemo(input: {
@@ -45,6 +97,8 @@ export function conferirThreadsDemo(input: {
   urlFonte: string;
   textoDaPagina: string;
   linha: string;
+  /** a ferramenta da pauta (frase de honestidade, fonte da mesma ferramenta) */
+  ferramenta?: string | null;
   noticiaLigada: boolean;
   commercial?: string | null;
   /** textos dos posts anteriores da conta, para o quase-clone (RB49) */
@@ -65,6 +119,25 @@ export function conferirThreadsDemo(input: {
   const fonte = numeroNaFonte(`${input.corpo}\n${input.resposta ?? ""}`, input.textoDaPagina);
   if (!fonte.ok) r.bloqueia.push(`RB47: número fora da página oficial (${fonte.faltando.join(", ")})`);
   if (!input.textoDaPagina.trim()) r.bloqueia.push("RB26: sem página oficial lida no dia");
+  // Item 5: a página lida é da ferramenta do post (nunca a de outra).
+  const ferramenta = input.ferramenta ?? null;
+  if (ferramenta && FONTES_DA_FERRAMENTA[ferramenta.trim().toLowerCase()] && !fonteDaFerramenta(input.urlFonte, ferramenta)) {
+    r.bloqueia.push(`RB31: a página oficial não é da ferramenta do post (${ferramenta})`);
+  }
+  const blocos = p.split("\n\n");
+  const textoIA = [input.corpo, input.resposta ?? "", blocos.find((l) => l.startsWith(FECHO_PREFIXO)) ?? ""].join("\n");
+  // Item 2: nome de plano fora da página.
+  const planos = planosForaDaPagina(textoIA, input.textoDaPagina);
+  if (planos.length) r.remonta.push(`RB47: nome de plano fora da página oficial (${planos.join(", ")}); escreva "o uso grátis" ou o nome como está na página`);
+  // Item 5: uma ferramenta por post, a da página.
+  if (ferramenta) {
+    const outras = outrasFerramentas(textoIA, ferramenta);
+    if (outras.length) r.remonta.push(`RB04: cita outra ferramenta (${outras.join(", ")}); cite só ${ferramenta}, a da página`);
+  }
+  // Decisão 6: no Flow, nada de "não testei" (o dono usa) nem "usei" (sem saída real).
+  if (ehFerramentaDoDono(ferramenta) && /n[aã]o testei/i.test(textoIA)) {
+    r.remonta.push("decisão 6: no Google Flow, sem \"não testei\"");
+  }
   // RB48 — reescreve 1 vez.
   for (const [nome, re] of SENSACIONALISMO) {
     const alvo = nome === "testei-usei" ? p.replace(/n[aã]o testei/gi, "") : p;
@@ -84,7 +157,7 @@ export function conferirThreadsDemo(input: {
   if (/\b[Cc]omenta\s+[A-ZÁÉÍÓÚÂÊÔÃÕÇ]{3,}/.test(p)) r.remonta.push("§11.3.1: convite com a trava fechada");
   // LG08 — a ordem e a última linha; o limite de 500.
   if (!p.includes(`Página oficial: ${input.urlFonte}`)) r.bloqueia.push("RB31: sem a URL da página oficial");
-  if (!p.includes(HONESTIDADE_DEMO)) r.bloqueia.push("LG03: sem a frase de honestidade");
+  if (!blocos.includes(honestidadeDemo(ferramenta))) r.bloqueia.push("LG03: sem a frase de honestidade da ferramenta");
   if (!p.trimEnd().endsWith(LINHA_FINAL_DA_MARCA)) r.bloqueia.push("§5.3: a última linha não é a da marca");
   if (input.respostaPropria) {
     if (!input.resposta?.startsWith(RESPOSTA_PREFIXO)) r.bloqueia.push("RB45: resposta própria sem o fecho");

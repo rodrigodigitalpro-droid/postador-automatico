@@ -20,6 +20,8 @@ import { montarThreadsDemo } from "../produtor-threads.js";
 import { gravarPecaThreads, type LinhaEnsaio, type ProdutorStore } from "../gravar-post.js";
 import { capturarPagina } from "../../media/page-capture.js";
 import { geradorGemini } from "../redacao.js";
+import { stripSystemAppends } from "../../publish/strip-system-appends.js";
+import { detectCtaViolationsInText } from "../../generation/quality-gate.js";
 
 function chaveLocal(): string | undefined {
   if (process.env.GEMINI_API_KEY) return process.env.GEMINI_API_KEY;
@@ -30,7 +32,7 @@ function chaveLocal(): string | undefined {
 }
 
 it(
-  "ensaio Threads Demo: 3 textos (BP-01, BP-02, BP-21)",
+  "ensaio Threads Demo: 1 texto por pauta da carga (BP-01 a BP-08 e BP-21)",
   async () => {
     const rodada = Number(process.env.ENSAIO_RODADA ?? "1");
     const dirTexto = process.env.ENSAIO_DIR_TEXTO!;
@@ -51,7 +53,7 @@ it(
       async marcarPautaUsada() { throw new Error("o ensaio nunca gasta a pauta"); },
     };
     const gerar = geradorGemini(chaveLocal());
-    const dataBrt = "2026-12-04";
+    const dataBrt = process.env.ENSAIO_DATA ?? new Date().toISOString().slice(0, 10);
 
     for (const pauta of PAUTAS_ETAPA_1) {
       const inicio = Date.now();
@@ -85,7 +87,9 @@ it(
         `# ${l.pautaId} · rodada ${rodada} · Threads Demo (ensaio)`,
         "",
         `- linha: ${l.linha} · molde: ${l.molde ?? "-"} · semente: ${(l.marcas as Record<string, unknown>).seed_type} ${(l.marcas as Record<string, unknown>).seed_url}`,
+        `- ferramenta: ${PAUTAS_ETAPA_1.find((p) => p.id === l.pautaId)?.ferramenta ?? "-"}`,
         `- fonte_url (primária): ${(l.marcas as Record<string, unknown>).source_url}`,
+        `- backstop M-73 na publicação: ${l.legenda ? JSON.stringify(detectCtaViolationsInText(stripSystemAppends(l.legenda))) : "-"}`,
         `- captura: ${JSON.stringify((l.marcas as Record<string, unknown>).captura)}`,
         `- bloqueado: ${l.bloqueado} · motivo: ${l.motivo ?? "-"}`,
         `- conferência: ${JSON.stringify(l.conferencia)}`,

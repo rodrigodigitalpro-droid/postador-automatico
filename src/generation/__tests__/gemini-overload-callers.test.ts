@@ -512,6 +512,9 @@ describe("fase 14 (2a) — só o caminho do radar liga a tolerância a sobrecarg
       ligam,
       "só o caminho do radar tolera 503; geração de clientes segue propagando o erro na hora"
     ).toEqual([
+      // P-0009: a redação do produtor do Playbook roda só na conta do dono
+      // (OWNER_REGIME=playbook, nunca em conta de cliente), como o radar.
+      "src/brand/redacao.ts",
       "src/generation/tweet-reel-copy.ts",
       "src/generation/tweet-reel-transcript.ts",
       "src/generation/visual-qa.ts",

@@ -135,7 +135,9 @@ describe("§8.18.5 — PRODUTOR_ENSAIO e as duas travas", () => {
 
 // ── §8.18.6 — o núcleo comum ──────────────────────────────────────────────
 import { vagasDoDia, diaDaSemana, agoraBrt } from "../vagas.js";
-import { escolherPauta, PAUTAS_ETAPA_1, type Pauta } from "../pautas.js";
+import { escolherPauta, PAUTAS_ETAPA_1, fonteDaFerramenta, fontesDaPauta, type Pauta } from "../pautas.js";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { numeroNaFonte, numerosDoTexto } from "../conferir-fonte.js";
 import { montarLegendaThreads, HONESTIDADE_DEMO } from "../legenda.js";
 import { conferirThreadsDemo, semTravessao } from "../conferencia.js";
@@ -191,12 +193,23 @@ describe("escolherPauta (RB01, RB09)", () => {
     expect(escolherPauta(lista, { linha: "demo", formato: "threads_texto", excluir: ["A", "B"] })).toBeNull();
   });
 
-  it("a carga da etapa 1 tem BP-01, BP-02 e BP-21, todas Demo com fonte oficial", () => {
-    expect(PAUTAS_ETAPA_1.map((x) => x.id)).toEqual(["BP-01", "BP-02", "BP-21"]);
+  it("a carga da etapa 1 tem BP-01 a BP-08 e BP-21, todas Demo, com fontes oficiais só da própria ferramenta", () => {
+    expect(PAUTAS_ETAPA_1.map((x) => x.id)).toEqual(["BP-01", "BP-02", "BP-03", "BP-04", "BP-05", "BP-06", "BP-07", "BP-08", "BP-21"]);
     for (const x of PAUTAS_ETAPA_1) {
+      expect(x.linha).toBe("demo");
       expect(x.formatos).toContain("threads_texto");
-      expect(dominioOficial(x.fontes[0], PARAMETROS_MARCA_INICIAIS.fontes_oficiais)).toBe(true);
+      for (const f of x.fontes) {
+        expect(dominioOficial(f, PARAMETROS_MARCA_INICIAIS.fontes_oficiais)).toBe(true);
+        expect(fonteDaFerramenta(f, x.ferramenta)).toBe(true);
+      }
     }
+    // pelo menos 3 páginas oficiais diferentes (pedido da volta 1, item 6)
+    expect(new Set(PAUTAS_ETAPA_1.map((x) => new URL(x.fontes[0]).host)).size).toBeGreaterThanOrEqual(3);
+  });
+
+  it("a carga do deploy 1 (scripts/p0009-deploy1-dados.json) é a mesma de PAUTAS_ETAPA_1", () => {
+    const dados = JSON.parse(readFileSync(join(__dirname, "../../../scripts/p0009-deploy1-dados.json"), "utf8"));
+    expect(dados.brand_pautas).toEqual(JSON.parse(JSON.stringify(PAUTAS_ETAPA_1)));
   });
 });
 
@@ -490,7 +503,30 @@ describe("o gancho no enqueue-threads-text (§8.18.7)", () => {
 });
 
 describe("ajustes do ensaio", () => {
-  it("a 1ª fonte que não abre: tenta a próxima fonte oficial da mesma pauta", async () => {
+  it("a 1ª fonte que não abre: tenta a próxima fonte oficial da MESMA ferramenta", async () => {
+    const urls: string[] = [];
+    const PAGINA_RUNWAY = "Free plan details. The Free plan includes 125 one-time credits. ".repeat(4);
+    const peca = await montarThreadsDemo({
+      params: comThreads("ensaio"),
+      pautas: [PAUTAS_ETAPA_1[1]],
+      respostaPropria: false,
+      capturar: async (url) => {
+        urls.push(url);
+        return url.includes("runwayml")
+          ? { ok: false as const, motivo: "página respondeu 403" }
+          : { ok: true as const, captura: { url, urlFinal: url, capturaEm: "2026-12-08T10:00:00Z", texto: PAGINA_RUNWAY, arquivo: null } };
+      },
+      gerar: async () => resposta("Segundo a página, a Runway dá 125 créditos uma vez só. Qual limite já te travou?"),
+    });
+    expect(urls).toEqual([
+      "https://help.runwayml.com/hc/en-us/articles/50404627334547-Free-plan-details",
+      "https://runway.com/pricing",
+    ]);
+    expect(peca.bloqueado).toBe(false);
+    expect(peca.urlFonte).toBe("https://runway.com/pricing");
+  });
+
+  it("item 5: a Runway fora do ar nunca cai na página do Flow; a vaga troca de pauta", async () => {
     const urls: string[] = [];
     const peca = await montarThreadsDemo({
       params: comThreads("ensaio"),
@@ -498,13 +534,13 @@ describe("ajustes do ensaio", () => {
       respostaPropria: false,
       capturar: async (url) => {
         urls.push(url);
-        return url.includes("runwayml") ? { ok: false as const, motivo: "página respondeu 403" } : capOk(url);
+        return url.includes("runway") ? { ok: false as const, motivo: "página respondeu 403" } : capOk(url);
       },
       gerar: async () => resposta("Segundo a página, o Flow dá 50 créditos por dia. Qual limite já te travou?"),
     });
-    expect(urls.length).toBe(2);
-    expect(peca.bloqueado).toBe(false);
-    expect(peca.urlFonte).toBe("https://support.google.com/flow/answer/16526234");
+    expect(urls.some((u) => u.includes("support.google.com"))).toBe(false);
+    expect(peca.bloqueado).toBe(true);
+    expect(peca.geminiChamadas).toBe(0);
   });
 
   it("o fecho começa em minúscula depois dos dois pontos (sigla fica)", () => {
@@ -512,5 +548,90 @@ describe("ajustes do ensaio", () => {
     expect(a).toContain("conteúdo: isso ajuda.");
     const b = montarLegendaThreads({ corpo: "x?", urlFonte: "https://a.b", fecho: "IA ajuda." }).principal;
     expect(b).toContain("conteúdo: IA ajuda.");
+  });
+});
+
+// ── Volta 1 do Revisor (T-02): as 6 correções ─────────────────────────────
+import { stripSystemAppends, DOMINIOS_PAGINA_OFICIAL } from "../../publish/strip-system-appends.js";
+import { detectCtaViolationsInText } from "../../generation/quality-gate.js";
+import { HONESTIDADE_FLOW, honestidadeDemo } from "../legenda.js";
+import { planosForaDaPagina, outrasFerramentas } from "../conferencia.js";
+
+describe("volta 1 do Revisor", () => {
+  const URL_FLOW = "https://support.google.com/flow/answer/16526234";
+  const PAG_FLOW = "Manage your Google Flow credits. You get 50 credits daily, with or without a subscription. ".repeat(4);
+  const confFlow = (corpo: string, fecho = "dá para gerar o B-roll do dia.", ferramenta: string | null = "Google Flow", url = URL_FLOW, pagina = PAG_FLOW) => {
+    const leg = montarLegendaThreads({ corpo, urlFonte: url, fecho, ferramenta });
+    return conferirThreadsDemo({
+      principal: leg.principal, resposta: leg.resposta, corpo, urlFonte: url, textoDaPagina: pagina,
+      linha: "demo", ferramenta, noticiaLigada: false, commercial: "nenhum", respostaPropria: false,
+    });
+  };
+
+  it("item 1: o post inteiro do produtor passa no backstop M-73 (a linha 'Página oficial' do motor sai antes)", () => {
+    for (const p of PAUTAS_ETAPA_1) {
+      const leg = montarLegendaThreads({ corpo: "Segundo a página, há um limite no uso grátis. Você já chegou nele?", urlFonte: fontesDaPauta(p)[0], fecho: "dá para planejar o teste.", ferramenta: p.ferramenta });
+      expect(detectCtaViolationsInText(leg.principal)).toContain("url-inventada"); // sem o strip, barrava
+      expect(detectCtaViolationsInText(stripSystemAppends(leg.principal))).toEqual([]);
+    }
+  });
+
+  it("item 1: a trava não afrouxa (domínio fora da lista, http, URL no meio do texto, linha com sobra)", () => {
+    const casos = [
+      "Página oficial: https://golpe.xyz/oferta",
+      "Página oficial: http://support.google.com/flow/answer/1",
+      "Veja em https://support.google.com/flow/answer/1 hoje",
+      "Página oficial: https://support.google.com/flow/answer/1 e baixe o guia em iadescomplicada.com.br",
+      "Página oficial: https://support.google.com.golpe.xyz/x",
+      "Pagina oficial: https://support.google.com/flow/answer/1",
+    ];
+    for (const c of casos) expect(detectCtaViolationsInText(stripSystemAppends(c))).toContain("url-inventada");
+  });
+
+  it("item 1: a lista do strip é a mesma de fontes_oficiais", () => {
+    expect([...DOMINIOS_PAGINA_OFICIAL].sort()).toEqual([...PARAMETROS_MARCA_INICIAIS.fontes_oficiais].sort());
+  });
+
+  it("item 2: nome de plano tem de estar na página", () => {
+    expect(planosForaDaPagina("o plano grátis dá 50 créditos", PAG_FLOW)).toEqual(["plano grátis"]);
+    expect(planosForaDaPagina("o uso grátis dá 50 créditos", PAG_FLOW)).toEqual([]);
+    expect(planosForaDaPagina("o plano grátis dá 125", "The Free plan includes 125 one-time credits")).toEqual([]);
+    expect(planosForaDaPagina("o plano Starter custa", "Plans: Free $0, Starter $5")).toEqual([]);
+    expect(planosForaDaPagina("o plano Creator custa", "Plans: Free $0, Starter $5")).toEqual(["plano Creator"]);
+    expect(planosForaDaPagina("precisa de plano pago", "nada")).toEqual([]);
+    const c = confFlow("O plano grátis do Flow dá 50 créditos por dia, segundo a página. Você já usou?");
+    expect(c.remonta.some((m) => m.includes("nome de plano"))).toBe(true);
+  });
+
+  it("item 3: fecho com 'garante' ou 'assegura' remonta", () => {
+    expect(confFlow("O Flow dá 50 créditos por dia, segundo a página. Você já usou?", "isso garante seus vídeos todo dia.").remonta).toContain("RB48: promessa");
+    expect(confFlow("O Flow dá 50 créditos por dia, segundo a página. Você já usou?", "assegura o B-roll do dia.").remonta).toContain("RB48: promessa");
+    expect(confFlow("O Flow dá 50 créditos por dia, segundo a página. Você já usou?", "dá para gerar o B-roll do dia.").remonta).toEqual([]);
+  });
+
+  it("item 4: no Google Flow, só 'O que a página oficial mostra.'; nas outras, com 'não testei à mão'", () => {
+    expect(honestidadeDemo("Google Flow")).toBe(HONESTIDADE_FLOW);
+    expect(honestidadeDemo("Runway")).toBe(HONESTIDADE_DEMO);
+    const leg = montarLegendaThreads({ corpo: "x?", urlFonte: URL_FLOW, fecho: "y.", ferramenta: "Google Flow" });
+    expect(leg.principal).toContain(`\n\n${HONESTIDADE_FLOW}\n\n`);
+    expect(leg.principal).not.toContain("não testei");
+    expect(confFlow("O Flow dá 50 créditos por dia, segundo a página. Você já usou?").bloqueia).toEqual([]);
+    expect(confFlow("Não testei, mas o Flow dá 50 créditos por dia. Você já usou?").remonta.some((m) => m.startsWith("decisão 6"))).toBe(true);
+    // texto montado com a frase errada para a ferramenta: bloqueia
+    const errado = montarLegendaThreads({ corpo: "O Flow dá 50 créditos por dia? ", urlFonte: URL_FLOW, fecho: "y.", ferramenta: "Runway" });
+    const c = conferirThreadsDemo({ principal: errado.principal, resposta: null, corpo: "O Flow dá 50 créditos por dia?", urlFonte: URL_FLOW, textoDaPagina: PAG_FLOW, linha: "demo", ferramenta: "Google Flow", noticiaLigada: false, respostaPropria: false });
+    expect(c.bloqueia.some((m) => m.startsWith("LG03"))).toBe(true);
+  });
+
+  it("item 5: a fonte é da ferramenta do post; citar outra ferramenta remonta", () => {
+    expect(fonteDaFerramenta(URL_FLOW, "Google Flow")).toBe(true);
+    expect(fonteDaFerramenta(URL_FLOW, "Runway")).toBe(false);
+    expect(fonteDaFerramenta("https://support.google.com/gemini/answer/16275805", "Google Flow")).toBe(false);
+    expect(fonteDaFerramenta("https://runway.com.golpe.xyz/x", "Runway")).toBe(false);
+    expect(fontesDaPauta(PAUTAS_ETAPA_1[1]).every((u) => u.includes("runway"))).toBe(true);
+    const c = confFlow("A Runway dá 50 créditos por dia, segundo a página. Você já usou?", "dá para testar.", "Runway");
+    expect(c.bloqueia.some((m) => m.includes("não é da ferramenta"))).toBe(true);
+    expect(outrasFerramentas("No Flow são 50; na Runway, 125. Qual te travou?", "Runway")).toEqual(["google flow"]);
+    expect(outrasFerramentas("um workflow de edição", "Runway")).toEqual([]);
   });
 });

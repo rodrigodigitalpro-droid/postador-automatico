@@ -9,7 +9,7 @@
  * 1 vez; sem outra, a vaga fica vazia com o motivo.
  */
 import type { ParametrosMarca } from "./parametros-marca.js";
-import { escolherPauta, type Pauta } from "./pautas.js";
+import { escolherPauta, fontesDaPauta, type Pauta } from "./pautas.js";
 import { lerRedacao, promptThreadsDemo, type Gerador } from "./redacao.js";
 import { montarLegendaThreads } from "./legenda.js";
 import { conferirThreadsDemo, semTravessao, type ResultadoConferencia } from "./conferencia.js";
@@ -71,8 +71,9 @@ export async function montarThreadsDemo(input: {
     peca.tentativas.push(pauta.id);
     peca.pauta = pauta;
     // As fontes oficiais da pauta, na ordem: a 1ª que abrir é a página lida
-    // no dia (e a URL que vai no texto). Nenhuma abriu: troca de pauta.
-    const urls = [...new Set([...pauta.fontes, ...(pauta.sementeUrl ? [pauta.sementeUrl] : [])])];
+    // no dia (e a URL que vai no texto). Só fontes da MESMA ferramenta (volta
+    // 1 do Revisor, item 5). Nenhuma abriu: troca de pauta.
+    const urls = fontesDaPauta(pauta);
     if (urls.length === 0) {
       peca.motivo = `${pauta.id}: sem fonte oficial`;
       continue;
@@ -122,6 +123,7 @@ export async function montarThreadsDemo(input: {
       const leg = montarLegendaThreads({
         corpo,
         urlFonte: url,
+        ferramenta: pauta.ferramenta,
         fecho: semTravessao(red.fecho),
         respostaPropria: input.respostaPropria,
       });
@@ -132,6 +134,7 @@ export async function montarThreadsDemo(input: {
         urlFonte: url,
         textoDaPagina: cap.captura.texto,
         linha: "demo",
+        ferramenta: pauta.ferramenta,
         noticiaLigada: input.params.noticia_ligada,
         commercial: "nenhum",
         anteriores: input.anteriores,
