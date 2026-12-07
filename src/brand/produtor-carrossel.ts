@@ -221,7 +221,7 @@ export async function montarCarrosselDemo(input: {
         cartoes,
         regra,
       });
-      if (caixaAcertada) confT.marca.push("ID §2: o motor acertou a caixa (maiúscula no começo e o nome da ferramenta)");
+      if (caixaAcertada) confT.marca.push("ID §2: o motor acertou a caixa (maiúscula no começo, o nome da ferramenta e do plano) ou tirou a barra solta do gancho");
       peca.conferenciaTexto = confT;
       if (confT.bloqueia.some((b) => b.startsWith("RB47"))) {
         peca.motivo = `${pauta.id}: ${confT.bloqueia.join("; ")}`;

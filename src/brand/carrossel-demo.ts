@@ -104,13 +104,13 @@ export function promptCarrosselDemo(input: {
       ? `ATENÇÃO: esta página é de vários produtos. Só vale o que está numa linha ou bloco que diz "${regra.nomeNaLinha.join('" ou "')}". O resto da página é de outro produto e não entra (nem no texto, nem nos trechos).`
       : "",
     regra.planos.length
-      ? `Os planos desta página: ${regra.planos.join(", ")}${regra.gratis.length ? ` (o uso grátis é o ${regra.gratis.join(" ou ")})` : " (esta página NÃO tem uso grátis)"}. Cada item da página é de um plano: nunca diga que o grátis tem o que só um plano pago tem. Se o capa_trecho é de um plano pago, o gancho diz o nome desse plano (ex.: '${p.ferramenta ?? "A ferramenta"} Pro: 120 créditos / por mês').`
+      ? `Os planos desta página: ${regra.planos.join(", ")}${regra.gratis.length ? ` (o uso grátis é o ${regra.gratis.join(" ou ")})` : " (esta página NÃO tem uso grátis)"}. Cada item da página é de um plano: nunca diga que o grátis tem o que só um plano pago tem. Se o capa_trecho é de um plano pago, o gancho diz o nome desse plano (ex.: ["${p.ferramenta ?? "A ferramenta"} Pro:", "120 créditos", "por mês"]).`
       : "",
     cartoes
       ? `Os cartões de plano da página, lidos pelo robô (cada um com o preço e a CONDIÇÃO DA COBRANÇA que está ao lado do número: 'billed monthly' = cobrado por mês; 'billed annually', 'a year' ou 'yearly' = cobrado por ano; 'first month' = primeiro mês). O preço de um plano só vale com a condição que está NO CARTÃO DESSE PLANO; a chave mensal/anual do topo da página não vale para todos os planos:\n${cartoes}`
       : "",
     "Regras:",
-    "- 'gancho': a capa, 2 ou 3 linhas (nunca 4), cada linha com até 22 caracteres, no total até 12 palavras; frase normal (sem caixa alta); UM fato verdadeiro da página, com sujeito e verbo certos, com o nome da ferramenta e o número da página (ex. bom: 'OpusClip: 60 créditos / por mês no grátis'; ex. ruim: 'transforme um vídeo em 60 créditos', que não existe); 'uso comercial', nunca 'comercial' sozinho; se a página mostra que o grátis NÃO tem a ferramenta, o gancho diz isso;",
+    "- 'gancho': a capa, 2 ou 3 linhas (nunca 4), cada linha com até 22 caracteres, no total até 12 palavras; frase normal (sem caixa alta); UM fato verdadeiro da página, com sujeito e verbo certos, com o nome da ferramenta e o número da página (ex. bom: [\"OpusClip: 60 créditos\", \"por mês no grátis\"], uma linha por item da lista, sem barra; ex. ruim: 'transforme um vídeo em 60 créditos', que não existe); 'uso comercial', nunca 'comercial' sozinho; se a página mostra que o grátis NÃO tem a ferramenta, o gancho diz isso;",
     "- 'capa_trecho': um trecho COPIADO LETRA POR LETRA da página acima (de 2 a 10 palavras) que prova o gancho e contém o MESMO número do gancho; nunca o menu, o rodapé, um aviso de cobrança ou a home genérica;",
     "- 'o_que_e': título de até 6 palavras e texto de 18 a 35 palavras: o que a ferramenta faz e o custo real do uso grátis e do primeiro plano pago, com a condição de cobrança que está NO CARTÃO DESSE PLANO, ao lado do número (nunca a condição de outro plano nem a da chave do topo; ex.: '1 dólar no 1º mês, depois 6 por mês'; 'cobrado por ano'); cada verbo com o objeto certo (ex.: 'faz efeitos sonoros e clona voz', nunca 'cria efeitos sonoros e clonagem de voz'); sem repetir palavra (nunca 'exatamente quantas palavras exatas');",
     "- 'capacidades': de 3 a 4 itens, de preferência do uso grátis, só o que a ferramenta FAZ (nunca um item com ícone de aviso, marca d'água, prazo para expirar ou 'no/without': isso é limite e vai no 'limite'); cada um com 'plano' (o plano do item, como a página escreve, ou '' se a página não separa por plano), 'titulo' (até 7 palavras; se o item NÃO é do grátis, o título começa com 'No <plano>:', ex. 'No Starter: legendas animadas'), 'trecho' (COPIADO LETRA POR LETRA da página, de 2 a 10 palavras, de UMA célula ou UM item só, diferente dos outros trechos) e 'texto' (até 25 palavras, explica o item, só com o que a página diz);",
@@ -238,13 +238,20 @@ export function redacaoEmFraseNormal(r: RedacaoCarrossel, ferramenta: string | n
   return {
     ...r,
     // o gancho é uma frase quebrada em linhas: só a 1ª linha começa com maiúscula
-    gancho: r.gancho.map((l, i) => fraseNormal(l, ferramenta, i === 0)),
+    // 5ª rodada da volta 3: a barra solta ("120 créditos / por mês") é a quebra
+    // de linha da página copiada; o motor tira só a barra, as palavras ficam
+    gancho: r.gancho.map((l, i) => fraseNormal(semBarraSolta(l), ferramenta, i === 0)).filter(Boolean),
     oQueE: { titulo: fraseNormal(r.oQueE.titulo, ferramenta), texto: fraseNormal(r.oQueE.texto, ferramenta) },
     capacidades: r.capacidades.map((c) => ({ ...c, titulo: fraseNormal(c.titulo, ferramenta), texto: fraseNormal(c.texto, ferramenta) })),
     limite: fraseNormal(r.limite, ferramenta),
     fecho: fraseNormal(r.fecho, ferramenta),
-    legenda1aLinha: fraseNormal(r.legenda1aLinha, ferramenta),
+    legenda1aLinha: fraseNormal(semBarraSolta(r.legenda1aLinha), ferramenta),
   };
+}
+
+/** A barra solta entre espaços (ou na ponta) sai; "24/7" e URL ficam. PURO. */
+export function semBarraSolta(texto: string): string {
+  return texto.replace(/\s+\/(?=\s|$)/g, "").replace(/^\/\s+/, "").replace(/\s{2,}/g, " ").trim();
 }
 
 /** O texto do slide n−1: o limite e a frase de honestidade da ferramenta. PURO. */

@@ -288,6 +288,22 @@ describe("volta 3, o que a 1ª rodada mostrou", () => {
     expect(lim("No plano Pro, cada vídeo tem até 5 minutos")).toEqual([]);
   });
 
+  it("5ª rodada: o motor tira a barra solta do gancho e o prompt não ensina a barra", async () => {
+    const { semBarraSolta, redacaoEmFraseNormal } = await import("../carrossel-demo.js");
+    expect(semBarraSolta("120 créditos / por mês")).toBe("120 créditos por mês");
+    expect(semBarraSolta("120 créditos /")).toBe("120 créditos");
+    expect(semBarraSolta("suporte 24/7")).toBe("suporte 24/7");
+    const r = redacaoEmFraseNormal(
+      { gancho: ["Submagic pro:", "120 créditos /", "por mês"], capaTrecho: "120 credits / month", oQueE: { titulo: "t", texto: "x" }, capacidades: [], limite: "l", fecho: "f", legenda1aLinha: "Submagic Pro: 120 créditos / por mês" },
+      "Submagic"
+    );
+    expect(r.gancho).toEqual(["Submagic Pro:", "120 créditos", "por mês"]);
+    expect(r.legenda1aLinha).toBe("Submagic Pro: 120 créditos por mês");
+    expect(r.capaTrecho).toBe("120 credits / month");
+    const p = promptCarrosselDemo({ pauta: PAUTAS_CARROSSEL_ETAPA_2.find((x) => x.id === "BP-03")!, textoDaPagina: "x", urlFonte: "https://www.submagic.co/pricing" });
+    expect(p).not.toMatch(/créditos \/ por mês/);
+  });
+
   it("o OpusClip continua: Starter 'billed monthly' aceita 'cobrado por mês'; Pro 'billed annually' recusa 'mensal'", () => {
     expect(conferirCobranca("O Starter custa 9 dólares cobrado por mês.", CARTOES_OPUS, opus).remonta).toEqual([]);
     expect(conferirCobranca("O Pro custa 9,5 dólares por mês, cobrado mensalmente.", CARTOES_OPUS, opus).remonta).toHaveLength(1);
