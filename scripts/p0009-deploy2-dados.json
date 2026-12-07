@@ -1,4 +1,5 @@
 {
-  "pautas_carrossel": ["BP-03", "BP-04", "BP-05", "BP-06", "BP-07"],
+  "pautas_carrossel": ["BP-03", "BP-04", "BP-05", "BP-07"],
+  "fora_da_carga": { "BP-06": "fora até o recorte da página de preços da Runway no celular passar sem a camada (aviso); Arquiteto, 07/12" },
   "carrossel_demo": "publica"
 }

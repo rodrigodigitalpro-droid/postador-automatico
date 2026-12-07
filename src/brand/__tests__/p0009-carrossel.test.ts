@@ -421,7 +421,7 @@ describe("rótulo de IA (RB53, RB55t)", () => {
 
 describe("pautas da etapa 2", () => {
   it("BP-04, BP-05 e BP-07 em carrossel; sem BP-02 e BP-08; a carga do deploy 1 não muda", () => {
-    expect(PAUTAS_CARROSSEL_ETAPA_2.map((p) => p.id)).toEqual(["BP-03", "BP-04", "BP-05", "BP-06", "BP-07"]);
+    expect(PAUTAS_CARROSSEL_ETAPA_2.map((p) => p.id)).toEqual(["BP-03", "BP-04", "BP-05", "BP-07"]);
     expect(PAUTAS_CARROSSEL_ETAPA_2.every((p) => p.formatos.includes("carrossel"))).toBe(true);
     expect(PAUTAS_ETAPA_1.find((p) => p.id === "BP-05")!.formatos).not.toContain("carrossel");
   });

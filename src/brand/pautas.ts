@@ -241,8 +241,12 @@ export const PAUTAS_ETAPA_1: Pauta[] = [
  * dá 403 (essa é a 2ª fonte). No ensaio de 06/12 (volta 2), a página de preços
  * da Runway no celular ficou coberta por uma camada (aviso), e o robô recusou
  * o recorte: por isso entra também o BP-03 (Submagic), cuja página de preços
- * abre no celular. Os dois ganham `carrossel` na carga do deploy 2. PURO.
+ * abre no celular. PURO.
+ *
+ * Arquiteto, 07/12: o BP-06 fica FORA da etapa 2 e da carga do deploy 2 até o
+ * recorte da página de preços da Runway no celular passar sem a camada (aviso).
+ * O BP-03 entra em carrossel (ajuste de pauta dentro do Playbook).
  */
-export const PAUTAS_CARROSSEL_ETAPA_2: Pauta[] = PAUTAS_ETAPA_1.filter((p) => ["BP-03", "BP-04", "BP-05", "BP-06", "BP-07"].includes(p.id)).map(
+export const PAUTAS_CARROSSEL_ETAPA_2: Pauta[] = PAUTAS_ETAPA_1.filter((p) => ["BP-03", "BP-04", "BP-05", "BP-07"].includes(p.id)).map(
   (p) => (p.formatos.includes("carrossel") ? { ...p } : { ...p, formatos: [...p.formatos, "carrossel"] })
 );

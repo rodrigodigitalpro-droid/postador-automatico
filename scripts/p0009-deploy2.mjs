@@ -8,7 +8,7 @@
 // Lê DATABASE_URL e VIRAL_RADAR_USER_ID do ambiente (nunca imprime). No --aplicar:
 //   1) confere a 0030 (sem ela, o portão do Revisor não existe: para);
 //   2) acrescenta `carrossel` nos formatos das pautas de p0009-deploy2-dados.json
-//      (BP-03, BP-05 e BP-06; BP-04 e BP-07 já têm), sem tirar nada;
+//      (BP-03 e BP-05; BP-04 e BP-07 já têm; BP-06 fora até o recorte no celular passar), sem tirar nada;
 //   3) muda SÓ produtor.carrossel.demo para `publica` no parametros_marca da conta
 //      Instagram do dono (o resto do bloco fica), com a linha no histórico.
 // Desfazer: produtor.carrossel.demo = off (a ponte volta a ocupar a quarta no dia
