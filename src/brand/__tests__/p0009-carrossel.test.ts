@@ -34,10 +34,12 @@ function redacao(over: Partial<RedacaoCarrossel> = {}): RedacaoCarrossel {
     oQueE: { titulo: "O que é o OpusClip", texto: "O OpusClip transforma um vídeo longo em cortes. O uso grátis dá 60 créditos por mês e o Starter custa 15 dólares." },
     capacidades: [
       { titulo: "Cortes em 1080p", trecho: "Up to 1080p rendered clips", texto: "Os cortes saem em até 1080p.", plano: "Free" },
-      { titulo: "Os cortes expiram", trecho: "Expires after 3 days", texto: "No uso grátis, os cortes expiram em 3 dias.", plano: "Free" },
+      { titulo: "No Starter: sem marca d'água", trecho: "Remove watermark", texto: "No Starter, o vídeo sai sem a marca d'água.", plano: "Starter" },
       { titulo: "No Starter: legendas animadas", trecho: "AI animated captions in 20+ languages", texto: "Legendas animadas em mais de 20 línguas.", plano: "Starter" },
     ],
-    limite: "A página não diz quantos minutos de vídeo cada crédito processa",
+    // volta 3: o limite é o que a página mostra ("Expires after 3 days" é limite, não L3)
+    limite: "No uso grátis, os cortes expiram em 3 dias",
+    limiteTrecho: "Expires after 3 days",
     fecho: "Dá para testar cortes de um vídeo longo antes de pagar.",
     legenda1aLinha: "OpusClip dá 60 créditos por mês no uso grátis.",
     ...over,
@@ -84,10 +86,10 @@ describe("montarSequencia (§8.13.3, Demo de uma ferramenta)", () => {
 
   it("F04: capacidade sem captura vira L1, sem prova", () => {
     const r = redacao();
-    const { slides, semCaptura } = montarSequencia({ redacao: r, ferramenta: "OpusClip", recortes: mapaDe(r, ["Expires after 3 days"]) });
+    const { slides, semCaptura } = montarSequencia({ redacao: r, ferramenta: "OpusClip", recortes: mapaDe(r, ["Remove watermark"]) });
     expect(slides[3].layout).toBe("L1");
     expect(slides[3].layout === "L1" && slides[3].papel).toBe("capacidade_sem_captura");
-    expect(semCaptura).toEqual(["Expires after 3 days"]);
+    expect(semCaptura).toEqual(["Remove watermark"]);
   });
 
   it("F02, RB28: capa sem captura não monta (a pauta troca)", () => {
@@ -454,7 +456,7 @@ describe("montarCarrosselDemo (dependências falsas)", () => {
         const r = respostas[Math.min(i++, respostas.length - 1)];
         return JSON.stringify({
           gancho: r.gancho, capa_trecho: r.capaTrecho, o_que_e: r.oQueE, capacidades: r.capacidades,
-          limite: r.limite, fecho: r.fecho, legenda_1a_linha: r.legenda1aLinha,
+          limite: r.limite, limite_trecho: r.limiteTrecho, fecho: r.fecho, legenda_1a_linha: r.legenda1aLinha,
         });
       },
       ...over,

@@ -79,6 +79,8 @@ it(
               nomeArquivo: `rodada${rodada}${sufixo}-${p.id}-pagina.png`,
               // a mesma largura dos recortes: o Gemini só lê o que o recorte consegue mostrar
               larguraCss: LARGURA_DO_RECORTE,
+              // volta 3: o cartão de cada plano (a cobrança ao lado do preço e os avisos)
+              planos: regraDaFerramenta(p.ferramenta).planos,
             }),
           recortar: (url, trechos, p, v) =>
             capturarRecortes(url, trechos, {
@@ -146,6 +148,8 @@ it(
         `- bloqueado: ${peca.bloqueado} · marcado: ${peca.marcado} · motivo: ${peca.motivo ?? "-"}`,
         `- fonte: ${peca.urlFonte} · página lida em ${peca.captura?.capturaEm ?? "-"}`,
         `- chamadas ao Gemini: ${peca.geminiChamadas} · duração: ${Math.round(duracaoMs / 1000)} s`,
+        `- cartões de plano lidos (volta 3): ${JSON.stringify(peca.captura?.cartoes ?? [])}`,
+        `- limite_trecho: ${peca.redacao?.limiteTrecho ?? "-"}`,
         `- conferência do texto: ${JSON.stringify(peca.conferenciaTexto)}`,
         `- conferência da imagem: ${JSON.stringify(peca.conferenciaImagem)}`,
         "",

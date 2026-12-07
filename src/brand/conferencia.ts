@@ -20,8 +20,9 @@ import { LINHA_FINAL_DA_MARCA } from "../media/tweet-reel-caption.js";
 import { detectHardSlopInText } from "../generation/anti-slop-guard.js";
 import { FONTES_DA_FERRAMENTA, ehFerramentaDoDono, fonteDaFerramenta } from "./pautas.js";
 import { linhaDaFerramenta, mesmoPlano, planoEhGratis, type RegraDaFerramenta } from "./ferramentas.js";
-import type { Recorte } from "../media/page-capture.js";
+import type { CartaoDoPlano, Recorte } from "../media/page-capture.js";
 import { ganchoSemEspecificidade, viciosDeIA } from "./vicios-ia.js";
+import { conferirCobranca, itemEhAviso, termosSemLastro } from "./cartao-do-plano.js";
 
 export interface ResultadoConferencia {
   bloqueia: string[];
@@ -155,6 +156,12 @@ export function conferirTextoCarrossel(input: {
   /** os números do gancho têm de estar no trecho da capa (a prova do resultado) */
   gancho?: string;
   capaTrecho?: string;
+  /** volta 3: o texto do slide do limite e o trecho da página que o prova */
+  limite?: string;
+  limiteTrecho?: string;
+  /** volta 3: os cartões de plano da página e a regra da ferramenta (a cobrança de cada preço) */
+  cartoes?: readonly CartaoDoPlano[];
+  regra?: RegraDaFerramenta;
 }): ResultadoConferencia {
   const r: ResultadoConferencia = { bloqueia: [], remonta: [], marca: [] };
   const t = input.textoIA;
@@ -238,6 +245,26 @@ export function conferirTextoCarrossel(input: {
   for (const [titulo, trecho] of input.titulosETrechos ?? []) {
     if (titulo.trim().toLowerCase() === trecho.trim().toLowerCase()) r.remonta.push(`título igual ao trecho ("${titulo}"); escreva o título em português`);
   }
+  // volta 3, item 1: o preço de cada plano com a condição de cobrança do CARTÃO daquele plano
+  if (input.regra && input.cartoes) {
+    const cob = conferirCobranca(t, input.cartoes, input.regra);
+    r.remonta.push(...cob.remonta);
+    if (cob.semCartao.length) r.marca.push(`cobrança não conferida: a página não tem cartão de plano (${cob.semCartao.join(", ")})`);
+  }
+  // volta 3, item 3: o limite é o que a página mostra, com o trecho dela e as palavras certas
+  if (input.limiteTrecho !== undefined) {
+    const lt = input.limiteTrecho.trim();
+    if (!lt) r.remonta.push("limite sem 'limite_trecho': copie da página, letra por letra, o texto do limite que ela mostra");
+    else if (!input.trechoNaPagina(lt, input.textoDaPagina)) r.remonta.push(`F01: o limite_trecho "${lt}" não está na página, letra por letra; copie o texto exato do limite`);
+    else if (input.limite && !numeroNaFonte(input.limite, lt).ok && numeroNaFonte(input.limite, input.textoDaPagina).ok) {
+      // o número do limite é da página, mas não do trecho que prova o limite
+      r.remonta.push(`o número do limite não está no limite_trecho ("${lt}"); o limite diz o que o trecho mostra`);
+    }
+  }
+  if (input.limite) {
+    const sem = termosSemLastro(input.limite, input.textoDaPagina);
+    if (sem.length) r.remonta.push(`limite com termo que a página não usa (${sem.join(", ")}); diga só o limite que a página mostra, com as palavras dela`);
+  }
   const repetidas = palavrasRepetidas(t);
   if (repetidas.length) r.remonta.push(`palavra repetida na mesma frase (${repetidas.join(", ")}); reescreva sem repetir`);
   if (ferramenta) {
@@ -288,8 +315,18 @@ export function conferirRecortesCarrossel(input: {
   recortes: ReadonlyMap<string, Recorte>;
   tabelas: readonly string[][][];
   regra: RegraDaFerramenta;
-}): ResultadoConferencia & { recusados: string[] } {
-  const r = { bloqueia: [] as string[], remonta: [] as string[], marca: [] as string[], recusados: [] as string[] };
+  /** volta 3: os cartões de plano (com os itens de aviso) */
+  cartoes?: readonly CartaoDoPlano[];
+}): ResultadoConferencia & { recusados: string[]; avisos: string[] } {
+  const r = { bloqueia: [] as string[], remonta: [] as string[], marca: [] as string[], recusados: [] as string[], avisos: [] as string[] };
+  // volta 3, item 2: item que a página marca como aviso ou limite não vira L3 de capacidade
+  for (const c of input.capacidades) {
+    const rec = input.recortes.get(c.trecho);
+    if (!itemEhAviso(c.trecho, rec?.contexto?.aviso, input.cartoes ?? [])) continue;
+    r.avisos.push(c.trecho);
+    r.recusados.push(c.trecho);
+    r.remonta.push(`o item "${c.trecho}" a página marca como aviso ou limite: vai no 'limite' (slide do limite), não em 'capacidades'`);
+  }
   const nomes = input.regra.nomeNaLinha;
   const temNome = (rec: Recorte) => {
     const c = rec.contexto;
@@ -300,7 +337,7 @@ export function conferirRecortesCarrossel(input: {
   if (nomes && capa && !temNome(capa)) r.remonta.push(`a capa não está na linha de ${nomes.join(" ou ")} (é de outro produto da página)`);
   for (const c of input.capacidades) {
     const rec = input.recortes.get(c.trecho);
-    if (!rec) continue;
+    if (!rec || r.avisos.includes(c.trecho)) continue;
     if (nomes && !temNome(rec)) {
       r.recusados.push(c.trecho);
       r.remonta.push(`o recorte "${c.trecho}" não é de ${nomes.join(" ou ")} (é de outro produto da página)`);

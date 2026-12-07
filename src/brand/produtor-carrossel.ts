@@ -31,13 +31,13 @@ import {
 import { conferirRecortesCarrossel, conferirTextoCarrossel, semTravessao, type ResultadoConferencia } from "./conferencia.js";
 import { linhasComONome, regraDaFerramenta } from "./ferramentas.js";
 import { conferirImagem, type ResultadoImagem } from "./conferir-imagem.js";
-import { trechoNaPagina, type Recorte, type ResultadoCaptura, type ResultadoRecorte } from "../media/page-capture.js";
+import { trechoNaPagina, type CartaoDoPlano, type Recorte, type ResultadoCaptura, type ResultadoRecorte } from "../media/page-capture.js";
 import type { RelatorioSlide } from "../media/brand-carousel.js";
 
 export interface PecaCarrossel {
   pauta: Pauta | null;
   urlFonte: string | null;
-  captura: { url: string; urlFinal: string; capturaEm: string; arquivo: string | null } | null;
+  captura: { url: string; urlFinal: string; capturaEm: string; arquivo: string | null; cartoes?: CartaoDoPlano[] } | null;
   redacao: RedacaoCarrossel | null;
   slides: SlideCarrossel[];
   relatorios: RelatorioSlide[];
@@ -156,9 +156,10 @@ export async function montarCarrosselDemo(input: {
       peca.motivo = `${pauta.id}: ${falhas.join("; ") || "sem fonte oficial"}`;
       continue;
     }
-    peca.captura = { url: cap.captura.url, urlFinal: cap.captura.urlFinal, capturaEm: cap.captura.capturaEm, arquivo: cap.captura.arquivo };
+    peca.captura = { url: cap.captura.url, urlFinal: cap.captura.urlFinal, capturaEm: cap.captura.capturaEm, arquivo: cap.captura.arquivo, cartoes: cap.captura.cartoes ?? [] };
     const textoDaPagina = cap.captura.texto;
     const tabelas = cap.captura.tabelas ?? [];
+    const cartoes = cap.captura.cartoes ?? [];
     const regra = regraDaFerramenta(pauta.ferramenta);
     // volta 2 do Revisor: página de vários produtos (ex.: a ajuda do app
     // Gemini) só rende o carrossel se tiver pelo menos 3 linhas com o nome
@@ -177,7 +178,7 @@ export async function montarCarrosselDemo(input: {
       peca.geminiChamadas++;
       let red: RedacaoCarrossel | null;
       try {
-        const bruto = await d.gerar(promptCarrosselDemo({ pauta, textoDaPagina, urlFonte: url, tabelas, motivoReescrita }));
+        const bruto = await d.gerar(promptCarrosselDemo({ pauta, textoDaPagina, urlFonte: url, tabelas, cartoes, motivoReescrita }));
         peca.respostas.push(bruto);
         red = lerRedacaoCarrossel(bruto);
       } catch (err) {
@@ -215,6 +216,10 @@ export async function montarCarrosselDemo(input: {
         capaTrecho: red.capaTrecho,
         titulos: red.capacidades.map((c) => c.titulo),
         titulosETrechos: red.capacidades.map((c) => [c.titulo, c.trecho] as const),
+        limite: red.limite,
+        limiteTrecho: red.limiteTrecho ?? "",
+        cartoes,
+        regra,
       });
       if (caixaAcertada) confT.marca.push("ID §2: o motor acertou a caixa (maiúscula no começo e o nome da ferramenta)");
       peca.conferenciaTexto = confT;
@@ -262,6 +267,7 @@ export async function montarCarrosselDemo(input: {
         recortes: mapa,
         tabelas,
         regra,
+        cartoes,
       });
       peca.conferenciaTexto = {
         bloqueia: [...confT.bloqueia, ...confR.bloqueia],
@@ -288,7 +294,8 @@ export async function montarCarrosselDemo(input: {
         trocar = true;
         break;
       }
-      const seq = montarSequencia({ redacao: red, ferramenta: pauta.ferramenta, recortes: mapa, recusados: confR.recusados });
+      const seq = montarSequencia({ redacao: red, ferramenta: pauta.ferramenta, recortes: mapa, recusados: confR.recusados, avisos: confR.avisos });
+      for (const a of confR.avisos) peca.conferenciaTexto.marca.push(`item de aviso fora dos L3 (é limite): "${a}"`);
       for (const t of seq.titulosComPlano) peca.conferenciaTexto.marca.push(`o motor pôs o plano no título: "${t}"`);
       if (confR.remonta.length) peca.conferenciaTexto.marca.push(`sai com o que sobrou depois da reescrita: ${confR.remonta.join("; ")}`);
       if (seq.capaSemCaptura) {

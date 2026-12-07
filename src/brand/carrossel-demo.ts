@@ -20,7 +20,8 @@ import type { Recorte } from "../media/page-capture.js";
 import { FECHO_PREFIXO, honestidadeDemo } from "./legenda.js";
 import { ehFerramentaDoDono } from "./pautas.js";
 import { LINHA_FINAL_DA_MARCA } from "../media/tweet-reel-caption.js";
-import { tabelasEmTexto } from "../media/page-capture.js";
+import { tabelasEmTexto, type CartaoDoPlano } from "../media/page-capture.js";
+import { cartoesEmTexto } from "./cartao-do-plano.js";
 import { planoEhGratis, regraDaFerramenta, type RegraDaFerramenta } from "./ferramentas.js";
 
 /** O título fixo do slide final (§8.13.8) [DONO]. */
@@ -57,8 +58,10 @@ export interface RedacaoCarrossel {
   capaTrecho: string;
   oQueE: { titulo: string; texto: string };
   capacidades: Capacidade[];
-  /** o limite que a página não mostra (sem a frase de honestidade, que o motor põe) */
+  /** o limite que a página mostra e o que fica em aberto (sem a frase de honestidade, que o motor põe) */
   limite: string;
+  /** volta 3: o texto da página, letra por letra, que prova o limite */
+  limiteTrecho?: string;
   /** a resposta do "O que isso muda para o seu conteúdo" (L6 e legenda) */
   fecho: string;
   /** a 1ª linha da legenda: o gancho reescrito (§5.1, sem relação comercial) */
@@ -77,9 +80,12 @@ export function promptCarrosselDemo(input: {
   textoDaPagina: string;
   urlFonte: string;
   tabelas?: readonly string[][][];
+  /** volta 3: os cartões de plano (o preço, a cobrança ao lado dele e os avisos) */
+  cartoes?: readonly CartaoDoPlano[];
   motivoReescrita?: string | null;
 }): string {
   const p = input.pauta;
+  const cartoes = input.cartoes?.length ? cartoesEmTexto(input.cartoes) : "";
   const pagina = input.textoDaPagina.replace(/\s+/g, " ").slice(0, 9000);
   const ferramenta = p.ferramenta ?? "a ferramenta desta página";
   const regra = regraDaFerramenta(p.ferramenta);
@@ -100,12 +106,16 @@ export function promptCarrosselDemo(input: {
     regra.planos.length
       ? `Os planos desta página: ${regra.planos.join(", ")}${regra.gratis.length ? ` (o uso grátis é o ${regra.gratis.join(" ou ")})` : " (esta página NÃO tem uso grátis)"}. Cada item da página é de um plano: nunca diga que o grátis tem o que só um plano pago tem. Se o capa_trecho é de um plano pago, o gancho diz o nome desse plano (ex.: '${p.ferramenta ?? "A ferramenta"} Pro: 120 créditos / por mês').`
       : "",
+    cartoes
+      ? `Os cartões de plano da página, lidos pelo robô (cada um com o preço e a CONDIÇÃO DA COBRANÇA que está ao lado do número: 'billed monthly' = cobrado por mês; 'billed annually', 'a year' ou 'yearly' = cobrado por ano; 'first month' = primeiro mês). O preço de um plano só vale com a condição que está NO CARTÃO DESSE PLANO; a chave mensal/anual do topo da página não vale para todos os planos:\n${cartoes}`
+      : "",
     "Regras:",
     "- 'gancho': a capa, 2 ou 3 linhas (nunca 4), cada linha com até 22 caracteres, no total até 12 palavras; frase normal (sem caixa alta); UM fato verdadeiro da página, com sujeito e verbo certos, com o nome da ferramenta e o número da página (ex. bom: 'OpusClip: 60 créditos / por mês no grátis'; ex. ruim: 'transforme um vídeo em 60 créditos', que não existe); 'uso comercial', nunca 'comercial' sozinho; se a página mostra que o grátis NÃO tem a ferramenta, o gancho diz isso;",
     "- 'capa_trecho': um trecho COPIADO LETRA POR LETRA da página acima (de 2 a 10 palavras) que prova o gancho e contém o MESMO número do gancho; nunca o menu, o rodapé, um aviso de cobrança ou a home genérica;",
-    "- 'o_que_e': título de até 6 palavras e texto de 18 a 35 palavras: o que a ferramenta faz e o custo real do uso grátis e do primeiro plano pago, com a condição que a página mostra (ex.: '1 dólar no 1º mês, depois 6 por mês'; 'cobrado por ano'); cada verbo com o objeto certo (ex.: 'faz efeitos sonoros e clona voz', nunca 'cria efeitos sonoros e clonagem de voz'); sem repetir palavra (nunca 'exatamente quantas palavras exatas');",
-    "- 'capacidades': de 3 a 4 itens, de preferência do uso grátis; cada um com 'plano' (o plano do item, como a página escreve, ou '' se a página não separa por plano), 'titulo' (até 7 palavras; se o item NÃO é do grátis, o título começa com 'No <plano>:', ex. 'No Starter: legendas animadas'), 'trecho' (COPIADO LETRA POR LETRA da página, de 2 a 10 palavras, de UMA célula ou UM item só, diferente dos outros trechos) e 'texto' (até 25 palavras, explica o item, só com o que a página diz);",
-    "- 'limite': até 30 palavras sobre o que a página oficial NÃO mostra ou deixa em aberto (o que fica de fora, o que não dá para saber pela página); sem dizer 'não testei' (o sistema põe);",
+    "- 'o_que_e': título de até 6 palavras e texto de 18 a 35 palavras: o que a ferramenta faz e o custo real do uso grátis e do primeiro plano pago, com a condição de cobrança que está NO CARTÃO DESSE PLANO, ao lado do número (nunca a condição de outro plano nem a da chave do topo; ex.: '1 dólar no 1º mês, depois 6 por mês'; 'cobrado por ano'); cada verbo com o objeto certo (ex.: 'faz efeitos sonoros e clona voz', nunca 'cria efeitos sonoros e clonagem de voz'); sem repetir palavra (nunca 'exatamente quantas palavras exatas');",
+    "- 'capacidades': de 3 a 4 itens, de preferência do uso grátis, só o que a ferramenta FAZ (nunca um item com ícone de aviso, marca d'água, prazo para expirar ou 'no/without': isso é limite e vai no 'limite'); cada um com 'plano' (o plano do item, como a página escreve, ou '' se a página não separa por plano), 'titulo' (até 7 palavras; se o item NÃO é do grátis, o título começa com 'No <plano>:', ex. 'No Starter: legendas animadas'), 'trecho' (COPIADO LETRA POR LETRA da página, de 2 a 10 palavras, de UMA célula ou UM item só, diferente dos outros trechos) e 'texto' (até 25 palavras, explica o item, só com o que a página diz);",
+    "- 'limite': até 30 palavras: o limite que a página MOSTRA (de preferência um item com ícone de aviso; ou um teto como a duração máxima do vídeo, a marca d'água, o prazo para o arquivo expirar), dito com as palavras e o número da página, e, se couber, o que a página deixa em aberto; nada que a página não diga (nunca 'banda larga', 'taxa extra', 'reembolso' se a página não fala disso); sem dizer 'não testei' (o sistema põe);",
+    "- 'limite_trecho': o texto desse limite COPIADO LETRA POR LETRA da página (de 2 a 10 palavras, com o número do limite, se houver);",
     "- 'fecho': de 12 a 30 palavras, a consequência concreta para quem cria conteúdo; diga o que dá para fazer ('dá para', 'ajuda a'); sem número novo;",
     "- 'legenda_1a_linha': o gancho reescrito em uma frase, até 120 caracteres;",
     "- todo número e todo nome de plano TEM de estar escrito na página acima; sem número na página, não use número;",
@@ -117,7 +127,7 @@ export function promptCarrosselDemo(input: {
     `- vícios de IA que o robô barra (skills anti-ia, headlines e ganchos do cofre):
 - ${REGRAS_ANTI_IA_PROMPT}`,
     input.motivoReescrita ? `A versão anterior foi recusada por: ${input.motivoReescrita}. Corrija isso, encurtando o que for preciso.` : "",
-    'Responda SÓ com JSON: {"gancho": ["...", "..."], "capa_trecho": "...", "o_que_e": {"titulo": "...", "texto": "..."}, "capacidades": [{"plano": "...", "titulo": "...", "trecho": "...", "texto": "..."}], "limite": "...", "fecho": "...", "legenda_1a_linha": "..."}',
+    'Responda SÓ com JSON: {"gancho": ["...", "..."], "capa_trecho": "...", "o_que_e": {"titulo": "...", "texto": "..."}, "capacidades": [{"plano": "...", "titulo": "...", "trecho": "...", "texto": "..."}], "limite": "...", "limite_trecho": "...", "fecho": "...", "legenda_1a_linha": "..."}',
   ]
     .filter(Boolean)
     .join("\n");
@@ -157,6 +167,7 @@ export function lerRedacaoCarrossel(raw: string): RedacaoCarrossel | null {
     oQueE: { titulo: str(oq.titulo) ?? "", texto: str(oq.texto) ?? "" },
     capacidades,
     limite: str(o.limite) ?? "",
+    limiteTrecho: str(o.limite_trecho) ?? "",
     fecho: str(o.fecho) ?? "",
     legenda1aLinha: str(o.legenda_1a_linha) ?? "",
   };
@@ -267,6 +278,8 @@ export function montarSequencia(input: {
   publi?: boolean;
   /** recortes que a conferência recusou (fora da ferramenta): o slide vira L1 */
   recusados?: readonly string[];
+  /** volta 3: itens que a página marca como aviso ou limite: não viram slide de capacidade (nem L3, nem L1) */
+  avisos?: readonly string[];
 }): { slides: SlideCarrossel[]; capaSemCaptura: boolean; semCaptura: string[]; titulosComPlano: string[] } {
   const regra = regraDaFerramenta(input.ferramenta);
   const titulosComPlano: string[] = [];
@@ -280,7 +293,7 @@ export function montarSequencia(input: {
   ];
   // de 3 a n−2: uma capacidade por slide; no máximo o que cabe na faixa (9 − 4 fixos = 5)
   const maxCaps = FAIXA_SLIDES_DEMO.maximo - 4;
-  for (const c of r.capacidades.slice(0, maxCaps)) {
+  for (const c of r.capacidades.filter((x) => !(input.avisos ?? []).includes(x.trecho)).slice(0, maxCaps)) {
     const rec = (input.recusados ?? []).includes(c.trecho) ? undefined : input.recortes.get(c.trecho);
     if (rec) {
       const titulo = tituloComPlano(c.titulo, rec.contexto?.plano || c.plano, regra);

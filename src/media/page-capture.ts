@@ -27,11 +27,92 @@ export interface Captura {
   texto: string;
   /** as tabelas da página, com a imagem de marca lida como ✓ ou ✗ (o innerText perde a marca) */
   tabelas?: string[][][];
+  /**
+   * Volta 3 do Revisor: o cartão de cada plano, com o texto inteiro (o preço
+   * e a condição da cobrança ao lado dele) e os itens que a página marca com
+   * ícone de aviso (limites, não capacidades).
+   */
+  cartoes?: CartaoDoPlano[];
   /** caminho local (ensaio) ou URL do R2 (produção) do print inteiro */
   arquivo: string | null;
 }
 
+/** O cartão de um plano na página de preços (volta 3 do Revisor). */
+export interface CartaoDoPlano {
+  /** o nome do plano, como a regra da ferramenta escreve */
+  plano: string;
+  /** o texto visível do cartão (até 800 caracteres) */
+  texto: string;
+  /** os itens do cartão que a página marca com ícone de aviso (ex.: "Has watermark") */
+  avisos: string[];
+}
+
 export type ResultadoCaptura = { ok: true; captura: Captura } | { ok: false; motivo: string };
+
+/**
+ * Roda no navegador (string, como o resto). O item de lista é AVISO quando o
+ * ícone dele diz aviso (alt, aria-label, title ou classe com warn, alert,
+ * caution, exclam, aviso, limit, cross, close, minus) ou quando o ícone é
+ * DIFERENTE do ícone da maioria dos itens da mesma lista (a lista usa o
+ * mesmo ✓ em tudo; o OpusClip marca "Has watermark" com um triângulo, sem
+ * texto alternativo). Define `ehItem(el)` e `itemEhAviso(item)`.
+ */
+const JS_AVISO_FN = `
+  const SEL_ITEM = 'li,[role=listitem],[class*=list-item],[class*=listItem],[class*=feature-item]';
+  const ehItem = (el) => el && el.closest ? el.closest(SEL_ITEM) : null;
+  const icone = (item) => item.querySelector('svg,img,[role=img],i[class]');
+  const assinatura = (ic) => { if (!ic) return '-';
+    if (ic.tagName.toLowerCase() === 'svg') { const ps = [...ic.querySelectorAll('path,line,polyline,circle,rect,polygon')];
+      return 'svg:' + ps.length + ':' + ps.map((p) => (p.getAttribute('d') || p.tagName).slice(0, 24)).join('|'); }
+    return (ic.getAttribute('src') || ic.getAttribute('class') || ic.tagName).slice(0, 120); };
+  const rotulo = (ic) => ic ? [ic.getAttribute('alt'), ic.getAttribute('aria-label'), ic.getAttribute('title'), ic.getAttribute('class'), ic.getAttribute('src'), ic.getAttribute('data-icon')].filter(Boolean).join(' ').toLowerCase() : '';
+  const itemEhAviso = (item) => { const ic = icone(item); if (!ic) return false;
+    if (/warn|alert|caution|exclam|aviso|aten[cç]|limit|cross|close|minus|x-mark|xmark|not-included|unavailable/.test(rotulo(ic))) return true;
+    const pai = item.parentElement; if (!pai) return false;
+    const irmaos = [...pai.children].filter((c) => c.matches && c.matches(SEL_ITEM));
+    if (irmaos.length < 3) return false;
+    const conta = new Map(); for (const i of irmaos) { const a = assinatura(icone(i)); conta.set(a, (conta.get(a) || 0) + 1); }
+    let maioria = null, n = 0; for (const [a, k] of conta) if (k > n) { maioria = a; n = k; }
+    return n >= 2 && assinatura(ic) !== maioria; };
+`;
+
+/**
+ * Roda no navegador: o cartão de cada plano. O título do plano é um elemento
+ * visível, fora de tabela, cujo texto é só o nome do plano; o cartão é o maior
+ * ancestral que só contém o título DESTE plano.
+ */
+const JS_CARTOES = `(planos) => {
+  ${JS_AVISO_FN}
+  const visivel = (e) => { const cs = getComputedStyle(e); return cs.visibility !== 'hidden' && cs.display !== 'none' && e.getClientRects().length > 0; };
+  const titulos = [];
+  for (const e of document.body.querySelectorAll('*')) {
+    // aba, botão e link com o nome do plano não são o título do cartão
+    if (e.closest('table,nav,footer,select,option,script,style,button,a,[role=tab],[role=tablist]')) continue;
+    if (e.childElementCount > 0 && !/^H[1-6]$/.test(e.tagName)) continue;
+    const t = (e.innerText || '').trim().toLowerCase();
+    const p = planos.find((x) => x.toLowerCase() === t);
+    if (p && visivel(e)) titulos.push([p, e]);
+  }
+  const out = [];
+  for (const plano of planos) {
+    // o mesmo nome pode aparecer em mais de um lugar (cabeçalho fixo, resumo):
+    // vale o cartão com mais texto
+    let cartao = null;
+    for (const [p, e] of titulos) { if (p !== plano) continue;
+      let c = null;
+      for (let a = e.parentElement; a && a !== document.body; a = a.parentElement) {
+        if (titulos.some(([q, f]) => q !== plano && a.contains(f))) break;
+        c = a;
+      }
+      if (c && (!cartao || (c.innerText || '').length > (cartao.innerText || '').length)) cartao = c;
+    }
+    if (!cartao) continue;
+    const texto = (cartao.innerText || '').replace(/\\u00a0/g, ' ').replace(/[ \\t]+/g, ' ').replace(/\\n+/g, ' · ').trim().slice(0, 800);
+    const avisos = [...cartao.querySelectorAll(SEL_ITEM)].filter((i) => visivel(i) && itemEhAviso(i)).map((i) => (i.innerText || '').trim().replace(/\\s+/g, ' ')).filter(Boolean);
+    out.push({ plano, texto, avisos: [...new Set(avisos)] });
+  }
+  return out;
+}`;
 
 /** PURO — o domínio está em fontes_oficiais (ou é subdomínio de um deles)? */
 export function dominioOficial(url: string, fontesOficiais: readonly string[]): boolean {
@@ -98,6 +179,8 @@ export interface ContextoRecorte {
   plano: string | null;
   /** o texto do bloco do trecho (até 300 caracteres) */
   bloco: string;
+  /** volta 3: o item de lista do trecho tem ícone de aviso (é limite, não capacidade) */
+  aviso?: boolean;
 }
 
 /** Um recorte real da página, com a caixa do trecho em fração do recorte (para o sublinhado da F03). */
@@ -135,6 +218,7 @@ export type ResultadoRecorte = { ok: true; recorte: Recorte } | { ok: false; tre
  *      90 abaixo, e as bordas andam até não cortarem nenhuma linha de texto.
  */
 const JS_RECORTE = `(cfg) => {
+  ${JS_AVISO_FN}
   const norm = (s) => s.replace(/\\u00a0/g, ' ').replace(/\\s+/g, ' ').trim().toLowerCase();
   const alvo = norm(cfg.trecho);
   if (alvo.length < 2) return { erro: 'trecho vazio' };
@@ -194,6 +278,9 @@ const JS_RECORTE = `(cfg) => {
     }
   }
   const bloco = ((el.closest('li,p,td,th,div') || el).innerText || '').trim().replace(/\\s+/g, ' ').slice(0, 300);
+  // volta 3: o item de lista que a página marca com ícone de aviso é limite, não capacidade
+  const itemDoTrecho = ehItem(el);
+  const aviso = itemDoTrecho ? itemEhAviso(itemDoTrecho) : false;
   // 4. o recorte, em coordenadas da janela
   const vw = document.documentElement.clientWidth;
   let x0 = 0, x1 = vw;
@@ -226,7 +313,7 @@ const JS_RECORTE = `(cfg) => {
     if (cx > clip.x && cx < clip.x + clip.width && cy > clip.y && cy < clip.y + clip.height && (menor === null || f < menor)) menor = f; }
   const caixas = linhasRect.map(([a, b, c, d]) => [(a - clip.x) / clip.width, (b - clip.y) / clip.height, (c - clip.x) / clip.width, (d - clip.y) / clip.height]);
   if (caixas.some((c) => c[0] < -0.001 || c[1] < -0.001 || c[2] > 1.001 || c[3] > 1.001)) return { erro: 'o trecho não coube inteiro no recorte' };
-  return { clipVp: clip, scroll: [window.scrollX, window.scrollY], caixas, menor, textoPartido, contexto: { linha, cabecalho, plano, bloco } };
+  return { clipVp: clip, scroll: [window.scrollX, window.scrollY], caixas, menor, textoPartido, contexto: { linha, cabecalho, plano, bloco, aviso } };
 }`;
 
 /** Roda no navegador: as tabelas da página, com a imagem de marca lida como ✓ ou ✗. */
@@ -356,7 +443,14 @@ export async function capturarRecortes(
 
 export async function capturarPagina(
   url: string,
-  opts: { fontesOficiais: readonly string[]; destino?: DestinoCaptura; nomeArquivo?: string; larguraCss?: number }
+  opts: {
+    fontesOficiais: readonly string[];
+    destino?: DestinoCaptura;
+    nomeArquivo?: string;
+    larguraCss?: number;
+    /** os nomes dos planos da página (para ler o cartão de cada plano) */
+    planos?: readonly string[];
+  }
 ): Promise<ResultadoCaptura> {
   if (!opts.destino) return { ok: false, motivo: "captura sem destino (r2 ou pasta)" };
   if (!dominioOficial(url, opts.fontesOficiais)) return { ok: false, motivo: `domínio fora de fontes_oficiais: ${url}` };
@@ -387,7 +481,10 @@ export async function capturarPagina(
       arquivo = await opts.destino.enviar(`capturas/${nome}`, png);
     }
     const tabelas = (await page.evaluate(JS_TABELAS).catch(() => [])) as string[][][];
-    return { ok: true, captura: { url, urlFinal: page.url(), capturaEm, texto, tabelas, arquivo } };
+    const cartoes = opts.planos?.length
+      ? ((await page.evaluate(`(${JS_CARTOES})(${JSON.stringify(opts.planos)})`).catch(() => [])) as CartaoDoPlano[])
+      : [];
+    return { ok: true, captura: { url, urlFinal: page.url(), capturaEm, texto, tabelas, cartoes, arquivo } };
   } catch (err) {
     return { ok: false, motivo: `falha ao abrir a página: ${err instanceof Error ? err.message : String(err)}` };
   } finally {

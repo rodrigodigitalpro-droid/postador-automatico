@@ -190,6 +190,8 @@ export const produtorPlaybook = task({
               destino: { tipo: "r2", enviar: r2png },
               nomeArquivo: `${pauta.id}-pagina-${Date.now()}.png`,
               larguraCss: LARGURA_DO_RECORTE,
+              // volta 3: o cartão de cada plano (a cobrança ao lado do preço e os avisos)
+              planos: regraDaFerramenta(pauta.ferramenta).planos,
             }),
           recortar: (url, trechos, pauta, v) =>
             capturarRecortes(url, trechos, {
