@@ -25,18 +25,34 @@ const CONDICAO_NO_TEXTO: Record<Condicao, RegExp> = {
   primeiro_mes: /\b(1[ºo°]|primeiro) m[eê]s\b/i,
 };
 
-/** A mesma condição, como o CARTÃO da página escreve (inglês ou português). */
-const CONDICAO_NO_CARTAO: Record<Condicao, RegExp> = {
-  anual: /\b(annual|annually|yearly|per year|a year|\/\s?y(ea)?r|anual|anualmente|por ano|ao ano)\b/i,
-  mensal: /\b(monthly|billed monthly|per month|\/\s?mo(nth)?|mensal|mensalmente|por m[eê]s|\/\s?m[eê]s)\b/i,
-  primeiro_mes: /\b(first month|1st month|primeiro m[eê]s|1[ºo°] m[eê]s)\b/i,
-};
+/**
+ * A cobrança como o CARTÃO da página escreve (inglês ou português). "/month"
+ * e "/mo" são a UNIDADE do preço, não a cobrança: o Submagic mostra "R$ 79
+ * /month" e, no mesmo cartão, "Yearly billing · Billed R$ 948 a year" (1ª
+ * rodada da volta 3: o texto disse "cobrado mensalmente" e passou).
+ */
+const COBRANCA_ANUAL = /\b(billed (annually|yearly)|yearly billing|annual billing|billed [^·\n]{0,24}\b(a|per) year|per year|anual|anualmente|por ano|ao ano|cobrad[oa] por ano)\b|\/\s?y(ea)?r\b/i;
+const COBRANCA_MENSAL = /\b(billed monthly|monthly billing|available in monthly|month-to-month|cobrad[oa] (mensalmente|por m[eê]s)|cobran[çc]a mensal)\b/i;
+const UNIDADE_MENSAL = /\/\s?mo(nth)?\b|\bper month\b|\bpor m[eê]s\b|\/\s?m[eê]s\b|\bmonthly\b|\bmensal\b/i;
+const PRIMEIRO_MES = /\b(first month|1st month|primeiro m[eê]s|1[ºo°] m[eê]s)\b/i;
+
+/** O cartão mostra essa condição de cobrança? PURO. */
+export function cartaoTemCondicao(texto: string, c: Condicao): boolean {
+  if (c === "primeiro_mes") return PRIMEIRO_MES.test(texto);
+  if (c === "anual") return COBRANCA_ANUAL.test(texto);
+  // mensal: dito com todas as letras; ou o preço por mês sem nenhuma cobrança anual no cartão
+  return COBRANCA_MENSAL.test(texto) || (UNIDADE_MENSAL.test(texto) && !COBRANCA_ANUAL.test(texto));
+}
 
 const NOME_DA_CONDICAO: Record<Condicao, string> = { anual: "anual", mensal: "mensal", primeiro_mes: "no primeiro mês" };
 
-/** Preço em dinheiro: "9 dólares", "US$ 9", "$9", "R$ 79", "6 reais". */
+/**
+ * Preço em dinheiro: "9 dólares", "US$ 9", "$9", "R$ 79", "6 reais" e, sem a
+ * moeda, o número logo depois de "custa", "sai por" ou "a partir de" (1ª
+ * rodada da volta 3: "o plano Pro custa 79 por mês" passava sem conferir).
+ */
 const PRECO_RE =
-  /(?:US\$|R\$|\$|€)\s?(\d+(?:[.,]\d+)?)|\b(\d+(?:[.,]\d+)?)\s*(?:d[oó]lar(?:es)?|reais|real|euros?|USD|BRL)\b/gi;
+  /\b(?:custa(?:m)?|sai(?:em)? (?:por|a)|a partir de|por apenas)\s+(?:(?:US\$|R\$|\$|€)\s?)?(\d+(?:[.,]\d+)?)|(?:US\$|R\$|\$|€)\s?(\d+(?:[.,]\d+)?)|\b(\d+(?:[.,]\d+)?)\s*(?:d[oó]lar(?:es)?|reais|real|euros?|USD|BRL)\b/gi;
 
 const GRATIS_NO_TEXTO = /\b(uso gr[aá]tis|plano gr[aá]tis|plano gratuito|gr[aá]tis|gratuito|free)\b/gi;
 
@@ -77,7 +93,7 @@ export function precosDoTexto(texto: string, regra: RegraDaFerramenta): PrecoNoT
     }
     for (const m of frase.matchAll(GRATIS_NO_TEXTO)) mencoes.push({ i: m.index ?? 0, fim: (m.index ?? 0) + m[0].length, plano: gratis });
     mencoes.sort((a, b) => a.i - b.i);
-    const precos = [...frase.matchAll(PRECO_RE)].map((m) => ({ i: m.index ?? 0, fim: (m.index ?? 0) + m[0].length, numero: m[1] ?? m[2] }));
+    const precos = [...frase.matchAll(PRECO_RE)].map((m) => ({ i: m.index ?? 0, fim: (m.index ?? 0) + m[0].length, numero: m[1] ?? m[2] ?? m[3] }));
     for (let k = 0; k < precos.length; k++) {
       const pr = precos[k];
       const antes = mencoes.filter((m) => m.fim <= pr.i);
@@ -122,7 +138,7 @@ export function conferirCobranca(
       continue;
     }
     for (const cond of p.condicoes) {
-      if (!CONDICAO_NO_CARTAO[cond].test(c.texto)) {
+      if (!cartaoTemCondicao(c.texto, cond)) {
         remonta.push(
           `cobrança: o texto diz que o ${p.plano} custa ${p.numero} com cobrança ${NOME_DA_CONDICAO[cond]}, mas o cartão do ${p.plano} não diz isso ("${c.texto.slice(0, 160)}"); use só a condição que está no cartão do ${p.plano}`
         );

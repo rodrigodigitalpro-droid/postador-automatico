@@ -8,7 +8,7 @@
  * comercial e Notícia com noticia_ligada = false; proibidos da §8.8 (RB47,
  * RB48, RB49, RB52); a ordem e o limite do Threads (RB45, LG08, §3.1).
  */
-import { numeroNaFonte } from "./conferir-fonte.js";
+import { numeroNaFonte, numerosDoTexto } from "./conferir-fonte.js";
 import {
   FECHO_PREFIXO,
   honestidadeDemo,
@@ -256,9 +256,13 @@ export function conferirTextoCarrossel(input: {
     const lt = input.limiteTrecho.trim();
     if (!lt) r.remonta.push("limite sem 'limite_trecho': copie da página, letra por letra, o texto do limite que ela mostra");
     else if (!input.trechoNaPagina(lt, input.textoDaPagina)) r.remonta.push(`F01: o limite_trecho "${lt}" não está na página, letra por letra; copie o texto exato do limite`);
-    else if (input.limite && !numeroNaFonte(input.limite, lt).ok && numeroNaFonte(input.limite, input.textoDaPagina).ok) {
-      // o número do limite é da página, mas não do trecho que prova o limite
-      r.remonta.push(`o número do limite não está no limite_trecho ("${lt}"); o limite diz o que o trecho mostra`);
+    else if (input.limite) {
+      // o limite diz o número que o trecho mostra (pode citar outros da página, mas não sem o do trecho)
+      const doTrecho = numerosDoTexto(lt);
+      const doLimite = numerosDoTexto(input.limite);
+      if (doTrecho.length && !doTrecho.some((n) => doLimite.includes(n))) {
+        r.remonta.push(`o limite não diz o número do limite_trecho ("${lt}"); o limite diz o que o trecho mostra`);
+      }
     }
   }
   if (input.limite) {

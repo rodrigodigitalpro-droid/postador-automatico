@@ -238,6 +238,56 @@ describe("volta 3, item 3: o limite é o que a página mostra", () => {
   });
 });
 
+describe("volta 3, o que a 1ª rodada mostrou", () => {
+  const PRO_SUB: CartaoDoPlano[] = [
+    { plano: "Pro", texto: "Pro · R$ 159 · R$ 79 · /month · save R$ 960 a year · 120 credits / month · 5 min video duration · Yearly billing · Save up to 51% · Get Pro · Billed R$ 948 a year.", avisos: [] },
+  ];
+
+  it("Submagic: '/month' é unidade; 'cobrado mensalmente' com 'Yearly billing' no cartão faz reescrever", () => {
+    const r = conferirCobranca("O plano Pro custa R$ 79 por mês, cobrado mensalmente, e oferece 120 créditos.", PRO_SUB, submagic);
+    expect(r.remonta.some((m) => m.includes("cobrança mensal"))).toBe(true);
+    expect(conferirCobranca("O plano Pro custa R$ 79 por mês, cobrado por ano.", PRO_SUB, submagic).remonta).toEqual([]);
+  });
+
+  it("o preço sem moeda depois de 'custa' também é conferido", () => {
+    expect(precosDoTexto("O plano Pro custa 79 por mês, cobrado mensalmente.", submagic)).toMatchObject([{ plano: "Pro", numero: "79", condicoes: ["mensal"] }]);
+    expect(conferirCobranca("O plano Pro custa 79 por mês, cobrado mensalmente.", PRO_SUB, submagic).remonta).toHaveLength(1);
+  });
+
+  it("o OpusClip continua: Starter 'billed monthly' aceita 'cobrado por mês'; Pro 'billed annually' recusa 'mensal'", () => {
+    expect(conferirCobranca("O Starter custa 9 dólares cobrado por mês.", CARTOES_OPUS, opus).remonta).toEqual([]);
+    expect(conferirCobranca("O Pro custa 9,5 dólares por mês, cobrado mensalmente.", CARTOES_OPUS, opus).remonta).toHaveLength(1);
+  });
+
+  it("o limite pode citar outro número da página, desde que diga o do trecho", () => {
+    const legenda = montarLegendaCarrossel({ primeiraLinha: "OpusClip: 60 créditos por mês no uso grátis.", urls: ["https://www.opus.pro/pricing"], ferramenta: "OpusClip", fecho: "Dá para testar cortes antes de pagar." });
+    const c = (limite: string) =>
+      conferirTextoCarrossel({
+        textoIA: limite, trechos: [], legenda, urlFonte: "https://www.opus.pro/pricing", textoDaPagina: PAGINA_OPUS, ferramenta: "OpusClip",
+        linha: "demo", noticiaLigada: false, cta: CTA_CARROSSEL, ctaDoSlide: CTA_CARROSSEL, trechoNaPagina,
+        limite, limiteTrecho: "After 3 days, the clips will no longer be exportable",
+      }).remonta;
+    expect(c("O uso grátis tem 60 créditos por mês. Os clipes ficam disponíveis para exportar por 3 dias")).toEqual([]);
+    expect(c("O uso grátis tem 60 créditos por mês").some((m) => m.includes("número do limite_trecho"))).toBe(true);
+  });
+
+  it("'No Starter:' com recorte do Pro vira 'No Pro:' (nunca 'No Pro: no Starter:')", async () => {
+    const { tituloComPlano } = await import("../carrossel-demo.js");
+    expect(tituloComPlano("No Starter: legendas automáticas", "Pro", submagic)).toBe("No Pro: legendas automáticas");
+    expect(tituloComPlano("No Starter: legendas", "Free", opus)).toBe("Legendas");
+  });
+});
+
+describe("volta 3, a 1ª rodada: o nome do plano com a caixa da página", () => {
+  it("'Submagic pro' vira 'Submagic Pro'; 'no starter:' vira 'No Starter:'; o resto não muda", async () => {
+    const { fraseNormal } = await import("../carrossel-demo.js");
+    expect(fraseNormal("Submagic pro", "Submagic")).toBe("Submagic Pro");
+    expect(fraseNormal("no pro: legendas", "Submagic")).toBe("No Pro: legendas");
+    expect(fraseNormal("o plano starter custa 9 dólares", "OpusClip")).toBe("O plano Starter custa 9 dólares");
+    expect(fraseNormal("vale pro dia a dia", "OpusClip")).toBe("Vale pro dia a dia");
+  });
+});
+
 describe("volta 3 de ponta a ponta (dependências falsas): a cobrança errada não sai", () => {
   const params = (() => {
     const b = JSON.parse(JSON.stringify(PARAMETROS_MARCA_INICIAIS));

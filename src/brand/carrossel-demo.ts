@@ -188,6 +188,13 @@ export function fraseNormal(texto: string, ferramenta: string | null, comecoMaiu
     const re = new RegExp(`\\b${ferramenta.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s*")}\\b`, "gi");
     s = s.replace(re, ferramenta);
   }
+  // volta 3 ("Submagic pro"): o nome do plano como a página escreve, depois do
+  // nome da ferramenta, de "plano", "no", "do" ou "o"
+  const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  for (const plano of regraDaFerramenta(ferramenta).planos) {
+    const pre = [ferramenta ? esc(ferramenta) : null, "planos?", "no", "do", "o"].filter(Boolean).join("|");
+    s = s.replace(new RegExp(`(^|[^\\p{L}])(${pre})(\\s+)(${esc(plano)})(?![\\p{L}\\d])`, "giu"), (_m, a: string, b: string, c: string) => `${a}${b}${c}${plano}`);
+  }
   s = s.replace(/([.!?]\s+)([a-záéíóúâêôãõç])/g, (_m, p: string, l: string) => p + l.toUpperCase());
   if (comecoMaiusculo) s = s.replace(/^([a-záéíóúâêôãõç])/, (l) => l.toUpperCase());
   return s;
@@ -316,7 +323,12 @@ export function montarSequencia(input: {
  * recorte: a coluna ou o cartão em que o trecho está). PURO.
  */
 export function tituloComPlano(titulo: string, plano: string | null | undefined, regra: RegraDaFerramenta): string {
-  if (!plano || planoEhGratis(plano, regra)) return titulo;
+  if (!plano) return titulo;
+  // volta 3 ("No Pro: no Starter: legendas"): o "No <plano>:" que o Gemini pôs
+  // com o plano errado sai; vale o plano do recorte
+  const outro = regra.planos.find((p) => p.toLowerCase() !== plano.toLowerCase() && new RegExp(`^no\\s+${p}\\s*:\\s*`, "i").test(titulo));
+  if (outro) titulo = titulo.replace(new RegExp(`^no\\s+${outro}\\s*:\\s*`, "i"), "");
+  if (planoEhGratis(plano, regra)) return outro ? titulo.charAt(0).toUpperCase() + titulo.slice(1) : titulo;
   if (titulo.toLowerCase().includes(plano.toLowerCase())) return titulo;
   const resto = titulo.charAt(0).toLowerCase() + titulo.slice(1);
   return `No ${plano}: ${/^[A-Z]{2,}|^[A-Z][a-z]+[A-Z]/.test(titulo) ? titulo : resto}`;
