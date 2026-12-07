@@ -244,6 +244,7 @@ export async function montarCarrosselDemo(input: {
         trechoNaPagina,
         frases: [red.gancho[0], red.oQueE.titulo, red.oQueE.texto, ...red.capacidades.flatMap((c) => [c.titulo, c.texto]), red.limite, red.legenda1aLinha],
         gancho: red.gancho.join(" "),
+        ganchoLinhas: red.gancho,
         capaTrecho: red.capaTrecho,
         titulos: red.capacidades.map((c) => c.titulo),
         titulosETrechos: red.capacidades.map((c) => [c.titulo, c.trecho] as const),

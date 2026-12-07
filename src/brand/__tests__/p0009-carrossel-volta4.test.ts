@@ -91,6 +91,20 @@ describe("volta 4, o que a 1ª rodada mostrou", () => {
     expect(lim("No uso grátis, são 10 mil créditos por mês, sem licença comercial").filter((m) => m.includes("número do limite_trecho"))).toEqual([]);
     expect(lim("No uso grátis, não há licença comercial").some((m) => m.includes("número do limite_trecho"))).toBe(true);
   });
+
+  it("BP-04: a linha do gancho com mais de 22 caracteres pede reescrita já na conferência do texto", async () => {
+    const { conferirTextoCarrossel } = await import("../conferencia.js");
+    const { CTA_CARROSSEL, montarLegendaCarrossel } = await import("../carrossel-demo.js");
+    const legenda = montarLegendaCarrossel({ primeiraLinha: "O OpusClip dá 60 créditos por mês no grátis.", urls: ["https://www.opus.pro/pricing"], ferramenta: "OpusClip", fecho: "Dá para testar cortes antes de pagar." });
+    const c = (linhas: string[]) =>
+      conferirTextoCarrossel({
+        textoIA: linhas.join(" "), trechos: [], legenda, urlFonte: "https://www.opus.pro/pricing", textoDaPagina: "Free 60 credits per month", ferramenta: "OpusClip",
+        linha: "demo", noticiaLigada: false, cta: CTA_CARROSSEL, ctaDoSlide: CTA_CARROSSEL, trechoNaPagina: (t: string, p: string) => p.includes(t),
+        ganchoLinhas: linhas,
+      }).remonta.filter((m) => m.startsWith("gancho: a linha"));
+    expect(c(["OpusClip dá 60 créditos", "por mês no grátis"])).toEqual(['gancho: a linha "OpusClip dá 60 créditos" tem 23 caracteres (até 22 por linha); quebre em outra linha ou encurte']);
+    expect(c(["OpusClip dá", "60 créditos por mês", "no uso grátis"])).toEqual([]);
+  });
 });
 
 describe("volta 4, decisão 3: o título do slide do limite", () => {

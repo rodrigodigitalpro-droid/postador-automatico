@@ -155,6 +155,8 @@ export function conferirTextoCarrossel(input: {
   frases?: readonly string[];
   /** os números do gancho têm de estar no trecho da capa (a prova do resultado) */
   gancho?: string;
+  /** volta 4: as linhas do gancho como saem na capa (cada uma até 22 caracteres) */
+  ganchoLinhas?: readonly string[];
   capaTrecho?: string;
   /** volta 3: o texto do slide do limite e o trecho da página que o prova */
   limite?: string;
@@ -256,6 +258,11 @@ export function conferirTextoCarrossel(input: {
   }
   // 3ª rodada da volta 3 (gancho "120 créditos / / por mês"): a barra da página não vai para o texto
   if (input.gancho && /(^|\s)\/(\s|$)/.test(input.gancho)) r.remonta.push("gancho com barra ('/'); escreva 'por mês', sem a barra da página");
+  // volta 4 (BP-04, "OpusClip dá 60 créditos" com 23): a linha longa só aparecia
+  // na conferência da imagem ("não cabe na caixa"), sem dizer qual linha nem o teto
+  for (const l of input.ganchoLinhas ?? []) {
+    if (l.trim().length > 22) r.remonta.push(`gancho: a linha "${l.trim()}" tem ${l.trim().length} caracteres (até 22 por linha); quebre em outra linha ou encurte`);
+  }
   // volta 3, item 3: o limite é o que a página mostra, com o trecho dela e as palavras certas
   if (input.limiteTrecho !== undefined) {
     const lt = input.limiteTrecho.trim();
