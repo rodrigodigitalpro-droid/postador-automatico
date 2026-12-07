@@ -102,6 +102,7 @@ function semDado<T>(fonte: string, motivo: string, extra?: Partial<Bloco<T>>): B
 
 const REDE: Record<string, string> = {
   instagram: 'Instagram',
+  instagram_story: 'Stories',
   threads: 'Threads',
   youtube: 'YouTube',
   tiktok: 'TikTok',
