@@ -9,7 +9,7 @@
  */
 import { REGRAS_ANTI_IA_PROMPT } from "./vicios-ia.js";
 import { GoogleGenerativeAI } from "@google/generative-ai";
-import { withModelFallback, GEMINI_PRIMARY_MODEL, GEMINI_FALLBACK_MODEL } from "../generation/model-fallback.js";
+import { withModelFallback } from "../generation/model-fallback.js";
 import type { Pauta } from "./pautas.js";
 
 export interface Redacao {
@@ -83,16 +83,35 @@ export function lerRedacao(raw: string): Redacao | null {
 export type Gerador = (prompt: string) => Promise<string>;
 
 /**
+ * Decisão do dono (07/12, depois da rodada 2 lado a lado): a escrita do post
+ * do produtor é do gemini-4-hydrogen, com o gemini-2.5-flash de reserva. Os
+ * dois na faixa grátis da API (custo R$ 0). No deploy 2 entram as variáveis
+ * PRODUTOR_MODELO_ESCRITA e PRODUTOR_MODELO_RESERVA com estes valores; o
+ * padrão do código é o mesmo, para a decisão valer se a variável faltar.
+ */
+export const MODELO_ESCRITA_PADRAO = "gemini-4-hydrogen";
+export const MODELO_RESERVA_PADRAO = "gemini-2.5-flash";
+
+/**
  * P-0009 (pedido do dono, 06/12): o MODELO da escrita do post é parâmetro.
  * Ordem: o que o chamador passar; senão PRODUTOR_MODELO_ESCRITA; senão o
- * modelo principal da casa (GEMINI_MODEL, hoje gemini-2.5-flash). Só modelo
- * da faixa grátis da API (custo R$ 0): cobrança não se liga aqui.
+ * padrão decidido pelo dono (MODELO_ESCRITA_PADRAO). Só modelo da faixa
+ * grátis da API (custo R$ 0): cobrança não se liga aqui.
  */
 export function modeloDaEscrita(explicito?: string | null): string {
   const env = process.env.PRODUTOR_MODELO_ESCRITA?.trim();
-  return (explicito?.trim() || env || GEMINI_PRIMARY_MODEL).trim();
+  return (explicito?.trim() || env || MODELO_ESCRITA_PADRAO).trim();
 }
 
+/**
+ * O modelo reserva da escrita (sobrecarga 503 ou cota 429 do principal):
+ * o que o chamador passar; senão PRODUTOR_MODELO_RESERVA; senão o padrão do
+ * dono (gemini-2.5-flash). Nunca o flash-lite da reserva geral da casa.
+ */
+export function reservaDaEscrita(explicito?: string | null): string {
+  const env = process.env.PRODUTOR_MODELO_RESERVA?.trim();
+  return (explicito?.trim() || env || MODELO_RESERVA_PADRAO).trim();
+}
 /**
  * O gerador real: Gemini na faixa grátis. `modelo` escolhe o modelo da
  * escrita; `reserva: null` desliga o modelo reserva (no ensaio lado a lado,
@@ -103,7 +122,7 @@ export function geradorGemini(
   opts: { modelo?: string | null; reserva?: string | null } = {}
 ): Gerador {
   const modelo = modeloDaEscrita(opts.modelo);
-  const reserva = opts.reserva === null ? modelo : (opts.reserva ?? GEMINI_FALLBACK_MODEL);
+  const reserva = opts.reserva === null ? modelo : reservaDaEscrita(opts.reserva);
   const umaVez = (prompt: string) =>
     withModelFallback(async (modelName) => {
       const model = new GoogleGenerativeAI(apiKey!).getGenerativeModel({

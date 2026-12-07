@@ -67,6 +67,84 @@ export function precosSemMoeda(texto: string): string[] {
 
 const GRATIS_NO_TEXTO =/\b(uso gr[aá]tis|plano gr[aá]tis|plano gratuito|gr[aá]tis|gratuito|free)\b/gi;
 
+/** O nome da moeda em português, no singular e no plural. */
+const NOME_DA_MOEDA: Record<string, [string, string]> = {
+  "R$": ["real", "reais"],
+  BRL: ["real", "reais"],
+  "US$": ["dólar", "dólares"],
+  $: ["dólar", "dólares"],
+  USD: ["dólar", "dólares"],
+  "€": ["euro", "euros"],
+  EUR: ["euro", "euros"],
+};
+
+/**
+ * A moeda que o cartão escreve colada ao número ("R$ 79", "$9", "9 USD").
+ * null se o cartão não mostra esse número com moeda. PURO.
+ */
+export function moedaDoCartao(textoDoCartao: string, numero: string): string | null {
+  const n = escapar(numero);
+  const antes = textoDoCartao.match(new RegExp(`(US\\$|R\\$|\\$|€)\\s?${n}(?![\\d.,]?\\d)`));
+  if (antes) return antes[1];
+  const depois = textoDoCartao.match(new RegExp(`(?<![\\d.,])${n}\\s?(USD|BRL|EUR|€)(?![A-Za-z])`));
+  return depois ? depois[1] : null;
+}
+
+/**
+ * Decisão do dono (07/12, volta 4): o preço que a IA deu sem moeda ("o plano
+ * Pro custa 79 por mês") ganha a moeda do CARTÃO do plano ("custa 79 reais
+ * por mês"). É a única palavra que o motor põe: o número, o plano e a
+ * cobrança continuam sendo conferidos pela `conferirCobranca`. Sem cartão do
+ * plano, vale a moeda única dos cartões que mostram esse número; sem moeda
+ * certa, o texto fica como está (e a conferência pede a reescrita). PURO.
+ */
+export function porMoedaDoCartao(
+  texto: string,
+  cartoes: readonly CartaoDoPlano[],
+  regra: RegraDaFerramenta
+): { texto: string; trocas: string[] } {
+  const trocas: string[] = [];
+  if (!cartoes.length) return { texto, trocas };
+  const pagos = regra.planos.filter((p) => !planoEhGratis(p, regra));
+  const gratis = regra.planos.find((p) => planoEhGratis(p, regra)) ?? regra.gratis[0] ?? "Free";
+  const re = /\b(custa(?:m)?|sai(?:em)? (?:por|a)|a partir de|por apenas)\s+(?!(?:US\$|R\$|\$|€))(\d+(?:[.,]\d+)?)(?![\d.,]\d)(?!\d)(?!\s*(?:d[oó]lar(?:es)?|reais|real|euros?|USD|BRL)\b)(?!\s*cr[eé]ditos?)/gi;
+  const novo = texto.replace(re, (m: string, verbo: string, numero: string, offset: number) => {
+    if (Number(numero.replace(",", ".")) === 0) return m;
+    // o plano: a última menção antes do preço, na mesma frase
+    const ini = Math.max(texto.lastIndexOf(".", offset - 1), texto.lastIndexOf("!", offset - 1), texto.lastIndexOf("?", offset - 1), texto.lastIndexOf("\n", offset - 1)) + 1;
+    const frase = texto.slice(ini, offset);
+    let plano: string | null = null;
+    let ultimo = -1;
+    for (const p of pagos) {
+      for (const mm of frase.matchAll(new RegExp(`(^|[^A-Za-z0-9])(${escapar(p)})(?![A-Za-z0-9])`, "g"))) {
+        const i = (mm.index ?? 0) + mm[1].length;
+        if (i > ultimo) {
+          ultimo = i;
+          plano = p;
+        }
+      }
+    }
+    for (const mm of frase.matchAll(GRATIS_NO_TEXTO)) {
+      if ((mm.index ?? 0) > ultimo) {
+        ultimo = mm.index ?? 0;
+        plano = gratis;
+      }
+    }
+    const cartao = plano ? cartaoDoPlano(cartoes, plano) : null;
+    let moeda = cartao ? moedaDoCartao(cartao.texto, numero) : null;
+    if (!moeda) {
+      const todas = [...new Set(cartoes.map((c) => moedaDoCartao(c.texto, numero)).filter((x): x is string => !!x).map((x) => NOME_DA_MOEDA[x]?.[1] ?? x))];
+      if (todas.length === 1) moeda = Object.keys(NOME_DA_MOEDA).find((k) => NOME_DA_MOEDA[k][1] === todas[0]) ?? null;
+    }
+    const nome = moeda ? NOME_DA_MOEDA[moeda] : undefined;
+    if (!nome) return m;
+    const certo = `${verbo} ${numero} ${Number(numero.replace(",", ".")) === 1 ? nome[0] : nome[1]}`;
+    trocas.push(`"${m}" → "${certo}"`);
+    return certo;
+  });
+  return { texto: novo, trocas };
+}
+
 function escapar(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }

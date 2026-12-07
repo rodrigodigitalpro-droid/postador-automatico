@@ -58,6 +58,8 @@ function recorte(trecho: string, i = 1): Recorte {
     densidade: 3,
     caixas: [[0.2, 0.4, 0.7, 0.45]],
     menorTextoCssPx: 14,
+    // volta 4: o recorte confirma o plano (senão o slide sai da sequência)
+    contexto: { linha: null, cabecalho: null, plano: /watermark|captions/i.test(trecho) ? "Starter" : "Free", bloco: trecho },
   };
 }
 

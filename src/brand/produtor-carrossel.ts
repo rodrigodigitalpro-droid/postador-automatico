@@ -22,6 +22,7 @@ import {
   lerRedacaoCarrossel,
   montarLegendaCarrossel,
   montarSequencia,
+  planoConfirmado,
   promptCarrosselDemo,
   redacaoEmFraseNormal,
   textosDaRedacao,
@@ -29,7 +30,8 @@ import {
   type SlideCarrossel,
 } from "./carrossel-demo.js";
 import { conferirRecortesCarrossel, conferirTextoCarrossel, semTravessao, type ResultadoConferencia } from "./conferencia.js";
-import { linhasComONome, regraDaFerramenta } from "./ferramentas.js";
+import { linhasComONome, regraDaFerramenta, type RegraDaFerramenta } from "./ferramentas.js";
+import { porMoedaDoCartao } from "./cartao-do-plano.js";
 import { conferirImagem, type ResultadoImagem } from "./conferir-imagem.js";
 import { trechoNaPagina, type CartaoDoPlano, type Recorte, type ResultadoCaptura, type ResultadoRecorte } from "../media/page-capture.js";
 import type { RelatorioSlide } from "../media/brand-carousel.js";
@@ -88,6 +90,34 @@ function limparRedacao(r: RedacaoCarrossel): RedacaoCarrossel {
     fecho: semTravessao(r.fecho),
     legenda1aLinha: semTravessao(r.legenda1aLinha),
   };
+}
+
+/**
+ * Volta 4 (decisão do dono, 07/12): o preço sem moeda ganha a moeda do cartão
+ * do plano, em todos os textos que a IA escreveu (nunca nos trechos, que são
+ * cópia da página). PURO.
+ */
+export function redacaoComMoeda(
+  r: RedacaoCarrossel,
+  cartoes: readonly CartaoDoPlano[],
+  regra: RegraDaFerramenta
+): { redacao: RedacaoCarrossel; trocas: string[] } {
+  const trocas: string[] = [];
+  const m = (s: string) => {
+    const x = porMoedaDoCartao(s, cartoes, regra);
+    trocas.push(...x.trocas);
+    return x.texto;
+  };
+  const redacao: RedacaoCarrossel = {
+    ...r,
+    gancho: r.gancho.map(m),
+    oQueE: { titulo: m(r.oQueE.titulo), texto: m(r.oQueE.texto) },
+    capacidades: r.capacidades.map((c) => ({ ...c, titulo: m(c.titulo), texto: m(c.texto) })),
+    limite: m(r.limite),
+    fecho: m(r.fecho),
+    legenda1aLinha: m(r.legenda1aLinha),
+  };
+  return { redacao, trocas };
 }
 
 export async function montarCarrosselDemo(input: {
@@ -193,7 +223,8 @@ export async function montarCarrosselDemo(input: {
       red = limparRedacao(red);
       const normal = redacaoEmFraseNormal(red, pauta.ferramenta);
       const caixaAcertada = JSON.stringify(normal) !== JSON.stringify(red);
-      red = normal;
+      const comMoeda = redacaoComMoeda(normal, cartoes, regra);
+      red = comMoeda.redacao;
       peca.redacao = red;
       const legenda = montarLegendaCarrossel({ primeiraLinha: red.legenda1aLinha, urls: [url], ferramenta: pauta.ferramenta, fecho: red.fecho });
       peca.legenda = legenda;
@@ -222,6 +253,7 @@ export async function montarCarrosselDemo(input: {
         regra,
       });
       if (caixaAcertada) confT.marca.push("ID §2: o motor acertou a caixa (maiúscula no começo, o nome da ferramenta e do plano) ou tirou a barra solta do gancho");
+      for (const t of [...new Set(comMoeda.trocas)]) confT.marca.push(`o motor pôs a moeda do cartão: ${t}`);
       peca.conferenciaTexto = confT;
       if (confT.bloqueia.some((b) => b.startsWith("RB47"))) {
         peca.motivo = `${pauta.id}: ${confT.bloqueia.join("; ")}`;
@@ -274,18 +306,23 @@ export async function montarCarrosselDemo(input: {
         remonta: [...confT.remonta, ...confR.remonta],
         marca: [...confT.marca, ...confR.marca],
       };
-      const validos = red.capacidades.filter((c) => mapa.has(c.trecho) && !confR.recusados.includes(c.trecho)).length;
+      // volta 4 (decisão do dono): recurso cujo plano o recorte não confirma sai da sequência e não conta
+      const semPlano = red.capacidades.filter((c) => mapa.has(c.trecho) && !confR.recusados.includes(c.trecho) && !planoConfirmado(mapa.get(c.trecho)!, regra)).map((c) => c.trecho);
+      const validos = red.capacidades.filter((c) => mapa.has(c.trecho) && !confR.recusados.includes(c.trecho) && !semPlano.includes(c.trecho)).length;
       // trecho que o robô não conseguiu recortar por culpa do texto (atravessa
       // células, não está igual na página) pede reescrita; camada por cima é da página
       const doTexto = falhasRec.filter((f) => /atravessa|não encontrado|não coube/.test(f));
       const capaFalhou = !mapa.has(red.capaTrecho);
-      if (escrita === 0 && (confR.remonta.length || ((validos < MIN_L3 || capaFalhou) && doTexto.length))) {
-        motivoReescrita = [...confR.remonta, ...doTexto.map((f) => `recorte falhou: ${f}`)].join("; ");
+      const motivoSemPlano = semPlano.length
+        ? [`recurso sem plano confirmado no recorte (${semPlano.map((t) => `"${t}"`).join(", ")}): o trecho não está dentro do cartão ou da coluna de um plano; escolha itens que estão no cartão ou na coluna de um plano`]
+        : [];
+      if (escrita === 0 && (confR.remonta.length || ((validos < MIN_L3 || capaFalhou) && (doTexto.length || semPlano.length)))) {
+        motivoReescrita = [...confR.remonta, ...doTexto.map((f) => `recorte falhou: ${f}`), ...(validos < MIN_L3 ? motivoSemPlano : [])].join("; ");
         peca.motivo = motivoReescrita;
         continue;
       }
       if (validos < MIN_L3) {
-        peca.motivo = `${pauta.id}: só ${validos} L3 com recorte da ferramenta (mínimo ${MIN_L3}); ${[...falhasRec, ...confR.remonta].join("; ")}; troca de pauta`;
+        peca.motivo = `${pauta.id}: só ${validos} L3 com recorte da ferramenta (mínimo ${MIN_L3}); ${[...falhasRec, ...confR.remonta, ...motivoSemPlano].join("; ")}; troca de pauta`;
         trocar = true;
         break;
       }
@@ -297,6 +334,7 @@ export async function montarCarrosselDemo(input: {
       const seq = montarSequencia({ redacao: red, ferramenta: pauta.ferramenta, recortes: mapa, recusados: confR.recusados, avisos: confR.avisos });
       for (const a of confR.avisos) peca.conferenciaTexto.marca.push(`item de aviso fora dos L3 (é limite): "${a}"`);
       for (const t of seq.titulosComPlano) peca.conferenciaTexto.marca.push(`o motor pôs o plano no título: "${t}"`);
+      for (const t of seq.semPlano) peca.conferenciaTexto.marca.push(`recurso sem plano confirmado no recorte saiu da sequência: "${t}"`);
       if (confR.remonta.length) peca.conferenciaTexto.marca.push(`sai com o que sobrou depois da reescrita: ${confR.remonta.join("; ")}`);
       if (seq.capaSemCaptura) {
         peca.motivo = `${pauta.id}: capa sem captura (${falhasRec.join("; ")}); troca de pauta`;

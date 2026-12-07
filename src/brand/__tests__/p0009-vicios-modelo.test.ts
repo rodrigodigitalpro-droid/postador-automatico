@@ -5,7 +5,6 @@ import { ganchoSemEspecificidade, viciosDeIA, REGRAS_ANTI_IA_PROMPT } from "../v
 import { modeloDaEscrita, promptThreadsDemo } from "../redacao.js";
 import { promptCarrosselDemo } from "../carrossel-demo.js";
 import { PAUTAS_CARROSSEL_ETAPA_2, PAUTAS_ETAPA_1 } from "../pautas.js";
-import { GEMINI_PRIMARY_MODEL } from "../../generation/model-fallback.js";
 
 describe("vícios de IA verificáveis (skill anti-ia)", () => {
   it("por ocorrência: uma basta para remontar", () => {
@@ -55,12 +54,29 @@ describe("o modelo da escrita é parâmetro", () => {
     if (antes === undefined) delete process.env.PRODUTOR_MODELO_ESCRITA;
     else process.env.PRODUTOR_MODELO_ESCRITA = antes;
   });
-  it("explícito > PRODUTOR_MODELO_ESCRITA > o modelo da casa", () => {
+  it("explícito > PRODUTOR_MODELO_ESCRITA > o padrão do dono (gemini-4-hydrogen)", () => {
     delete process.env.PRODUTOR_MODELO_ESCRITA;
-    expect(modeloDaEscrita()).toBe(GEMINI_PRIMARY_MODEL);
+    expect(modeloDaEscrita()).toBe("gemini-4-hydrogen");
     process.env.PRODUTOR_MODELO_ESCRITA = "gemini-2.5-pro";
     expect(modeloDaEscrita()).toBe("gemini-2.5-pro");
     expect(modeloDaEscrita("gemini-4-hydrogen")).toBe("gemini-4-hydrogen");
+  });
+});
+
+describe("volta 4 (decisão do dono, 07/12): a reserva da escrita é o gemini-2.5-flash", () => {
+  const antes = process.env.PRODUTOR_MODELO_RESERVA;
+  afterEach(() => {
+    if (antes === undefined) delete process.env.PRODUTOR_MODELO_RESERVA;
+    else process.env.PRODUTOR_MODELO_RESERVA = antes;
+  });
+  it("explícito > PRODUTOR_MODELO_RESERVA > gemini-2.5-flash (nunca o flash-lite da reserva geral)", async () => {
+    const { reservaDaEscrita, MODELO_RESERVA_PADRAO } = await import("../redacao.js");
+    delete process.env.PRODUTOR_MODELO_RESERVA;
+    expect(MODELO_RESERVA_PADRAO).toBe("gemini-2.5-flash");
+    expect(reservaDaEscrita()).toBe("gemini-2.5-flash");
+    process.env.PRODUTOR_MODELO_RESERVA = "outro";
+    expect(reservaDaEscrita()).toBe("outro");
+    expect(reservaDaEscrita("x")).toBe("x");
   });
 });
 
