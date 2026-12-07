@@ -230,6 +230,10 @@ export function numerosEmAlgarismo(texto: string): string {
     return pre + String(base[k] + (r ? Number(r) : 0));
   });
   s = s.replace(/\bcem\b/gi, "100");
+  // regra do deploy 1 ("10 mil", nunca "10k"): a rodada 2 (07/12) mostrou o
+  // Gemini copiando o "10k" da página duas vezes; o motor escreve o milhar.
+  // "2K", "4K" e "8K" (resolução de vídeo) ficam.
+  s = s.replace(/\b(\d+)\s?[kK]\b/g, (m: string, n: string) => (/^[2468]K$/.test(m) ? m : `${n} mil`));
   return s;
 }
 

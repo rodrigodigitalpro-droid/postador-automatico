@@ -104,10 +104,9 @@ export function geradorGemini(
 ): Gerador {
   const modelo = modeloDaEscrita(opts.modelo);
   const reserva = opts.reserva === null ? modelo : (opts.reserva ?? GEMINI_FALLBACK_MODEL);
-  return async (prompt) => {
-    if (!apiKey) throw new Error("GEMINI_API_KEY ausente");
-    return withModelFallback(async (modelName) => {
-      const model = new GoogleGenerativeAI(apiKey).getGenerativeModel({
+  const umaVez = (prompt: string) =>
+    withModelFallback(async (modelName) => {
+      const model = new GoogleGenerativeAI(apiKey!).getGenerativeModel({
         model: modelName,
         generationConfig: { temperature: 0.6, responseMimeType: "application/json" },
       });
@@ -116,5 +115,27 @@ export function geradorGemini(
       // Tolera a sobrecarga do Gemini (503) trocando para o modelo reserva,
       // como o caminho do radar (Fase 14, 2a).
     }, modelo, reserva, { overload: true });
+  return async (prompt) => {
+    if (!apiKey) throw new Error("GEMINI_API_KEY ausente");
+    if (opts.reserva !== null) return umaVez(prompt);
+    // sem modelo reserva (ensaio lado a lado, rodada 2 de 07/12): a sobrecarga
+    // (503) ou a rede caída espera e tenta o MESMO modelo de novo, até 3 vezes
+    for (let tentativa = 1; ; tentativa++) {
+      try {
+        return await umaVez(prompt);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (tentativa >= ESPERAS_DA_SOBRECARGA_MS.length + 1 || !sobrecargaOuRede(msg)) throw err;
+        await new Promise((r) => setTimeout(r, ESPERAS_DA_SOBRECARGA_MS[tentativa - 1]));
+      }
+    }
   };
+}
+
+/** As esperas entre as tentativas do mesmo modelo, quando não há reserva. */
+export const ESPERAS_DA_SOBRECARGA_MS = [20_000, 45_000];
+
+/** O erro é sobrecarga do Gemini (503, alta demanda) ou rede caída? PURO. */
+export function sobrecargaOuRede(msg: string): boolean {
+  return /\b503\b|high demand|overloaded|fetch failed|ECONNRESET|ETIMEDOUT/i.test(msg);
 }

@@ -63,3 +63,13 @@ describe("o modelo da escrita é parâmetro", () => {
     expect(modeloDaEscrita("gemini-4-hydrogen")).toBe("gemini-4-hydrogen");
   });
 });
+
+describe("ensaio lado a lado sem reserva: a sobrecarga espera e tenta o mesmo modelo", () => {
+  it("503, alta demanda e rede caída contam; cota (429) não", async () => {
+    const { sobrecargaOuRede, ESPERAS_DA_SOBRECARGA_MS } = await import("../redacao.js");
+    expect(sobrecargaOuRede("[503 Service Unavailable] This model is currently experiencing high demand")).toBe(true);
+    expect(sobrecargaOuRede("fetch failed")).toBe(true);
+    expect(sobrecargaOuRede("[429 Too Many Requests] You exceeded your current quota")).toBe(false);
+    expect(ESPERAS_DA_SOBRECARGA_MS.length).toBe(2);
+  });
+});

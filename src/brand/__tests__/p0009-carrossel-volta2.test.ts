@@ -276,3 +276,10 @@ describe("volta 2: raiz de 4 letras e trecho repetido", () => {
     expect(r.remonta.some((m) => m.includes("se repete"))).toBe(true);
   });
 });
+
+describe("rodada 2 (07/12): o motor escreve o milhar", () => {
+  it("'10k créditos' vira '10 mil créditos'; 4K de resolução fica", async () => {
+    const { numerosEmAlgarismo } = await import("../carrossel-demo.js");
+    expect(numerosEmAlgarismo("10k créditos e 30K por mês, exporta em 4K")).toBe("10 mil créditos e 30 mil por mês, exporta em 4K");
+  });
+});
