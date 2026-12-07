@@ -17,6 +17,7 @@ import {
   ShieldCheck,
   Radar,
   MessageCircle,
+  Gauge,
 } from 'lucide-react';
 
 export type NavItem = {
@@ -62,5 +63,9 @@ export const NAV_SECTIONS: NavSection[] = [
 // Seção extra para admins (cosmética — a trava real é server-side em /admin).
 export const NAV_SECTION_ADMIN: NavSection = {
   label: 'Interno',
-  items: [{ href: '/admin', label: 'Admin', icon: ShieldCheck }],
+  items: [
+    { href: '/admin', label: 'Admin', icon: ShieldCheck },
+    // P-0010 — painel do dono (só leitura, escopo da conta logada).
+    { href: '/admin/dono', label: 'Painel do dono', icon: Gauge },
+  ],
 };
