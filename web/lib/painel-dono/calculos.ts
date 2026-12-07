@@ -331,6 +331,21 @@ export function ritmo4Semanas(serie: readonly RetratoSeguidores[]): number | nul
 }
 
 // ------------------------------------------------------------
+// A1 — ligado ou parado
+// ------------------------------------------------------------
+
+/** Janela do "ligado" (dono, 06/12: era 2 h; o robô não roda toda hora). */
+export const JANELA_LIGADO_HORAS = 6;
+
+/** Ligado = alguma conta ativa e rodada do robô nas últimas 6 h. */
+export function roboLigado(algumaContaAtiva: boolean, ultimaRodada: string | null, agora: Date): boolean {
+  if (!algumaContaAtiva || !ultimaRodada) return false;
+  const t = new Date(ultimaRodada).getTime();
+  if (Number.isNaN(t)) return false;
+  return agora.getTime() - t <= JANELA_LIGADO_HORAS * 60 * 60 * 1000;
+}
+
+// ------------------------------------------------------------
 // A1 — a próxima vaga da grade (quando não há post com horário futuro)
 // ------------------------------------------------------------
 

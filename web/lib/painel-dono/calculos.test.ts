@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  JANELA_LIGADO_HORAS,
   TEXTOS,
+  roboLigado,
   calcularRoi,
   compararComAnteriores,
   ehOutlier,
@@ -220,6 +222,23 @@ describe('D7 ritmo e projeção', () => {
     expect(semanasAte('2027-03-03', new Date('2028-01-01T00:00:00Z'))).toBe(0);
     expect(semanasAte('2027-03-03', new Date('2026-12-06T12:00:00Z'))).toBeGreaterThan(12);
   });
+});
+
+describe('A1 ligado (janela de 6 h)', () => {
+  const agora = new Date('2026-12-07T01:05:00Z');
+  it('rodada há 2h04: ligado (com a janela antiga de 2 h ficava parado)', () => {
+    expect(roboLigado(true, '2026-12-06T23:01:00Z', agora)).toBe(true);
+  });
+  it('rodada há exatamente 6 h: ligado; há 6h01: parado', () => {
+    expect(roboLigado(true, '2026-12-06T19:05:00Z', agora)).toBe(true);
+    expect(roboLigado(true, '2026-12-06T19:04:00Z', agora)).toBe(false);
+  });
+  it('sem conta ativa ou sem rodada: parado', () => {
+    expect(roboLigado(false, '2026-12-07T01:00:00Z', agora)).toBe(false);
+    expect(roboLigado(true, null, agora)).toBe(false);
+    expect(roboLigado(true, 'data ruim', agora)).toBe(false);
+  });
+  it('a janela é 6 h', () => expect(JANELA_LIGADO_HORAS).toBe(6));
 });
 
 describe('A1 próxima vaga da grade', () => {

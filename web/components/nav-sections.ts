@@ -69,3 +69,19 @@ export const NAV_SECTION_ADMIN: NavSection = {
     { href: '/admin/dono', label: 'Painel do dono', icon: Gauge },
   ],
 };
+
+/**
+ * P-0010 — regra de destaque do menu (sidebar e mobile). O item fica marcado
+ * na própria rota e nas filhas, MENOS quando outro item do menu é mais
+ * específico para a rota atual: em /admin/dono só "Painel do dono" acende,
+ * não "Admin".
+ */
+export function isNavItemActive(
+  pathname: string,
+  href: string,
+  allHrefs: readonly string[],
+): boolean {
+  const casa = (h: string) => pathname === h || pathname.startsWith(`${h}/`);
+  if (!casa(href)) return false;
+  return !allHrefs.some((outro) => outro.length > href.length && outro.startsWith(`${href}/`) && casa(outro));
+}

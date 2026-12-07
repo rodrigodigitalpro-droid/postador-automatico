@@ -4,6 +4,7 @@ import { BarraMeta } from '@/components/painel-dono/barra-meta';
 import { TabelaPosts } from '@/components/painel-dono/tabela-posts';
 import { Erros, Feed } from '@/components/painel-dono/feed';
 import {
+  JANELA_LIGADO_HORAS,
   METAS,
   formatarDataHoraBrt,
   formatarNumero,
@@ -293,7 +294,7 @@ export function PainelDonoView({ painel }: { painel: PainelDono }) {
               <div className="flex flex-wrap items-end gap-6">
                 <Numero
                   valor={p.a1.valor.ligado ? 'ligado' : 'parado'}
-                  legenda="conta ativa e rodada do robô nas últimas 2 h"
+                  legenda={`conta ativa e rodada do robô nas últimas ${JANELA_LIGADO_HORAS} h`}
                 />
                 <Numero valor={formatarDataHoraBrt(p.a1.valor.ultimaAcao)} legenda="última ação" />
                 <Numero

@@ -7,7 +7,7 @@ import { SignOutButton } from '@/components/sign-out-button';
 // W-27 — estrutura de navegação extraída para módulo compartilhado com
 // o MobileNav. Alterar rotas/ícones aqui (nav-sections.ts) atualiza
 // automaticamente tanto a sidebar desktop quanto o menu mobile.
-import { NAV_SECTIONS, NAV_SECTION_ADMIN } from '@/components/nav-sections';
+import { NAV_SECTIONS, NAV_SECTION_ADMIN, isNavItemActive } from '@/components/nav-sections';
 
 // ============================================================
 // APP SIDEBAR — "console de estúdio" (visão Creator × Tech)
@@ -37,6 +37,8 @@ export function AppSidebar({ userLabel, userImage, isAdmin }: AppSidebarProps) {
   const sections = isAdmin
     ? [...NAV_SECTIONS, NAV_SECTION_ADMIN]
     : NAV_SECTIONS;
+  // P-0010 — todos os hrefs do menu, para a regra de destaque (o mais específico vence).
+  const allHrefs = sections.flatMap((s) => s.items.map((i) => i.href));
 
   return (
     <aside className="hidden w-64 shrink-0 border-r border-sidebar-border bg-sidebar text-sidebar-foreground md:flex md:flex-col">
@@ -65,7 +67,7 @@ export function AppSidebar({ userLabel, userImage, isAdmin }: AppSidebarProps) {
             <ul className="space-y-0.5">
               {section.items.map(({ href, label, icon: Icon }) => {
                 const active =
-                  pathname === href || pathname.startsWith(`${href}/`);
+                  isNavItemActive(pathname, href, allHrefs);
                 return (
                   <li key={href}>
                     <Link

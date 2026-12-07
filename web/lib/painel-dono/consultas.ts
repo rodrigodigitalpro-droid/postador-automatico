@@ -37,6 +37,7 @@ import {
   proximaVaga,
   razao,
   receitaPorMil,
+  roboLigado,
   ritmo4Semanas,
   ritmoDaMeta,
   semanasAte,
@@ -367,7 +368,6 @@ export async function lerPainelDono(userId: string, agora: Date = new Date()): P
   const t30 = new Date(agora.getTime() - 30 * D);
   const t48h = new Date(agora.getTime() - 48 * H);
   const t24h = new Date(agora.getTime() - 24 * H);
-  const t2h = new Date(agora.getTime() - 2 * H);
   const inicioSerie = new Date(agora.getTime() - 120 * D).toISOString().slice(0, 10);
   // Mês corrente em BRT.
   const brt = new Date(agora.getTime() - 3 * H);
@@ -462,7 +462,7 @@ export async function lerPainelDono(userId: string, agora: Date = new Date()): P
 
           const ultimaRodada = iso(runs?.ultima);
           const ligado =
-            contas.some((c) => c.ativa) && !!ultimaRodada && new Date(ultimaRodada).getTime() >= t2h.getTime();
+            roboLigado(contas.some((c) => c.ativa), ultimaRodada, agora);
           const proximasVagas: ValorA1['proximasVagas'] = [];
           if (!proximo) {
             for (const c of contasRaw) {

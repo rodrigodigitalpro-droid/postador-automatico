@@ -204,6 +204,12 @@ describe('P-0010 — zero escrita no painel do dono', () => {
     expect(codigo).not.toMatch(/accessToken|refreshToken|stripe/i);
   });
 
+  it('falhas da semana pela data do envio, nunca por publications.updated_at (dono, 06/12)', () => {
+    const codigo = semComentarios(arquivos['consultas.ts']);
+    expect(codigo).toMatch(/coalesce\(\$\{publicationTargets\.publishedAt\}, \$\{publicationTargets\.createdAt\}\)/);
+    expect(codigo).not.toMatch(/publications\.updatedAt/);
+  });
+
   it('page.tsx: requireAdmin é a primeira instrução e a página não lê searchParams', () => {
     const codigo = semComentarios(arquivos['page.tsx']);
     const corpo = codigo.slice(codigo.indexOf('export default async function'));
