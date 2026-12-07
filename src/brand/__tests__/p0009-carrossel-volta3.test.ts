@@ -274,6 +274,20 @@ describe("volta 3, o que a 1ª rodada mostrou", () => {
     expect(conferirTextoCarrossel({ ...base, textoIA: "O plano Pro custa 79 reais por mês, cobrado por ano." }).remonta).toEqual([]);
   });
 
+  it("4ª rodada: 'meses' tem a grafia certa; o limite cita o plano do cartão do trecho", async () => {
+    const { palavrasSemAcento } = await import("../conferencia.js");
+    expect(palavrasSemAcento("economia de 12 meses")).toEqual([]);
+    const legenda = montarLegendaCarrossel({ primeiraLinha: "Submagic Pro: 120 créditos por mês.", urls: ["https://www.submagic.co/pricing"], ferramenta: "Submagic", fecho: "Dá para legendar vídeos curtos." });
+    const lim = (limite: string) =>
+      conferirTextoCarrossel({
+        textoIA: limite, trechos: [], legenda, urlFonte: "https://www.submagic.co/pricing", textoDaPagina: PRO_SUB[0].texto, ferramenta: "Submagic",
+        linha: "demo", noticiaLigada: false, cta: CTA_CARROSSEL, ctaDoSlide: CTA_CARROSSEL, trechoNaPagina, cartoes: PRO_SUB, regra: submagic,
+        limite, limiteTrecho: "5 min video duration",
+      }).remonta;
+    expect(lim("O plano Starter tem duração máxima de 5 minutos por vídeo").some((m) => m.includes("cartão do Pro"))).toBe(true);
+    expect(lim("No plano Pro, cada vídeo tem até 5 minutos")).toEqual([]);
+  });
+
   it("o OpusClip continua: Starter 'billed monthly' aceita 'cobrado por mês'; Pro 'billed annually' recusa 'mensal'", () => {
     expect(conferirCobranca("O Starter custa 9 dólares cobrado por mês.", CARTOES_OPUS, opus).remonta).toEqual([]);
     expect(conferirCobranca("O Pro custa 9,5 dólares por mês, cobrado mensalmente.", CARTOES_OPUS, opus).remonta).toHaveLength(1);

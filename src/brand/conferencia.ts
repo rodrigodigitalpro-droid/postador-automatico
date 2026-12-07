@@ -268,6 +268,15 @@ export function conferirTextoCarrossel(input: {
       if (doTrecho.length && !doTrecho.some((n) => doLimite.includes(n))) {
         r.remonta.push(`o limite não diz o número do limite_trecho ("${lt}"); o limite diz o que o trecho mostra`);
       }
+      // 4ª rodada ("o plano Starter tem duração máxima de 5 minutos", mas o
+      // trecho está no cartão do Pro): o plano citado no limite é o do cartão do trecho
+      const norm = (s: string) => s.replace(/\s+/g, " ").toLowerCase();
+      const dono = (input.cartoes ?? []).filter((c) => norm(c.texto).includes(norm(lt)));
+      if (input.regra && dono.length === 1) {
+        const citados = input.regra.planos.filter((p) => !planoEhGratis(p, input.regra!) && new RegExp(`(^|[^A-Za-z])${p}([^A-Za-z]|$)`).test(input.limite!));
+        const errados = citados.filter((p) => !mesmoPlano(p, dono[0].plano, input.regra!));
+        if (errados.length) r.remonta.push(`o limite cita o plano ${errados.join(", ")}, mas o limite_trecho está no cartão do ${dono[0].plano}`);
+      }
     }
   }
   if (input.limite) {
@@ -374,7 +383,7 @@ export function conferirRecortesCarrossel(input: {
 }
 
 const SEM_ACENTO =
-  /(^|[^a-záéíóúâêôãõç])(pagina|paginas|credito|creditos|automatica|automaticas|automatico|automaticos|mes|meses|video|videos|edicao|geracao|inteligencia|voce|nao|tambem|unico|unica|gratis|ate|ja|audio|audios|conteudo|conteudos|comecar|basico|basica|edicoes|pratica|rapido|rapida)(?![a-záéíóúâêôãõç])/gi;
+  /(^|[^a-záéíóúâêôãõç])(pagina|paginas|credito|creditos|automatica|automaticas|automatico|automaticos|mes|video|videos|edicao|geracao|inteligencia|voce|nao|tambem|unico|unica|gratis|ate|ja|audio|audios|conteudo|conteudos|comecar|basico|basica|edicoes|pratica|rapido|rapida)(?![a-záéíóúâêôãõç])/gi;
 
 /** Palavras comuns escritas sem o acento ("pagina", "creditos"). PURO. */
 export function palavrasSemAcento(texto: string): string[] {
