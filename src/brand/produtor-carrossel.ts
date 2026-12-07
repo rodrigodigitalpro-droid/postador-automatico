@@ -32,6 +32,7 @@ import {
 import { conferirRecortesCarrossel, conferirTextoCarrossel, semTravessao, type ResultadoConferencia } from "./conferencia.js";
 import { linhasComONome, regraDaFerramenta, type RegraDaFerramenta } from "./ferramentas.js";
 import { porMoedaDoCartao } from "./cartao-do-plano.js";
+import { RESTRICAO_DA_PAUTA } from "./conferencia-sentido.js";
 import { conferirImagem, type ResultadoImagem } from "./conferir-imagem.js";
 import { trechoNaPagina, type CartaoDoPlano, type Recorte, type ResultadoCaptura, type ResultadoRecorte } from "../media/page-capture.js";
 import type { RelatorioSlide } from "../media/brand-carousel.js";
@@ -58,6 +59,8 @@ export interface PecaCarrossel {
   trocas: string[];
   /** as respostas cruas do Gemini (para o Revisor ver o que veio) */
   respostas: string[];
+  /** T-05: o modelo que respondeu cada chamada ao Gemini, na ordem (quando o gerador diz) */
+  modelos?: string[];
 }
 
 /** Falhas só de estilo: depois da reescrita, saem marcadas (não bloqueiam). */
@@ -210,6 +213,7 @@ export async function montarCarrosselDemo(input: {
       try {
         const bruto = await d.gerar(promptCarrosselDemo({ pauta, textoDaPagina, urlFonte: url, tabelas, cartoes, motivoReescrita }));
         peca.respostas.push(bruto);
+        if (d.gerar.ultimoModelo) (peca.modelos ??= []).push(d.gerar.ultimoModelo);
         red = lerRedacaoCarrossel(bruto);
       } catch (err) {
         peca.motivo = `${pauta.id}: redação falhou (${err instanceof Error ? err.message : String(err)})`;
@@ -252,7 +256,11 @@ export async function montarCarrosselDemo(input: {
         limiteTrecho: red.limiteTrecho ?? "",
         cartoes,
         regra,
+        restricao: RESTRICAO_DA_PAUTA[pauta.id] ?? null,
+        fecho: red.fecho,
       });
+      // T-05: o modelo que escreveu (o principal ou a reserva), para o Revisor ver
+      if (d.gerar.ultimoModelo) confT.marca.push(`escrito por ${d.gerar.ultimoModelo}`);
       if (caixaAcertada) confT.marca.push("ID §2: o motor acertou a caixa (maiúscula no começo, o nome da ferramenta e do plano) ou tirou a barra solta do gancho");
       for (const t of [...new Set(comMoeda.trocas)]) confT.marca.push(`o motor pôs a moeda do cartão: ${t}`);
       peca.conferenciaTexto = confT;

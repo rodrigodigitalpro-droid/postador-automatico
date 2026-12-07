@@ -80,7 +80,11 @@ export function lerRedacao(raw: string): Redacao | null {
   }
 }
 
-export type Gerador = (prompt: string) => Promise<string>;
+/**
+ * O gerador da escrita. T-05: `ultimoModelo` diz que modelo respondeu a última
+ * chamada (o principal ou a reserva), para a conferência marcar e o Revisor ver.
+ */
+export type Gerador = ((prompt: string) => Promise<string>) & { ultimoModelo?: string | null };
 
 /**
  * Decisão do dono (07/12, depois da rodada 2 lado a lado): a escrita do post
@@ -119,22 +123,42 @@ export function reservaDaEscrita(explicito?: string | null): string {
  */
 export function geradorGemini(
   apiKey: string | undefined = process.env.GEMINI_API_KEY,
-  opts: { modelo?: string | null; reserva?: string | null } = {}
+  opts: {
+    modelo?: string | null;
+    reserva?: string | null;
+    /**
+     * T-05, só para ensaio e teste: roda antes de cada chamada a um modelo e
+     * pode lançar (ex.: o erro 429 de cota diária, para simular o modelo
+     * principal sem cota sem gastar nada). A produção não passa.
+     */
+    antesDaChamada?: (modelo: string) => void;
+    /** T-05, só para teste: troca a chamada real ao Gemini. */
+    chamar?: (modelo: string, prompt: string) => Promise<string>;
+  } = {}
 ): Gerador {
   const modelo = modeloDaEscrita(opts.modelo);
   const reserva = opts.reserva === null ? modelo : reservaDaEscrita(opts.reserva);
-  const umaVez = (prompt: string) =>
-    withModelFallback(async (modelName) => {
+  const chamar =
+    opts.chamar ??
+    (async (modelName: string, prompt: string) => {
       const model = new GoogleGenerativeAI(apiKey!).getGenerativeModel({
         model: modelName,
         generationConfig: { temperature: 0.6, responseMimeType: "application/json" },
       });
       const res = await model.generateContent(prompt);
       return res.response.text();
+    });
+  const umaVez = (prompt: string) =>
+    withModelFallback(async (modelName) => {
+      opts.antesDaChamada?.(modelName);
+      const texto = await chamar(modelName, prompt);
+      gerador.ultimoModelo = modelName;
+      return texto;
       // Tolera a sobrecarga do Gemini (503) trocando para o modelo reserva,
       // como o caminho do radar (Fase 14, 2a).
     }, modelo, reserva, { overload: true });
-  return async (prompt) => {
+  const gerador: Gerador = async (prompt) => {
+    gerador.ultimoModelo = null;
     if (!apiKey) throw new Error("GEMINI_API_KEY ausente");
     if (opts.reserva !== null) return umaVez(prompt);
     // sem modelo reserva (ensaio lado a lado, rodada 2 de 07/12): a sobrecarga
@@ -149,6 +173,7 @@ export function geradorGemini(
       }
     }
   };
+  return gerador;
 }
 
 /** As esperas entre as tentativas do mesmo modelo, quando não há reserva. */

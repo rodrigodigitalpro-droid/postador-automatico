@@ -201,10 +201,41 @@ export interface Recorte {
   menorTextoCssPx: number | null;
   /** linhas de texto que a borda do recorte corta ao meio (tem de ser 0) */
   textoPartido?: number;
+  /** T-05: a borda andou para tirar uma faixa colorida (fundo de bloco cortado pela metade) */
+  faixaCortada?: boolean;
   contexto?: ContextoRecorte;
 }
 
 export type ResultadoRecorte = { ok: true; recorte: Recorte } | { ok: false; trecho: string; motivo: string };
+
+/**
+ * T-05 (volta 4 do Revisor, BP-03): a faixa colorida na borda do recorte. O
+ * recorte do 1º L3 do Submagic saiu com uma faixa rosa no alto: o fundo do
+ * bloco de cima do cartão entrava pela metade (o texto dele ficava fora, e a
+ * regra do texto partido não pega fundo sem texto). Regra: bloco pintado com
+ * fundo diferente do fundo do trecho, que CRUZA a borda de cima (ou de baixo)
+ * do recorte e termina antes do trecho, empurra a borda para fora dele. O
+ * trecho nunca é cortado. Roda no navegador e no teste (mesma string).
+ * `faixas` = [topo, base] de cada bloco pintado, em px da janela.
+ */
+export const JS_FAIXA_FN = `function bordasSemFaixa(y0, y1, ty0, ty1, faixas) {
+  for (let volta = 0; volta < 6; volta++) { let mudou = false;
+    for (const [t, b] of faixas) {
+      if (t < y0 - 0.5 && b > y0 + 0.5 && b <= ty0) { y0 = b; mudou = true; }
+      if (b > y1 + 0.5 && t < y1 - 0.5 && t >= ty1) { y1 = t; mudou = true; }
+    }
+    if (!mudou) break; }
+  return [y0, y1];
+}`;
+
+/** A mesma regra em TypeScript (para o teste). PURO. */
+export const bordasSemFaixa = new Function(`${JS_FAIXA_FN}; return bordasSemFaixa;`)() as (
+  y0: number,
+  y1: number,
+  ty0: number,
+  ty1: number,
+  faixas: ReadonlyArray<readonly [number, number]>
+) => [number, number];
 
 /**
  * Roda no navegador (string, sem depender do lib "dom" no typecheck).
@@ -295,7 +326,7 @@ const JS_RECORTE = `(cfg) => {
     const cruzaX = a < x1 && c > x0, cruzaY = b < y1 && d > y0;
     if (!cruzaX || !cruzaY) return false;
     return a < x0 - 0.5 || c > x1 + 0.5 || b < y0 - 0.5 || d > y1 + 0.5; });
-  for (let volta = 0; volta < 12; volta++) {
+  const semPartidos = () => { for (let volta = 0; volta < 12; volta++) {
     const p = partidos(); if (!p.length) break;
     for (const [a, b, c, d] of p) {
       if (c > x1 + 0.5 && a < x1) { if (a > tx1) x1 = a - 2; else x1 = Math.min(vw, c + 2); }
@@ -303,7 +334,27 @@ const JS_RECORTE = `(cfg) => {
       if (d > y1 + 0.5 && b < y1) { if (b > ty1) y1 = b - 1; else y1 = Math.min(window.innerHeight, d + 2); }
       if (b < y0 - 0.5 && d > y0) { if (d < ty0) y0 = d + 1; else y0 = Math.max(0, b - 2); }
     }
+  } };
+  semPartidos();
+  // T-05: a faixa colorida na borda (fundo de bloco sem texto, cortado pela metade)
+  ${JS_FAIXA_FN}
+  const corDe = (e) => { for (let a = e; a; a = a.parentElement) { const bg = getComputedStyle(a).backgroundColor;
+    if (bg && !/rgba\\(\\s*0,\\s*0,\\s*0,\\s*0\\s*\\)|transparent/.test(bg)) return bg; } return 'rgb(255, 255, 255)'; };
+  const fundoDoTrecho = corDe(el);
+  const faixas = [];
+  for (const e of document.body.querySelectorAll('*')) {
+    if (e === el || e.contains(el) || el.contains(e)) continue;
+    const cs = getComputedStyle(e);
+    const pintado = (cs.backgroundColor && !/rgba\\(\\s*0,\\s*0,\\s*0,\\s*0\\s*\\)|transparent/.test(cs.backgroundColor) && cs.backgroundColor !== fundoDoTrecho) || (cs.backgroundImage && cs.backgroundImage !== 'none');
+    if (!pintado) continue;
+    const q = e.getBoundingClientRect();
+    if (q.width <= 0 || q.height <= 0 || q.right <= x0 || q.left >= x1) continue;
+    if ((q.top < y0 && q.bottom > y0) || (q.top < y1 && q.bottom > y1)) faixas.push([q.top, q.bottom]);
   }
+  const yAntes = [y0, y1];
+  [y0, y1] = bordasSemFaixa(y0, y1, ty0, ty1, faixas);
+  const faixaCortada = y0 !== yAntes[0] || y1 !== yAntes[1];
+  semPartidos();
   const textoPartido = partidos().length;
   // px inteiros: o print arredonda o recorte, e a caixa do trecho tem de bater com o bitmap
   x0 = Math.floor(x0); y0 = Math.floor(y0); x1 = Math.ceil(x1); y1 = Math.ceil(y1);
@@ -313,7 +364,7 @@ const JS_RECORTE = `(cfg) => {
     if (cx > clip.x && cx < clip.x + clip.width && cy > clip.y && cy < clip.y + clip.height && (menor === null || f < menor)) menor = f; }
   const caixas = linhasRect.map(([a, b, c, d]) => [(a - clip.x) / clip.width, (b - clip.y) / clip.height, (c - clip.x) / clip.width, (d - clip.y) / clip.height]);
   if (caixas.some((c) => c[0] < -0.001 || c[1] < -0.001 || c[2] > 1.001 || c[3] > 1.001)) return { erro: 'o trecho não coube inteiro no recorte' };
-  return { clipVp: clip, scroll: [window.scrollX, window.scrollY], caixas, menor, textoPartido, contexto: { linha, cabecalho, plano, bloco, aviso } };
+  return { clipVp: clip, scroll: [window.scrollX, window.scrollY], caixas, menor, textoPartido, faixaCortada, contexto: { linha, cabecalho, plano, bloco, aviso } };
 }`;
 
 /** Roda no navegador: as tabelas da página, com a imagem de marca lida como ✓ ou ✗. */
@@ -384,6 +435,7 @@ export async function capturarRecortes(
             caixas: Array<[number, number, number, number]>;
             menor: number | null;
             textoPartido: number;
+            faixaCortada?: boolean;
             contexto: ContextoRecorte;
           };
       if ("erro" in r) {
@@ -429,6 +481,7 @@ export async function capturarRecortes(
           caixas: r.caixas,
           menorTextoCssPx: r.menor,
           textoPartido: r.textoPartido,
+          faixaCortada: r.faixaCortada ?? false,
           contexto: r.contexto,
         },
       });

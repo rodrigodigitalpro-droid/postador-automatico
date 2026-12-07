@@ -24,6 +24,7 @@ import { LINHA_FINAL_DA_MARCA } from "../media/tweet-reel-caption.js";
 import { tabelasEmTexto, type CartaoDoPlano } from "../media/page-capture.js";
 import { cartoesEmTexto } from "./cartao-do-plano.js";
 import { planoEhGratis, regraDaFerramenta, type RegraDaFerramenta } from "./ferramentas.js";
+import { RESTRICAO_DA_PAUTA, regrasDoSentidoNoPrompt } from "./conferencia-sentido.js";
 
 /** O título fixo do slide final (§8.13.8) [DONO]. */
 export const TITULO_L6 = "O que isso muda para o seu conteúdo";
@@ -121,7 +122,7 @@ export function promptCarrosselDemo(input: {
     "Regras:",
     "- 'gancho': a capa, 2 ou 3 linhas (nunca 4), cada linha com até 22 caracteres, no total até 12 palavras; frase normal (sem caixa alta); UM fato verdadeiro da página, com sujeito e verbo certos, com o nome da ferramenta e o número da página (ex. bom: [\"OpusClip: 60 créditos\", \"por mês no grátis\"], uma linha por item da lista, sem barra; ex. ruim: 'transforme um vídeo em 60 créditos', que não existe); 'uso comercial', nunca 'comercial' sozinho; se a página mostra que o grátis NÃO tem a ferramenta, o gancho diz isso;",
     "- 'capa_trecho': um trecho COPIADO LETRA POR LETRA da página acima (de 2 a 10 palavras) que prova o gancho e contém o MESMO número do gancho; nunca o menu, o rodapé, um aviso de cobrança ou a home genérica;",
-    "- 'o_que_e': título de até 6 palavras e texto de 18 a 35 palavras: o que a ferramenta faz e o custo real do uso grátis e do primeiro plano pago, com a condição de cobrança que está NO CARTÃO DESSE PLANO, ao lado do número (nunca a condição de outro plano nem a da chave do topo; ex.: '1 dólar no 1º mês, depois 6 por mês'; 'cobrado por ano'); cada verbo com o objeto certo (ex.: 'faz efeitos sonoros e clona voz', nunca 'cria efeitos sonoros e clonagem de voz'); sem repetir palavra (nunca 'exatamente quantas palavras exatas');",
+    "- 'o_que_e': título de até 6 palavras e texto de 18 a 35 palavras: o que a ferramenta faz, o que o uso grátis DÁ (sem preço: o grátis não 'custa zero') e o custo do primeiro plano pago, com a condição de cobrança que está NO CARTÃO DESSE PLANO, ao lado do número (nunca a condição de outro plano nem a da chave do topo; ex.: '1 dólar no 1º mês, depois 6 por mês'; 'cobrado por ano'); cada verbo com o objeto certo (ex.: 'faz efeitos sonoros e clona voz', nunca 'cria efeitos sonoros e clonagem de voz'); sem repetir palavra (nunca 'exatamente quantas palavras exatas');",
     "- 'capacidades': de 3 a 4 itens, de preferência do uso grátis, só o que a ferramenta FAZ (nunca um item com ícone de aviso, marca d'água, prazo para expirar ou 'no/without': isso é limite e vai no 'limite'); cada um com 'plano' (o plano do item, como a página escreve, ou '' se a página não separa por plano), 'titulo' (até 7 palavras; se o item NÃO é do grátis, o título começa com 'No <plano>:', ex. 'No Starter: legendas animadas'), 'trecho' (COPIADO LETRA POR LETRA da página, de 2 a 10 palavras, de UMA célula ou UM item só, diferente dos outros trechos; numa página com planos, o item tem de estar DENTRO do cartão ou da coluna de um plano: item solto, fora de plano, sai do carrossel) e 'texto' (até 25 palavras, explica o item, só com o que a página diz);",
     "- 'limite': até 30 palavras: o limite que a página MOSTRA (de preferência um item com ícone de aviso; ou um teto como a duração máxima do vídeo, a marca d'água, o prazo para o arquivo expirar), dito com as palavras e o número da página, e, se couber, o que a página deixa em aberto; nada que a página não diga (nunca 'banda larga', 'taxa extra', 'reembolso' se a página não fala disso); sem dizer 'não testei' (o sistema põe);",
     "- 'limite_trecho': o texto desse limite COPIADO LETRA POR LETRA da página (de 2 a 10 palavras, com o número do limite, se houver);",
@@ -135,6 +136,8 @@ export function promptCarrosselDemo(input: {
     "- nunca travessão; use ponto ou vírgula; nunca peça para comentar uma palavra nem prometa mandar nada por direct;",
     `- vícios de IA que o robô barra (skills anti-ia, headlines e ganchos do cofre):
 - ${REGRAS_ANTI_IA_PROMPT}`,
+    // T-05 (volta 4 do Revisor): preço zero, glossário, limite que não repete a capa, fecho concreto e a restrição da pauta
+    ...regrasDoSentidoNoPrompt(RESTRICAO_DA_PAUTA[p.id]),
     input.motivoReescrita ? `A versão anterior foi recusada por: ${input.motivoReescrita}. Corrija isso, encurtando o que for preciso.` : "",
     'Responda SÓ com JSON: {"gancho": ["...", "..."], "capa_trecho": "...", "o_que_e": {"titulo": "...", "texto": "..."}, "capacidades": [{"plano": "...", "titulo": "...", "trecho": "...", "texto": "..."}], "limite": "...", "limite_trecho": "...", "fecho": "...", "legenda_1a_linha": "..."}',
   ]

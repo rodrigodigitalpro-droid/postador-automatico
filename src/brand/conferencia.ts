@@ -23,6 +23,14 @@ import { linhaDaFerramenta, mesmoPlano, planoEhGratis, type RegraDaFerramenta } 
 import type { CartaoDoPlano, Recorte } from "../media/page-capture.js";
 import { ganchoSemEspecificidade, viciosDeIA } from "./vicios-ia.js";
 import { conferirCobranca, itemEhAviso, precosSemMoeda, termosSemLastro } from "./cartao-do-plano.js";
+import {
+  conferirGlossario,
+  conferirRestricaoDoLimite,
+  fechoGenerico,
+  limiteRepeteACapa,
+  precoZero,
+  type RestricaoDaPauta,
+} from "./conferencia-sentido.js";
 
 export interface ResultadoConferencia {
   bloqueia: string[];
@@ -164,6 +172,10 @@ export function conferirTextoCarrossel(input: {
   /** volta 3: os cartões de plano da página e a regra da ferramenta (a cobrança de cada preço) */
   cartoes?: readonly CartaoDoPlano[];
   regra?: RegraDaFerramenta;
+  /** T-05: a restrição que a pauta promete (BP-05: sem uso comercial) */
+  restricao?: RestricaoDaPauta | null;
+  /** T-05: o fecho (L6 e legenda), conferido contra o fecho genérico */
+  fecho?: string;
 }): ResultadoConferencia {
   const r: ResultadoConferencia = { bloqueia: [], remonta: [], marca: [] };
   const t = input.textoIA;
@@ -291,6 +303,22 @@ export function conferirTextoCarrossel(input: {
   if (input.limite) {
     const sem = termosSemLastro(input.limite, input.textoDaPagina);
     if (sem.length) r.remonta.push(`limite com termo que a página não usa (${sem.join(", ")}); diga só o limite que a página mostra, com as palavras dela`);
+  }
+  // T-05 (volta 4 do Revisor): os 4 ajustes de sentido, como regra
+  if (input.limite !== undefined && input.limiteTrecho !== undefined) {
+    if (input.capaTrecho && limiteRepeteACapa(input.limiteTrecho, input.capaTrecho)) {
+      r.remonta.push(`o limite repete o trecho da capa ("${input.limiteTrecho.trim()}"): o que o grátis dá não é limite; diga uma restrição que a página mostra`);
+    }
+    const rest = conferirRestricaoDoLimite({ restricao: input.restricao, limite: input.limite, limiteTrecho: input.limiteTrecho, textoDaPagina: input.textoDaPagina });
+    r.remonta.push(...rest.remonta);
+    r.marca.push(...rest.marca);
+  }
+  r.remonta.push(...conferirGlossario((input.titulosETrechos ?? []).map(([titulo, trecho]) => ({ titulo, trecho, texto: "" })), t));
+  const zero = precoZero(t);
+  if (zero.length) r.remonta.push(`preço zero do uso grátis (${zero.map((z) => `"${z}"`).join(", ")}); o grátis não tem preço: diga o que ele dá`);
+  if (input.fecho !== undefined) {
+    const gen = fechoGenerico(input.fecho);
+    if (gen.length) r.remonta.push(`fecho genérico (${gen.join(", ")}); diga uma ação concreta com o que a página mostra ('dá para ...')`);
   }
   const repetidas = palavrasRepetidas(t);
   if (repetidas.length) r.remonta.push(`palavra repetida na mesma frase (${repetidas.join(", ")}); reescreva sem repetir`);
