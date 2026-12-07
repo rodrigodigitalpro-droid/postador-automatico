@@ -285,6 +285,13 @@ export const publications = pgTable(
     vozLigada: boolean("voz_ligada"),
     vozId: text("voz_id"),
     aiLabelRequired: boolean("ai_label_required").notNull().default(false),
+    // ── P-0009 (migração 0030) — o PORTÃO DO REVISOR (decisão do dono de
+    // 06/12/2026). aguardando | aprovado | devolvido | expirado; NULL = fora do
+    // portão (posts antigos e de clientes). Só publica o produtor com 'aprovado'.
+    revisao: text("revisao"),
+    revisaoPor: text("revisao_por"),
+    revisaoEm: timestamp("revisao_em", { withTimezone: true }),
+    revisaoMotivo: text("revisao_motivo"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at")
       .defaultNow()
@@ -782,6 +789,8 @@ export type EnqueueLane =
   | "carousel-radar"
   | "geracao-normal"
   | "slot-ocupado"
+  // P-0009/T-04 (OR5) — a vaga reservada pelo produtor (carrossel Demo)
+  | "produtor"
   | "vazio";
 
 // M-209 — LOG DE ALERTAS (system_alerts). O motor ESCREVE; o painel LÊ.

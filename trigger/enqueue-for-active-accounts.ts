@@ -5,11 +5,17 @@ import { db } from "../src/db/client.js";
 import {
   enqueueRuns,
   enqueueRunSlots,
+  produtorVagas,
   publications,
   socialAccounts,
   subscriptions,
   viralCandidates,
 } from "../src/db/schema.js";
+// P-0009/T-04 (Playbook §8.18.8, OR5) — o gatilho e a reserva do carrossel Demo.
+import { ganchoProdutorCarrossel, slotDoProdutor } from "../src/brand/gancho-carrossel.js";
+import { isOwnerAccount } from "../src/orchestration/x-trends-only.js";
+import { produtorPlaybook } from "./produtor-playbook.js";
+import { randomUUID } from "node:crypto";
 import { hasActiveAccess } from "../src/billing/access.js";
 import { envEnum, envFlag, envInt } from "../src/config/env.js";
 import { allowedFormatsForPlan } from "../src/billing/plan-formats.js";
@@ -726,7 +732,45 @@ export const enqueueForActiveAccountsRunTask = task({
           }
         }
 
+        // P-0009/T-04 (§8.18.8, OR5) — ANTES do laço de slots: a vaga do
+        // carrossel Demo do dono. Em `publica`, reserva a vaga e dispara a task;
+        // o horário reservado vira ocupado (telemetria `produtor`) e 0
+        // tweet-reel sai nele. Em `ensaio`, só dispara. NUNCA interrompe o
+        // laço: dentro do gancho, toda falha vira 1 linha [produtor] no log.
+        let reservasDoProdutor: Date[] = [];
+        if (!repondo && isOwnerAccount(account.userId)) {
+          try {
+            const g = await ganchoProdutorCarrossel({
+              agora: new Date(),
+              conta: { id: account.id, userId: account.userId, parametrosMarca: account.parametrosMarca },
+              async reservar(v) {
+                const rows = await db
+                  .insert(produtorVagas)
+                  .values({ id: randomUUID(), ...v, status: "reservada" })
+                  .onConflictDoNothing()
+                  .returning({ id: produtorVagas.id });
+                return rows.length > 0;
+              },
+              async disparar({ idempotencyKey, ...payload }) {
+                await produtorPlaybook.trigger(payload, { idempotencyKey });
+              },
+              log: (linha) => logger.warn(linha),
+            });
+            reservasDoProdutor = g.reservas;
+          } catch (err) {
+            logger.warn(`[produtor] gancho do carrossel falhou fora do esperado, o laço segue: ${err instanceof Error ? err.message : String(err)}`);
+          }
+        }
+
         for (const scheduledFor of publishTimes) {
+          if (slotDoProdutor(scheduledFor, reservasDoProdutor)) {
+            slotRecords.push({
+              scheduledFor,
+              laneUsed: "produtor",
+              emptyReason: "vaga reservada pelo produtor (carrossel Demo, P-0009)",
+            });
+            continue;
+          }
           // Fase 14 (1f) — reposição: o que faltava no dia já foi posto.
           if (repondo && radarReelsUsed >= limiteDeReels) break;
           // review M-138 — janela já ocupada (ex.: reel do radar agendado) →

@@ -432,7 +432,9 @@ describe("gravarPecaThreads (§8.18.5 e §8.18.6)", () => {
     expect(a.gravado).toBe("publicacao");
     expect(b.gravado).toBe("vaga_tomada");
     expect(f.pubs.length).toBe(1);
-    expect(f.pubs[0].status).toBe("approved");
+    // portão do Revisor (06/12/2026): nasce em espera, mesmo com a conta em auto
+    expect(f.pubs[0].status).toBe("pending");
+    expect(f.pubs[0].revisao).toBe("aguardando");
     expect(f.pubs[0].marcas).toMatchObject({ origem: "produtor" });
   });
 
@@ -476,9 +478,10 @@ describe("o gancho no enqueue-threads-text (§8.18.7)", () => {
     expect(t.disparos[0]).toMatchObject({ socialAccountId: "ig-1", dataBrt: "2026-12-08", idempotencyKey: "produtor:ig-1:threads:2026-12-08:demo" });
   });
 
-  it("segunda ⇒ 0 (vaga Do zero, fora desta etapa); terça às 05:00 ⇒ 0 (mais de 1 h antes); vaga já gravada ⇒ 0", async () => {
+  it("segunda ⇒ 0 (vaga Do zero, fora desta etapa); terça às 05:00 ⇒ 1 (portão do Revisor: gera na madrugada); 00:30 ⇒ 0; vaga já gravada ⇒ 0", async () => {
     expect((await ganchoProdutorThreads(deps("2026-12-07T10:00:00Z").d)).disparos).toBe(0);
-    expect((await ganchoProdutorThreads(deps("2026-12-08T08:00:00Z").d)).disparos).toBe(0);
+    expect((await ganchoProdutorThreads(deps("2026-12-08T08:00:00Z").d)).disparos).toBe(1);
+    expect((await ganchoProdutorThreads(deps("2026-12-08T03:30:00Z").d)).disparos).toBe(0);
     expect((await ganchoProdutorThreads(deps("2026-12-08T10:00:00Z", { vagaExiste: async () => true }).d)).disparos).toBe(0);
   });
 

@@ -1,6 +1,7 @@
 // trigger/publish-approved.ts
 // M-205 — `task` alem de `schedules`: o ciclo virou task NORMAL (disparavel
 // pelo "Publicar agora") e o cron ficou como casca que a invoca.
+import { condicaoDoPortao } from "../src/brand/revisao.js";
 import { schedules, task, logger } from "@trigger.dev/sdk";
 import {
   and,
@@ -368,7 +369,9 @@ export const publishApprovedRunTask = task({
 
     // ── Passo 1: RESERVA atômica do lote ('approved' → 'publishing') ──
     // M-239 — exclusão da fila não-X do dono sob X_TRENDS_ONLY (ver helper).
-    const xTrendsHold = xTrendsHoldExclusion();
+    // P-0009 — PORTÃO DO REVISOR, a 2ª trava (no próprio publicador): post do
+    // produtor só é reservado com revisao = 'aprovado' (quem e quando no post).
+    const xTrendsHold = and(xTrendsHoldExclusion(), condicaoDoPortao());
     const claimed = await db
       .update(publications)
       // AUD-F2 — carimba QUANDO a linha foi reservada. O Passo 0 usa este

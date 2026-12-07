@@ -42,11 +42,20 @@ import { schedules, task, logger, wait } from "@trigger.dev/sdk";
 import { and, eq, gte, lt, isNull, sql as raw } from "drizzle-orm";
 import { db } from "../src/db/client.js";
 import {
+  produtorVagas,
   publications,
   publicationTargets,
   socialAccounts,
   viralCandidates,
 } from "../src/db/schema.js";
+// P-0009 — o produtor na guarda: a vaga do carrossel que falhou tenta de novo
+// (§8.18.8) e o post que o Revisor não liberou até a hora da vaga expira.
+import { inArray } from "drizzle-orm";
+import { aExpirar, condicaoEmEspera } from "../src/brand/revisao.js";
+import { vagasParaRepetir } from "../src/brand/gancho-carrossel.js";
+import { vagasDoDia, agoraBrt } from "../src/brand/vagas.js";
+import { ownerRegime, playbookRegimeFor } from "../src/orchestration/owner-regime.js";
+import { produtorPlaybook } from "./produtor-playbook.js";
 // M-209 — o aviso é gravado em system_alerts antes da entrega (o e-mail
 // morria com 403 e 16/16 avisos se perderam sem deixar rastro).
 import { registraAlerta } from "../src/notifications/alert-log.js";
@@ -128,6 +137,57 @@ export const dailyGuardRunTask = task({
           error: err instanceof Error ? err.message : String(err),
         });
       }
+    }
+
+    // ── P-0009 — O PRODUTOR NA GUARDA (best-effort: nunca impede o resto) ──
+    // 1) PORTÃO DO REVISOR: post do produtor ainda aguardando (ou devolvido)
+    //    com a hora da vaga passada expira, com o motivo; a vaga fica `falhou`.
+    // 2) Manhã (8 h BRT): a vaga do carrossel `falhou` com a hora à frente é
+    //    disparada de novo (a task toma a vaga: reservada ou falhou).
+    if (ownerRegime() === "playbook") try {
+      const espera = await db
+        .select({ id: publications.id, revisao: publications.revisao, scheduledFor: publications.scheduledFor, status: publications.status })
+        .from(publications)
+        .where(condicaoEmEspera());
+      const devolvidos = await db
+        .select({ id: publications.id, revisao: publications.revisao, scheduledFor: publications.scheduledFor, status: publications.status })
+        .from(publications)
+        .where(and(eq(publications.origem, "produtor"), eq(publications.revisao, "devolvido")));
+      const expira = aExpirar([...espera, ...devolvidos], agora);
+      if (expira.length) {
+        await db
+          .update(publications)
+          .set({ revisao: "expirado", revisaoMotivo: "o Revisor não liberou até a hora da vaga; não sai sem revisão", updatedAt: agora })
+          .where(inArray(publications.id, expira));
+        await db
+          .update(produtorVagas)
+          .set({ status: "falhou", motivo: "expirado sem a revisão" })
+          .where(inArray(produtorVagas.publicationId, expira));
+        logger.warn(`[produtor] ${expira.length} post(s) expiraram sem a revisão`, { ids: expira });
+      }
+      const dono = radarOwnerId();
+      if (fase === "manha" && dono) {
+        const contas = await db
+          .select({ id: socialAccounts.id, userId: socialAccounts.userId, parametrosMarca: socialAccounts.parametrosMarca })
+          .from(socialAccounts)
+          .where(and(eq(socialAccounts.userId, dono), eq(socialAccounts.platform, "instagram"), eq(socialAccounts.isActive, true)));
+        const { data } = agoraBrt(agora);
+        for (const conta of contas) {
+          const params = playbookRegimeFor(conta.userId, conta.parametrosMarca);
+          if (!params) continue;
+          const linhas = await db
+            .select()
+            .from(produtorVagas)
+            .where(and(eq(produtorVagas.socialAccountId, conta.id), eq(produtorVagas.dataBrt, data), eq(produtorVagas.status, "falhou")));
+          for (const r of vagasParaRepetir(linhas, vagasDoDia(params, data), agora)) {
+            const { idempotencyKey, ...payload } = r;
+            await produtorPlaybook.trigger(payload, { idempotencyKey });
+            logger.info("[produtor] vaga do carrossel que falhou: disparada de novo", { vaga: r.vaga.vaga, dataBrt: r.dataBrt });
+          }
+        }
+      }
+    } catch (err) {
+      logger.warn(`[produtor] a guarda do produtor falhou, a guarda segue: ${err instanceof Error ? err.message : String(err)}`);
     }
 
     const contarPostsDoDia = async () => {

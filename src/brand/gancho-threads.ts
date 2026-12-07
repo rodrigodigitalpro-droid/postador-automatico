@@ -5,7 +5,7 @@
  *
  * Lê só as contas Instagram do dono com `playbookRegimeFor` e
  * `produtor.threads_texto.demo ≠ off`, roda `vagasDoDia` e, para a vaga de
- * Threads com hora até 1 h à frente e sem linha em `produtor_vagas`, dispara a
+ * Threads do dia (da madrugada até a hora dela) sem linha em `produtor_vagas`, dispara a
  * task `produtor-playbook`. A hora vem de `horarios.threads`, não da janela do
  * Threads. Não grava cadência na conta.
  *
@@ -31,8 +31,14 @@ export interface DepsGancho {
   env?: Record<string, string | undefined>;
 }
 
-/** Janela do disparo: a vaga com hora até 60 min à frente (e não passada). */
-export const ANTECEDENCIA_MIN = 60;
+/**
+ * PORTÃO DO REVISOR (decisão do dono de 06/12/2026): o post é gerado com
+ * antecedência, na MADRUGADA do dia da vaga, para o Revisor ter tempo de
+ * liberar antes da hora. O gancho dispara a partir de 01:00 BRT (o cron é de
+ * hora em hora) e até a hora da vaga; depois dela, não dispara mais.
+ * Antes (deploy 1): até 60 min antes da vaga.
+ */
+export const INICIO_DA_MADRUGADA_MIN = 60;
 
 export async function ganchoProdutorThreads(deps: DepsGancho): Promise<{ disparos: number }> {
   let disparos = 0;
@@ -48,7 +54,7 @@ export async function ganchoProdutorThreads(deps: DepsGancho): Promise<{ disparo
       );
       for (const vaga of vagas) {
         const delta = minutos(vaga.hora) - agoraMin;
-        if (delta < 0 || delta > ANTECEDENCIA_MIN) continue;
+        if (delta < 0 || agoraMin < INICIO_DA_MADRUGADA_MIN) continue;
         if (await deps.vagaExiste(conta.id, vaga.rede, data, vaga.vaga)) continue;
         await deps.disparar({
           socialAccountId: conta.id,

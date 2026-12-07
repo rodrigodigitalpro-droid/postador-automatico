@@ -13,7 +13,7 @@
 // aqui: quem publica é o publish-approved, só com a publicação gravada.
 import { task, logger } from "@trigger.dev/sdk";
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, gte, isNotNull } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNotNull } from "drizzle-orm";
 import { db } from "../src/db/client.js";
 import {
   brandPautas,
@@ -24,7 +24,13 @@ import {
 } from "../src/db/schema.js";
 import { playbookRegimeFor, modoEfetivo } from "../src/orchestration/owner-regime.js";
 import { montarThreadsDemo } from "../src/brand/produtor-threads.js";
-import { gravarPecaThreads, type ProdutorStore } from "../src/brand/gravar-post.js";
+import { gravarPecaCarrossel, gravarPecaThreads, type ProdutorStore } from "../src/brand/gravar-post.js";
+import { montarCarrosselDemo } from "../src/brand/produtor-carrossel.js";
+import { regraDaFerramenta } from "../src/brand/ferramentas.js";
+import { AVATAR_DO_CHIP, renderizarCarrossel } from "../src/media/brand-carousel.js";
+import { capturarRecortes, LARGURA_DO_RECORTE } from "../src/media/page-capture.js";
+import { rotuloPorFerramenta } from "../src/publish/ai-label.js";
+import { readFile } from "node:fs/promises";
 import type { VagaDoDia } from "../src/brand/vagas.js";
 import type { Pauta } from "../src/brand/pautas.js";
 import { capturarPagina } from "../src/media/page-capture.js";
@@ -50,7 +56,23 @@ export const storeProdutor: ProdutorStore = {
       .values({ id: randomUUID(), ...v, status: "montando" })
       .onConflictDoNothing()
       .returning({ id: produtorVagas.id });
-    return rows[0]?.id ?? null;
+    if (rows[0]) return rows[0].id;
+    // etapa 2: a vaga já foi reservada pelo gancho (ou falhou e a guarda tenta
+    // de novo) ⇒ toma a vaga num UPDATE só; montando ou pronta não se toma
+    const tomada = await db
+      .update(produtorVagas)
+      .set({ status: "montando" })
+      .where(
+        and(
+          eq(produtorVagas.socialAccountId, v.socialAccountId),
+          eq(produtorVagas.rede, v.rede),
+          eq(produtorVagas.dataBrt, v.dataBrt),
+          eq(produtorVagas.vaga, v.vaga),
+          inArray(produtorVagas.status, ["reservada", "falhou"])
+        )
+      )
+      .returning({ id: produtorVagas.id });
+    return tomada[0]?.id ?? null;
   },
   async gravarPublicacao(p) {
     const id = randomUUID();
@@ -59,12 +81,17 @@ export const storeProdutor: ProdutorStore = {
       id,
       userId: p.userId,
       socialAccountId: p.socialAccountId,
-      format: "text",
+      format: p.format ?? "text",
       caption: p.caption,
       hashtags: null,
       status: p.status,
+      revisao: p.revisao,
       scheduledFor: p.scheduledFor,
-      targetPlatforms: JSON.stringify(["threads"]),
+      targetPlatforms: JSON.stringify(p.targetPlatforms ?? ["threads"]),
+      mediaUrls: p.mediaUrls ? JSON.stringify(p.mediaUrls) : null,
+      slides: p.slides ? JSON.stringify(p.slides) : null,
+      marcasImagem: p.marcasImagem ?? null,
+      aiLabelRequired: p.aiLabelRequired ?? false,
       origem: "produtor",
       pautaId: p.pautaId,
       brandLine: "demo",
@@ -78,7 +105,7 @@ export const storeProdutor: ProdutorStore = {
       vozLigada: false,
       capturas: p.capturas,
       conferenciaMarca: p.conferencia,
-      qualityNotes: "[produtor] Threads Demo (P-0009, etapa 1)",
+      qualityNotes: p.qualityNotes ?? "[produtor] P-0009 · aguardando o Revisor",
     });
     return id;
   },
@@ -110,8 +137,9 @@ export const produtorPlaybook = task({
     if (!conta) return { ok: false, motivo: "conta não encontrada" };
     const params = playbookRegimeFor(conta.userId, conta.parametrosMarca);
     if (!params) return { ok: false, motivo: "fora do regime playbook ou parametros_marca inválido" };
-    const modo = modoEfetivo(params, "threads_texto", "demo");
-    if (modo === "off") return { ok: false, motivo: "produtor.threads_texto.demo = off" };
+    const formato = payload.vaga.formato === "carrossel" ? "carrossel" : "threads_texto";
+    const modo = modoEfetivo(params, formato, "demo");
+    if (modo === "off") return { ok: false, motivo: `produtor.${formato}.demo = off` };
 
     const pautasDb = await db.select().from(brandPautas).where(eq(brandPautas.status, "ativa"));
     const pautas: Pauta[] = pautasDb.map((p) => ({
@@ -146,6 +174,67 @@ export const produtorPlaybook = task({
       .limit(30);
 
     const prefixo = modo === "ensaio" ? `ensaio/${payload.dataBrt}` : `produtor/${payload.dataBrt}`;
+
+    // ── etapa 2 (§8.18.8): o carrossel Demo do Instagram ──────────────────
+    if (formato === "carrossel") {
+      const avatarPng = await readFile(AVATAR_DO_CHIP);
+      const r2png = (chave: string, png: Buffer) => uploadToR2(`${prefixo}/${chave}`, png, "image/png");
+      const pecaC = await montarCarrosselDemo({
+        params,
+        pautas,
+        ferramentasRecentes: recentes.map((r) => r.f ?? "").filter(Boolean),
+        deps: {
+          capturar: (url, pauta) =>
+            capturarPagina(url, {
+              fontesOficiais: params.fontes_oficiais,
+              destino: { tipo: "r2", enviar: r2png },
+              nomeArquivo: `${pauta.id}-pagina-${Date.now()}.png`,
+              larguraCss: LARGURA_DO_RECORTE,
+            }),
+          recortar: (url, trechos, pauta, v) =>
+            capturarRecortes(url, trechos, {
+              fontesOficiais: params.fontes_oficiais,
+              destino: { tipo: "r2", enviar: r2png },
+              prefixoArquivo: `${pauta.id}-v${v}-${Date.now()}`,
+              planos: regraDaFerramenta(pauta.ferramenta).planos,
+            }),
+          renderizar: async (slides, pauta, v) => {
+            // os recortes estão no R2: o render lê pela URL
+            return renderizarCarrossel(slides, {
+              avatarPng,
+              destino: { tipo: "r2", enviar: (chave, jpg) => uploadToR2(`${prefixo}/carrossel/${chave}`, jpg, "image/jpeg") },
+              prefixoArquivo: `${pauta.id}-v${v}-${Date.now()}`,
+              lerImagem: async (url) => Buffer.from(await (await fetch(url)).arrayBuffer()),
+            });
+          },
+          gerar: geradorGemini(),
+        },
+      });
+      const rc = await gravarPecaCarrossel({
+        peca: pecaC,
+        modo,
+        store: storeProdutor,
+        conta: { socialAccountId: conta.id, userId: conta.userId },
+        vaga: payload.vaga,
+        dataBrt: payload.dataBrt,
+        scheduledFor: instanteDaVaga(payload.dataBrt, payload.vaga.hora),
+        duracaoMs: Date.now() - inicio,
+        aiLabelRequired: rotuloPorFerramenta(pecaC.pauta?.ferramenta, params.ferramentas_saida_fotorrealista ?? []),
+      });
+      logger.info("[produtor] carrossel Demo", {
+        socialAccountId: conta.id,
+        modo,
+        gravado: rc.gravado,
+        pauta: pecaC.pauta?.id,
+        trocas: pecaC.trocas,
+        bloqueado: pecaC.bloqueado,
+        marcado: pecaC.marcado,
+        motivo: pecaC.motivo,
+        geminiChamadas: pecaC.geminiChamadas,
+      });
+      return { ok: !pecaC.bloqueado, modo, gravado: rc.gravado, pauta: pecaC.pauta?.id ?? null, motivo: pecaC.motivo };
+    }
+
     const peca = await montarThreadsDemo({
       params,
       pautas,
