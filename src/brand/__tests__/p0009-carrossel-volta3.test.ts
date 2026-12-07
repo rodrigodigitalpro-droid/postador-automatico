@@ -249,6 +249,14 @@ describe("volta 3, o que a 1ª rodada mostrou", () => {
     expect(conferirCobranca("O plano Pro custa R$ 79 por mês, cobrado por ano.", PRO_SUB, submagic).remonta).toEqual([]);
   });
 
+  it("2ª rodada: o preço do cartão que só cobra por ano não sai sem 'cobrado por ano'", () => {
+    expect(conferirCobranca("A página exibe o plano Pro por 79 reais por mês.", PRO_SUB, submagic).remonta.some((m) => m.includes("só cobra por ano"))).toBe(true);
+    expect(conferirCobranca("O Submagic Pro custa 79 reais por mês e oferece 120 créditos.", PRO_SUB, submagic).remonta).toHaveLength(1);
+    expect(conferirCobranca("O Pro custa 79 reais por mês, cobrado por ano.", PRO_SUB, submagic).remonta).toEqual([]);
+    // o Starter do OpusClip cobra por mês: sem condição no texto, passa
+    expect(conferirCobranca("O plano Starter custa 9 dólares por mês.", CARTOES_OPUS, opus).remonta).toEqual([]);
+  });
+
   it("o preço sem moeda depois de 'custa' também é conferido", () => {
     expect(precosDoTexto("O plano Pro custa 79 por mês, cobrado mensalmente.", submagic)).toMatchObject([{ plano: "Pro", numero: "79", condicoes: ["mensal"] }]);
     expect(conferirCobranca("O plano Pro custa 79 por mês, cobrado mensalmente.", PRO_SUB, submagic).remonta).toHaveLength(1);

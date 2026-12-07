@@ -137,12 +137,18 @@ export function conferirCobranca(
       remonta.push(`cobrança: o cartão do ${p.plano} não mostra ${p.numero} (o número é de outro plano ou de outra cobrança); copie o preço do cartão do ${p.plano}`);
       continue;
     }
+    const antes = remonta.length;
     for (const cond of p.condicoes) {
       if (!cartaoTemCondicao(c.texto, cond)) {
         remonta.push(
           `cobrança: o texto diz que o ${p.plano} custa ${p.numero} com cobrança ${NOME_DA_CONDICAO[cond]}, mas o cartão do ${p.plano} não diz isso ("${c.texto.slice(0, 160)}"); use só a condição que está no cartão do ${p.plano}`
         );
       }
+    }
+    // 2ª rodada da volta 3 ("exibe o plano Pro por 79 reais por mês"): o preço
+    // que só vale com a cobrança anual não sai sem dizer "cobrado por ano"
+    if (remonta.length === antes && !p.condicoes.includes("anual") && cartaoTemCondicao(c.texto, "anual") && !COBRANCA_MENSAL.test(c.texto)) {
+      remonta.push(`cobrança: o cartão do ${p.plano} só cobra por ano ("${c.texto.slice(0, 160)}"); diga a condição junto do preço (ex.: '${p.numero} por mês, cobrado por ano')`);
     }
   }
   return { remonta: [...new Set(remonta)], semCartao };
