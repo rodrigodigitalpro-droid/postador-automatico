@@ -61,7 +61,21 @@ it(
     const comparacao: string[] = ["| modelo | vaga | pauta que saiu | saiu? | chamadas ao Gemini | reescritas | o que pediu reescrita / bloqueou | marcas [HIPÓTESE] | trocas |", "|---|---|---|---|---|---|---|---|---|"];
     for (const modelo of lista) {
     const sufixo = modelo ? `-${modelo}` : "";
-    const gerar = geradorGemini(chaveLocal(), { modelo: modelo || undefined, reserva: modelos.length > 1 ? null : undefined });
+    // T-05: ENSAIO_COTA_ESGOTADA="gemini-4-hydrogen" simula a cota DIÁRIA esgotada
+    // desse modelo (o 429 com QuotaFailure PerDay, sem chamar a rede), para ver a
+    // reserva escrevendo como na produção
+    const esgotados = (process.env.ENSAIO_COTA_ESGOTADA ?? "").split(",").map((m) => m.trim()).filter(Boolean);
+    const gerar = geradorGemini(chaveLocal(), {
+      modelo: modelo || undefined,
+      reserva: modelos.length > 1 ? null : undefined,
+      antesDaChamada: (m) => {
+        if (!esgotados.includes(m)) return;
+        const e = new Error(`[429 Too Many Requests] ensaio: cota diária de ${m} simulada como esgotada`) as Error & { status: number; errorDetails: unknown[] };
+        e.status = 429;
+        e.errorDetails = [{ "@type": "type.googleapis.com/google.rpc.QuotaFailure", violations: [{ quotaId: "GenerateRequestsPerDayPerProjectPerModel-FreeTier" }] }];
+        throw e;
+      },
+    });
     const usadas: string[] = [];
     const linhas: Record<string, unknown>[] = [];
 
@@ -131,6 +145,8 @@ it(
         },
         conferencia: { texto: peca.conferenciaTexto, imagem: peca.conferenciaImagem, tentativas: peca.tentativas, marcado: peca.marcado },
         respostasGemini: peca.respostas,
+        modelosQueEscreveram: peca.modelos ?? [],
+        cotaSimuladaEsgotada: esgotados,
         trocas: peca.trocas,
         bloqueado: peca.bloqueado,
         motivo: peca.motivo,
@@ -148,6 +164,7 @@ it(
         `- bloqueado: ${peca.bloqueado} · marcado: ${peca.marcado} · motivo: ${peca.motivo ?? "-"}`,
         `- fonte: ${peca.urlFonte} · página lida em ${peca.captura?.capturaEm ?? "-"}`,
         `- chamadas ao Gemini: ${peca.geminiChamadas} · duração: ${Math.round(duracaoMs / 1000)} s`,
+        `- modelo que escreveu cada chamada (T-05): ${(peca.modelos ?? []).join(" → ") || "-"} · cota simulada esgotada: ${esgotados.join(", ") || "nenhuma"}`,
         `- cartões de plano lidos (volta 3): ${JSON.stringify(peca.captura?.cartoes ?? [])}`,
         `- limite_trecho: ${peca.redacao?.limiteTrecho ?? "-"}`,
         `- conferência do texto: ${JSON.stringify(peca.conferenciaTexto)}`,
@@ -174,7 +191,7 @@ it(
         md.push("");
       }
       await writeFile(join(dirMidia, `rodada${rodada}${sufixo}-${peca.pauta?.id}-relatorio.md`), md.join("\n"));
-      console.log(`\n=== rodada ${rodada} · vaga ${pauta.id} → ${peca.tentativas.join(" → ")} · ${peca.pauta?.id} · bloqueado=${peca.bloqueado} · marcado=${peca.marcado} · ${peca.motivo ?? "ok"}`);
+      console.log(`\n=== rodada ${rodada} · vaga ${pauta.id} → ${peca.tentativas.join(" → ")} · ${peca.pauta?.id} · bloqueado=${peca.bloqueado} · marcado=${peca.marcado} · modelos=${(peca.modelos ?? []).join(">")} · ${peca.motivo ?? "ok"}`);
     }
     await writeFile(join(dirMidia, `rodada${rodada}${sufixo}-ensaio_produtor-carrossel.json`), JSON.stringify(linhas, null, 2));
     }

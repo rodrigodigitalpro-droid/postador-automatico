@@ -22,6 +22,9 @@ import { PAUTAS_CARROSSEL_ETAPA_2 } from "../pautas.js";
 import { geradorGemini, MODELO_ESCRITA_PADRAO, MODELO_RESERVA_PADRAO } from "../redacao.js";
 import { bordasSemFaixa, JS_FAIXA_FN } from "../../media/page-capture.js";
 import { resetQuotaCircuit } from "../../generation/model-fallback.js";
+import { conferirCobranca, precosDoTexto } from "../cartao-do-plano.js";
+import { regraDaFerramenta } from "../ferramentas.js";
+import type { CartaoDoPlano } from "../../media/page-capture.js";
 
 const bp05 = PAUTAS_CARROSSEL_ETAPA_2.find((p) => p.id === "BP-05")!;
 const bp04 = PAUTAS_CARROSSEL_ETAPA_2.find((p) => p.id === "BP-04")!;
@@ -160,6 +163,25 @@ describe("T-05, 5: a faixa colorida na borda do recorte (BP-03)", () => {
 
   it("a string que roda no navegador define a mesma função", () => {
     expect(JS_FAIXA_FN.startsWith("function bordasSemFaixa(")).toBe(true);
+  });
+});
+
+describe("T-05, o ensaio: 'cobrado no valor de R$ 948 por ano' diz a cobrança anual do preço mensal", () => {
+  const PRO_SUB: CartaoDoPlano[] = [
+    { plano: "Pro", texto: "Pro · R$ 159 · R$ 79 · /month · 120 credits / month · Yearly billing · Billed R$ 948 a year.", avisos: [] },
+  ];
+  const sub = regraDaFerramenta("Submagic");
+
+  it("a frase do BP-03 do ensaio passa (o 79 herda o 'cobrado ... por ano' do 948)", () => {
+    const t = "O plano Pro custa 79 reais por mês, cobrado no valor de R$ 948 por ano.";
+    expect(precosDoTexto(t, sub).map((p) => p.condicoes)).toEqual([["anual"], ["anual"]]);
+    expect(conferirCobranca(t, PRO_SUB, sub).remonta).toEqual([]);
+  });
+
+  it("sem a cobrança anual dita, a regra antiga continua", () => {
+    expect(conferirCobranca("O plano Pro custa 79 reais por mês.", PRO_SUB, sub).remonta).toHaveLength(1);
+    // "cobrado" sem "por ano" depois do total não herda nada
+    expect(precosDoTexto("O plano Pro custa 79 reais por mês, cobrado junto com R$ 948, à vista.", sub)[0].condicoes).toEqual([]);
   });
 });
 

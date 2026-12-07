@@ -191,7 +191,14 @@ export function precosDoTexto(texto: string, regra: RegraDaFerramenta): PrecoNoT
       const proxPlano = mencoes.find((m) => m.i >= pr.fim && m.plano !== plano)?.i ?? frase.length;
       const proxPreco = precos[k + 1]?.i ?? frase.length;
       const depois = frase.slice(pr.fim, Math.min(proxPlano, proxPreco));
-      const condicoes = (Object.keys(CONDICAO_NO_TEXTO) as Condicao[]).filter((c) => CONDICAO_NO_TEXTO[c].test(depois));
+      let condicoes = (Object.keys(CONDICAO_NO_TEXTO) as Condicao[]).filter((c) => CONDICAO_NO_TEXTO[c].test(depois));
+      // T-05 (ensaio de 07/12, BP-03): "custa 79 reais por mês, cobrado no valor
+      // de R$ 948 por ano": o "cobrado ... por ano" do total vale para o preço
+      // mensal que vem antes, na mesma frase e no mesmo plano
+      if (!condicoes.length && /\bcobrad[oa]s?\b/i.test(depois) && precos[k + 1] && proxPreco < proxPlano) {
+        const resto = frase.slice(precos[k + 1].fim, proxPlano);
+        if (CONDICAO_NO_TEXTO.anual.test(resto.split(/[,;]/)[0])) condicoes = ["anual"];
+      }
       out.push({ plano, numero: pr.numero, condicoes, frase: frase.trim() });
     }
   }
