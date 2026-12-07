@@ -17,6 +17,7 @@ import {
   ShieldCheck,
   Radar,
   MessageCircle,
+  Gauge,
 } from 'lucide-react';
 
 export type NavItem = {
@@ -62,5 +63,25 @@ export const NAV_SECTIONS: NavSection[] = [
 // Seção extra para admins (cosmética — a trava real é server-side em /admin).
 export const NAV_SECTION_ADMIN: NavSection = {
   label: 'Interno',
-  items: [{ href: '/admin', label: 'Admin', icon: ShieldCheck }],
+  items: [
+    { href: '/admin', label: 'Admin', icon: ShieldCheck },
+    // P-0010 — painel do dono (só leitura, escopo da conta logada).
+    { href: '/admin/dono', label: 'Painel do dono', icon: Gauge },
+  ],
 };
+
+/**
+ * P-0010 — regra de destaque do menu (sidebar e mobile). O item fica marcado
+ * na própria rota e nas filhas, MENOS quando outro item do menu é mais
+ * específico para a rota atual: em /admin/dono só "Painel do dono" acende,
+ * não "Admin".
+ */
+export function isNavItemActive(
+  pathname: string,
+  href: string,
+  allHrefs: readonly string[],
+): boolean {
+  const casa = (h: string) => pathname === h || pathname.startsWith(`${h}/`);
+  if (!casa(href)) return false;
+  return !allHrefs.some((outro) => outro.length > href.length && outro.startsWith(`${href}/`) && casa(outro));
+}

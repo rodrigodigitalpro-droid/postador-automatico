@@ -18,6 +18,10 @@ export default defineConfig({
       '@': fileURLToPath(new URL('./', import.meta.url)),
     },
   },
+  // P-0010 — o tsconfig do Next usa jsx "preserve"; na suíte, o JSX de uma
+  // página importada por um teste (ex.: a trava do /admin/dono) precisa virar
+  // chamada do runtime automático do React.
+  esbuild: { jsx: 'automatic' },
   test: {
     environment: 'node',
     include: ['lib/**/*.test.ts'],
