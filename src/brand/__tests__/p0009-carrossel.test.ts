@@ -2,6 +2,8 @@
 import { describe, it, expect } from "vitest";
 import {
   CTA_CARROSSEL,
+  fraseNormal,
+  redacaoEmFraseNormal,
   TITULO_L6,
   TITULO_LIMITE,
   lerRedacaoCarrossel,
@@ -107,6 +109,17 @@ describe("montarSequencia (§8.13.3, Demo de uma ferramenta)", () => {
     expect(textoDoLimite("A página não diz o custo por vídeo", "Google Flow")).toBe(
       "A página não diz o custo por vídeo. É o que a página oficial mostra."
     );
+  });
+});
+
+describe("fraseNormal (ID §2: o motor acerta só a caixa)", () => {
+  it("maiúscula no começo e depois de ponto; o nome da ferramenta como ela escreve; o gancho só na 1ª linha", () => {
+    expect(fraseNormal("o opusclip corta vídeos. o uso grátis dá 60 créditos.", "OpusClip")).toBe(
+      "O OpusClip corta vídeos. O uso grátis dá 60 créditos."
+    );
+    const r = redacaoEmFraseNormal(redacao({ gancho: ["opusclip: 60 créditos", "por mês no uso grátis"] }), "OpusClip");
+    expect(r.gancho).toEqual(["OpusClip: 60 créditos", "por mês no uso grátis"]);
+    expect(r.capaTrecho).toBe("60 credits per month"); // o trecho da página nunca muda
   });
 });
 

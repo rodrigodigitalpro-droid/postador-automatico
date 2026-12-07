@@ -145,6 +145,37 @@ export function lerRedacaoCarrossel(raw: string): RedacaoCarrossel | null {
   return r;
 }
 
+/**
+ * ID §2 (frase normal): o Gemini, em modo JSON, às vezes devolve tudo em
+ * minúscula, mesmo depois da reescrita (ensaio de 06/12, BP-04). O motor
+ * acerta só a CAIXA, nunca as palavras: maiúscula no começo e depois de
+ * ponto, e o nome da ferramenta como ela escreve. PURO.
+ */
+export function fraseNormal(texto: string, ferramenta: string | null, comecoMaiusculo = true): string {
+  let s = texto.trim();
+  if (ferramenta) {
+    const re = new RegExp(`\\b${ferramenta.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s*")}\\b`, "gi");
+    s = s.replace(re, ferramenta);
+  }
+  s = s.replace(/([.!?]\s+)([a-záéíóúâêôãõç])/g, (_m, p: string, l: string) => p + l.toUpperCase());
+  if (comecoMaiusculo) s = s.replace(/^([a-záéíóúâêôãõç])/, (l) => l.toUpperCase());
+  return s;
+}
+
+/** A redação com a caixa acertada (as palavras não mudam). PURO. */
+export function redacaoEmFraseNormal(r: RedacaoCarrossel, ferramenta: string | null): RedacaoCarrossel {
+  return {
+    ...r,
+    // o gancho é uma frase quebrada em linhas: só a 1ª linha começa com maiúscula
+    gancho: r.gancho.map((l, i) => fraseNormal(l, ferramenta, i === 0)),
+    oQueE: { titulo: fraseNormal(r.oQueE.titulo, ferramenta), texto: fraseNormal(r.oQueE.texto, ferramenta) },
+    capacidades: r.capacidades.map((c) => ({ ...c, titulo: fraseNormal(c.titulo, ferramenta), texto: fraseNormal(c.texto, ferramenta) })),
+    limite: fraseNormal(r.limite, ferramenta),
+    fecho: fraseNormal(r.fecho, ferramenta),
+    legenda1aLinha: fraseNormal(r.legenda1aLinha, ferramenta),
+  };
+}
+
 /** O texto do slide n−1: o limite e a frase de honestidade da ferramenta. PURO. */
 export function textoDoLimite(limite: string, ferramenta: string | null): string {
   const base = limite.trim().replace(/[.\s]+$/, "") + ".";

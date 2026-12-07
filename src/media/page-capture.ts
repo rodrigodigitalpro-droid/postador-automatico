@@ -56,6 +56,21 @@ export function motivoPaginaInutil(texto: string, status: number | null): string
   return null;
 }
 
+/**
+ * Abre a página: espera o `load` (até 45 s) e depois a rede acalmar por até
+ * 10 s. Página que nunca para de buscar (ensaio de 06/12: elevenlabs.io
+ * passou dos 45 s no `networkidle2`) segue com o que já carregou; o texto
+ * curto ou a página de erro continuam barrados por `motivoPaginaInutil`.
+ */
+async function abrir(
+  page: { goto: (u: string, o: { waitUntil: "load"; timeout: number }) => Promise<{ status(): number } | null>; waitForNetworkIdle: (o: { idleTime: number; timeout: number }) => Promise<unknown> },
+  url: string
+): Promise<{ status(): number } | null> {
+  const resp = await page.goto(url, { waitUntil: "load", timeout: 45_000 });
+  await page.waitForNetworkIdle({ idleTime: 800, timeout: 10_000 }).catch(() => {});
+  return resp;
+}
+
 /** PURO — o trecho está no texto da página (sem caixa, espaços normalizados)? */
 export function trechoNaPagina(trecho: string, textoDaPagina: string): boolean {
   const norm = (s: string) => s.replace(/ /g, " ").replace(/\s+/g, " ").trim().toLowerCase();
@@ -183,7 +198,7 @@ export async function capturarRecortes(
     const page = await browser.newPage();
     await page.setViewport({ width: largura, height: 1400, deviceScaleFactor: densidade });
     await page.setExtraHTTPHeaders({ "Accept-Language": "pt-BR,pt;q=0.9,en;q=0.8" });
-    const resp = await page.goto(url, { waitUntil: "networkidle2", timeout: 45_000 });
+    const resp = await abrir(page, url);
     const status = resp ? resp.status() : null;
     const texto = String(await page.evaluate("document.body ? document.body.innerText : ''"));
     const inutil = motivoPaginaInutil(texto, status);
@@ -261,7 +276,7 @@ export async function capturarPagina(
     const page = await browser.newPage();
     await page.setViewport({ width: 1280, height: 1600, deviceScaleFactor: 1 });
     await page.setExtraHTTPHeaders({ "Accept-Language": "pt-BR,pt;q=0.9,en;q=0.8" });
-    const resp = await page.goto(url, { waitUntil: "networkidle2", timeout: 45_000 });
+    const resp = await abrir(page, url);
     const status = resp ? resp.status() : null;
     // Só leitura do texto visível (nenhuma mudança no DOM). A função roda no
     // navegador; a string evita depender do lib "dom" no typecheck do motor.

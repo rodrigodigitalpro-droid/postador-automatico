@@ -23,6 +23,7 @@ import {
   montarLegendaCarrossel,
   montarSequencia,
   promptCarrosselDemo,
+  redacaoEmFraseNormal,
   textosDaRedacao,
   type RedacaoCarrossel,
   type SlideCarrossel,
@@ -164,6 +165,9 @@ export async function montarCarrosselDemo(input: {
         continue;
       }
       red = limparRedacao(red);
+      const normal = redacaoEmFraseNormal(red, pauta.ferramenta);
+      const caixaAcertada = JSON.stringify(normal) !== JSON.stringify(red);
+      red = normal;
       peca.redacao = red;
       const legenda = montarLegendaCarrossel({ primeiraLinha: red.legenda1aLinha, urls: [url], ferramenta: pauta.ferramenta, fecho: red.fecho });
       peca.legenda = legenda;
@@ -185,6 +189,7 @@ export async function montarCarrosselDemo(input: {
         gancho: red.gancho.join(" "),
         capaTrecho: red.capaTrecho,
       });
+      if (caixaAcertada) confT.marca.push("ID §2: o motor acertou a caixa (maiúscula no começo e o nome da ferramenta)");
       peca.conferenciaTexto = confT;
       if (confT.bloqueia.some((b) => b.startsWith("RB47"))) {
         peca.motivo = `${pauta.id}: ${confT.bloqueia.join("; ")}`;
