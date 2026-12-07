@@ -7,6 +7,7 @@
  * O texto da página oficial lida no dia vai no prompt: o modelo só pode usar
  * número e plano que estejam lá (RB04, RB47).
  */
+import { REGRAS_ANTI_IA_PROMPT } from "./vicios-ia.js";
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { withModelFallback, GEMINI_PRIMARY_MODEL, GEMINI_FALLBACK_MODEL } from "../generation/model-fallback.js";
 import type { Pauta } from "./pautas.js";
@@ -51,6 +52,8 @@ export function promptThreadsDemo(input: {
     "- diga 'segundo a página' ou 'pela página oficial' quando citar o que a ferramenta oferece;",
     "- nunca 'testei', 'não testei', 'usei', 'na minha experiência', 'segredo', promessa de dinheiro, caixa alta de manchete (a frase de honestidade o sistema põe);",
     "- nunca travessão; use ponto ou vírgula;",
+    `- vícios de IA que o robô barra (skills anti-ia, headlines e ganchos do cofre):
+- ${REGRAS_ANTI_IA_PROMPT}`,
     "- nunca peça para comentar uma palavra nem prometa mandar nada por direct;",
     "- o fecho responde 'o que isso muda para o seu conteúdo' em uma frase concreta, sem número novo e sem exagero: nunca 'garante', 'assegura', 'com certeza', 'nunca mais', 'sem limite'; diga o que dá para fazer ('dá para', 'ajuda a').",
     input.motivoReescrita ? `A versão anterior foi recusada por: ${input.motivoReescrita}. Corrija isso.` : "",
@@ -79,8 +82,28 @@ export function lerRedacao(raw: string): Redacao | null {
 
 export type Gerador = (prompt: string) => Promise<string>;
 
-/** O gerador real: Gemini no plano grátis, com o fallback de modelo da casa. */
-export function geradorGemini(apiKey: string | undefined = process.env.GEMINI_API_KEY): Gerador {
+/**
+ * P-0009 (pedido do dono, 06/12): o MODELO da escrita do post é parâmetro.
+ * Ordem: o que o chamador passar; senão PRODUTOR_MODELO_ESCRITA; senão o
+ * modelo principal da casa (GEMINI_MODEL, hoje gemini-2.5-flash). Só modelo
+ * da faixa grátis da API (custo R$ 0): cobrança não se liga aqui.
+ */
+export function modeloDaEscrita(explicito?: string | null): string {
+  const env = process.env.PRODUTOR_MODELO_ESCRITA?.trim();
+  return (explicito?.trim() || env || GEMINI_PRIMARY_MODEL).trim();
+}
+
+/**
+ * O gerador real: Gemini na faixa grátis. `modelo` escolhe o modelo da
+ * escrita; `reserva: null` desliga o modelo reserva (no ensaio lado a lado,
+ * para saber qual modelo escreveu cada texto).
+ */
+export function geradorGemini(
+  apiKey: string | undefined = process.env.GEMINI_API_KEY,
+  opts: { modelo?: string | null; reserva?: string | null } = {}
+): Gerador {
+  const modelo = modeloDaEscrita(opts.modelo);
+  const reserva = opts.reserva === null ? modelo : (opts.reserva ?? GEMINI_FALLBACK_MODEL);
   return async (prompt) => {
     if (!apiKey) throw new Error("GEMINI_API_KEY ausente");
     return withModelFallback(async (modelName) => {
@@ -92,6 +115,6 @@ export function geradorGemini(apiKey: string | undefined = process.env.GEMINI_AP
       return res.response.text();
       // Tolera a sobrecarga do Gemini (503) trocando para o modelo reserva,
       // como o caminho do radar (Fase 14, 2a).
-    }, GEMINI_PRIMARY_MODEL, GEMINI_FALLBACK_MODEL, { overload: true });
+    }, modelo, reserva, { overload: true });
   };
 }

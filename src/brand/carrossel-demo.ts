@@ -14,6 +14,7 @@
  * pauta troca (quem decide é o orquestrador; aqui, `montarSequencia` devolve
  * `capaSemCaptura`).
  */
+import { REGRAS_ANTI_IA_PROMPT } from "./vicios-ia.js";
 import type { Pauta } from "./pautas.js";
 import type { Recorte } from "../media/page-capture.js";
 import { FECHO_PREFIXO, honestidadeDemo } from "./legenda.js";
@@ -113,6 +114,8 @@ export function promptCarrosselDemo(input: {
     `- fale só de ${ferramenta}; não cite outra ferramenta;`,
     "- nunca 'testei', 'não testei', 'usei', 'na minha experiência', 'segredo', promessa de dinheiro, 'garante', 'assegura', 'com certeza', 'nunca mais', 'sem limite';",
     "- nunca travessão; use ponto ou vírgula; nunca peça para comentar uma palavra nem prometa mandar nada por direct;",
+    `- vícios de IA que o robô barra (skills anti-ia, headlines e ganchos do cofre):
+- ${REGRAS_ANTI_IA_PROMPT}`,
     input.motivoReescrita ? `A versão anterior foi recusada por: ${input.motivoReescrita}. Corrija isso, encurtando o que for preciso.` : "",
     'Responda SÓ com JSON: {"gancho": ["...", "..."], "capa_trecho": "...", "o_que_e": {"titulo": "...", "texto": "..."}, "capacidades": [{"plano": "...", "titulo": "...", "trecho": "...", "texto": "..."}], "limite": "...", "fecho": "...", "legenda_1a_linha": "..."}',
   ]

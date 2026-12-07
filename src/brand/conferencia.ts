@@ -21,6 +21,7 @@ import { detectHardSlopInText } from "../generation/anti-slop-guard.js";
 import { FONTES_DA_FERRAMENTA, ehFerramentaDoDono, fonteDaFerramenta } from "./pautas.js";
 import { linhaDaFerramenta, mesmoPlano, planoEhGratis, type RegraDaFerramenta } from "./ferramentas.js";
 import type { Recorte } from "../media/page-capture.js";
+import { ganchoSemEspecificidade, viciosDeIA } from "./vicios-ia.js";
 
 export interface ResultadoConferencia {
   bloqueia: string[];
@@ -223,6 +224,13 @@ export function conferirTextoCarrossel(input: {
       r.remonta.push(`título sem conteúdo ("${f}"); depois do plano, diga o item`);
     }
   }
+  // skills do cofre (anti-ia, headlines, ganchos): o que é verificável por código
+  const vicios = viciosDeIA(t.split("\n").filter(Boolean));
+  r.remonta.push(...vicios.remonta);
+  r.marca.push(...vicios.marca);
+  if (input.gancho && input.capaTrecho !== undefined && ganchoSemEspecificidade(input.gancho, input.capaTrecho)) {
+    r.remonta.push("gancho sem número: o trecho da capa tem número, e o gancho tem de dizer (especificidade)");
+  }
   // volta 2: a 2ª resposta do Gemini veio sem acento ("pagina", "creditos")
   const semAcento = palavrasSemAcento(t);
   if (semAcento.length) r.remonta.push(`texto sem acento (${semAcento.join(", ")}); escreva com os acentos do português`);
@@ -399,6 +407,10 @@ export function conferirThreadsDemo(input: {
   else if (perguntaSemFato(input.corpo)) {
     r.remonta.push("RB45: o corpo é só uma pergunta; antes dela, diga o fato concreto da página (número, limite ou o que a ferramenta faz)");
   }
+  // skills do cofre (anti-ia): o que é verificável por código, no que a IA escreveu
+  const viciosT = viciosDeIA([input.corpo, input.resposta ?? "", blocos.find((l) => l.startsWith(FECHO_PREFIXO)) ?? ""].filter(Boolean));
+  r.remonta.push(...viciosT.remonta);
+  r.marca.push(...viciosT.marca);
   const milhar = milharForaDaRegra(textoIA);
   if (milhar.length) r.remonta.push(`número com milhar fora da regra (${milhar.join(", ")}); escreva "10 mil", nunca "10k" nem "10.000"`);
   if (/\b[Cc]omenta\s+[A-ZÁÉÍÓÚÂÊÔÃÕÇ]{3,}/.test(p)) r.remonta.push("§11.3.1: convite com a trava fechada");

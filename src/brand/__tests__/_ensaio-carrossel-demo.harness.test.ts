@@ -48,13 +48,20 @@ it(
     const bloco = JSON.parse(JSON.stringify(PARAMETROS_MARCA_INICIAIS));
     bloco.produtor.carrossel.demo = "ensaio";
     const params = lerParametrosMarca(bloco).params!;
-    const gerar = geradorGemini(chaveLocal());
     const avatarPng = await readFile(AVATAR_DO_CHIP);
     const filtro = (process.env.ENSAIO_PAUTAS ?? "BP-04,BP-05,BP-07").split(",").map((s) => s.trim()).filter(Boolean);
     const pautas = PAUTAS_CARROSSEL_ETAPA_2.filter((p) => filtro.includes(p.id));
     // a reserva da troca de pauta (volta 2): as pautas de carrossel fora do filtro,
     // marcadas como já usadas para o robô tentar a da vez primeiro
     const reservas = PAUTAS_CARROSSEL_ETAPA_2.filter((p) => !filtro.includes(p.id)).map((p) => ({ ...p, usadaEm: new Date("2026-11-30T12:00:00Z") }));
+    // pedido do dono (06/12): o modelo da escrita lado a lado (ENSAIO_MODELOS="a,b");
+    // com 2 modelos, sem modelo reserva, para saber quem escreveu cada texto
+    const modelos = (process.env.ENSAIO_MODELOS ?? "").split(",").map((m) => m.trim()).filter(Boolean);
+    const lista = modelos.length ? modelos : [""];
+    const comparacao: string[] = ["| modelo | vaga | pauta que saiu | saiu? | chamadas ao Gemini | reescritas | o que pediu reescrita / bloqueou | marcas [HIPÓTESE] | trocas |", "|---|---|---|---|---|---|---|---|---|"];
+    for (const modelo of lista) {
+    const sufixo = modelo ? `-${modelo}` : "";
+    const gerar = geradorGemini(chaveLocal(), { modelo: modelo || undefined, reserva: modelos.length > 1 ? null : undefined });
     const usadas: string[] = [];
     const linhas: Record<string, unknown>[] = [];
 
@@ -69,7 +76,7 @@ it(
             capturarPagina(url, {
               fontesOficiais: params.fontes_oficiais,
               destino: { tipo: "pasta", caminho: dirMidia },
-              nomeArquivo: `rodada${rodada}-${p.id}-pagina.png`,
+              nomeArquivo: `rodada${rodada}${sufixo}-${p.id}-pagina.png`,
               // a mesma largura dos recortes: o Gemini só lê o que o recorte consegue mostrar
               larguraCss: LARGURA_DO_RECORTE,
             }),
@@ -77,21 +84,24 @@ it(
             capturarRecortes(url, trechos, {
               fontesOficiais: params.fontes_oficiais,
               destino: { tipo: "pasta", caminho: dirMidia },
-              prefixoArquivo: `rodada${rodada}-${p.id}-v${v}-recorte`,
+              prefixoArquivo: `rodada${rodada}${sufixo}-${p.id}-v${v}-recorte`,
               planos: regraDaFerramenta(p.ferramenta).planos,
             }),
           renderizar: (slides, p, v) =>
             renderizarCarrossel(slides, {
               avatarPng,
               destino: { tipo: "pasta", caminho: dirSlides },
-              prefixoArquivo: `rodada${rodada}-${p.id}-v${v}`,
+              prefixoArquivo: `rodada${rodada}${sufixo}-${p.id}-v${v}`,
             }),
           gerar,
         },
       });
       const duracaoMs = Date.now() - inicio;
       if (peca.pauta && !peca.bloqueado) usadas.push(peca.pauta.id);
+      const motivosReescrita = (peca.respostas.length > 1 ? [peca.conferenciaTexto?.remonta ?? [], peca.conferenciaImagem?.bloqueia ?? []].flat() : []).concat(peca.bloqueado && peca.motivo ? [peca.motivo] : []);
+      comparacao.push(`| ${modelo || "(padrão)"} | ${pauta.id} | ${peca.pauta?.id ?? "-"} | ${peca.bloqueado ? "não" : peca.marcado ? "sim, marcado" : "sim"} | ${peca.geminiChamadas} | ${Math.max(0, peca.geminiChamadas - peca.tentativas.length)} | ${motivosReescrita.join("; ").replace(/\|/g, "/").slice(0, 300) || "-"} | ${(peca.conferenciaImagem?.hipotese ?? []).length} | ${peca.trocas.join("; ").replace(/\|/g, "/").slice(0, 160) || "-"} |`);
       const linha = {
+        modelo: modelo || "(padrão)",
         socialAccountId: "ensaio-dono",
         etapa: 2,
         rede: "instagram",
@@ -159,10 +169,12 @@ it(
         }
         md.push("");
       }
-      await writeFile(join(dirMidia, `rodada${rodada}-${peca.pauta?.id}-relatorio.md`), md.join("\n"));
+      await writeFile(join(dirMidia, `rodada${rodada}${sufixo}-${peca.pauta?.id}-relatorio.md`), md.join("\n"));
       console.log(`\n=== rodada ${rodada} · vaga ${pauta.id} → ${peca.tentativas.join(" → ")} · ${peca.pauta?.id} · bloqueado=${peca.bloqueado} · marcado=${peca.marcado} · ${peca.motivo ?? "ok"}`);
     }
-    await writeFile(join(dirMidia, `rodada${rodada}-ensaio_produtor-carrossel.json`), JSON.stringify(linhas, null, 2));
+    await writeFile(join(dirMidia, `rodada${rodada}${sufixo}-ensaio_produtor-carrossel.json`), JSON.stringify(linhas, null, 2));
+    }
+    if (modelos.length > 1) await writeFile(join(dirMidia, `rodada${rodada}-comparacao-modelos.md`), comparacao.join("\n") + "\n");
   },
   1_200_000
 );
