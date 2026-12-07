@@ -95,6 +95,8 @@ export function conferirSlide(s: RelatorioSlide, total: number): ResultadoImagem
     if (pe.length && Math.max(...pe.map((e) => e.y1)) - Math.min(...pe.map((e) => e.y0)) > 120 + TOL) {
       r.bloqueia.push(`F01 ${p}: pé do cartão com mais de 120 px`);
     }
+    // volta 2 do Revisor: nenhuma linha de texto cortada pela borda do recorte
+    if (c.textoPartido && c.textoPartido > 0) r.bloqueia.push(`F01 ${p}: o recorte corta ${c.textoPartido} linha(s) de texto na borda`);
     // o texto da captura também respeita o mínimo de 20 px (ID §4)
     if (c.menorCss && c.escala && c.densidade) {
       const arte = c.menorCss * c.densidade * c.escala;
@@ -106,7 +108,13 @@ export function conferirSlide(s: RelatorioSlide, total: number): ResultadoImagem
     for (const e of textos) if (cruza(e, cap)) r.bloqueia.push(`G14 ${p}: ${e.k} por cima da captura`);
   }
   for (const sub of els.filter((e) => e.k === "sublinhado")) {
-    if (!sub.alvo) continue;
+    if (!sub.alvo) {
+      r.bloqueia.push(`F03 ${p}: sublinhado sem a caixa do trecho`);
+      continue;
+    }
+    if (!capturas.some((cap) => sub.x0 >= cap.x0 - TOL && sub.x1 <= cap.x1 + TOL && sub.y0 >= cap.y0 - TOL && sub.y1 <= cap.y1 + TOL)) {
+      r.bloqueia.push(`F03 ${p}: sublinhado fora da captura`);
+    }
     const [ax0, ay, ax1] = sub.alvo;
     const desvio = Math.max(Math.abs(sub.x0 - ax0), Math.abs(sub.x1 - ax1), Math.abs(sub.y0 - ay));
     if (desvio > TOL) r.bloqueia.push(`F03 ${p}: sublinhado ${desvio.toFixed(1)} px fora da caixa do trecho`);
@@ -121,6 +129,8 @@ export function conferirSlide(s: RelatorioSlide, total: number): ResultadoImagem
     else {
       if (g.linhas > 4) r.bloqueia.push(`ID §4 ${p}: gancho com ${g.linhas} linhas (máximo 4)`);
       if (g.linhas < 2) r.hipotese.push(`C01 ${p}: gancho com ${g.linhas} linha (padrão 2 a 3)`);
+      // volta 2 do Revisor: 4 linhas é o teto; o motor reescreve 1 vez e, se ficar, sai marcado
+      if (g.linhas === 4) r.hipotese.push(`C01 ${p}: gancho com 4 linhas (padrão 2 a 3); encurte o gancho`);
       if (Math.abs(g.y1 - 1190) > TOL) r.bloqueia.push(`§8.13.4 ${p}: a base do gancho não está em 1190 (${g.y1})`);
       if (g.y0 < 822 - TOL) r.hipotese.push(`C01 ${p}: topo do gancho acima de 822 (${g.y0})`);
       const linhas = g.texto.split(/\n/).map((l) => l.trim()).filter(Boolean);

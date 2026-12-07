@@ -33,9 +33,9 @@ function redacao(over: Partial<RedacaoCarrossel> = {}): RedacaoCarrossel {
     capaTrecho: "60 credits per month",
     oQueE: { titulo: "O que é o OpusClip", texto: "O OpusClip transforma um vídeo longo em cortes. O uso grátis dá 60 créditos por mês e o Starter custa 15 dólares." },
     capacidades: [
-      { titulo: "Cortes em 1080p", trecho: "Up to 1080p rendered clips", texto: "Os cortes saem em até 1080p." },
-      { titulo: "Os cortes expiram", trecho: "Expires after 3 days", texto: "No uso grátis, os cortes expiram em 3 dias." },
-      { titulo: "Legendas animadas", trecho: "AI animated captions in 20+ languages", texto: "Legendas animadas em mais de 20 línguas." },
+      { titulo: "Cortes em 1080p", trecho: "Up to 1080p rendered clips", texto: "Os cortes saem em até 1080p.", plano: "Free" },
+      { titulo: "Os cortes expiram", trecho: "Expires after 3 days", texto: "No uso grátis, os cortes expiram em 3 dias.", plano: "Free" },
+      { titulo: "No Starter: legendas animadas", trecho: "AI animated captions in 20+ languages", texto: "Legendas animadas em mais de 20 línguas.", plano: "Starter" },
     ],
     limite: "A página não diz quantos minutos de vídeo cada crédito processa",
     fecho: "Dá para testar cortes de um vídeo longo antes de pagar.",
@@ -98,7 +98,7 @@ describe("montarSequencia (§8.13.3, Demo de uma ferramenta)", () => {
   });
 
   it("com #publi, sem selo de deslize (C05); no máximo 5 capacidades (faixa 6 a 9)", () => {
-    const caps = Array.from({ length: 7 }, (_, i) => ({ titulo: `Item ${i}`, trecho: `t${i}`, texto: "x" }));
+    const caps = Array.from({ length: 7 }, (_, i) => ({ titulo: `Item ${i}`, trecho: `t${i}`, texto: "x", plano: "" }));
     const r = redacao({ capacidades: caps });
     const out = montarSequencia({ redacao: r, ferramenta: "OpusClip", recortes: mapaDe(r), publi: true });
     expect(out.slides.length).toBe(9);
@@ -140,7 +140,7 @@ describe("lerRedacaoCarrossel", () => {
   });
 
   it("o prompt leva a página, a regra do milhar e o trecho letra por letra", () => {
-    const p = promptCarrosselDemo({ pauta: PAUTAS_CARROSSEL_ETAPA_2[0], textoDaPagina: PAGINA, urlFonte: "https://www.opus.pro/pricing" });
+    const p = promptCarrosselDemo({ pauta: PAUTAS_CARROSSEL_ETAPA_2.find((x) => x.id === "BP-04")!, textoDaPagina: PAGINA, urlFonte: "https://www.opus.pro/pricing" });
     expect(p).toContain("60 credits per month");
     expect(p).toContain("'10 mil'");
     expect(p).toContain("LETRA POR LETRA");
@@ -386,12 +386,10 @@ describe("brand-carousel (puro)", () => {
     expect(html).toContain('data-captura-url="https://www.opus.pro/pt-br/pricing"');
     expect(html).toContain('data-captura-em="2026-12-06T23:00:00.000Z"');
     // largura útil 852, bitmap 1170×900 → escala = min(1, 852/1170, …)
-    const m = html.match(/data-alvo="([\d.]+),([\d.]+),([\d.]+)" style="position:absolute;left:([\d.]+)px;top:([\d.]+)px;width:([\d.]+)px/);
-    expect(m).not.toBeNull();
-    const [, ax0, ay, ax1, l, t, w] = m!.map(Number);
-    expect(l).toBeCloseTo(ax0, 1);
-    expect(t).toBeCloseTo(ay, 1);
-    expect(l + w).toBeCloseTo(ax1, 1);
+    // a caixa do trecho vai em fração; a conferência mede a posição de volta pela imagem
+    expect(html).toContain('data-caixa="0.2,0.45,0.7"');
+    // a imagem tem o tamanho de conteúdo exato (o filete fica fora: content-box)
+    expect(html).toContain("box-sizing:content-box;width:852px");
     expect(html).toContain("height:6px;background:#1E6B3E");
     expect(html).not.toMatch(/#A6F25C/i); // nada de Claro (cantos) no cartão
   });
@@ -421,7 +419,7 @@ describe("rótulo de IA (RB53, RB55t)", () => {
 
 describe("pautas da etapa 2", () => {
   it("BP-04, BP-05 e BP-07 em carrossel; sem BP-02 e BP-08; a carga do deploy 1 não muda", () => {
-    expect(PAUTAS_CARROSSEL_ETAPA_2.map((p) => p.id)).toEqual(["BP-04", "BP-05", "BP-07"]);
+    expect(PAUTAS_CARROSSEL_ETAPA_2.map((p) => p.id)).toEqual(["BP-03", "BP-04", "BP-05", "BP-06", "BP-07"]);
     expect(PAUTAS_CARROSSEL_ETAPA_2.every((p) => p.formatos.includes("carrossel"))).toBe(true);
     expect(PAUTAS_ETAPA_1.find((p) => p.id === "BP-05")!.formatos).not.toContain("carrossel");
   });
@@ -438,7 +436,7 @@ describe("montarCarrosselDemo (dependências falsas)", () => {
     b.produtor.carrossel.demo = "ensaio";
     return lerParametrosMarca(b).params!;
   })();
-  const pauta: Pauta = PAUTAS_CARROSSEL_ETAPA_2[0];
+  const pauta: Pauta = PAUTAS_CARROSSEL_ETAPA_2.find((p) => p.id === "BP-04")!;
 
   function deps(over: Partial<DepsCarrossel> = {}, respostas: RedacaoCarrossel[] = [redacao()]): DepsCarrossel & { chamadas: number } {
     let i = 0;
@@ -483,8 +481,8 @@ describe("montarCarrosselDemo (dependências falsas)", () => {
     });
     const peca = await montarCarrosselDemo({ params, pautas: [pauta], deps: d });
     expect(peca.bloqueado).toBe(true);
-    // o motivo guarda a causa (a capa sem captura), não só "sem outra pauta"
-    expect(peca.motivo).toContain("capa sem captura");
+    // o motivo guarda a causa (os recortes cobertos), não só "sem outra pauta"
+    expect(peca.motivo).toContain("coberto por outra camada");
     expect(peca.slides).toEqual([]);
     expect(peca.tentativas).toEqual(["BP-04"]);
   });
@@ -513,7 +511,8 @@ describe("montarCarrosselDemo (dependências falsas)", () => {
 
   it("RB47: número fora da página troca de pauta", async () => {
     const d = deps({}, [redacao({ oQueE: { titulo: "O que é o OpusClip", texto: "O uso grátis dá 999 créditos." } })]);
-    const peca = await montarCarrosselDemo({ params, pautas: [pauta, PAUTAS_CARROSSEL_ETAPA_2[1]], deps: d });
+    const bp05 = PAUTAS_CARROSSEL_ETAPA_2.find((p) => p.id === "BP-05")!;
+    const peca = await montarCarrosselDemo({ params, pautas: [pauta, bp05], deps: d });
     expect(peca.tentativas).toEqual(["BP-04", "BP-05"]);
   });
 });

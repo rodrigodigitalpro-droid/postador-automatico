@@ -19,6 +19,8 @@ import {
 import { LINHA_FINAL_DA_MARCA } from "../media/tweet-reel-caption.js";
 import { detectHardSlopInText } from "../generation/anti-slop-guard.js";
 import { FONTES_DA_FERRAMENTA, ehFerramentaDoDono, fonteDaFerramenta } from "./pautas.js";
+import { linhaDaFerramenta, mesmoPlano, planoEhGratis, type RegraDaFerramenta } from "./ferramentas.js";
+import type { Recorte } from "../media/page-capture.js";
 
 export interface ResultadoConferencia {
   bloqueia: string[];
@@ -90,7 +92,11 @@ const NOMES_DA_FERRAMENTA: Record<string, RegExp> = {
 export function milharForaDaRegra(texto: string): string[] {
   const semUrl = texto.replace(/https?:\/\/\S+/gi, " ");
   const out: string[] = [];
-  for (const m of semUrl.matchAll(/\b\d+(?:[.,]\d+)?\s?[kK]\b/g)) out.push(m[0]);
+  for (const m of semUrl.matchAll(/\b\d+(?:[.,]\d+)?\s?[kK]\b/g)) {
+    // "2K", "4K", "8K" é resolução de vídeo, não milhar (ensaio de 06/12, Submagic)
+    if (/^[2468]K$/.test(m[0])) continue;
+    out.push(m[0]);
+  }
   for (const m of semUrl.matchAll(/\b\d{1,3}(?:[.,]000)+\b/g)) out.push(m[0]);
   for (const m of semUrl.matchAll(/\b\d{4,}\b/g)) {
     if (Number(m[0]) % 1000 === 0) out.push(m[0]);
@@ -139,6 +145,8 @@ export function conferirTextoCarrossel(input: {
   cta: string;
   ctaDoSlide: string;
   trechoNaPagina: (trecho: string, pagina: string) => boolean;
+  /** os títulos dos L3 (precisam de conteúdo depois do "No <plano>:") */
+  titulos?: readonly string[];
   /** as frases que abrem cada campo (devem começar com maiúscula) */
   frases?: readonly string[];
   /** os números do gancho têm de estar no trecho da capa (a prova do resultado) */
@@ -195,6 +203,19 @@ export function conferirTextoCarrossel(input: {
     const minusc = input.frases.filter((f) => /^[a-záéíóúâêôãõç]/.test(f.trim()));
     if (minusc.length) r.remonta.push(`frase começando com minúscula (${minusc.map((f) => `"${f.slice(0, 30)}"`).join(", ")}); frase normal, com maiúscula no começo`);
   }
+  // volta 2 do Revisor: o gancho diz um fato que existe, com as palavras certas
+  const g = input.gancho ?? "";
+  if (/\b(transform\w*|vir[ae]\w*|convert\w*)\b[^.?!]*\bem \d[\d.,]*\s*(mil\s+)?cr[eé]ditos/i.test(g)) {
+    r.remonta.push("gancho: o vídeo não vira crédito; diga o fato da página (ex.: '60 créditos por mês no grátis')");
+  }
+  if (/\b(sem|com|para|de) comercial\b/i.test(t)) r.remonta.push("escreva 'uso comercial', nunca 'comercial' sozinho");
+  for (const f of input.titulos ?? []) {
+    if (/^no [^:]+:\s*$/i.test(f.trim()) || f.replace(/^no [^:]+:/i, "").trim().split(/\s+/).filter(Boolean).length < 1) {
+      r.remonta.push(`título sem conteúdo ("${f}"); depois do plano, diga o item`);
+    }
+  }
+  const repetidas = palavrasRepetidas(t);
+  if (repetidas.length) r.remonta.push(`palavra repetida na mesma frase (${repetidas.join(", ")}); reescreva sem repetir`);
   if (ferramenta) {
     const re = new RegExp(ferramenta.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s*"), "gi");
     const erradas = [...t.matchAll(re)].map((m) => m[0]).filter((m) => m !== ferramenta);
@@ -205,6 +226,81 @@ export function conferirTextoCarrossel(input: {
 
 const EXTENSO =
   /\b(?:duas|dois|tr[eê]s|quatro|cinco|seis|sete|oito|nove|dez|onze|doze|treze|quatorze|catorze|quinze|dezesseis|dezessete|dezoito|dezenove|vinte|trinta|quarenta|cinquenta|sessenta|setenta|oitenta|noventa|cem|cento|duzent[oa]s|trezent[oa]s|quinhent[oa]s)\b/gi;
+
+/**
+ * Volta 2 do Revisor ("exatamente quantas palavras exatas"): duas palavras
+ * com a mesma raiz (5 letras) a até 4 palavras uma da outra. PURO.
+ */
+export function palavrasRepetidas(texto: string): string[] {
+  const out = new Set<string>();
+  for (const frase of texto.split(/[.!?\n]+/)) {
+    const ws = frase.toLowerCase().match(/[a-záéíóúâêôãõç]{5,}/g) ?? [];
+    for (let i = 0; i < ws.length; i++) {
+      for (let j = i + 1; j <= i + 4 && j < ws.length; j++) {
+        // mesma raiz, palavras diferentes ("exatamente ... exatas"); a mesma palavra repetida não conta
+        if (ws[i] !== ws[j] && ws[i].slice(0, 5) === ws[j].slice(0, 5)) out.add(`${ws[i]} ... ${ws[j]}`);
+      }
+    }
+  }
+  return [...out];
+}
+
+/**
+ * Volta 2 do Revisor: a conferência lê o CONTEXTO de cada recorte (a linha
+ * da tabela, o plano), não só o número na página. PURO.
+ *   - página de vários produtos (`nomeNaLinha`): todo recorte tem de estar
+ *     numa linha que diz o nome da ferramenta; o L3 fora dela é recusado (vira
+ *     L1); a capa fora dela remonta;
+ *   - a linha da ferramenta na tabela: se a coluna do uso grátis tem ✗, o
+ *     texto tem de dizer que o grátis NÃO tem, e a capa tem de mostrar essa linha;
+ *   - o plano de cada recorte: o item tem de ser do plano que o texto diz.
+ */
+export function conferirRecortesCarrossel(input: {
+  gancho: string;
+  textoIA: string;
+  capaTrecho: string;
+  capacidades: ReadonlyArray<{ trecho: string; plano: string; titulo: string }>;
+  recortes: ReadonlyMap<string, Recorte>;
+  tabelas: readonly string[][][];
+  regra: RegraDaFerramenta;
+}): ResultadoConferencia & { recusados: string[] } {
+  const r = { bloqueia: [] as string[], remonta: [] as string[], marca: [] as string[], recusados: [] as string[] };
+  const nomes = input.regra.nomeNaLinha;
+  const temNome = (rec: Recorte) => {
+    const c = rec.contexto;
+    const alvo = `${(c?.linha ?? []).join(" ")} ${c?.bloco ?? ""}`.toLowerCase();
+    return (nomes ?? []).some((n) => alvo.includes(n.toLowerCase()));
+  };
+  const capa = input.recortes.get(input.capaTrecho);
+  if (nomes && capa && !temNome(capa)) r.remonta.push(`a capa não está na linha de ${nomes.join(" ou ")} (é de outro produto da página)`);
+  for (const c of input.capacidades) {
+    const rec = input.recortes.get(c.trecho);
+    if (!rec) continue;
+    if (nomes && !temNome(rec)) {
+      r.recusados.push(c.trecho);
+      r.remonta.push(`o recorte "${c.trecho}" não é de ${nomes.join(" ou ")} (é de outro produto da página)`);
+      continue;
+    }
+    const planoDoRecorte = rec.contexto?.plano ?? null;
+    if (planoDoRecorte && c.plano && !mesmoPlano(planoDoRecorte, c.plano, input.regra)) {
+      r.remonta.push(`o recorte "${c.trecho}" é do plano ${planoDoRecorte}, não do ${c.plano}; diga o plano certo no título`);
+    }
+    if (planoDoRecorte && !planoEhGratis(planoDoRecorte, input.regra)) r.marca.push(`L3 "${c.trecho}": plano ${planoDoRecorte}`);
+  }
+  if (capa?.contexto?.plano && !planoEhGratis(capa.contexto.plano, input.regra) && !input.gancho.toLowerCase().includes(capa.contexto.plano.toLowerCase())) {
+    r.remonta.push(`a capa mostra o plano ${capa.contexto.plano}: o gancho tem de dizer de que plano é, ou a capa tem de ser do uso grátis`);
+  }
+  const lf = linhaDaFerramenta(input.tabelas, input.regra);
+  if (lf && lf.gratis === "✗") {
+    if (!/\b(n[aã]o|fora|s[oó] (n[oa]s? )?(planos? )?pagos?)\b/i.test(`${input.gancho}\n${input.textoIA}`)) {
+      r.remonta.push(`a tabela mostra ✗ para "${lf.linha[0]}" no uso grátis: o texto tem de dizer que o grátis não tem`);
+    }
+    if (capa && !(capa.contexto?.linha?.[0] ?? "").toLowerCase().includes((lf.linha[0] ?? "").toLowerCase())) {
+      r.remonta.push(`a capa tem de provar a linha "${lf.linha[0]}" da tabela (o capa_trecho é o texto dessa célula)`);
+    }
+  }
+  return r;
+}
 
 /** ID §2 — número por extenso no texto ("sessenta créditos"). PURO. */
 export function numerosPorExtenso(texto: string): string[] {

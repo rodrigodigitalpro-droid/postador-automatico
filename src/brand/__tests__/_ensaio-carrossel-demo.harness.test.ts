@@ -19,9 +19,10 @@ import { join } from "node:path";
 import { PARAMETROS_MARCA_INICIAIS, lerParametrosMarca } from "../parametros-marca.js";
 import { PAUTAS_CARROSSEL_ETAPA_2 } from "../pautas.js";
 import { montarCarrosselDemo } from "../produtor-carrossel.js";
-import { capturarPagina, capturarRecortes } from "../../media/page-capture.js";
+import { capturarPagina, capturarRecortes, LARGURA_DO_RECORTE } from "../../media/page-capture.js";
 import { renderizarCarrossel, AREA_SEGURA, AVATAR_DO_CHIP, type ElementoRelatorio } from "../../media/brand-carousel.js";
 import { geradorGemini } from "../redacao.js";
+import { regraDaFerramenta } from "../ferramentas.js";
 
 function chaveLocal(): string | undefined {
   if (process.env.GEMINI_API_KEY) return process.env.GEMINI_API_KEY;
@@ -49,27 +50,35 @@ it(
     const params = lerParametrosMarca(bloco).params!;
     const gerar = geradorGemini(chaveLocal());
     const avatarPng = await readFile(AVATAR_DO_CHIP);
-    const filtro = (process.env.ENSAIO_PAUTAS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
-    const pautas = PAUTAS_CARROSSEL_ETAPA_2.filter((p) => !filtro.length || filtro.includes(p.id));
+    const filtro = (process.env.ENSAIO_PAUTAS ?? "BP-04,BP-05,BP-07").split(",").map((s) => s.trim()).filter(Boolean);
+    const pautas = PAUTAS_CARROSSEL_ETAPA_2.filter((p) => filtro.includes(p.id));
+    // a reserva da troca de pauta (volta 2): as pautas de carrossel fora do filtro,
+    // marcadas como já usadas para o robô tentar a da vez primeiro
+    const reservas = PAUTAS_CARROSSEL_ETAPA_2.filter((p) => !filtro.includes(p.id)).map((p) => ({ ...p, usadaEm: new Date("2026-11-30T12:00:00Z") }));
+    const usadas: string[] = [];
     const linhas: Record<string, unknown>[] = [];
 
     for (const pauta of pautas) {
       const inicio = Date.now();
       const peca = await montarCarrosselDemo({
         params,
-        pautas: [pauta],
+        pautas: [pauta, ...reservas],
+        excluir: usadas,
         deps: {
           capturar: (url, p) =>
             capturarPagina(url, {
               fontesOficiais: params.fontes_oficiais,
               destino: { tipo: "pasta", caminho: dirMidia },
               nomeArquivo: `rodada${rodada}-${p.id}-pagina.png`,
+              // a mesma largura dos recortes: o Gemini só lê o que o recorte consegue mostrar
+              larguraCss: LARGURA_DO_RECORTE,
             }),
           recortar: (url, trechos, p, v) =>
             capturarRecortes(url, trechos, {
               fontesOficiais: params.fontes_oficiais,
               destino: { tipo: "pasta", caminho: dirMidia },
               prefixoArquivo: `rodada${rodada}-${p.id}-v${v}-recorte`,
+              planos: regraDaFerramenta(p.ferramenta).planos,
             }),
           renderizar: (slides, p, v) =>
             renderizarCarrossel(slides, {
@@ -81,6 +90,7 @@ it(
         },
       });
       const duracaoMs = Date.now() - inicio;
+      if (peca.pauta && !peca.bloqueado) usadas.push(peca.pauta.id);
       const linha = {
         socialAccountId: "ensaio-dono",
         etapa: 2,
@@ -109,6 +119,7 @@ it(
         },
         conferencia: { texto: peca.conferenciaTexto, imagem: peca.conferenciaImagem, tentativas: peca.tentativas, marcado: peca.marcado },
         respostasGemini: peca.respostas,
+        trocas: peca.trocas,
         bloqueado: peca.bloqueado,
         motivo: peca.motivo,
         geminiChamadas: peca.geminiChamadas,
@@ -120,6 +131,8 @@ it(
       const md: string[] = [
         `# ${peca.pauta?.id} · rodada ${rodada} · carrossel Demo (ensaio)`,
         "",
+        `- vaga começou pela ${pauta.id}; pautas tentadas: ${peca.tentativas.join(" → ")}`,
+        ...peca.trocas.map((t) => `- troca de pauta: ${t}`),
         `- bloqueado: ${peca.bloqueado} · marcado: ${peca.marcado} · motivo: ${peca.motivo ?? "-"}`,
         `- fonte: ${peca.urlFonte} · página lida em ${peca.captura?.capturaEm ?? "-"}`,
         `- chamadas ao Gemini: ${peca.geminiChamadas} · duração: ${Math.round(duracaoMs / 1000)} s`,
@@ -136,18 +149,18 @@ it(
       for (const r of peca.relatorios) {
         md.push(`## Slide ${r.indice} · ${r.layout} · ${r.arquivo}`, "");
         md.push(`fontes carregadas: ${r.fontesCarregadas.join(", ")} · cor fora do lugar: Claro ${r.corForaDoLugar.claro} px, Âmbar ${r.corForaDoLugar.ambar} px`, "");
-        md.push("| elemento | caixa (x0,y0 a x1,y1) | fonte | peso | tamanho | área segura | captura_url | captura_em | texto |");
-        md.push("|---|---|---|---|---|---|---|---|---|");
+        md.push("| elemento | caixa (x0,y0 a x1,y1) | fonte | peso | tamanho | área segura | captura_url | captura_em | plano / texto partido / sublinhado | texto |");
+        md.push("|---|---|---|---|---|---|---|---|---|---|");
         for (const e of r.elementos) {
           if (["chip-avatar"].includes(e.k)) continue;
           md.push(
-            `| ${e.k} | ${e.x0},${e.y0} a ${e.x1},${e.y1} | ${e.fonte.split(",")[0]} | ${e.peso}${e.estilo === "italic" ? " itálico" : ""} | ${e.tamanhoPx} px | ${naArea(e) ? "sim" : "NÃO"} | ${e.capturaUrl ?? ""} | ${e.capturaEm ?? ""} | ${e.texto.replace(/\n/g, " / ").replace(/\|/g, "/").slice(0, 90)} |`
+            `| ${e.k} | ${e.x0},${e.y0} a ${e.x1},${e.y1} | ${e.fonte.split(",")[0]} | ${e.peso}${e.estilo === "italic" ? " itálico" : ""} | ${e.tamanhoPx} px | ${naArea(e) ? "sim" : "NÃO"} | ${e.capturaUrl ?? ""} | ${e.capturaEm ?? ""} | ${e.k === "cartao" ? `plano ${e.plano ?? "-"} · partido ${e.textoPartido ?? "-"}` : e.k === "sublinhado" && e.alvo ? `desvio ${Math.max(Math.abs(e.x0 - e.alvo[0]), Math.abs(e.x1 - e.alvo[2]), Math.abs(e.y0 - e.alvo[1])).toFixed(1)} px` : ""} | ${e.texto.replace(/\n/g, " / ").replace(/\|/g, "/").slice(0, 90)} |`
           );
         }
         md.push("");
       }
       await writeFile(join(dirMidia, `rodada${rodada}-${peca.pauta?.id}-relatorio.md`), md.join("\n"));
-      console.log(`\n=== rodada ${rodada} · ${peca.pauta?.id} · bloqueado=${peca.bloqueado} · marcado=${peca.marcado} · ${peca.motivo ?? "ok"}`);
+      console.log(`\n=== rodada ${rodada} · vaga ${pauta.id} → ${peca.tentativas.join(" → ")} · ${peca.pauta?.id} · bloqueado=${peca.bloqueado} · marcado=${peca.marcado} · ${peca.motivo ?? "ok"}`);
     }
     await writeFile(join(dirMidia, `rodada${rodada}-ensaio_produtor-carrossel.json`), JSON.stringify(linhas, null, 2));
   },

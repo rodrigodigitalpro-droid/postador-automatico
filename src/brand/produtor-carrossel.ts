@@ -28,7 +28,8 @@ import {
   type RedacaoCarrossel,
   type SlideCarrossel,
 } from "./carrossel-demo.js";
-import { conferirTextoCarrossel, semTravessao, type ResultadoConferencia } from "./conferencia.js";
+import { conferirRecortesCarrossel, conferirTextoCarrossel, semTravessao, type ResultadoConferencia } from "./conferencia.js";
+import { linhasComONome, regraDaFerramenta } from "./ferramentas.js";
 import { conferirImagem, type ResultadoImagem } from "./conferir-imagem.js";
 import { trechoNaPagina, type Recorte, type ResultadoCaptura, type ResultadoRecorte } from "../media/page-capture.js";
 import type { RelatorioSlide } from "../media/brand-carousel.js";
@@ -51,9 +52,19 @@ export interface PecaCarrossel {
   motivo: string | null;
   geminiChamadas: number;
   tentativas: string[];
+  /** por que cada pauta anterior foi trocada */
+  trocas: string[];
   /** as respostas cruas do Gemini (para o Revisor ver o que veio) */
   respostas: string[];
 }
+
+/** Falhas só de estilo: depois da reescrita, saem marcadas (não bloqueiam). */
+export const ESTILO = ["palavra repetida", "frase começando com minúscula", "o nome da ferramenta escrito diferente"];
+
+/** A página de vários produtos precisa de pelo menos 3 linhas com o nome da ferramenta. */
+export const MIN_LINHAS_COM_O_NOME = 3;
+/** Com menos de 2 L3 com recorte, o carrossel fica abaixo da faixa (6 slides) e a pauta troca. */
+export const MIN_L3 = 2;
 
 export interface DepsCarrossel {
   capturar: (url: string, pauta: Pauta) => Promise<ResultadoCaptura>;
@@ -103,11 +114,13 @@ export async function montarCarrosselDemo(input: {
     geminiChamadas: 0,
     tentativas: [],
     respostas: [],
+    trocas: [],
   };
   const excluir = [...(input.excluir ?? [])];
   const d = input.deps;
 
   for (let troca = 0; troca < 2; troca++) {
+    if (troca > 0 && peca.motivo) peca.trocas.push(peca.motivo);
     const pauta = escolherPauta(input.pautas, {
       linha: "demo",
       formato: "carrossel",
@@ -145,6 +158,18 @@ export async function montarCarrosselDemo(input: {
     }
     peca.captura = { url: cap.captura.url, urlFinal: cap.captura.urlFinal, capturaEm: cap.captura.capturaEm, arquivo: cap.captura.arquivo };
     const textoDaPagina = cap.captura.texto;
+    const tabelas = cap.captura.tabelas ?? [];
+    const regra = regraDaFerramenta(pauta.ferramenta);
+    // volta 2 do Revisor: página de vários produtos (ex.: a ajuda do app
+    // Gemini) só rende o carrossel se tiver pelo menos 3 linhas com o nome
+    // da ferramenta; senão, troca de pauta sem gastar a chamada ao Gemini.
+    if (regra.nomeNaLinha) {
+      const n = linhasComONome(textoDaPagina, regra.nomeNaLinha);
+      if (n < MIN_LINHAS_COM_O_NOME) {
+        peca.motivo = `${pauta.id}: a página só tem ${n} linha(s) com "${regra.nomeNaLinha.join('" ou "')}"; não rende a capa e os L3 da ferramenta; troca de pauta`;
+        continue;
+      }
+    }
 
     let motivoReescrita: string | null = null;
     let trocar = false;
@@ -152,7 +177,7 @@ export async function montarCarrosselDemo(input: {
       peca.geminiChamadas++;
       let red: RedacaoCarrossel | null;
       try {
-        const bruto = await d.gerar(promptCarrosselDemo({ pauta, textoDaPagina, urlFonte: url, motivoReescrita }));
+        const bruto = await d.gerar(promptCarrosselDemo({ pauta, textoDaPagina, urlFonte: url, tabelas, motivoReescrita }));
         peca.respostas.push(bruto);
         red = lerRedacaoCarrossel(bruto);
       } catch (err) {
@@ -188,6 +213,7 @@ export async function montarCarrosselDemo(input: {
         frases: [red.gancho[0], red.oQueE.titulo, red.oQueE.texto, ...red.capacidades.flatMap((c) => [c.titulo, c.texto]), red.limite, red.legenda1aLinha],
         gancho: red.gancho.join(" "),
         capaTrecho: red.capaTrecho,
+        titulos: red.capacidades.map((c) => c.titulo),
       });
       if (caixaAcertada) confT.marca.push("ID §2: o motor acertou a caixa (maiúscula no começo e o nome da ferramenta)");
       peca.conferenciaTexto = confT;
@@ -205,10 +231,13 @@ export async function montarCarrosselDemo(input: {
         peca.motivo = motivoReescrita;
         continue;
       }
-      if (confT.remonta.length) {
-        peca.motivo = `texto ainda falha depois da reescrita: ${confT.remonta.join("; ")}`;
+      // depois da reescrita, o que é só de estilo (a mesma raiz repetida) sai marcado; o resto não sai
+      const graves = confT.remonta.filter((m) => !ESTILO.some((e) => m.startsWith(e)));
+      if (graves.length) {
+        peca.motivo = `texto ainda falha depois da reescrita: ${graves.join("; ")}`;
         return peca;
       }
+      for (const m of confT.remonta) confT.marca.push(`estilo, sai marcado: ${m}`);
 
       // os recortes reais (a capa precisa do dela; os outros podem cair para L1)
       const rec = await d.recortar(url, trechos, pauta, escrita + 1);
@@ -223,7 +252,44 @@ export async function montarCarrosselDemo(input: {
         if (r.ok) mapa.set(r.recorte.trecho, r.recorte);
         else falhasRec.push(`"${r.trecho}": ${r.motivo}`);
       }
-      const seq = montarSequencia({ redacao: red, ferramenta: pauta.ferramenta, recortes: mapa });
+      // o contexto de cada recorte: a linha da tabela, o plano, o produto
+      const confR = conferirRecortesCarrossel({
+        gancho: red.gancho.join(" "),
+        textoIA: textosDaRedacao(red),
+        capaTrecho: red.capaTrecho,
+        capacidades: red.capacidades,
+        recortes: mapa,
+        tabelas,
+        regra,
+      });
+      peca.conferenciaTexto = {
+        bloqueia: [...confT.bloqueia, ...confR.bloqueia],
+        remonta: [...confT.remonta, ...confR.remonta],
+        marca: [...confT.marca, ...confR.marca],
+      };
+      const validos = red.capacidades.filter((c) => mapa.has(c.trecho) && !confR.recusados.includes(c.trecho)).length;
+      // trecho que o robô não conseguiu recortar por culpa do texto (atravessa
+      // células, não está igual na página) pede reescrita; camada por cima é da página
+      const doTexto = falhasRec.filter((f) => /atravessa|não encontrado|não coube/.test(f));
+      const capaFalhou = !mapa.has(red.capaTrecho);
+      if (escrita === 0 && (confR.remonta.length || ((validos < MIN_L3 || capaFalhou) && doTexto.length))) {
+        motivoReescrita = [...confR.remonta, ...doTexto.map((f) => `recorte falhou: ${f}`)].join("; ");
+        peca.motivo = motivoReescrita;
+        continue;
+      }
+      if (validos < MIN_L3) {
+        peca.motivo = `${pauta.id}: só ${validos} L3 com recorte da ferramenta (mínimo ${MIN_L3}); ${[...falhasRec, ...confR.remonta].join("; ")}; troca de pauta`;
+        trocar = true;
+        break;
+      }
+      if (confR.remonta.some((m) => m.startsWith("a capa") || m.startsWith("a tabela"))) {
+        peca.motivo = `${pauta.id}: a capa ainda não prova o fato depois da reescrita (${confR.remonta.join("; ")}); troca de pauta`;
+        trocar = true;
+        break;
+      }
+      const seq = montarSequencia({ redacao: red, ferramenta: pauta.ferramenta, recortes: mapa, recusados: confR.recusados });
+      for (const t of seq.titulosComPlano) peca.conferenciaTexto.marca.push(`o motor pôs o plano no título: "${t}"`);
+      if (confR.remonta.length) peca.conferenciaTexto.marca.push(`sai com o que sobrou depois da reescrita: ${confR.remonta.join("; ")}`);
       if (seq.capaSemCaptura) {
         peca.motivo = `${pauta.id}: capa sem captura (${falhasRec.join("; ")}); troca de pauta`;
         trocar = true;

@@ -232,8 +232,17 @@ export const PAUTAS_ETAPA_1: Pauta[] = [
  * render 3 a 4 slides L3 (créditos, uso comercial, o primeiro plano pago) e o
  * limite ("sem uso comercial") é a notícia útil da pauta. O BP-05 ganha o
  * formato `carrossel` aqui; na carga do deploy 2, a linha `brand_pautas` do
- * BP-05 passa a ter `carrossel` nos formatos. PURO.
+ * BP-05 passa a ter `carrossel` nos formatos.
+ *
+ * Volta 2 do Revisor: a página do BP-07 (ajuda do app Gemini) tem uma linha
+ * só do Nano Banana Pro e não rende os L3 da ferramenta; o robô troca de
+ * pauta. A reserva é o BP-06 (Runway): a página de preços abre, tem o plano
+ * grátis e os pagos em cartões separados, e a Runway não depende da ajuda que
+ * dá 403 (essa é a 2ª fonte). No ensaio de 06/12 (volta 2), a página de preços
+ * da Runway no celular ficou coberta por uma camada (aviso), e o robô recusou
+ * o recorte: por isso entra também o BP-03 (Submagic), cuja página de preços
+ * abre no celular. Os dois ganham `carrossel` na carga do deploy 2. PURO.
  */
-export const PAUTAS_CARROSSEL_ETAPA_2: Pauta[] = PAUTAS_ETAPA_1.filter((p) => ["BP-04", "BP-05", "BP-07"].includes(p.id)).map(
+export const PAUTAS_CARROSSEL_ETAPA_2: Pauta[] = PAUTAS_ETAPA_1.filter((p) => ["BP-03", "BP-04", "BP-05", "BP-06", "BP-07"].includes(p.id)).map(
   (p) => (p.formatos.includes("carrossel") ? { ...p } : { ...p, formatos: [...p.formatos, "carrossel"] })
 );

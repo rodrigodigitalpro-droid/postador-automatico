@@ -155,10 +155,12 @@ export function htmlCartao(x0: number, y0: number, x1: number, y1: number, rec: 
   const ih = Math.floor(rec.alturaPx * e);
   const subs = rec.caixas
     .map(([a, , c, d]) => {
+      // o sublinhado mora SOB a caixa do texto do trecho (F03); a conferência
+      // mede a posição de volta pela imagem, não por este cálculo
       const left = a * iw;
       const top = d * ih;
       const width = (c - a) * iw;
-      return `<div data-k="sublinhado" data-alvo="${(a * iw).toFixed(1)},${(d * ih).toFixed(1)},${(c * iw).toFixed(1)}" style="position:absolute;left:${left.toFixed(1)}px;top:${top.toFixed(1)}px;width:${width.toFixed(1)}px;height:6px;background:${COR.verdeTinta};"></div>`;
+      return `<div data-k="sublinhado" data-caixa="${a},${d},${c}" style="position:absolute;left:${left.toFixed(1)}px;top:${top.toFixed(1)}px;width:${width.toFixed(1)}px;height:6px;background:${COR.verdeTinta};"></div>`;
     })
     .join("");
   const peHtml = linhasPe
@@ -168,12 +170,12 @@ export function htmlCartao(x0: number, y0: number, x1: number, y1: number, rec: 
     )
     .join("");
   return `<div data-k="cartao" data-captura-url="${esc(rec.urlFinal || rec.url)}" data-captura-em="${esc(rec.capturaEm)}" data-escala="${e.toFixed(4)}"
- data-densidade="${rec.densidade}" data-menor-css="${rec.menorTextoCssPx ?? ""}"
+ data-densidade="${rec.densidade}" data-menor-css="${rec.menorTextoCssPx ?? ""}" data-texto-partido="${rec.textoPartido ?? ""}" data-plano="${esc(rec.contexto?.plano ?? "")}"
  style="position:absolute;left:${x0}px;top:${y0}px;width:${w}px;height:${h}px;background:${COR.papel};border-radius:28px;padding:32px;
  display:flex;flex-direction:column;justify-content:space-between;box-sizing:border-box;">
  <div style="height:${areaH}px;display:flex;align-items:center;justify-content:center;">
   <div style="position:relative;line-height:0;">
-   <img data-k="captura" src="${imgDataUrl}" style="display:block;width:${iw}px;height:${ih}px;border:2px solid ${COR.filete};"/>
+   <img data-k="captura" src="${imgDataUrl}" style="display:block;box-sizing:content-box;width:${iw}px;height:${ih}px;border:2px solid ${COR.filete};"/>
    <div style="position:absolute;left:2px;top:2px;width:${iw}px;height:${ih}px;">${subs}</div>
   </div>
  </div>
@@ -240,8 +242,12 @@ export interface ElementoRelatorio {
   escala: number | null;
   densidade: number | null;
   menorCss: number | null;
-  /** sublinhado: a caixa do trecho (x0, y-base, x1) em px do slide */
+  /** sublinhado: a caixa do trecho (x0, y-base, x1) em px do slide, medida pela imagem */
   alvo: [number, number, number] | null;
+  /** cartão: linhas de texto cortadas pela borda do recorte (tem de ser 0) */
+  textoPartido?: number | null;
+  /** cartão: o plano do recorte (a coluna ou o cartão de plano da página) */
+  plano?: string | null;
 }
 
 export interface RelatorioSlide {
@@ -264,9 +270,12 @@ const JS_RELATORIO = `(() => {
     const lh = cs.lineHeight === 'normal' ? fs * 1.2 : parseFloat(cs.lineHeight);
     const nowrapCortado = [...e.querySelectorAll('div,span')].some(d => getComputedStyle(d).whiteSpace === 'nowrap' && d.scrollWidth > d.clientWidth + 1);
     const ehTexto = ['gancho','titulo','texto','cta','credito','pe','selo-deslize','chip-nome','chip-arroba','tag-ia'].includes(e.dataset.k);
-    const alvo = e.dataset.alvo ? e.dataset.alvo.split(',').map(Number) : null;
+    // F03: a caixa do trecho medida de volta pela IMAGEM exibida (conteúdo dentro do filete de 2 px)
     let alvoAbs = null;
-    if (alvo) { const p = e.parentElement.getBoundingClientRect(); alvoAbs = [p.left + alvo[0], p.top + alvo[1], p.left + alvo[2]]; }
+    if (e.dataset.caixa) { const f = e.dataset.caixa.split(',').map(Number);
+      const img = e.closest('[data-k=cartao]').querySelector('img'); const q = img.getBoundingClientRect();
+      const cl = q.left + img.clientLeft, ct = q.top + img.clientTop, cw = img.clientWidth, ch = img.clientHeight;
+      alvoAbs = [cl + f[0] * cw, ct + f[1] * ch, cl + f[2] * cw]; }
     out.push({
       k: e.dataset.k, x0: r.left, y0: r.top, x1: r.right, y1: r.bottom,
       fonte: cs.fontFamily.replace(/["']/g, ''), peso: cs.fontWeight, estilo: cs.fontStyle, tamanhoPx: fs,
@@ -279,6 +288,8 @@ const JS_RELATORIO = `(() => {
       escala: e.dataset.escala ? Number(e.dataset.escala) : null,
       densidade: e.dataset.densidade ? Number(e.dataset.densidade) : null,
       menorCss: e.dataset.menorCss ? Number(e.dataset.menorCss) : null,
+      textoPartido: e.dataset.textoPartido ? Number(e.dataset.textoPartido) : null,
+      plano: e.dataset.plano || null,
       alvo: alvoAbs,
     });
   });

@@ -25,6 +25,8 @@ export interface Captura {
   urlFinal: string;
   capturaEm: string;
   texto: string;
+  /** as tabelas da página, com a imagem de marca lida como ✓ ou ✗ (o innerText perde a marca) */
+  tabelas?: string[][][];
   /** caminho local (ensaio) ou URL do R2 (produção) do print inteiro */
   arquivo: string | null;
 }
@@ -71,11 +73,31 @@ async function abrir(
   return resp;
 }
 
+/**
+ * A largura (px de CSS) em que o carrossel lê a página e recorta os trechos:
+ * a de celular. O texto que vai ao Gemini sai na MESMA largura, para ele só
+ * escolher o que o recorte consegue mostrar (ensaio de 06/12: no Submagic, os
+ * planos ficam em abas no celular e o Starter não aparece).
+ */
+export const LARGURA_DO_RECORTE = 390;
+
 /** PURO — o trecho está no texto da página (sem caixa, espaços normalizados)? */
 export function trechoNaPagina(trecho: string, textoDaPagina: string): boolean {
   const norm = (s: string) => s.replace(/ /g, " ").replace(/\s+/g, " ").trim().toLowerCase();
   const t = norm(trecho);
   return t.length >= 3 && norm(textoDaPagina).includes(t);
+}
+
+/** O contexto de um recorte: a linha da tabela, o cabeçalho, o plano e o bloco. */
+export interface ContextoRecorte {
+  /** as células da linha da tabela em que o trecho está (imagem de "sim" vira ✓; outra imagem vira ✗) */
+  linha: string[] | null;
+  /** o cabeçalho da tabela (1ª linha) */
+  cabecalho: string[] | null;
+  /** o plano do trecho: o cabeçalho da coluna dele, ou o cartão de plano que o contém */
+  plano: string | null;
+  /** o texto do bloco do trecho (até 300 caracteres) */
+  bloco: string;
 }
 
 /** Um recorte real da página, com a caixa do trecho em fração do recorte (para o sublinhado da F03). */
@@ -90,82 +112,140 @@ export interface Recorte {
   alturaPx: number;
   /** densidade do print (px do bitmap por px de CSS) */
   densidade: number;
-  /** caixas do trecho (uma por linha), em fração do recorte: [x0, y0, x1, y1] */
+  /** caixas do TEXTO do trecho (uma por linha), em fração do recorte: [x0, y0, x1, y1] */
   caixas: Array<[number, number, number, number]>;
   /** o menor tamanho de letra (px de CSS) entre os textos do recorte */
   menorTextoCssPx: number | null;
+  /** linhas de texto que a borda do recorte corta ao meio (tem de ser 0) */
+  textoPartido?: number;
+  contexto?: ContextoRecorte;
 }
 
 export type ResultadoRecorte = { ok: true; recorte: Recorte } | { ok: false; trecho: string; motivo: string };
 
 /**
- * Roda no navegador (string, sem depender do lib "dom" no typecheck). Acha o
- * trecho num nó de texto (ou, se ele estiver partido em vários nós, no menor
- * elemento que o contém), rola até ele (rolar não muda o DOM), confere se
- * nada o cobre (aviso de cookies, login) e devolve o recorte em coordenadas
- * do documento, a caixa do trecho e o menor texto do recorte.
+ * Roda no navegador (string, sem depender do lib "dom" no typecheck).
+ *   1. acha o trecho no texto visível, mesmo partido em vários nós ("60
+ *      credits" + ícone + "per month"), e mede as caixas do TEXTO dele;
+ *   2. recusa o trecho que atravessa células de tabela ou que algo cobre
+ *      (aviso de cookies, login); rolar não muda o DOM;
+ *   3. lê o contexto: a linha da tabela (imagem de marca vira ✓ ou ✗), o
+ *      cabeçalho, o plano (a coluna ou o cartão de plano) e o bloco;
+ *   4. o recorte: na largura do cartão de plano (ou da tela), 120 px acima e
+ *      90 abaixo, e as bordas andam até não cortarem nenhuma linha de texto.
  */
 const JS_RECORTE = `(cfg) => {
   const norm = (s) => s.replace(/\\u00a0/g, ' ').replace(/\\s+/g, ' ').trim().toLowerCase();
   const alvo = norm(cfg.trecho);
-  let rects = null, el = null;
+  if (alvo.length < 2) return { erro: 'trecho vazio' };
+  const visivel = (n) => { const e = n.parentElement; if (!e) return false;
+    const cs = getComputedStyle(e); if (cs.visibility === 'hidden' || cs.display === 'none') return false;
+    return e.getClientRects().length > 0; };
+  // 1. o texto visível, com o mapa de cada letra (nó, posição)
+  const mapa = []; let s = ''; let espaco = true;
   const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-  while (w.nextNode()) {
-    const n = w.currentNode; const d = n.data.replace(/\\u00a0/g, ' ');
-    const i = d.toLowerCase().indexOf(cfg.trecho.toLowerCase());
-    if (i >= 0 && n.parentElement && n.parentElement.getClientRects().length) {
-      const rg = document.createRange(); rg.setStart(n, i); rg.setEnd(n, i + cfg.trecho.length);
-      const rs = [...rg.getClientRects()].filter(r => r.width > 0 && r.height > 0);
-      if (rs.length) { rects = rs; el = n.parentElement; break; }
-    }
-  }
-  if (!rects) {
-    const cands = [...document.querySelectorAll('body *')].filter(e => {
-      const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && norm(e.innerText || '').includes(alvo); });
-    if (!cands.length) return { erro: 'trecho não encontrado na página' };
-    el = cands.sort((a, b) => (a.innerText || '').length - (b.innerText || '').length)[0];
-    rects = [el.getBoundingClientRect()];
-  }
+  while (w.nextNode()) { const n = w.currentNode; if (!visivel(n)) continue;
+    const d = n.data;
+    for (let i = 0; i < d.length; i++) { const c = d[i] === '\\u00a0' ? ' ' : d[i];
+      if (/\\s/.test(c)) { if (!espaco) { s += ' '; mapa.push([n, i]); espaco = true; } }
+      else { s += c.toLowerCase(); mapa.push([n, i]); espaco = false; } }
+    if (!espaco) { s += ' '; mapa.push([n, d.length]); espaco = true; } }
+  const ini = s.indexOf(alvo);
+  if (ini < 0) return { erro: 'trecho não encontrado no texto visível da página' };
+  const [n0, o0] = mapa[ini]; const [n1, o1] = mapa[ini + alvo.length - 1];
+  const rg = document.createRange(); rg.setStart(n0, o0); rg.setEnd(n1, Math.min(o1 + 1, n1.data.length));
+  let comum = rg.commonAncestorContainer; if (comum.nodeType === 3) comum = comum.parentElement;
+  if (['TR', 'TBODY', 'THEAD', 'TABLE'].includes(comum.tagName)) return { erro: 'trecho atravessa células da tabela (copie o texto de uma célula só)' };
+  const el = comum;
   el.scrollIntoView({ block: 'center' });
-  const caixasVp = [];
-  {
-    // depois da rolagem, as caixas mudam: mede de novo
-    const w2 = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let achou = false;
-    while (w2.nextNode()) { const n = w2.currentNode; const d = n.data.replace(/\\u00a0/g, ' ');
-      const i = d.toLowerCase().indexOf(cfg.trecho.toLowerCase());
-      if (i >= 0) { const rg = document.createRange(); rg.setStart(n, i); rg.setEnd(n, i + cfg.trecho.length);
-        for (const r of rg.getClientRects()) if (r.width > 0 && r.height > 0) caixasVp.push([r.left, r.top, r.right, r.bottom]);
-        achou = true; break; } }
-    // trecho partido em vários nós ("60 credits" + ícone + "per month"): a extensão do TEXTO do elemento
-    if (!achou) { const rg = document.createRange(); rg.selectNodeContents(el); const r = rg.getBoundingClientRect();
-      caixasVp.push([r.left, r.top, r.right, r.bottom]); }
-  }
-  // nada pode cobrir o trecho (aviso de cookies, convite de login): o centro de cada caixa tem de ser o próprio texto
-  for (const [x0, y0, x1, y1] of caixasVp) {
-    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
-    const topo = document.elementFromPoint(cx, cy);
+  // caixas do texto do trecho, juntas por linha
+  const linhasRect = [];
+  for (const r of rg.getClientRects()) { if (r.width <= 0 || r.height <= 0) continue;
+    const l = linhasRect.find((q) => Math.abs((q[1] + q[3]) / 2 - (r.top + r.bottom) / 2) < r.height / 2);
+    if (l) { l[0] = Math.min(l[0], r.left); l[2] = Math.max(l[2], r.right); l[1] = Math.min(l[1], r.top); l[3] = Math.max(l[3], r.bottom); }
+    else linhasRect.push([r.left, r.top, r.right, r.bottom]); }
+  if (!linhasRect.length) return { erro: 'trecho sem caixa visível' };
+  const ty0 = Math.min(...linhasRect.map((c) => c[1])), ty1 = Math.max(...linhasRect.map((c) => c[3]));
+  const tx0 = Math.min(...linhasRect.map((c) => c[0])), tx1 = Math.max(...linhasRect.map((c) => c[2]));
+  if (!(ty1 > 0 && ty0 < window.innerHeight)) return { erro: 'trecho escondido ou fora da tela (aba fechada, menu)' };
+  // 2. nada cobre o trecho
+  for (const [x0, y0, x1, y1] of linhasRect) {
+    const topo = document.elementFromPoint((x0 + x1) / 2, (y0 + y1) / 2);
     if (!topo || !(topo === el || el.contains(topo) || topo.contains(el))) return { erro: 'trecho coberto por outra camada (aviso ou login)' };
   }
-  const sx = window.scrollX, sy = window.scrollY;
-  if (!caixasVp.length) return { erro: 'trecho sem caixa visível' };
-  const ty0 = Math.min(...caixasVp.map(c => c[1])), ty1 = Math.max(...caixasVp.map(c => c[3]));
-  if (!(ty1 > 0 && ty0 < window.innerHeight)) return { erro: 'trecho escondido ou fora da tela (aba fechada, menu)' };
+  // 3. o contexto
+  const celTexto = (c) => { const t = (c.innerText || '').trim().replace(/\\s+/g, ' ');
+    if (t) return t;
+    const im = c.querySelector('img,svg,[role=img]'); if (!im) return '';
+    const alt = (im.getAttribute('alt') || im.getAttribute('aria-label') || '').toLowerCase();
+    return /sele|check|inclu|yes|sim|dispon[ií]vel/.test(alt) && !/n[aã]o|indispon/.test(alt) ? '✓' : '✗'; };
+  let linha = null, cabecalho = null, plano = null;
+  const tr = el.closest('tr');
+  if (tr) { const tab = tr.closest('table'); linha = [...tr.cells].map(celTexto);
+    if (tab && tab.rows.length) { cabecalho = [...tab.rows[0].cells].map(celTexto);
+      const td = el.closest('td,th'); if (td && td.cellIndex > 0 && cabecalho[td.cellIndex]) plano = cabecalho[td.cellIndex]; } }
+  let cartao = null;
+  if (!plano && cfg.planos && cfg.planos.length) {
+    for (let a = el; a && a !== document.body; a = a.parentElement) {
+      const linhas = (a.innerText || '').split('\\n').map((x) => x.trim()).filter(Boolean);
+      const achados = cfg.planos.filter((p) => linhas.some((l) => l.toLowerCase() === p.toLowerCase() || l.toLowerCase().startsWith(p.toLowerCase() + ' ')));
+      if (achados.length === 1) { plano = achados[0]; cartao = a; break; }
+      if (achados.length > 1) break;
+    }
+  }
+  const bloco = ((el.closest('li,p,td,th,div') || el).innerText || '').trim().replace(/\\s+/g, ' ').slice(0, 300);
+  // 4. o recorte, em coordenadas da janela
   const vw = document.documentElement.clientWidth;
-  const clip = { x: 0, y: Math.max(0, ty0 - cfg.acima), width: vw, height: 0 };
-  const yFim = Math.min(ty1 + cfg.abaixo, window.innerHeight);
-  clip.height = Math.max(1, yFim - clip.y);
-  // o menor texto cujo centro cai no recorte
+  let x0 = 0, x1 = vw;
+  if (cartao) { const r = cartao.getBoundingClientRect(); if (r.width < vw * 0.98) { x0 = Math.max(0, r.left - 6); x1 = Math.min(vw, r.right + 6); } }
+  let y0 = Math.max(0, ty0 - cfg.acima), y1 = Math.min(window.innerHeight, ty1 + cfg.abaixo);
+  const textos = [];
+  const w2 = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  while (w2.nextNode()) { const n = w2.currentNode; if (!n.data.trim() || !visivel(n)) continue;
+    const r2 = document.createRange(); r2.selectNodeContents(n);
+    for (const r of r2.getClientRects()) if (r.width > 0 && r.height > 0) textos.push([r.left, r.top, r.right, r.bottom, parseFloat(getComputedStyle(n.parentElement).fontSize)]); }
+  const partidos = () => textos.filter(([a, b, c, d]) => {
+    const cruzaX = a < x1 && c > x0, cruzaY = b < y1 && d > y0;
+    if (!cruzaX || !cruzaY) return false;
+    return a < x0 - 0.5 || c > x1 + 0.5 || b < y0 - 0.5 || d > y1 + 0.5; });
+  for (let volta = 0; volta < 12; volta++) {
+    const p = partidos(); if (!p.length) break;
+    for (const [a, b, c, d] of p) {
+      if (c > x1 + 0.5 && a < x1) { if (a > tx1) x1 = a - 2; else x1 = Math.min(vw, c + 2); }
+      if (a < x0 - 0.5 && c > x0) { if (c < tx0) x0 = c + 2; else x0 = Math.max(0, a - 2); }
+      if (d > y1 + 0.5 && b < y1) { if (b > ty1) y1 = b - 1; else y1 = Math.min(window.innerHeight, d + 2); }
+      if (b < y0 - 0.5 && d > y0) { if (d < ty0) y0 = d + 1; else y0 = Math.max(0, b - 2); }
+    }
+  }
+  const textoPartido = partidos().length;
+  // px inteiros: o print arredonda o recorte, e a caixa do trecho tem de bater com o bitmap
+  x0 = Math.floor(x0); y0 = Math.floor(y0); x1 = Math.ceil(x1); y1 = Math.ceil(y1);
+  const clip = { x: x0, y: y0, width: Math.max(1, x1 - x0), height: Math.max(1, y1 - y0) };
   let menor = null;
-  const w3 = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-  while (w3.nextNode()) { const n = w3.currentNode; if (!n.data.trim() || !n.parentElement) continue;
-    const rg = document.createRange(); rg.selectNodeContents(n);
-    for (const r of rg.getClientRects()) { const cx = (r.left + r.right) / 2, cy = (r.top + r.bottom) / 2;
-      if (r.width > 0 && cx > clip.x && cx < clip.x + clip.width && cy > clip.y && cy < clip.y + clip.height) {
-        const f = parseFloat(getComputedStyle(n.parentElement).fontSize); if (menor === null || f < menor) menor = f; } } }
-  const caixas = caixasVp.map(([x0, y0, x1, y1]) => [(x0 - clip.x) / clip.width, (y0 - clip.y) / clip.height,
-    (x1 - clip.x) / clip.width, (y1 - clip.y) / clip.height]);
-  return { clipVp: clip, scroll: [sx, sy], caixas, menor };
+  for (const [a, b, c, d, f] of textos) { const cx = (a + c) / 2, cy = (b + d) / 2;
+    if (cx > clip.x && cx < clip.x + clip.width && cy > clip.y && cy < clip.y + clip.height && (menor === null || f < menor)) menor = f; }
+  const caixas = linhasRect.map(([a, b, c, d]) => [(a - clip.x) / clip.width, (b - clip.y) / clip.height, (c - clip.x) / clip.width, (d - clip.y) / clip.height]);
+  if (caixas.some((c) => c[0] < -0.001 || c[1] < -0.001 || c[2] > 1.001 || c[3] > 1.001)) return { erro: 'o trecho não coube inteiro no recorte' };
+  return { clipVp: clip, scroll: [window.scrollX, window.scrollY], caixas, menor, textoPartido, contexto: { linha, cabecalho, plano, bloco } };
 }`;
+
+/** Roda no navegador: as tabelas da página, com a imagem de marca lida como ✓ ou ✗. */
+export const JS_TABELAS = `(() => {
+  const celTexto = (c) => { const t = (c.innerText || '').trim().replace(/\\s+/g, ' ');
+    if (t) return t;
+    const im = c.querySelector('img,svg,[role=img]'); if (!im) return '';
+    const alt = (im.getAttribute('alt') || im.getAttribute('aria-label') || '').toLowerCase();
+    return /sele|check|inclu|yes|sim|dispon[ií]vel/.test(alt) && !/n[aã]o|indispon/.test(alt) ? '✓' : '✗'; };
+  return [...document.querySelectorAll('table')].map((t) => [...t.rows].map((tr) => [...tr.cells].map(celTexto))).filter((t) => t.length > 1);
+})()`;
+
+/** As tabelas em texto, para o prompt (uma linha por linha da tabela). PURO. */
+export function tabelasEmTexto(tabelas: readonly string[][][]): string {
+  return tabelas
+    .map((t, i) => [`Tabela ${i + 1}:`, ...t.map((l) => `| ${l.join(" | ")} |`)].join("\n"))
+    .join("\n\n");
+}
+
 
 /**
  * Os recortes reais dos trechos pedidos (Playbook §8.18.6, F01, F03): uma
@@ -184,13 +264,15 @@ export async function capturarRecortes(
     densidade?: number;
     acimaCss?: number;
     abaixoCss?: number;
+    /** os nomes dos planos da página (para achar o cartão de plano de cada trecho) */
+    planos?: readonly string[];
   }
 ): Promise<{ ok: true; urlFinal: string; recortes: ResultadoRecorte[] } | { ok: false; motivo: string }> {
   if (!opts.destino) return { ok: false, motivo: "captura sem destino (r2 ou pasta)" };
   if (!dominioOficial(url, opts.fontesOficiais)) return { ok: false, motivo: `domínio fora de fontes_oficiais: ${url}` };
   const chrome = resolveChromePath();
   if (!chrome) return { ok: false, motivo: "Chrome não encontrado" };
-  const largura = opts.larguraCss ?? 390;
+  const largura = opts.larguraCss ?? LARGURA_DO_RECORTE;
   const densidade = opts.densidade ?? 3;
   const puppeteer = (await import("puppeteer-core")).default;
   const browser = await puppeteer.launch({ executablePath: chrome, headless: true, args: ["--no-sandbox", "--lang=pt-BR"] });
@@ -206,10 +288,17 @@ export async function capturarRecortes(
     const recortes: ResultadoRecorte[] = [];
     for (let i = 0; i < trechos.length; i++) {
       const trecho = trechos[i];
-      const cfg = { trecho, acima: opts.acimaCss ?? 120, abaixo: opts.abaixoCss ?? 90 };
+      const cfg = { trecho, acima: opts.acimaCss ?? 120, abaixo: opts.abaixoCss ?? 90, planos: opts.planos ?? [] };
       const r = (await page.evaluate(`(${JS_RECORTE})(${JSON.stringify(cfg)})`)) as
         | { erro: string }
-        | { clipVp: { x: number; y: number; width: number; height: number }; scroll: [number, number]; caixas: Array<[number, number, number, number]>; menor: number | null };
+        | {
+            clipVp: { x: number; y: number; width: number; height: number };
+            scroll: [number, number];
+            caixas: Array<[number, number, number, number]>;
+            menor: number | null;
+            textoPartido: number;
+            contexto: ContextoRecorte;
+          };
       if ("erro" in r) {
         recortes.push({ ok: false, trecho, motivo: r.erro });
         continue;
@@ -246,11 +335,14 @@ export async function capturarRecortes(
           urlFinal: page.url(),
           capturaEm,
           arquivo,
-          larguraPx: Math.round(r.clipVp.width * densidade),
-          alturaPx: Math.round(r.clipVp.height * densidade),
+          // o tamanho real do PNG (cabeçalho IHDR), não o calculado
+          larguraPx: png.readUInt32BE(16),
+          alturaPx: png.readUInt32BE(20),
           densidade,
           caixas: r.caixas,
           menorTextoCssPx: r.menor,
+          textoPartido: r.textoPartido,
+          contexto: r.contexto,
         },
       });
     }
@@ -264,7 +356,7 @@ export async function capturarRecortes(
 
 export async function capturarPagina(
   url: string,
-  opts: { fontesOficiais: readonly string[]; destino?: DestinoCaptura; nomeArquivo?: string }
+  opts: { fontesOficiais: readonly string[]; destino?: DestinoCaptura; nomeArquivo?: string; larguraCss?: number }
 ): Promise<ResultadoCaptura> {
   if (!opts.destino) return { ok: false, motivo: "captura sem destino (r2 ou pasta)" };
   if (!dominioOficial(url, opts.fontesOficiais)) return { ok: false, motivo: `domínio fora de fontes_oficiais: ${url}` };
@@ -274,7 +366,7 @@ export async function capturarPagina(
   const browser = await puppeteer.launch({ executablePath: chrome, headless: true, args: ["--no-sandbox", "--lang=pt-BR"] });
   try {
     const page = await browser.newPage();
-    await page.setViewport({ width: 1280, height: 1600, deviceScaleFactor: 1 });
+    await page.setViewport({ width: opts.larguraCss ?? 1280, height: 1600, deviceScaleFactor: 1 });
     await page.setExtraHTTPHeaders({ "Accept-Language": "pt-BR,pt;q=0.9,en;q=0.8" });
     const resp = await abrir(page, url);
     const status = resp ? resp.status() : null;
@@ -294,7 +386,8 @@ export async function capturarPagina(
     } else {
       arquivo = await opts.destino.enviar(`capturas/${nome}`, png);
     }
-    return { ok: true, captura: { url, urlFinal: page.url(), capturaEm, texto, arquivo } };
+    const tabelas = (await page.evaluate(JS_TABELAS).catch(() => [])) as string[][][];
+    return { ok: true, captura: { url, urlFinal: page.url(), capturaEm, texto, tabelas, arquivo } };
   } catch (err) {
     return { ok: false, motivo: `falha ao abrir a página: ${err instanceof Error ? err.message : String(err)}` };
   } finally {

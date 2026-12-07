@@ -19,6 +19,8 @@ import type { Recorte } from "../media/page-capture.js";
 import { FECHO_PREFIXO, honestidadeDemo } from "./legenda.js";
 import { ehFerramentaDoDono } from "./pautas.js";
 import { LINHA_FINAL_DA_MARCA } from "../media/tweet-reel-caption.js";
+import { tabelasEmTexto } from "../media/page-capture.js";
+import { planoEhGratis, regraDaFerramenta, type RegraDaFerramenta } from "./ferramentas.js";
 
 /** O título fixo do slide final (§8.13.8) [DONO]. */
 export const TITULO_L6 = "O que isso muda para o seu conteúdo";
@@ -43,6 +45,8 @@ export interface Capacidade {
   trecho: string;
   /** usado só se a captura falhar (F04: o slide vira L1) */
   texto: string;
+  /** o plano do item, como a página escreve ("Free", "Starter"); "" se a página não separa por plano */
+  plano: string;
 }
 
 export interface RedacaoCarrossel {
@@ -71,23 +75,35 @@ export function promptCarrosselDemo(input: {
   pauta: Pauta;
   textoDaPagina: string;
   urlFonte: string;
+  tabelas?: readonly string[][][];
   motivoReescrita?: string | null;
 }): string {
   const p = input.pauta;
   const pagina = input.textoDaPagina.replace(/\s+/g, " ").slice(0, 9000);
   const ferramenta = p.ferramenta ?? "a ferramenta desta página";
+  const regra = regraDaFerramenta(p.ferramenta);
+  const tabelas = input.tabelas?.length ? tabelasEmTexto(input.tabelas).slice(0, 5000) : "";
   return [
     "Você escreve o texto de UM carrossel do Instagram do perfil @inteligenciafelix (IA para quem cria conteúdo).",
     "Português do Brasil, frases curtas, tom direto e honesto, sem exagero.",
-    `Frase normal: maiúscula só no começo de cada frase (o gancho é UMA frase quebrada em linhas: só a 1ª linha começa com maiúscula, as outras continuam a frase em minúscula, salvo nome próprio); o nome da ferramenta sempre escrito "${ferramenta}"; número sempre em algarismo ("60 créditos", nunca "sessenta créditos").`,
+    `Frase normal: maiúscula só no começo de cada frase (o gancho é UMA frase quebrada em linhas: só a 1ª linha começa com maiúscula, as outras continuam a frase em minúscula, salvo nome próprio); o nome da ferramenta sempre escrito "${ferramenta}"; número SEMPRE em algarismo, inclusive preço e prazo ("60 créditos", "9 dólares", "16 dólares", "3 dias"; nunca "sessenta créditos", "nove dólares", "três dias").`,
     `Pauta: ${p.gancho ?? p.id}. Ferramenta: ${ferramenta}.`,
     `Página oficial lida hoje (${input.urlFonte}):`,
     `"""${pagina}"""`,
+    tabelas
+      ? `As tabelas da página, lidas pelo robô (✓ = tem; ✗ = NÃO tem; a 1ª linha é o cabeçalho, cada coluna é um plano):\n${tabelas}`
+      : "",
+    regra.nomeNaLinha
+      ? `ATENÇÃO: esta página é de vários produtos. Só vale o que está numa linha ou bloco que diz "${regra.nomeNaLinha.join('" ou "')}". O resto da página é de outro produto e não entra (nem no texto, nem nos trechos).`
+      : "",
+    regra.planos.length
+      ? `Os planos desta página: ${regra.planos.join(", ")}${regra.gratis.length ? ` (o uso grátis é o ${regra.gratis.join(" ou ")})` : " (esta página NÃO tem uso grátis)"}. Cada item da página é de um plano: nunca diga que o grátis tem o que só um plano pago tem. Se o capa_trecho é de um plano pago, o gancho diz o nome desse plano (ex.: '${p.ferramenta ?? "A ferramenta"} Pro: 120 créditos / por mês').`
+      : "",
     "Regras:",
-    "- 'gancho': a capa, 2 ou 3 linhas (no máximo 4), cada linha com até 22 caracteres, no total até 14 palavras; frase normal (sem caixa alta); diz o resultado real com o nome da ferramenta e o número da página;",
+    "- 'gancho': a capa, 2 ou 3 linhas (nunca 4), cada linha com até 22 caracteres, no total até 12 palavras; frase normal (sem caixa alta); UM fato verdadeiro da página, com sujeito e verbo certos, com o nome da ferramenta e o número da página (ex. bom: 'OpusClip: 60 créditos / por mês no grátis'; ex. ruim: 'transforme um vídeo em 60 créditos', que não existe); 'uso comercial', nunca 'comercial' sozinho; se a página mostra que o grátis NÃO tem a ferramenta, o gancho diz isso;",
     "- 'capa_trecho': um trecho COPIADO LETRA POR LETRA da página acima (de 2 a 10 palavras) que prova o gancho e contém o MESMO número do gancho; nunca o menu, o rodapé, um aviso de cobrança ou a home genérica;",
-    "- 'o_que_e': título de até 6 palavras e texto de 18 a 35 palavras: o que a ferramenta faz e o custo real do uso grátis e do primeiro plano pago, como a página mostra;",
-    "- 'capacidades': de 3 a 4 itens; cada um com 'titulo' (até 7 palavras, até 30 caracteres por linha, uma capacidade ou um limite do grátis), 'trecho' (COPIADO LETRA POR LETRA da página, de 2 a 10 palavras, diferente dos outros trechos) e 'texto' (até 25 palavras, explica o item, só com o que a página diz);",
+    "- 'o_que_e': título de até 6 palavras e texto de 18 a 35 palavras: o que a ferramenta faz e o custo real do uso grátis e do primeiro plano pago, com a condição que a página mostra (ex.: '1 dólar no 1º mês, depois 6 por mês'; 'cobrado por ano'); cada verbo com o objeto certo (ex.: 'faz efeitos sonoros e clona voz', nunca 'cria efeitos sonoros e clonagem de voz'); sem repetir palavra (nunca 'exatamente quantas palavras exatas');",
+    "- 'capacidades': de 3 a 4 itens, de preferência do uso grátis; cada um com 'plano' (o plano do item, como a página escreve, ou '' se a página não separa por plano), 'titulo' (até 7 palavras; se o item NÃO é do grátis, o título começa com 'No <plano>:', ex. 'No Starter: legendas animadas'), 'trecho' (COPIADO LETRA POR LETRA da página, de 2 a 10 palavras, de UMA célula ou UM item só, diferente dos outros trechos) e 'texto' (até 25 palavras, explica o item, só com o que a página diz);",
     "- 'limite': até 30 palavras sobre o que a página oficial NÃO mostra ou deixa em aberto (o que fica de fora, o que não dá para saber pela página); sem dizer 'não testei' (o sistema põe);",
     "- 'fecho': de 12 a 30 palavras, a consequência concreta para quem cria conteúdo; diga o que dá para fazer ('dá para', 'ajuda a'); sem número novo;",
     "- 'legenda_1a_linha': o gancho reescrito em uma frase, até 120 caracteres;",
@@ -98,7 +114,7 @@ export function promptCarrosselDemo(input: {
     "- nunca 'testei', 'não testei', 'usei', 'na minha experiência', 'segredo', promessa de dinheiro, 'garante', 'assegura', 'com certeza', 'nunca mais', 'sem limite';",
     "- nunca travessão; use ponto ou vírgula; nunca peça para comentar uma palavra nem prometa mandar nada por direct;",
     input.motivoReescrita ? `A versão anterior foi recusada por: ${input.motivoReescrita}. Corrija isso, encurtando o que for preciso.` : "",
-    'Responda SÓ com JSON: {"gancho": ["...", "..."], "capa_trecho": "...", "o_que_e": {"titulo": "...", "texto": "..."}, "capacidades": [{"titulo": "...", "trecho": "...", "texto": "..."}], "limite": "...", "fecho": "...", "legenda_1a_linha": "..."}',
+    'Responda SÓ com JSON: {"gancho": ["...", "..."], "capa_trecho": "...", "o_que_e": {"titulo": "...", "texto": "..."}, "capacidades": [{"plano": "...", "titulo": "...", "trecho": "...", "texto": "..."}], "limite": "...", "fecho": "...", "legenda_1a_linha": "..."}',
   ]
     .filter(Boolean)
     .join("\n");
@@ -129,7 +145,8 @@ export function lerRedacaoCarrossel(raw: string): RedacaoCarrossel | null {
     const titulo = str(cc.titulo);
     const trecho = str(cc.trecho);
     const texto = str(cc.texto);
-    if (titulo && trecho && texto) capacidades.push({ titulo, trecho, texto });
+    const plano = str(cc.plano) ?? "";
+    if (titulo && trecho && texto) capacidades.push({ titulo, trecho, texto, plano });
   }
   const r: RedacaoCarrossel = {
     gancho,
@@ -152,13 +169,40 @@ export function lerRedacaoCarrossel(raw: string): RedacaoCarrossel | null {
  * ponto, e o nome da ferramenta como ela escreve. PURO.
  */
 export function fraseNormal(texto: string, ferramenta: string | null, comecoMaiusculo = true): string {
-  let s = texto.trim();
+  let s = numerosEmAlgarismo(texto.trim());
   if (ferramenta) {
     const re = new RegExp(`\\b${ferramenta.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s*")}\\b`, "gi");
     s = s.replace(re, ferramenta);
   }
   s = s.replace(/([.!?]\s+)([a-záéíóúâêôãõç])/g, (_m, p: string, l: string) => p + l.toUpperCase());
   if (comecoMaiusculo) s = s.replace(/^([a-záéíóúâêôãõç])/, (l) => l.toUpperCase());
+  return s;
+}
+
+const UNIDADES: Record<string, number> = {
+  dois: 2, duas: 2, "três": 3, tres: 3, quatro: 4, cinco: 5, seis: 6, sete: 7, oito: 8, nove: 9, dez: 10,
+  onze: 11, doze: 12, treze: 13, quatorze: 14, catorze: 14, quinze: 15, dezesseis: 16, dezessete: 17, dezoito: 18, dezenove: 19,
+};
+const DEZENAS: Record<string, number> = { vinte: 20, trinta: 30, quarenta: 40, cinquenta: 50, sessenta: 60, setenta: 70, oitenta: 80, noventa: 90 };
+
+/**
+ * ID §2 (número em algarismo): o Gemini insiste em "nove dólares" e "dez mil"
+ * mesmo depois da reescrita (ensaio de 06/12, volta 2). O motor troca a
+ * palavra pelo algarismo, sem mexer no resto ("vinte e cinco" → "25",
+ * "cem" → "100", "dez mil" → "10 mil"); depois, o número passa pela RB47 como
+ * qualquer outro. PURO.
+ */
+export function numerosEmAlgarismo(texto: string): string {
+  const un = Object.keys(UNIDADES).join("|");
+  const dz = Object.keys(DEZENAS).join("|");
+  const unidades = un.split("|").filter((u) => UNIDADES[u] < 10).join("|");
+  // \b não serve com acento ("três"): a borda é "não letra"
+  const L = "a-záéíóúâêôãõç";
+  let s = texto.replace(new RegExp(`(^|[^${L}])(${dz})(?: e (${unidades}))?(?![${L}])`, "gi"), (_m, pre: string, d: string, u?: string) =>
+    pre + String(DEZENAS[d.toLowerCase()] + (u ? UNIDADES[u.toLowerCase()] : 0))
+  );
+  s = s.replace(new RegExp(`(^|[^${L}])(${un})(?![${L}])`, "gi"), (_m, pre: string, w: string) => pre + String(UNIDADES[w.toLowerCase()]));
+  s = s.replace(/\bcem\b/gi, "100");
   return s;
 }
 
@@ -207,11 +251,15 @@ export function montarSequencia(input: {
   recortes: ReadonlyMap<string, Recorte>;
   /** com #publi, o selo de deslize sai (C05); hoje nenhum afiliado está ativo */
   publi?: boolean;
-}): { slides: SlideCarrossel[]; capaSemCaptura: boolean; semCaptura: string[] } {
+  /** recortes que a conferência recusou (fora da ferramenta): o slide vira L1 */
+  recusados?: readonly string[];
+}): { slides: SlideCarrossel[]; capaSemCaptura: boolean; semCaptura: string[]; titulosComPlano: string[] } {
+  const regra = regraDaFerramenta(input.ferramenta);
+  const titulosComPlano: string[] = [];
   const r = input.redacao;
   const capa = input.recortes.get(r.capaTrecho);
   const semCaptura: string[] = [];
-  if (!capa) return { slides: [], capaSemCaptura: true, semCaptura: [r.capaTrecho] };
+  if (!capa) return { slides: [], capaSemCaptura: true, semCaptura: [r.capaTrecho], titulosComPlano };
   const slides: SlideCarrossel[] = [
     { layout: "capa", gancho: r.gancho, recorte: capa, credito: CREDITO_DEMO, deslize: !input.publi },
     { layout: "L1", titulo: r.oQueE.titulo, texto: r.oQueE.texto, papel: "o_que_e" },
@@ -219,8 +267,12 @@ export function montarSequencia(input: {
   // de 3 a n−2: uma capacidade por slide; no máximo o que cabe na faixa (9 − 4 fixos = 5)
   const maxCaps = FAIXA_SLIDES_DEMO.maximo - 4;
   for (const c of r.capacidades.slice(0, maxCaps)) {
-    const rec = input.recortes.get(c.trecho);
-    if (rec) slides.push({ layout: "L3", titulo: c.titulo, recorte: rec, credito: CREDITO_DEMO });
+    const rec = (input.recusados ?? []).includes(c.trecho) ? undefined : input.recortes.get(c.trecho);
+    if (rec) {
+      const titulo = tituloComPlano(c.titulo, rec.contexto?.plano || c.plano, regra);
+      if (titulo !== c.titulo) titulosComPlano.push(titulo);
+      slides.push({ layout: "L3", titulo, recorte: rec, credito: CREDITO_DEMO });
+    }
     else {
       semCaptura.push(c.trecho);
       slides.push({ layout: "L1", titulo: c.titulo, texto: c.texto, papel: "capacidade_sem_captura" });
@@ -228,7 +280,19 @@ export function montarSequencia(input: {
   }
   slides.push({ layout: "L1", titulo: TITULO_LIMITE, texto: textoDoLimite(r.limite, input.ferramenta), papel: "limite" });
   slides.push({ layout: "L6", titulo: TITULO_L6, texto: fechoDoSlide(r.fecho), cta: CTA_CARROSSEL });
-  return { slides, capaSemCaptura: false, semCaptura };
+  return { slides, capaSemCaptura: false, semCaptura, titulosComPlano };
+}
+
+/**
+ * Volta 2 do Revisor: cada L3 diz de que plano é. Item de plano pago sem o
+ * nome do plano no título ganha "No <plano>: " na frente (o fato vem do
+ * recorte: a coluna ou o cartão em que o trecho está). PURO.
+ */
+export function tituloComPlano(titulo: string, plano: string | null | undefined, regra: RegraDaFerramenta): string {
+  if (!plano || planoEhGratis(plano, regra)) return titulo;
+  if (titulo.toLowerCase().includes(plano.toLowerCase())) return titulo;
+  const resto = titulo.charAt(0).toLowerCase() + titulo.slice(1);
+  return `No ${plano}: ${/^[A-Z]{2,}|^[A-Z][a-z]+[A-Z]/.test(titulo) ? titulo : resto}`;
 }
 
 /**
