@@ -241,3 +241,38 @@ describe("montarCarrosselDemo: página que não rende os L3 troca de pauta sem c
     expect(peca.motivo).toContain("não rende a capa e os L3");
   });
 });
+
+describe("volta 2, depois da 1ª rodada: centenas, acento, título em português, fecho", () => {
+  it("cento e vinte vira 120 (e não 'cento e 20')", async () => {
+    const { numerosEmAlgarismo } = await import("../carrossel-demo.js");
+    expect(numerosEmAlgarismo("cento e vinte créditos e duzentos e cinco")).toBe("120 créditos e 205");
+  });
+  it("texto sem acento e título igual ao trecho remontam", async () => {
+    const { palavrasSemAcento } = await import("../conferencia.js");
+    expect(palavrasSemAcento("A pagina mostra 120 creditos por mes")).toEqual(["pagina", "creditos", "mes"]);
+    expect(palavrasSemAcento("A página mostra 120 créditos por mês")).toEqual([]);
+    const r = conferirTextoCarrossel({
+      textoIA: "x", trechos: [], legenda: "", urlFonte: "https://elevenlabs.io/pricing", textoDaPagina: "x",
+      ferramenta: "ElevenLabs", linha: "demo", noticiaLigada: false, cta: "a", ctaDoSlide: "a", trechoNaPagina,
+      titulosETrechos: [["Text to Speech", "Text to Speech"]],
+    });
+    expect(r.remonta.some((m) => m.startsWith("título igual ao trecho"))).toBe(true);
+  });
+  it("o fecho depois dos dois pontos vai em minúscula, mas a marca fica", async () => {
+    const { fechoSemPrefixo } = await import("../carrossel-demo.js");
+    expect(fechoSemPrefixo("O plano grátis ajuda a testar")).toBe("o plano grátis ajuda a testar");
+    expect(fechoSemPrefixo("Runway ajuda a testar")).toBe("Runway ajuda a testar");
+    expect(fechoSemPrefixo("ElevenLabs ajuda")).toBe("ElevenLabs ajuda");
+  });
+});
+
+describe("volta 2: raiz de 4 letras e trecho repetido", () => {
+  it("'exatamente quantos segundos exatos' remonta; trecho da capa repetido num L3 remonta", () => {
+    expect(palavrasRepetidas("não detalha exatamente quantos segundos exatos")).toEqual(["exatamente ... exatos"]);
+    const r = conferirTextoCarrossel({
+      textoIA: "x", trechos: ["60 credits per month", "60 credits per month"], legenda: "", urlFonte: "https://www.opus.pro/pricing",
+      textoDaPagina: "60 credits per month", ferramenta: "OpusClip", linha: "demo", noticiaLigada: false, cta: "a", ctaDoSlide: "a", trechoNaPagina,
+    });
+    expect(r.remonta.some((m) => m.includes("se repete"))).toBe(true);
+  });
+});

@@ -214,6 +214,7 @@ export async function montarCarrosselDemo(input: {
         gancho: red.gancho.join(" "),
         capaTrecho: red.capaTrecho,
         titulos: red.capacidades.map((c) => c.titulo),
+        titulosETrechos: red.capacidades.map((c) => [c.titulo, c.trecho] as const),
       });
       if (caixaAcertada) confT.marca.push("ID §2: o motor acertou a caixa (maiúscula no começo e o nome da ferramenta)");
       peca.conferenciaTexto = confT;

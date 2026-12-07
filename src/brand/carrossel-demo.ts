@@ -202,6 +202,12 @@ export function numerosEmAlgarismo(texto: string): string {
     pre + String(DEZENAS[d.toLowerCase()] + (u ? UNIDADES[u.toLowerCase()] : 0))
   );
   s = s.replace(new RegExp(`(^|[^${L}])(${un})(?![${L}])`, "gi"), (_m, pre: string, w: string) => pre + String(UNIDADES[w.toLowerCase()]));
+  // as centenas, depois das dezenas e unidades já em algarismo ("cento e 20" → "120")
+  s = s.replace(new RegExp(`(^|[^${L}])(cento|duzent[oa]s|trezent[oa]s|quatrocent[oa]s|quinhent[oa]s)(?: e (\\d{1,2}))?(?![${L}\\d])`, "gi"), (_m, pre: string, c: string, r?: string) => {
+    const base: Record<string, number> = { cento: 100, duzent: 200, trezent: 300, quatrocent: 400, quinhent: 500 };
+    const k = Object.keys(base).find((b) => c.toLowerCase().startsWith(b))!;
+    return pre + String(base[k] + (r ? Number(r) : 0));
+  });
   s = s.replace(/\bcem\b/gi, "100");
   return s;
 }
@@ -229,10 +235,15 @@ export function textoDoLimite(limite: string, ferramenta: string | null): string
     : `${base} Não testei à mão: é o que a página oficial mostra.`;
 }
 
+const MARCAS = ["runway", "submagic", "google", "gemini", "nano", "opusclip", "elevenlabs", "edits", "flow", "instagram", "youtube", "tiktok", "threads", "meta"];
+
 /** O fecho sem o prefixo, com a 1ª letra minúscula depois dos dois pontos. PURO. */
 export function fechoSemPrefixo(fecho: string): string {
   const s = fecho.trim().replace(/^o que (isso )?muda para o seu conteúdo:\s*/i, "");
-  return /^[A-ZÁÉÍÓÚÂÊÔÃÕÇ][a-záéíóúâêôãõç]/.test(s) ? s.charAt(0).toLowerCase() + s.slice(1) : s;
+  // depois dos dois pontos, minúscula; sigla, nome com maiúscula no meio ("OpusClip") e marca ficam
+  const primeira = (s.match(/^[^\s,.:;]+/)?.[0] ?? "").toLowerCase();
+  if (MARCAS.includes(primeira) || /^[A-Z][a-z]+[A-Z]/.test(s)) return s;
+  return /^[A-ZÁÉÍÓÚÂÊÔÃÕÇ]([a-záéíóúâêôãõç]|\s)/.test(s) ? s.charAt(0).toLowerCase() + s.slice(1) : s;
 }
 
 /** O texto do L6: a consequência, com a 1ª letra maiúscula (é o corpo do slide). PURO. */

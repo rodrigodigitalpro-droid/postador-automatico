@@ -145,6 +145,8 @@ export function conferirTextoCarrossel(input: {
   cta: string;
   ctaDoSlide: string;
   trechoNaPagina: (trecho: string, pagina: string) => boolean;
+  /** [título, trecho] de cada L3 (o título não pode ser a cópia do trecho) */
+  titulosETrechos?: ReadonlyArray<readonly [string, string]>;
   /** os títulos dos L3 (precisam de conteúdo depois do "No <plano>:") */
   titulos?: readonly string[];
   /** as frases que abrem cada campo (devem começar com maiúscula) */
@@ -167,6 +169,13 @@ export function conferirTextoCarrossel(input: {
     r.bloqueia.push(`RB31: a página oficial não é da ferramenta do post (${ferramenta})`);
   }
   const fora = input.trechos.filter((tr) => !input.trechoNaPagina(tr, input.textoDaPagina));
+  // cada slide prova uma coisa: o trecho não se repete (nem o da capa num L3)
+  const vistos = new Set<string>();
+  for (const tr of input.trechos) {
+    const k = tr.trim().toLowerCase();
+    if (vistos.has(k)) r.remonta.push(`o trecho "${tr}" se repete; cada L3 mostra um item diferente da capa e dos outros`);
+    vistos.add(k);
+  }
   if (fora.length) r.remonta.push(`F01: trecho que não está na página, letra por letra (${fora.map((f) => `"${f}"`).join(", ")}); copie o trecho exato`);
   // §8.13.3: a capa prova o resultado do gancho (o número do gancho está no recorte da capa)
   if (input.gancho && input.capaTrecho !== undefined) {
@@ -214,6 +223,13 @@ export function conferirTextoCarrossel(input: {
       r.remonta.push(`título sem conteúdo ("${f}"); depois do plano, diga o item`);
     }
   }
+  // volta 2: a 2ª resposta do Gemini veio sem acento ("pagina", "creditos")
+  const semAcento = palavrasSemAcento(t);
+  if (semAcento.length) r.remonta.push(`texto sem acento (${semAcento.join(", ")}); escreva com os acentos do português`);
+  // o título do L3 é em português, não a cópia do trecho em inglês
+  for (const [titulo, trecho] of input.titulosETrechos ?? []) {
+    if (titulo.trim().toLowerCase() === trecho.trim().toLowerCase()) r.remonta.push(`título igual ao trecho ("${titulo}"); escreva o título em português`);
+  }
   const repetidas = palavrasRepetidas(t);
   if (repetidas.length) r.remonta.push(`palavra repetida na mesma frase (${repetidas.join(", ")}); reescreva sem repetir`);
   if (ferramenta) {
@@ -229,7 +245,8 @@ const EXTENSO =
 
 /**
  * Volta 2 do Revisor ("exatamente quantas palavras exatas"): duas palavras
- * com a mesma raiz (5 letras) a até 4 palavras uma da outra. PURO.
+ * com a mesma raiz (4 letras, palavras de 6 letras ou mais) a até 4 palavras
+ * uma da outra ("exatamente ... exatos"). PURO.
  */
 export function palavrasRepetidas(texto: string): string[] {
   const out = new Set<string>();
@@ -238,7 +255,7 @@ export function palavrasRepetidas(texto: string): string[] {
     for (let i = 0; i < ws.length; i++) {
       for (let j = i + 1; j <= i + 4 && j < ws.length; j++) {
         // mesma raiz, palavras diferentes ("exatamente ... exatas"); a mesma palavra repetida não conta
-        if (ws[i] !== ws[j] && ws[i].slice(0, 5) === ws[j].slice(0, 5)) out.add(`${ws[i]} ... ${ws[j]}`);
+        if (ws[i] !== ws[j] && ws[i].length >= 6 && ws[j].length >= 6 && ws[i].slice(0, 4) === ws[j].slice(0, 4)) out.add(`${ws[i]} ... ${ws[j]}`);
       }
     }
   }
@@ -300,6 +317,14 @@ export function conferirRecortesCarrossel(input: {
     }
   }
   return r;
+}
+
+const SEM_ACENTO =
+  /(^|[^a-záéíóúâêôãõç])(pagina|paginas|credito|creditos|automatica|automaticas|automatico|automaticos|mes|meses|video|videos|edicao|geracao|inteligencia|voce|nao|tambem|unico|unica|gratis|ate|ja|audio|audios|conteudo|conteudos|comecar|basico|basica|edicoes|pratica|rapido|rapida)(?![a-záéíóúâêôãõç])/gi;
+
+/** Palavras comuns escritas sem o acento ("pagina", "creditos"). PURO. */
+export function palavrasSemAcento(texto: string): string[] {
+  return [...new Set([...texto.matchAll(SEM_ACENTO)].map((m) => m[2].toLowerCase()))];
 }
 
 /** ID §2 — número por extenso no texto ("sessenta créditos"). PURO. */
