@@ -118,6 +118,99 @@ export function outrasFerramentas(texto: string, ferramenta: string | null): str
     .map(([nome]) => nome);
 }
 
+/**
+ * P-0009/T-04, etapa 2 (§8.18.8, §8.18.10): a conferência do TEXTO do
+ * carrossel Demo (a da imagem é a `conferirImagem`). `textoIA` são os textos
+ * que a IA escreveu (gancho, títulos, textos, limite, fecho, 1ª linha da
+ * legenda); `trechos` são os recortes pedidos, que têm de estar na página.
+ * Mesmas classes do Threads: RB47 bloqueia (troca de pauta); o resto remonta
+ * 1 vez. PURO.
+ */
+export function conferirTextoCarrossel(input: {
+  textoIA: string;
+  trechos: readonly string[];
+  legenda: string;
+  urlFonte: string;
+  textoDaPagina: string;
+  ferramenta: string | null;
+  linha: string;
+  noticiaLigada: boolean;
+  commercial?: string | null;
+  cta: string;
+  ctaDoSlide: string;
+  trechoNaPagina: (trecho: string, pagina: string) => boolean;
+  /** as frases que abrem cada campo (devem começar com maiúscula) */
+  frases?: readonly string[];
+  /** os números do gancho têm de estar no trecho da capa (a prova do resultado) */
+  gancho?: string;
+  capaTrecho?: string;
+}): ResultadoConferencia {
+  const r: ResultadoConferencia = { bloqueia: [], remonta: [], marca: [] };
+  const t = input.textoIA;
+  if (input.linha === "noticia" && !input.noticiaLigada) r.bloqueia.push("RB11: linha Notícia desligada");
+  if (input.commercial && input.commercial !== "nenhum" && !input.legenda.startsWith(PUBLI_1A_LINHA)) {
+    r.bloqueia.push("RB32: post comercial sem a 1ª linha #publi");
+  }
+  if (!input.textoDaPagina.trim()) r.bloqueia.push("RB26: sem página oficial lida no dia");
+  const fonte = numeroNaFonte(t, input.textoDaPagina);
+  if (!fonte.ok) r.bloqueia.push(`RB47: número fora da página oficial (${fonte.faltando.join(", ")})`);
+  const ferramenta = input.ferramenta;
+  if (ferramenta && FONTES_DA_FERRAMENTA[ferramenta.trim().toLowerCase()] && !fonteDaFerramenta(input.urlFonte, ferramenta)) {
+    r.bloqueia.push(`RB31: a página oficial não é da ferramenta do post (${ferramenta})`);
+  }
+  const fora = input.trechos.filter((tr) => !input.trechoNaPagina(tr, input.textoDaPagina));
+  if (fora.length) r.remonta.push(`F01: trecho que não está na página, letra por letra (${fora.map((f) => `"${f}"`).join(", ")}); copie o trecho exato`);
+  // §8.13.3: a capa prova o resultado do gancho (o número do gancho está no recorte da capa)
+  if (input.gancho && input.capaTrecho !== undefined) {
+    const prova = numeroNaFonte(input.gancho, input.capaTrecho);
+    if (!prova.ok) r.remonta.push(`§8.13.3: o trecho da capa não mostra o número do gancho (${prova.faltando.join(", ")}); escolha um capa_trecho com esse número`);
+  }
+  const planos = planosForaDaPagina(t, input.textoDaPagina);
+  if (planos.length) r.remonta.push(`RB47: nome de plano fora da página oficial (${planos.join(", ")}); escreva "o uso grátis" ou o nome como está na página`);
+  if (ferramenta) {
+    const outras = outrasFerramentas(t, ferramenta);
+    if (outras.length) r.remonta.push(`RB04: cita outra ferramenta (${outras.join(", ")}); cite só ${ferramenta}, a da página`);
+  }
+  if (/n[aã]o testei/i.test(t)) r.remonta.push("LG03: a frase de honestidade é do motor; a IA não escreve \"não testei\"");
+  for (const [nome, re] of SENSACIONALISMO) {
+    if (re.test(t)) r.remonta.push(`RB48: ${nome}`);
+  }
+  for (const v of detectHardSlopInText(t)) r.remonta.push(`RB48: ${v}`);
+  if (/[—–]/.test(t)) r.marca.push("RB52: travessão trocado por vírgula");
+  const milhar = milharForaDaRegra(t);
+  if (milhar.length) r.remonta.push(`número com milhar fora da regra (${milhar.join(", ")}); escreva "10 mil", nunca "10k" nem "10.000"`);
+  if (/\b[Cc]omenta\s+[A-ZÁÉÍÓÚÂÊÔÃÕÇ]{3,}/.test(t + "\n" + input.legenda)) r.remonta.push("§11.3.1: convite com a trava fechada");
+  // a legenda (§5, LG03, LG06, LG07)
+  const leg = input.legenda;
+  if (!leg.includes(input.urlFonte)) r.bloqueia.push("LG03: a legenda sem a URL da página oficial");
+  if (!leg.split("\n\n").includes(honestidadeDemo(ferramenta))) r.bloqueia.push("LG03: a legenda sem a frase de honestidade da ferramenta");
+  if (!leg.includes(FECHO_PREFIXO)) r.bloqueia.push("§2.6: a legenda sem o fecho");
+  if (!leg.trimEnd().endsWith(LINHA_FINAL_DA_MARCA)) r.bloqueia.push("§5.3: a última linha não é a da marca");
+  if (input.cta !== input.ctaDoSlide || !leg.includes(input.cta)) r.bloqueia.push("LG07: o CTA da legenda não é o do slide final");
+  if (leg.length > 2200) r.remonta.push(`legenda com ${leg.length} caracteres (teto do Instagram, 2.200)`);
+  // ID §2: número em algarismo; frase normal (maiúscula no começo e no nome da ferramenta)
+  const extenso = numerosPorExtenso(t);
+  if (extenso.length) r.remonta.push(`número por extenso (${extenso.join(", ")}); escreva em algarismo, como a página`);
+  if (input.frases) {
+    const minusc = input.frases.filter((f) => /^[a-záéíóúâêôãõç]/.test(f.trim()));
+    if (minusc.length) r.remonta.push(`frase começando com minúscula (${minusc.map((f) => `"${f.slice(0, 30)}"`).join(", ")}); frase normal, com maiúscula no começo`);
+  }
+  if (ferramenta) {
+    const re = new RegExp(ferramenta.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s*"), "gi");
+    const erradas = [...t.matchAll(re)].map((m) => m[0]).filter((m) => m !== ferramenta);
+    if (erradas.length) r.remonta.push(`o nome da ferramenta escrito diferente (${[...new Set(erradas)].join(", ")}); escreva "${ferramenta}"`);
+  }
+  return r;
+}
+
+const EXTENSO =
+  /\b(?:duas|dois|tr[eê]s|quatro|cinco|seis|sete|oito|nove|dez|onze|doze|treze|quatorze|catorze|quinze|dezesseis|dezessete|dezoito|dezenove|vinte|trinta|quarenta|cinquenta|sessenta|setenta|oitenta|noventa|cem|cento|duzent[oa]s|trezent[oa]s|quinhent[oa]s)\b/gi;
+
+/** ID §2 — número por extenso no texto ("sessenta créditos"). PURO. */
+export function numerosPorExtenso(texto: string): string[] {
+  return [...new Set([...texto.matchAll(EXTENSO)].map((m) => m[0].toLowerCase()))];
+}
+
 export function conferirThreadsDemo(input: {
   principal: string;
   resposta: string | null;

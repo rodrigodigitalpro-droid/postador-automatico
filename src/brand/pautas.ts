@@ -222,3 +222,18 @@ export const PAUTAS_ETAPA_1: Pauta[] = [
     usadaEm: null,
   },
 ];
+
+/**
+ * P-0009/T-04, etapa 2 (§8.18.8): as pautas do carrossel Demo de UMA
+ * ferramenta. A §8.18.8 pedia BP-02, BP-04 e BP-07; o dono tirou o BP-02 em
+ * 06/12 (a ajuda da Runway dá 403 e o texto saía igual ao BP-06). No lugar
+ * dele entra o BP-05 (ElevenLabs), que no Banco v0.3 é Reel e Short: a página
+ * de preços abriu nos 2 ensaios da etapa 1, tem vários itens do grátis para
+ * render 3 a 4 slides L3 (créditos, uso comercial, o primeiro plano pago) e o
+ * limite ("sem uso comercial") é a notícia útil da pauta. O BP-05 ganha o
+ * formato `carrossel` aqui; na carga do deploy 2, a linha `brand_pautas` do
+ * BP-05 passa a ter `carrossel` nos formatos. PURO.
+ */
+export const PAUTAS_CARROSSEL_ETAPA_2: Pauta[] = PAUTAS_ETAPA_1.filter((p) => ["BP-04", "BP-05", "BP-07"].includes(p.id)).map(
+  (p) => (p.formatos.includes("carrossel") ? { ...p } : { ...p, formatos: [...p.formatos, "carrossel"] })
+);

@@ -28,9 +28,25 @@ export function aiLabelApiEnabled(): boolean {
   return envFlag("AI_LABEL_API", true);
 }
 
-/** O post pede o rótulo de IA? Só com avatar e com a flag ligada. */
-export function wantsAiLabel(pub: { hasAiAvatar?: boolean | null }): boolean {
-  return pub.hasAiAvatar === true && aiLabelApiEnabled();
+/**
+ * O post pede o rótulo de IA? Com avatar, ou (P-0009/T-04, RB55t) com
+ * `ai_label_required` (captura de página com saída fotorrealista gerada por
+ * IA), e com a flag ligada.
+ */
+export function wantsAiLabel(pub: { hasAiAvatar?: boolean | null; aiLabelRequired?: boolean | null }): boolean {
+  return (pub.hasAiAvatar === true || pub.aiLabelRequired === true) && aiLabelApiEnabled();
+}
+
+/**
+ * P-0009/T-04 (§8.18.8, RB55t): a ferramenta da Demo está em
+ * `ferramentas_saida_fotorrealista`? Então o post do produtor leva
+ * `ai_label_required = true`. PURO.
+ */
+export function rotuloPorFerramenta(ferramenta: string | null | undefined, fotorrealistas: readonly string[]): boolean {
+  const norm = (s: string) => s.trim().toLowerCase().replace(/[\s-]+/g, "_");
+  if (!ferramenta) return false;
+  const f = norm(ferramenta);
+  return fotorrealistas.some((x) => norm(x) === f || f.startsWith(`${norm(x)}_`));
 }
 
 /**

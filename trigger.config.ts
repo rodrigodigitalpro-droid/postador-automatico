@@ -71,7 +71,14 @@ export default defineConfig({
       // lado do script. Sem o arquivo o detector responde {"ok": false} e a
       // legenda segue a regra do M-240 (não quebra a montagem).
       additionalFiles({
-        files: ["./src/python/fonts/*.ttf", "./src/python/models/*.onnx"],
+        // P-0009/T-04 — as fontes da Identidade (OFL) e o avatar do chip do
+        // carrossel da marca (brand-carousel.ts lê pelo cwd).
+        files: [
+          "./src/python/fonts/*.ttf",
+          "./src/python/models/*.onnx",
+          "./src/media/fontes-marca/*.woff2",
+          "./src/media/marca-assets/*.png",
+        ],
       }),
       // M-152d — server de PO token do YouTube no container (ver acima).
       bgutilPotProvider(),
