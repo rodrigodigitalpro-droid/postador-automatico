@@ -237,7 +237,8 @@ export function conferirCobranca(
     // 2ª rodada da volta 3 ("exibe o plano Pro por 79 reais por mês"): o preço
     // que só vale com a cobrança anual não sai sem dizer "cobrado por ano"
     if (remonta.length === antes && !p.condicoes.includes("anual") && cartaoTemCondicao(c.texto, "anual") && !COBRANCA_MENSAL.test(c.texto)) {
-      remonta.push(`cobrança: o cartão do ${p.plano} só cobra por ano ("${c.texto.slice(0, 160)}"); diga a condição junto do preço (ex.: '${p.numero} por mês, cobrado por ano')`);
+      // volta 4: o motivo diz a FRASE do preço (o gancho "Submagic Pro: R$ 79 por mês" não sabia que era ele)
+      remonta.push(`cobrança: o cartão do ${p.plano} só cobra por ano; a frase "${p.frase.slice(0, 120)}" dá o preço ${p.numero} sem dizer isso; diga a condição junto do preço (ex.: '${p.numero} por mês, cobrado por ano') ou tire o preço dessa frase`);
     }
   }
   return { remonta: [...new Set(remonta)], semCartao };
@@ -288,6 +289,6 @@ export function termosSemLastro(texto: string, textoDaPagina: string): string[] 
 /** Os cartões em texto, para o prompt (o preço e a cobrança de cada plano; os avisos). PURO. */
 export function cartoesEmTexto(cartoes: readonly CartaoDoPlano[]): string {
   return cartoes
-    .map((c) => `- ${c.plano}: "${c.texto.slice(0, 420)}"${c.avisos.length ? `\n  itens com ícone de AVISO (são limites): ${c.avisos.map((a) => `"${a}"`).join(", ")}` : ""}`)
+    .map((c) => `- ${c.plano}: "${c.texto.slice(0, 800)}"${c.avisos.length ? `\n  itens com ícone de AVISO (são limites): ${c.avisos.map((a) => `"${a}"`).join(", ")}` : ""}`)
     .join("\n");
 }

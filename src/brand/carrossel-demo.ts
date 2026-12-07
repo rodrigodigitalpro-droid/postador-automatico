@@ -114,6 +114,10 @@ export function promptCarrosselDemo(input: {
     cartoes
       ? `Os cartões de plano da página, lidos pelo robô (cada um com o preço e a CONDIÇÃO DA COBRANÇA que está ao lado do número: 'billed monthly' = cobrado por mês; 'billed annually', 'a year' ou 'yearly' = cobrado por ano; 'first month' = primeiro mês). O preço de um plano só vale com a condição que está NO CARTÃO DESSE PLANO; a chave mensal/anual do topo da página não vale para todos os planos:\n${cartoes}`
       : "",
+    // volta 4: o recurso fora de cartão sai do carrossel; o preço no gancho sem a cobrança barrava o Submagic
+    cartoes
+      ? "Com cartões de plano: o 'trecho' de cada capacidade é copiado de DENTRO do texto de um dos cartões acima (um item da lista do cartão); item que só aparece fora dos cartões (tabela de comparação, seção de recursos) sai do carrossel. O gancho não leva preço: o gancho fala do que a ferramenta dá (créditos, minutos, recursos); o preço vai no 'o_que_e', com a condição de cobrança do cartão."
+      : "",
     "Regras:",
     "- 'gancho': a capa, 2 ou 3 linhas (nunca 4), cada linha com até 22 caracteres, no total até 12 palavras; frase normal (sem caixa alta); UM fato verdadeiro da página, com sujeito e verbo certos, com o nome da ferramenta e o número da página (ex. bom: [\"OpusClip: 60 créditos\", \"por mês no grátis\"], uma linha por item da lista, sem barra; ex. ruim: 'transforme um vídeo em 60 créditos', que não existe); 'uso comercial', nunca 'comercial' sozinho; se a página mostra que o grátis NÃO tem a ferramenta, o gancho diz isso;",
     "- 'capa_trecho': um trecho COPIADO LETRA POR LETRA da página acima (de 2 a 10 palavras) que prova o gancho e contém o MESMO número do gancho; nunca o menu, o rodapé, um aviso de cobrança ou a home genérica;",

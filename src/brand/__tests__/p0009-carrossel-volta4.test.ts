@@ -72,6 +72,27 @@ describe("volta 4, decisão 3: o motor põe a moeda do cartão", () => {
   });
 });
 
+describe("volta 4, o que a 1ª rodada mostrou", () => {
+  it("o motivo da cobrança anual diz a frase do preço", () => {
+    const m = conferirCobranca("Submagic Pro: R$ 79 por mês.", PRO_SUB, submagic).remonta;
+    expect(m.some((x) => x.includes('a frase "Submagic Pro: R$ 79 por mês."'))).toBe(true);
+  });
+
+  it("BP-05: o trecho '10k credits per month' aceita o limite com '10 mil'", async () => {
+    const { conferirTextoCarrossel } = await import("../conferencia.js");
+    const { CTA_CARROSSEL, montarLegendaCarrossel } = await import("../carrossel-demo.js");
+    const legenda = montarLegendaCarrossel({ primeiraLinha: "ElevenLabs: 10 mil créditos por mês no uso grátis.", urls: ["https://elevenlabs.io/pricing"], ferramenta: "ElevenLabs", fecho: "Dá para testar vozes antes de pagar." });
+    const lim = (limite: string) =>
+      conferirTextoCarrossel({
+        textoIA: limite, trechos: [], legenda, urlFonte: "https://elevenlabs.io/pricing", textoDaPagina: "Free $0 10k credits per month No commercial license", ferramenta: "ElevenLabs",
+        linha: "demo", noticiaLigada: false, cta: CTA_CARROSSEL, ctaDoSlide: CTA_CARROSSEL, trechoNaPagina: (t: string, p: string) => p.includes(t),
+        limite, limiteTrecho: "10k credits per month",
+      }).remonta;
+    expect(lim("No uso grátis, são 10 mil créditos por mês, sem licença comercial").filter((m) => m.includes("número do limite_trecho"))).toEqual([]);
+    expect(lim("No uso grátis, não há licença comercial").some((m) => m.includes("número do limite_trecho"))).toBe(true);
+  });
+});
+
 describe("volta 4, decisão 3: o título do slide do limite", () => {
   it("é 'O limite que a página mostra'", () => {
     expect(TITULO_LIMITE).toBe("O limite que a página mostra");

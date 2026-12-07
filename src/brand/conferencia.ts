@@ -263,7 +263,9 @@ export function conferirTextoCarrossel(input: {
     else if (!input.trechoNaPagina(lt, input.textoDaPagina)) r.remonta.push(`F01: o limite_trecho "${lt}" não está na página, letra por letra; copie o texto exato do limite`);
     else if (input.limite) {
       // o limite diz o número que o trecho mostra (pode citar outros da página, mas não sem o do trecho)
-      const doTrecho = numerosDoTexto(lt);
+      // volta 4 (BP-05, "10k credits per month" e o limite com "10 mil"): o
+      // milhar da página ("10k") vale 10 mil, como o motor escreve no texto
+      const doTrecho = numerosDoTexto(lt.replace(/\b(\d+)\s?[kK]\b/g, (m: string, n: string) => (/^[2468]K$/.test(m) ? m : `${n} mil`)));
       const doLimite = numerosDoTexto(input.limite);
       if (doTrecho.length && !doTrecho.some((n) => doLimite.includes(n))) {
         r.remonta.push(`o limite não diz o número do limite_trecho ("${lt}"); o limite diz o que o trecho mostra`);
