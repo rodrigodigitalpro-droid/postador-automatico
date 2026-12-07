@@ -54,7 +54,18 @@ const NOME_DA_CONDICAO: Record<Condicao, string> = { anual: "anual", mensal: "me
 const PRECO_RE =
   /\b(?:custa(?:m)?|sai(?:em)? (?:por|a)|a partir de|por apenas)\s+(?:(?:US\$|R\$|\$|€)\s?)?(\d+(?:[.,]\d+)?)|(?:US\$|R\$|\$|€)\s?(\d+(?:[.,]\d+)?)|\b(\d+(?:[.,]\d+)?)\s*(?:d[oó]lar(?:es)?|reais|real|euros?|USD|BRL)\b/gi;
 
-const GRATIS_NO_TEXTO = /\b(uso gr[aá]tis|plano gr[aá]tis|plano gratuito|gr[aá]tis|gratuito|free)\b/gi;
+/**
+ * 3ª rodada da volta 3: preço depois de "custa"/"sai por"/"a partir de" sem
+ * moeda nenhuma ("custa 79 por mês"). Zero não conta. PURO.
+ */
+export function precosSemMoeda(texto: string): string[] {
+  const out: string[] = [];
+  const re = /\b(custa(?:m)?|sai(?:em)? (?:por|a)|a partir de|por apenas)\s+(?!(?:US\$|R\$|\$|€))(\d+(?:[.,]\d+)?)(?![\d.,]\d)(?!\d)(?!\s*(?:d[oó]lar(?:es)?|reais|real|euros?|USD|BRL)\b)(?!\s*cr[eé]ditos?)/gi;
+  for (const m of texto.matchAll(re)) if (Number(m[2].replace(",", ".")) !== 0) out.push(`${m[1]} ${m[2]}`);
+  return out;
+}
+
+const GRATIS_NO_TEXTO =/\b(uso gr[aá]tis|plano gr[aá]tis|plano gratuito|gr[aá]tis|gratuito|free)\b/gi;
 
 function escapar(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

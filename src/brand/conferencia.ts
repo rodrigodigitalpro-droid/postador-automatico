@@ -22,7 +22,7 @@ import { FONTES_DA_FERRAMENTA, ehFerramentaDoDono, fonteDaFerramenta } from "./p
 import { linhaDaFerramenta, mesmoPlano, planoEhGratis, type RegraDaFerramenta } from "./ferramentas.js";
 import type { CartaoDoPlano, Recorte } from "../media/page-capture.js";
 import { ganchoSemEspecificidade, viciosDeIA } from "./vicios-ia.js";
-import { conferirCobranca, itemEhAviso, termosSemLastro } from "./cartao-do-plano.js";
+import { conferirCobranca, itemEhAviso, precosSemMoeda, termosSemLastro } from "./cartao-do-plano.js";
 
 export interface ResultadoConferencia {
   bloqueia: string[];
@@ -250,7 +250,12 @@ export function conferirTextoCarrossel(input: {
     const cob = conferirCobranca(t, input.cartoes, input.regra);
     r.remonta.push(...cob.remonta);
     if (cob.semCartao.length) r.marca.push(`cobrança não conferida: a página não tem cartão de plano (${cob.semCartao.join(", ")})`);
+    // 3ª rodada da volta 3 ("o plano Pro custa 79 por mês"): o preço diz a moeda
+    const semMoeda = precosSemMoeda(t);
+    if (semMoeda.length) r.remonta.push(`preço sem a moeda (${semMoeda.join(", ")}); escreva '79 reais' ou '9 dólares', como o cartão do plano`);
   }
+  // 3ª rodada da volta 3 (gancho "120 créditos / / por mês"): a barra da página não vai para o texto
+  if (input.gancho && /(^|\s)\/(\s|$)/.test(input.gancho)) r.remonta.push("gancho com barra ('/'); escreva 'por mês', sem a barra da página");
   // volta 3, item 3: o limite é o que a página mostra, com o trecho dela e as palavras certas
   if (input.limiteTrecho !== undefined) {
     const lt = input.limiteTrecho.trim();

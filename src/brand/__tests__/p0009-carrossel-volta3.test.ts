@@ -262,6 +262,18 @@ describe("volta 3, o que a 1ª rodada mostrou", () => {
     expect(conferirCobranca("O plano Pro custa 79 por mês, cobrado mensalmente.", PRO_SUB, submagic).remonta).toHaveLength(1);
   });
 
+  it("3ª rodada: preço sem moeda e gancho com a barra da página remontam", async () => {
+    const { precosSemMoeda } = await import("../cartao-do-plano.js");
+    expect(precosSemMoeda("O plano Pro custa 79 por mês, cobrado por ano.")).toEqual(["custa 79"]);
+    expect(precosSemMoeda("O Pro custa 79 reais por mês. O Starter custa US$ 9. O grátis custa 0.")).toEqual([]);
+    expect(precosSemMoeda("O Starter custa 9 dólares.")).toEqual([]);
+    const legenda = montarLegendaCarrossel({ primeiraLinha: "Submagic Pro: 120 créditos por mês.", urls: ["https://www.submagic.co/pricing"], ferramenta: "Submagic", fecho: "Dá para legendar vídeos curtos." });
+    const base = { trechos: [], legenda, urlFonte: "https://www.submagic.co/pricing", textoDaPagina: "Pro R$ 79 /month 120 credits / month Yearly billing Billed R$ 948 a year.", ferramenta: "Submagic", linha: "demo", noticiaLigada: false, cta: CTA_CARROSSEL, ctaDoSlide: CTA_CARROSSEL, trechoNaPagina, cartoes: PRO_SUB, regra: submagic };
+    expect(conferirTextoCarrossel({ ...base, textoIA: "O plano Pro custa 79 por mês, cobrado por ano." }).remonta.some((m) => m.startsWith("preço sem a moeda"))).toBe(true);
+    expect(conferirTextoCarrossel({ ...base, textoIA: "Submagic Pro: 120 créditos / por mês", gancho: "Submagic Pro: 120 créditos / por mês" }).remonta.some((m) => m.startsWith("gancho com barra"))).toBe(true);
+    expect(conferirTextoCarrossel({ ...base, textoIA: "O plano Pro custa 79 reais por mês, cobrado por ano." }).remonta).toEqual([]);
+  });
+
   it("o OpusClip continua: Starter 'billed monthly' aceita 'cobrado por mês'; Pro 'billed annually' recusa 'mensal'", () => {
     expect(conferirCobranca("O Starter custa 9 dólares cobrado por mês.", CARTOES_OPUS, opus).remonta).toEqual([]);
     expect(conferirCobranca("O Pro custa 9,5 dólares por mês, cobrado mensalmente.", CARTOES_OPUS, opus).remonta).toHaveLength(1);
