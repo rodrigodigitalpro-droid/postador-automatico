@@ -29,6 +29,8 @@ import {
   fechoGenerico,
   limiteRepeteACapa,
   recursoViraLimite,
+  limiteForaDasCapturas,
+  textoDasCapturas,
   LIMITE_NAO_INFORMADO,
   precoZero,
   type RestricaoDaPauta,
@@ -315,6 +317,9 @@ export function conferirTextoCarrossel(input: {
     // P-0009 (09/12, Revisor IA no carrossel do Submagic): recurso não vira limite
     const recurso = recursoViraLimite({ limite: input.limite, limiteTrecho: input.limiteTrecho, textoDaPagina: input.textoDaPagina });
     if (recurso) r.remonta.push(recurso);
+    // P-0009 (09/12, 2ª volta): o slide n−1 só cita o que as capturas do carrossel mostram
+    const visivel = textoDasCapturas([...input.trechos, input.capaTrecho ?? ""], input.cartoes ?? []);
+    r.remonta.push(...limiteForaDasCapturas({ limite: input.limite, visivel, planos: input.regra?.planos ?? [] }));
     const rest = conferirRestricaoDoLimite({ restricao: input.restricao, limite: input.limite, limiteTrecho: input.limiteTrecho, textoDaPagina: input.textoDaPagina });
     r.remonta.push(...rest.remonta);
     r.marca.push(...rest.marca);

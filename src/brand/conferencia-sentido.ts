@@ -14,6 +14,7 @@
  *   4. o fecho genérico ("respeitando os limites de cada plano") faz
  *      reescrever: o fecho diz o que dá para fazer com o que a página mostra.
  */
+import { numeroNaFonte } from "./conferir-fonte.js";
 
 export interface RestricaoDaPauta {
   /** o que o slide do limite tem de dizer (em português) */
@@ -181,8 +182,49 @@ export function regrasDoSentidoNoPrompt(restricao: RestricaoDaPauta | null | und
     "- o uso grátis não tem preço: nunca 'custa zero', 'custa 0 dólares' ou 'sai por 0'; diga o que ele DÁ ('o uso grátis dá 60 créditos por mês');",
     `- glossário: ${GLOSSARIO.map((g) => g.diga).join("; ")};`,
     "- o 'limite' é uma restrição (o que o plano NÃO deixa, ou um teto), nunca o mesmo número da capa (o que o grátis dá não é limite);",
-    "- o 'limite' nunca transforma um recurso em limite: item de lista de recursos ('All in Starter, plus', 'Export in 2K') é o que o plano DÁ; se a página não mostra nenhum limite, escreva 'A página oficial não informa o limite de <item>' com 'limite_trecho' vazio, e nunca use a palavra 'limita';",
+    "- o 'limite' nunca transforma um recurso em limite: item de lista de recursos ('All in Starter, plus', 'Export in 2K') é o que o plano DÁ; o 'limite' só cita plano e número que estão no cartão de plano da capa ou de um item de 'capacidades' (o slide do limite não tem captura própria); se a página não mostra nenhum limite, escreva 'A página oficial não informa o limite de <item>' com 'limite_trecho' vazio, e nunca use a palavra 'limita';",
     "- o 'fecho' diz uma ação concreta com o que a página mostra; nunca genérico ('respeitando os limites de cada plano', 'conhecer as regras', 'de forma eficiente');",
     restricao ? `- esta pauta promete uma restrição: ${restricao.diga};` : "",
   ].filter(Boolean);
+}
+
+/**
+ * P-0009 (09/12/2026, 2ª volta do Revisor IA no carrossel do Submagic): o
+ * slide n−1 é L1, sem captura; ele só pode citar plano e número que estão
+ * numa captura que o próprio carrossel mostra (a capa e os L3). O caso: "o 4K
+ * a 60 quadros é do plano Business" vinha da tabela da página, que nenhum
+ * recorte mostrava (RB26, RB47).
+ *
+ * `visivel` = o texto das capturas do carrossel (os trechos e o cartão de
+ * plano de cada um); `planos` = os planos da regra da ferramenta. Devolve os
+ * motivos da reescrita. PURO.
+ */
+export function limiteForaDasCapturas(input: { limite: string; visivel: string; planos: readonly string[] }): string[] {
+  const out: string[] = [];
+  const limite = input.limite.trim();
+  if (!limite || !input.visivel.trim()) return out;
+  const nums = numeroNaFonte(limite, input.visivel);
+  if (!nums.ok) {
+    out.push(
+      `o slide do limite cita número que nenhuma captura do carrossel mostra (${nums.faltando.join(", ")}); cite só o que está na capa ou nos recortes dos L3`
+    );
+  }
+  const temPlano = (p: string, t: string) => new RegExp(`(^|[^A-Za-zÀ-ú])${p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^A-Za-zÀ-ú]|$)`, "i").test(t);
+  const fora = input.planos.filter((p) => temPlano(p, limite) && !temPlano(p, input.visivel));
+  if (fora.length) {
+    out.push(`o slide do limite cita plano que nenhuma captura do carrossel mostra (${fora.join(", ")}); fale só do plano que aparece nos recortes`);
+  }
+  return out;
+}
+
+/**
+ * O texto que as capturas do carrossel mostram: os trechos recortados e o
+ * cartão de plano onde cada trecho está (o recorte pega o cartão em volta).
+ * PURO.
+ */
+export function textoDasCapturas(trechos: readonly string[], cartoes: ReadonlyArray<{ texto: string }> = []): string {
+  const n = (s: string) => s.replace(/\s+/g, " ").trim().toLowerCase();
+  const ts = trechos.map((t) => t.trim()).filter(Boolean);
+  const dosCartoes = cartoes.filter((c) => ts.some((t) => n(c.texto).includes(n(t)))).map((c) => c.texto);
+  return [...ts, ...dosCartoes].join("\n");
 }

@@ -446,7 +446,18 @@ describe("montarCarrosselDemo (dependências falsas)", () => {
     let i = 0;
     const d = {
       chamadas: 0,
-      capturar: async (url: string) => ({ ok: true as const, captura: { url, urlFinal: url, capturaEm: "2026-12-06T23:00:00.000Z", texto: PAGINA, arquivo: null } }),
+      // P-0009 (09/12): os cartões de plano, como a captura real; o recorte da capa
+      // pega o cartão do Free, que mostra o "Expires after 3 days" do limite
+      capturar: async (url: string) => ({
+        ok: true as const,
+        captura: {
+          url, urlFinal: url, capturaEm: "2026-12-06T23:00:00.000Z", texto: PAGINA, arquivo: null,
+          cartoes: [
+            { plano: "Free", texto: "Free forever $0 USD/mo. 60 credits per month. Up to 1080p rendered clips. Expires after 3 days.", avisos: [] },
+            { plano: "Starter", texto: "Starter $15 USD/mo. 150 credits per month. AI animated captions in 20+ languages. Remove watermark.", avisos: [] },
+          ],
+        },
+      }),
       recortar: async (_url: string, trechos: readonly string[]) => ({
         ok: true as const,
         urlFinal: "https://www.opus.pro/pricing",

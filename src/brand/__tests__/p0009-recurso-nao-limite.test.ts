@@ -49,3 +49,40 @@ describe("recursoViraLimite (slide n−1)", () => {
     expect(regrasDoSentidoNoPrompt(null).join("\n")).toMatch(/nunca transforma um recurso em limite/);
   });
 });
+
+// 2ª volta do Revisor IA (09/12): o slide n−1 só cita o que as capturas mostram
+import { limiteForaDasCapturas, textoDasCapturas } from "../conferencia-sentido.js";
+
+describe("limiteForaDasCapturas (slide n−1)", () => {
+  const CARTOES = [
+    { texto: "Pro 120 credits / month 40 captioned videos 15 long videos clipped All in Starter, plus 5 min video duration Export in 2K & 30 FPS Pro caption templates" },
+    { texto: "Business 300 credits / month All in Pro, plus 30 min video duration Export in 4k & 60 FPS" },
+  ];
+  // as capturas do carrossel do Submagic: a capa e os 3 L3, todos no cartão do Pro
+  const visivel = textoDasCapturas(
+    ["120 credits / month", "Pro caption templates", "15 long videos clipped", "5 min video duration"],
+    CARTOES
+  );
+  const PLANOS = ["Starter", "Pro", "Business"];
+
+  it("o caso do Submagic: 4K, 60 e Business sem captura remontam", () => {
+    const m = limiteForaDasCapturas({
+      limite: "No Pro, a exportação sai em 2K e 30 quadros por segundo. O 4K a 60 quadros por segundo é do plano Business.",
+      visivel,
+      planos: PLANOS,
+    });
+    expect(m.join("\n")).toMatch(/número que nenhuma captura.*4.*60/);
+    expect(m.join("\n")).toMatch(/plano que nenhuma captura.*Business/);
+  });
+
+  it("a versão aprovada para o Revisor (só o que o cartão do Pro mostra) passa", () => {
+    expect(
+      limiteForaDasCapturas({ limite: "No Pro, a exportação sai em 2K e 30 quadros por segundo", visivel, planos: PLANOS })
+    ).toEqual([]);
+  });
+
+  it("o cartão que nenhum recorte mostra não entra no visível", () => {
+    expect(visivel).toContain("Export in 2K & 30 FPS");
+    expect(visivel).not.toContain("4k & 60 FPS");
+  });
+});
