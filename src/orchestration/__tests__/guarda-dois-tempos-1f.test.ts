@@ -535,7 +535,8 @@ describe("Fase 14 (1f) — contrato estático da guarda", () => {
     const src = codigo("trigger/daily-guard.ts");
     expect(src).toContain('if (fase === "manha" && agora.getUTCDay() === 1) {');
     const fechamento = src.slice(src.indexOf('if (fase === "fechamento") {'));
-    const guarda = fechamento.indexOf("if (dono && xTrendsOnlyFor(dono)) {");
+    // P-0009 (09/12/2026) — e só com a ponte do tweet-reel ligada.
+    const guarda = fechamento.indexOf("if (dono && xTrendsOnlyFor(dono) && !regra.ponteDesligada) {");
     const reposicao = fechamento.indexOf(".triggerAndWait({ somenteUserId: dono })");
     expect(guarda).toBeGreaterThan(-1);
     expect(reposicao).toBeGreaterThan(guarda);

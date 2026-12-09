@@ -175,8 +175,13 @@ export default async function DashboardPage({
     });
   }
 
-  // Calcular uso de regenerações (usar primeira conta social ativa)
-  const primaryAccount = userSocialAccounts.find((a) => a.isActive) ?? userSocialAccounts[0];
+  // Conta principal = o Instagram ativo (é a conta que gera o conteúdo; as
+  // outras conexões são destinos). P-0009 (09/12/2026): pegar a primeira
+  // ativa trazia o Threads, e o painel mostrava o modo e o nicho dele.
+  const primaryAccount =
+    userSocialAccounts.find((a) => a.isActive && a.platform === "instagram") ??
+    userSocialAccounts.find((a) => a.isActive) ??
+    userSocialAccounts[0];
   const regenerationsUsed = primaryAccount?.regenerationsUsedThisMonth ?? 0;
   const regenLimit = regenerationLimit(plan);
 

@@ -66,6 +66,8 @@ import { fetchBskyDiscoveryCandidates } from "../src/intelligence/bluesky-discov
 import { fetchMastodonTrendCandidates } from "../src/intelligence/mastodon-discovery.js";
 import { fetchHnAlgoliaCandidates } from "../src/intelligence/hn-algolia-discovery.js";
 import { envFlag } from "../src/config/env.js";
+import { playbookRegimeFor } from "../src/orchestration/owner-regime.js";
+import { ponteDesligada, MOTIVO_PONTE_DESLIGADA } from "../src/brand/ponte.js";
 import {
   isXTrendCandidate,
   radarOwnerId,
@@ -676,7 +678,8 @@ export const discoverViralClipsRunTask = task({
     if (
       (gatilho === "manual" || rodadaExtra) &&
       xOnly &&
-      envFlag("RADAR_REPLAN_ROUNDS", true)
+      envFlag("RADAR_REPLAN_ROUNDS", true) &&
+      !(await ponteDoDonoDesligada(userId))
     ) {
       try {
         const handle = await tasks.trigger<typeof enqueueForActiveAccountsRunTask>(
@@ -974,3 +977,25 @@ async function youtubeAccessToken(refreshToken: string): Promise<string | null> 
 // judgeAndPhraseBatch morava aqui; movido SEM mudança de comportamento para
 // src/intelligence/radar-phrase.ts (M-119c — o radar-autopilot reusa o mesmo
 // juiz/prompt pra gerar a frase que faltou na varredura).
+
+/**
+ * P-0009 (09/12/2026) — todas as contas Instagram ativas do dono no regime
+ * playbook estão com a ponte do tweet-reel desligada? Então a reposição só
+ * montaria tweet-reel que não sai em rede nenhuma. Falha na leitura → false
+ * (a regra de sempre).
+ */
+async function ponteDoDonoDesligada(userId: string): Promise<boolean> {
+  try {
+    const contas = await db
+      .select({ userId: socialAccounts.userId, parametrosMarca: socialAccounts.parametrosMarca })
+      .from(socialAccounts)
+      .where(and(eq(socialAccounts.userId, userId), eq(socialAccounts.platform, "instagram"), eq(socialAccounts.isActive, true)));
+    const params = contas.map((c) => playbookRegimeFor(c.userId, c.parametrosMarca)).filter((p) => p !== null);
+    const off = params.length > 0 && params.every((p) => ponteDesligada(p));
+    if (off) logger.info(`discover-viral-clips: reposição do dono não disparada — ${MOTIVO_PONTE_DESLIGADA}`);
+    return off;
+  } catch (err) {
+    logger.warn(`discover-viral-clips: ponte não lida, segue a regra de sempre: ${err instanceof Error ? err.message : String(err)}`);
+    return false;
+  }
+}

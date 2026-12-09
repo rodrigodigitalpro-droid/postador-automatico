@@ -55,6 +55,7 @@ import { aExpirar, condicaoEmEspera } from "../src/brand/revisao.js";
 import { vagasParaRepetir } from "../src/brand/gancho-carrossel.js";
 import { vagasDoDia, agoraBrt } from "../src/brand/vagas.js";
 import { ownerRegime, playbookRegimeFor } from "../src/orchestration/owner-regime.js";
+import { regraDaGuarda, type RegraDaGuarda } from "../src/brand/guarda-da-grade.js";
 import { produtorPlaybook } from "./produtor-playbook.js";
 // M-209 — o aviso é gravado em system_alerts antes da entrega (o e-mail
 // morria com 403 e 16/16 avisos se perderam sem deixar rastro).
@@ -190,6 +191,34 @@ export const dailyGuardRunTask = task({
       logger.warn(`[produtor] a guarda do produtor falhou, a guarda segue: ${err instanceof Error ? err.message : String(err)}`);
     }
 
+    // ── P-0009 (09/12/2026) — O ESPERADO PELA GRADE ──────────────────────
+    // Com o dono no regime playbook e a ponte do tweet-reel desligada, a
+    // guarda cobra as vagas do dia que o produtor publica (não os 3 posts de
+    // sempre), não cobra estoque de vídeo e não repõe tweet-reel. Falha na
+    // leitura → a regra de sempre (a guarda nunca fica sem medir).
+    let regra: RegraDaGuarda = { alvo: ALVO_POSTS_DIA, ponteDesligada: false };
+    const donoDaGrade = radarOwnerId();
+    if (ownerRegime() === "playbook" && donoDaGrade) {
+      try {
+        const contas = await db
+          .select({ userId: socialAccounts.userId, parametrosMarca: socialAccounts.parametrosMarca })
+          .from(socialAccounts)
+          .where(and(eq(socialAccounts.userId, donoDaGrade), eq(socialAccounts.platform, "instagram"), eq(socialAccounts.isActive, true)));
+        regra = regraDaGuarda(
+          contas.map((c) => playbookRegimeFor(c.userId, c.parametrosMarca)),
+          agoraBrt(agora).data,
+          ALVO_POSTS_DIA
+        );
+        if (regra.ponteDesligada) {
+          logger.info("daily-guard: ponte do tweet-reel desligada — o esperado é o da grade", { alvo: regra.alvo });
+        }
+      } catch (err) {
+        logger.warn(`daily-guard: grade não lida, segue a regra de sempre: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
+    const alvoDoDia = regra.alvo;
+    const regraDoDia = { alvo: regra.alvo, pisoVideo: regra.pisoVideo };
+
     const contarPostsDoDia = async () => {
       const r = await db
         .select({ n: raw<number>`count(*)::int` })
@@ -292,7 +321,9 @@ export const dailyGuardRunTask = task({
       const postsAntes = await contarPostsDoDia();
       let tentouReposicao = false;
       let repostos = 0;
-      if (dono && xTrendsOnlyFor(dono)) {
+      // P-0009 — com a ponte desligada a reposição só montaria tweet-reel que
+      // não sai em rede nenhuma: não dispara.
+      if (dono && xTrendsOnlyFor(dono) && !regra.ponteDesligada) {
         tentouReposicao = true;
         try {
           // Só a conta do dono: o planejamento repõe o que falta no dia,
@@ -314,7 +345,7 @@ export const dailyGuardRunTask = task({
       // run fica suspenso e não cobra.
       if (repostos + emMontagem > 0) {
         try {
-          const esperado = Math.min(ALVO_POSTS_DIA, postsAntes + repostos + emMontagem);
+          const esperado = Math.min(alvoDoDia, postsAntes + repostos + emMontagem);
           const fechou = await esperaAteQue(
             async () => (await contarPostsDoDia()) >= esperado,
             { ...ESPERA_DAS_MONTAGENS, sleep: esperaSemCobrar }
@@ -331,7 +362,7 @@ export const dailyGuardRunTask = task({
       const estoqueVideo = await contarEstoqueVideo();
       const descobertosHoje = await contarDescobertosHoje();
       const falhas = await falhasPorRede({ de, ate });
-      const diag = avaliaDia({ postsDoDia, estoqueVideo, descobertosHoje, falhasPorRede: falhas });
+      const diag = avaliaDia({ postsDoDia, estoqueVideo, descobertosHoje, falhasPorRede: falhas, ...regraDoDia });
       logger.info("daily-guard: fechamento do dia", {
         postsDoDia,
         estoqueVideo,
@@ -356,7 +387,7 @@ export const dailyGuardRunTask = task({
       // O fechamento cobra os posts do dia e as redes; o radar seco é da manhã.
       const { subject, html } = montaAviso({
         postsDoDia,
-        alvo: ALVO_POSTS_DIA,
+        alvo: alvoDoDia,
         estoqueVideo,
         tentouEnqueue: tentouReposicao,
         tentouVarredura: false,
@@ -397,7 +428,7 @@ export const dailyGuardRunTask = task({
     let descobertosHoje = await contarDescobertosHoje();
     let falhas = await falhasPorRede({ de, ate });
     const antes = { postsDoDia, estoqueVideo, descobertosHoje, falhas };
-    let diag = avaliaDia({ postsDoDia, estoqueVideo, descobertosHoje, falhasPorRede: falhas });
+    let diag = avaliaDia({ postsDoDia, estoqueVideo, descobertosHoje, falhasPorRede: falhas, ...regraDoDia });
 
     logger.info("daily-guard: estado do dia", { ...antes, ...diag });
     if (diag.ok) {
@@ -459,7 +490,7 @@ export const dailyGuardRunTask = task({
       if (!fechamentoLigado) {
         try {
           const fechou = await esperaAteQue(
-            async () => (await contarPostsDoDia()) >= ALVO_POSTS_DIA,
+            async () => (await contarPostsDoDia()) >= alvoDoDia,
             { ...ESPERA_DAS_MONTAGENS, sleep: esperaSemCobrar }
           );
           logger.info("daily-guard: espera pelas montagens", { fechou });
@@ -515,7 +546,7 @@ export const dailyGuardRunTask = task({
     estoqueVideo = await contarEstoqueVideo();
     descobertosHoje = await contarDescobertosHoje();
     falhas = await falhasPorRede({ de, ate });
-    diag = avaliaDia({ postsDoDia, estoqueVideo, descobertosHoje, falhasPorRede: falhas });
+    diag = avaliaDia({ postsDoDia, estoqueVideo, descobertosHoje, falhasPorRede: falhas, ...regraDoDia });
     logger.info("daily-guard: depois da tentativa", {
       postsDoDia,
       estoqueVideo,
@@ -537,12 +568,14 @@ export const dailyGuardRunTask = task({
     // Resend, o aviso simplesmente sumia.
     const { subject, html } = montaAviso({
       postsDoDia,
-      alvo: ALVO_POSTS_DIA,
+      alvo: alvoDoDia,
       estoqueVideo,
       tentouEnqueue,
       tentouVarredura,
       // Fase 14 (1f) — os posts do dia são do fechamento, quando ligado.
       cobraPosts: !fechamentoLigado,
+      // P-0009 — com a ponte desligada o estoque de vídeo não é cobrado.
+      ...(regra.ponteDesligada ? { cobraEstoque: false } : {}),
       // M-211 — qual rede, quantas falhas, o motivo literal e se foi pausada.
       redesQuebradas: diag.redesQuebradas.map((r) => ({
         ...r,

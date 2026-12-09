@@ -14,6 +14,8 @@ import {
 // P-0009/T-04 (Playbook §8.18.8, OR5) — o gatilho e a reserva do carrossel Demo.
 import { ganchoProdutorCarrossel, slotDoProdutor } from "../src/brand/gancho-carrossel.js";
 import { isOwnerAccount } from "../src/orchestration/x-trends-only.js";
+import { playbookRegimeFor } from "../src/orchestration/owner-regime.js";
+import { ponteDesligada, MOTIVO_PONTE_DESLIGADA } from "../src/brand/ponte.js";
 import { produtorPlaybook } from "./produtor-playbook.js";
 import { randomUUID } from "node:crypto";
 import { hasActiveAccess } from "../src/billing/access.js";
@@ -472,6 +474,12 @@ export const enqueueForActiveAccountsRunTask = task({
         // M-239 — conta do dono sob X_TRENDS_ONLY: só tweet-reel do X de IA.
         // Calculado UMA vez por conta; contas de clientes → false (nada muda).
         const xOnly = xTrendsOnlyFor(account.userId);
+        // P-0009 (09/12/2026) — ponte do tweet-reel desligada pelo dono: o
+        // tweet-reel não é montado (antes era montado e virava 'skipped' em
+        // todas as redes no publish). Fora do regime playbook → false.
+        const ponteOff = ponteDesligada(
+          playbookRegimeFor(account.userId, account.parametrosMarca)
+        );
 
         // ── Fase 14 (1f) — REPOSIÇÃO DO MESMO DIA: quanto o dia comporta ──
         // Só no pedido de reposição do dono (a consulta de contas já trouxe só
@@ -875,6 +883,7 @@ export const enqueueForActiveAccountsRunTask = task({
           // um reel pro rodízio. Curadoria manual em /radar segue existindo.
           if (
             forceFormat === "video" &&
+            !ponteOff &&
             radarReelsUsed < limiteDeReels &&
             envFlag("RADAR_AUTOPILOT", true) &&
             account.radarAutopilotEnabled !== false
@@ -933,7 +942,8 @@ export const enqueueForActiveAccountsRunTask = task({
               laneUsed: "vazio",
               // Revisão do 1e → Fase 14 (1f) — com o que as regras do 1e
               // tiraram da fila (idade real, falhas de legenda, duração).
-              emptyReason: motivoVazioDoDono,
+              // P-0009 — com a ponte desligada, o motivo é a decisão do dono.
+              emptyReason: ponteOff ? MOTIVO_PONTE_DESLIGADA : motivoVazioDoDono,
             });
             continue;
           }
