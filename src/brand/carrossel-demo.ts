@@ -24,7 +24,7 @@ import { LINHA_FINAL_DA_MARCA } from "../media/tweet-reel-caption.js";
 import { tabelasEmTexto, type CartaoDoPlano } from "../media/page-capture.js";
 import { cartoesEmTexto } from "./cartao-do-plano.js";
 import { planoEhGratis, regraDaFerramenta, type RegraDaFerramenta } from "./ferramentas.js";
-import { RESTRICAO_DA_PAUTA, regrasDoSentidoNoPrompt } from "./conferencia-sentido.js";
+import { RESTRICAO_DA_PAUTA, regrasDoSentidoNoPrompt, LIMITE_NAO_INFORMADO } from "./conferencia-sentido.js";
 
 /** O título fixo do slide final (§8.13.8) [DONO]. */
 export const TITULO_L6 = "O que isso muda para o seu conteúdo";
@@ -34,6 +34,16 @@ export const TITULO_L6 = "O que isso muda para o seu conteúdo";
  * é justamente o limite que a página mostra.
  */
 export const TITULO_LIMITE = "O limite que a página mostra";
+/**
+ * P-0009 (09/12, Revisor IA): quando a página não mostra limite, o slide n−1
+ * diz isso, com o título da §8.13.3.
+ */
+export const TITULO_SEM_LIMITE = "O que a página oficial não mostra";
+
+/** O título do slide n−1 conforme o texto: limite mostrado ou não informado. PURO. */
+export function tituloDoLimite(limite: string): string {
+  return LIMITE_NAO_INFORMADO.test(limite) ? TITULO_SEM_LIMITE : TITULO_LIMITE;
+}
 /** O crédito da prova na Demo (§8.13.4, faixa de rodapé). */
 export const CREDITO_DEMO = "Imagem: página oficial da ferramenta";
 /**
@@ -273,6 +283,8 @@ export function semBarraSolta(texto: string): string {
 /** O texto do slide n−1: o limite e a frase de honestidade da ferramenta. PURO. */
 export function textoDoLimite(limite: string, ferramenta: string | null): string {
   const base = limite.trim().replace(/[.\s]+$/, "") + ".";
+  // P-0009 (09/12): "a página não informa o limite" não termina em "é o que a página mostra"
+  if (LIMITE_NAO_INFORMADO.test(limite)) return ehFerramentaDoDono(ferramenta) ? base : `${base} Não testei à mão.`;
   // decisão 6: no Google Flow, que o dono usa, sem "não testei à mão"
   return ehFerramentaDoDono(ferramenta)
     ? `${base} É o que a página oficial mostra.`
@@ -343,7 +355,7 @@ export function montarSequencia(input: {
       slides.push({ layout: "L1", titulo: c.titulo, texto: c.texto, papel: "capacidade_sem_captura" });
     }
   }
-  slides.push({ layout: "L1", titulo: TITULO_LIMITE, texto: textoDoLimite(r.limite, input.ferramenta), papel: "limite" });
+  slides.push({ layout: "L1", titulo: tituloDoLimite(r.limite), texto: textoDoLimite(r.limite, input.ferramenta), papel: "limite" });
   slides.push({ layout: "L6", titulo: TITULO_L6, texto: fechoDoSlide(r.fecho), cta: CTA_CARROSSEL });
   return { slides, capaSemCaptura: false, semCaptura, titulosComPlano, semPlano };
 }

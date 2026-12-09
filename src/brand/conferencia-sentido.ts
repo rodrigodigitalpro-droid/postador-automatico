@@ -78,6 +78,48 @@ export interface TermoDoGlossario {
   diga: string;
 }
 
+/**
+ * P-0009 (09/12/2026, Revisor IA no carrossel do Submagic): o slide n−1 nunca
+ * transforma um RECURSO em limite. O caso: "o plano Pro limita a exportação
+ * para 2K e 30 FPS", com o trecho "Export in 2K & 30 FPS", que na página está
+ * em "All in Starter, plus" (um recurso a mais). Se a página não mostra limite,
+ * o slide diz que ela não informa, sem a palavra "limita".
+ */
+const MARCA_DE_RESTRICAO =
+  /\b(no|not|without|max|maximum|up to|limit\w*|only|watermark\w*|expir\w*|cannot|can't|duration|length|sem|at[eé]|m[aá]ximo|m[aá]xima|apenas|somente|limite\w*|marca d'[aá]gua|expira\w*|dura[cç][aã]o)\b|\b\d+\s*(min|mins|minutes?|seconds?|sec|s|mb|gb|hours?|h)\b/i;
+/** O limite diz que a página não informa o limite (o caminho honesto sem trecho). */
+export const LIMITE_NAO_INFORMADO = /\bn[aã]o informa\b/i;
+const VERBO_LIMITA = /\blimit(a|am|ava|avam|ado|ada|ados|adas|ando)\b/i;
+/** O trecho está logo depois de "plus" / "everything in" na página (lista de recursos a mais)? */
+function trechoEmListaDeRecursos(trecho: string, textoDaPagina: string): boolean {
+  const pag = norm(textoDaPagina);
+  const i = pag.indexOf(norm(trecho));
+  if (i < 0) return false;
+  const antes = pag.slice(Math.max(0, i - 200), i);
+  return /\b(plus|everything in|all in|all features in|includes)\b[^.]*$/.test(antes);
+}
+
+/**
+ * O slide do limite transforma recurso em limite? Devolve o motivo da
+ * reescrita, ou null. PURO.
+ */
+export function recursoViraLimite(input: { limite: string; limiteTrecho: string; textoDaPagina: string }): string | null {
+  const limite = input.limite.trim();
+  const lt = input.limiteTrecho.trim();
+  if (!limite) return null;
+  const diga =
+    "o slide do limite nunca transforma um recurso em limite; se a página não mostra limite, diga que a página não informa o limite, sem a palavra 'limita'";
+  if (LIMITE_NAO_INFORMADO.test(limite)) {
+    return VERBO_LIMITA.test(limite) ? `o limite usa 'limita' (${limite.slice(0, 80)}); ${diga}` : null;
+  }
+  if (!lt) return null;
+  if (MARCA_DE_RESTRICAO.test(lt)) return null;
+  if (VERBO_LIMITA.test(limite) || trechoEmListaDeRecursos(lt, input.textoDaPagina)) {
+    return `o limite_trecho ("${lt}") é um recurso da página, não uma restrição; ${diga}`;
+  }
+  return null;
+}
+
 /** Glossário dos termos de página de preço que o Gemini traduz errado. */
 export const GLOSSARIO: readonly TermoDoGlossario[] = [
   {
@@ -139,6 +181,7 @@ export function regrasDoSentidoNoPrompt(restricao: RestricaoDaPauta | null | und
     "- o uso grátis não tem preço: nunca 'custa zero', 'custa 0 dólares' ou 'sai por 0'; diga o que ele DÁ ('o uso grátis dá 60 créditos por mês');",
     `- glossário: ${GLOSSARIO.map((g) => g.diga).join("; ")};`,
     "- o 'limite' é uma restrição (o que o plano NÃO deixa, ou um teto), nunca o mesmo número da capa (o que o grátis dá não é limite);",
+    "- o 'limite' nunca transforma um recurso em limite: item de lista de recursos ('All in Starter, plus', 'Export in 2K') é o que o plano DÁ; se a página não mostra nenhum limite, escreva 'A página oficial não informa o limite de <item>' com 'limite_trecho' vazio, e nunca use a palavra 'limita';",
     "- o 'fecho' diz uma ação concreta com o que a página mostra; nunca genérico ('respeitando os limites de cada plano', 'conhecer as regras', 'de forma eficiente');",
     restricao ? `- esta pauta promete uma restrição: ${restricao.diga};` : "",
   ].filter(Boolean);

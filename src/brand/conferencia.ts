@@ -28,6 +28,8 @@ import {
   conferirRestricaoDoLimite,
   fechoGenerico,
   limiteRepeteACapa,
+  recursoViraLimite,
+  LIMITE_NAO_INFORMADO,
   precoZero,
   type RestricaoDaPauta,
 } from "./conferencia-sentido.js";
@@ -278,7 +280,8 @@ export function conferirTextoCarrossel(input: {
   // volta 3, item 3: o limite é o que a página mostra, com o trecho dela e as palavras certas
   if (input.limiteTrecho !== undefined) {
     const lt = input.limiteTrecho.trim();
-    if (!lt) r.remonta.push("limite sem 'limite_trecho': copie da página, letra por letra, o texto do limite que ela mostra");
+    // P-0009 (09/12): "a página não informa o limite" não tem trecho a copiar
+    if (!lt && !LIMITE_NAO_INFORMADO.test(input.limite ?? "")) r.remonta.push("limite sem 'limite_trecho': copie da página, letra por letra, o texto do limite que ela mostra; se a página não mostra limite, diga que ela não informa o limite");
     else if (!input.trechoNaPagina(lt, input.textoDaPagina)) r.remonta.push(`F01: o limite_trecho "${lt}" não está na página, letra por letra; copie o texto exato do limite`);
     else if (input.limite) {
       // o limite diz o número que o trecho mostra (pode citar outros da página, mas não sem o do trecho)
@@ -309,6 +312,9 @@ export function conferirTextoCarrossel(input: {
     if (input.capaTrecho && limiteRepeteACapa(input.limiteTrecho, input.capaTrecho)) {
       r.remonta.push(`o limite repete o trecho da capa ("${input.limiteTrecho.trim()}"): o que o grátis dá não é limite; diga uma restrição que a página mostra`);
     }
+    // P-0009 (09/12, Revisor IA no carrossel do Submagic): recurso não vira limite
+    const recurso = recursoViraLimite({ limite: input.limite, limiteTrecho: input.limiteTrecho, textoDaPagina: input.textoDaPagina });
+    if (recurso) r.remonta.push(recurso);
     const rest = conferirRestricaoDoLimite({ restricao: input.restricao, limite: input.limite, limiteTrecho: input.limiteTrecho, textoDaPagina: input.textoDaPagina });
     r.remonta.push(...rest.remonta);
     r.marca.push(...rest.marca);
