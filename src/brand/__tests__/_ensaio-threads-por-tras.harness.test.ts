@@ -82,6 +82,9 @@ it(
         scheduledFor: new Date(),
         duracaoMs: Date.now() - inicio,
       });
+      // como na produção: o texto que sairia entra nos "anteriores" da linha
+      // (o fecho repetido e o quase-clone olham os textos que já saíram)
+      if (!peca.bloqueado && peca.principal) anteriores.unshift(peca.principal);
     }
 
     await writeFile(join(dirMidia, `rodada${rodada}-ensaio_produtor.json`), JSON.stringify(linhas, null, 2));

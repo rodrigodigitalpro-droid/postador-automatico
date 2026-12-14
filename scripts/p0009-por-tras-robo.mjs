@@ -43,6 +43,18 @@ try {
   console.log("conta Instagram do dono:", ig.length, "| parametros_marca preenchido:", Boolean(ig[0]?.parametros_marca));
   console.log("BP-18 a BP-20 já carregadas:", ja.map((r) => r.id).join(", ") || "nenhuma");
   console.log("produtor.threads_texto.por_tras_robo hoje:", atual);
+  // Revisor (07/12): conferir a contagem do BP-18 no banco antes de ligar. A
+  // mesma regra de contarAvisadosSeguidos (src/brand/produtor-por-tras.ts):
+  // do mais novo publicado para trás, até o 1º sem a linha final da marca.
+  const pubs = await sql`SELECT caption FROM publications
+    WHERE user_id = ${dono} AND status = 'published' AND published_at IS NOT NULL
+    ORDER BY published_at DESC LIMIT 500`;
+  let avisados = 0;
+  for (const p of pubs) {
+    if (!p.caption || !p.caption.trimEnd().endsWith("Feito por IA. Avisado. Com fonte.")) break;
+    avisados++;
+  }
+  console.log(`BP-18: ${avisados} posts seguidos com o aviso de IA (abaixo de 2, o BP-18 sai sem número)`);
   if (modo === "--conferir") process.exit(0);
 
   if (!th.some((t) => t.is_active)) throw new Error("pré-condição: Threads do dono ativo (reconectar é só o dono)");

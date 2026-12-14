@@ -52,7 +52,7 @@ export const PAUTAS_POR_TRAS_ROBO: Pauta[] = [
     ferramenta: null,
     textoThreads:
       "[INSERIR] posts seguidos feitos por um robô e avisados como IA. Se um robô fizesse os seus posts, você avisaria?",
-    fecho: "avisar que é IA deixa claro para quem lê o que foi feito por máquina.",
+    fecho: "uma linha no fim do post já basta para quem lê saber que foi a máquina que escreveu.",
     status: "ativa",
     usadaEm: null,
   },
@@ -82,8 +82,8 @@ export const PAUTAS_POR_TRAS_ROBO: Pauta[] = [
     fontes: [],
     ferramenta: null,
     textoThreads:
-      "Cada post daqui passa por 4 etapas feitas por um robô: pesquisar, criar, publicar e medir. Qual você quer ver por dentro primeiro?",
-    fecho: "ver as etapas ajuda a montar a sua própria rotina de conteúdo.",
+      "Antes de publicar, o robô confere cada número na página oficial. Quer ver essa etapa por dentro ou outra: pesquisar, criar ou medir?",
+    fecho: "conferir o número na fonte antes de postar dá para fazer à mão, sem robô.",
     status: "ativa",
     usadaEm: null,
   },
@@ -100,16 +100,163 @@ export const DIAS_DA_PAUTA: Record<string, readonly Dia[]> = {
   "BP-19": ["sex"],
 };
 
+/** As 4 etapas do robô (BP-20), pelas formas que o texto usa. */
+export const ETAPAS: ReadonlyArray<{ nome: string; re: RegExp }> = [
+  { nome: "pesquisar", re: /(?<![\p{L}])pesquis(?:ar|a|ou)(?![\p{L}])/iu },
+  { nome: "criar", re: /(?<![\p{L}])(?:criar|criação|criacao)(?![\p{L}])/iu },
+  { nome: "publicar", re: /(?<![\p{L}])(?:publicar|publica|publicação|publicacao)(?![\p{L}])/iu },
+  { nome: "medir", re: /(?<![\p{L}])(?:medir|mede|medição|medicao)(?![\p{L}])/iu },
+];
+
+/** As etapas citadas num trecho. PURO. */
+export function etapasCitadas(trecho: string): string[] {
+  return ETAPAS.filter((e) => e.re.test(trecho)).map((e) => e.nome);
+}
+
+/** O corpo em fato (tudo antes da última frase) e pergunta (a última frase). PURO. */
+export function fatoEPergunta(corpo: string): { fato: string; pergunta: string } {
+  const c = corpo.trim();
+  const corte = Math.max(c.lastIndexOf(". "), c.lastIndexOf("! "));
+  return corte < 0 ? { fato: "", pergunta: c } : { fato: c.slice(0, corte + 1), pergunta: c.slice(corte + 2) };
+}
+
 /**
- * O que a pergunta de cada pauta precisa ter para ser concreta (ensaio de
- * 07/12: "Qual etapa você quer ver por dentro?" sem dizer quais são).
+ * BP-20 (Revisor de 07/12): o fato é de UMA etapa e a pergunta parte dela
+ * (cita a mesma etapa ou "essa etapa"); listar as 4 sem ligar ao fato não
+ * serve. Devolve o motivo, ou null quando está certo. PURO.
  */
-export const PERGUNTA_DA_PAUTA: Record<string, { re: RegExp; regra: string }> = {
+export function perguntaDaEtapa(corpo: string): string | null {
+  const { fato, pergunta } = fatoEPergunta(corpo);
+  const doFato = etapasCitadas(fato);
+  if (doFato.length !== 1) {
+    const quais = doFato.length === 0 ? "nenhuma etapa" : `${doFato.length} etapas (${doFato.join(", ")})`;
+    return `RB45: o fato do BP-20 fala de ${quais}; fale de UMA etapa (pesquisar, criar, publicar ou medir)`;
+  }
+  const liga = etapasCitadas(pergunta).includes(doFato[0]) || /(?:ess|est)[ae]\s+etapa/i.test(pergunta);
+  if (!liga) return `RB45: a pergunta não parte do fato; cite a etapa do fato (${doFato[0]}) ou "essa etapa" na pergunta`;
+  return null;
+}
+
+/** As regras de pergunta por pauta (o prompt e a conferência). */
+export const PERGUNTA_DA_PAUTA: Record<string, { regra: string; conferir: (corpo: string) => string | null }> = {
   "BP-20": {
-    re: /pesquisar[^?]*criar[^?]*publicar[^?]*medir[^?]*\?\s*$/i,
-    regra: "a pergunta do fim lista as 4 opções: pesquisar, criar, publicar ou medir",
+    regra:
+      "a frase de fato fala de UMA etapa só (pesquisar, criar, publicar ou medir) e diz o que o robô faz nela; a pergunta parte dessa etapa: cita a mesma etapa ou diz 'essa etapa', e dá a escolha entre ela e as outras",
+    conferir: perguntaDaEtapa,
   },
 };
+
+const UNIDADES_POR_EXTENSO: Record<string, number> = {
+  dois: 2, duas: 2, tres: 3, quatro: 4, cinco: 5, seis: 6, sete: 7, oito: 8, nove: 9, dez: 10,
+  onze: 11, doze: 12, treze: 13, catorze: 14, quatorze: 14, quinze: 15, dezesseis: 16, dezessete: 17,
+  dezoito: 18, dezenove: 19, vinte: 20, trinta: 30, quarenta: 40, cinquenta: 50, sessenta: 60,
+  setenta: 70, oitenta: 80, noventa: 90, cem: 100, cento: 100, duzentos: 200, duzentas: 200,
+  trezentos: 300, trezentas: 300, quatrocentos: 400, quatrocentas: 400, quinhentos: 500, quinhentas: 500,
+  seiscentos: 600, seiscentas: 600, setecentos: 700, setecentas: 700, oitocentos: 800, oitocentas: 800,
+  novecentos: 900, novecentas: 900,
+};
+const MULTIPLICADORES: Record<string, number> = { mil: 1000, milhao: 1_000_000, milhoes: 1_000_000 };
+/** Quantidade por extenso sem número exato: sempre fora dos fatos. */
+const QUANTIDADE_VAGA = /^(?:duzias?|dezenas|centenas|milhares)$/;
+
+const semAcento = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "");
+
+/**
+ * Números escritos por extenso ("quatro etapas", "vinte e cinco posts").
+ * "um" e "uma" ficam de fora (são artigo). Quantidade vaga ("dezenas") volta
+ * com valor null. PURO.
+ */
+export function numerosPorExtenso(texto: string): Array<{ texto: string; valor: number | null }> {
+  const palavras = semAcento(texto.toLowerCase()).match(/[a-z]+/g) ?? [];
+  const achados: Array<{ texto: string; valor: number | null }> = [];
+  const eNum = (w: string | undefined) => !!w && (w in UNIDADES_POR_EXTENSO || w in MULTIPLICADORES);
+  for (let i = 0; i < palavras.length; i++) {
+    const w = palavras[i];
+    if (QUANTIDADE_VAGA.test(w)) {
+      achados.push({ texto: w, valor: null });
+      continue;
+    }
+    if (!eNum(w)) continue;
+    let total = 0;
+    let atual = 0;
+    const lidas: string[] = [];
+    while (i < palavras.length) {
+      const p = palavras[i];
+      if (p in MULTIPLICADORES) {
+        total += (atual || 1) * MULTIPLICADORES[p];
+        atual = 0;
+      } else if (p in UNIDADES_POR_EXTENSO) {
+        atual += UNIDADES_POR_EXTENSO[p];
+      } else if (p === "e" && lidas.length && eNum(palavras[i + 1])) {
+        lidas.push(p);
+        i++;
+        continue;
+      } else break;
+      lidas.push(p);
+      i++;
+    }
+    i--;
+    achados.push({ texto: lidas.join(" "), valor: total + atual });
+  }
+  return achados;
+}
+
+/**
+ * RB47 por extenso (Revisor de 07/12): número escrito em palavra tem de estar
+ * nos fatos (em algarismo ou na mesma palavra). Devolve os que faltam. PURO.
+ */
+export function porExtensoForaDosFatos(texto: string, fatos: string): string[] {
+  const f = semAcento(fatos.toLowerCase());
+  return numerosPorExtenso(texto)
+    .filter(({ texto: t, valor }) => {
+      if (valor === null) return true;
+      if (new RegExp(`(^|[^0-9])${valor}([^0-9]|$)`).test(f)) return false;
+      return !new RegExp(`(^|[^a-z])${t}([^a-z]|$)`).test(f);
+    })
+    .map(({ texto: t }) => t);
+}
+
+const PALAVRAS_VAZIAS = new Set(
+  ["sobre", "quando", "porque", "quem", "para", "isso", "este", "esta", "esse", "essa", "voce", "seus", "suas",
+   "conteudo", "mais", "muito", "cada", "daqui", "robo", "perfil", "ajuda", "fazer", "antes", "depois", "outro",
+   "outra", "todos", "todas", "nosso", "nossa", "assim", "ainda", "pode", "podem", "sempre"]
+);
+
+/** As raízes (4 letras) das palavras de conteúdo de um trecho. PURO. */
+function raizes(trecho: string): Set<string> {
+  const ws = semAcento(trecho.toLowerCase()).match(/[a-z]{5,}/g) ?? [];
+  return new Set(ws.filter((w) => !PALAVRAS_VAZIAS.has(w)).map((w) => w.slice(0, 4)));
+}
+
+/** O fecho de um texto já montado (sem o prefixo), ou "". PURO. */
+export function fechoDoTexto(texto: string): string {
+  const l = texto.split("\n\n").find((b) => b.startsWith(FECHO_PREFIXO)) ?? "";
+  return l.slice(FECHO_PREFIXO.length).trim();
+}
+
+/**
+ * anti-IA no fecho (Revisor de 07/12): o fecho retoma algo do fato (não é
+ * frase genérica que serve a qualquer post) e não repete o fecho de um texto
+ * que já saiu. Devolve os motivos. PURO.
+ */
+export function problemasDoFecho(fecho: string, corpo: string, anteriores: readonly string[] = []): string[] {
+  const motivos: string[] = [];
+  const rf = raizes(fecho);
+  const rc = raizes(fatoEPergunta(corpo).fato || corpo);
+  if (rf.size && ![...rf].some((r) => rc.has(r))) {
+    motivos.push("anti-IA: fecho genérico; retome no fecho uma palavra do fato do corpo");
+  }
+  for (const ant of anteriores) {
+    const fa = raizes(fechoDoTexto(ant));
+    if (!fa.size || !rf.size) continue;
+    const comum = [...rf].filter((r) => fa.has(r)).length;
+    if (comum / new Set([...rf, ...fa]).size >= 0.5) {
+      motivos.push("anti-IA: fecho repetido de um texto que já saiu; escreva outro fecho, ligado ao fato deste");
+      break;
+    }
+  }
+  return motivos;
+}
 
 /** O que o robô faz de fato, por pauta (o "texto da página" desta linha). PURO. */
 export function fatosDaPauta(pauta: Pauta, contagemAvisados: number | null): string {
@@ -117,12 +264,14 @@ export function fatosDaPauta(pauta: Pauta, contagemAvisados: number | null): str
   // Só o que o código do produtor faz hoje (Playbook §8.18; conferido no
   // código): cada fato é um ângulo, para a mesma pauta voltar sem repetir.
   if (pauta.id === "BP-18") {
-    fatos.push("Todo post deste perfil é feito por um robô e termina com o aviso: Feito por IA. Avisado. Com fonte.");
+    // Revisor (07/12): nada de "todo post" nem "igual em todo post": antes de
+    // 04/12 houve post sem o aviso. Só o que o robô faz hoje.
+    fatos.push("Os posts que o robô faz terminam com o aviso: Feito por IA. Avisado. Com fonte.");
     fatos.push("Antes de publicar, o robô confere se o aviso está na última linha. Sem o aviso, o post não sai.");
-    fatos.push("O aviso não fica escondido: é a última linha do texto, igual em todo post.");
+    fatos.push("O aviso fica na última linha do texto, não escondido nos comentários.");
     if (contagemAvisados !== null) fatos.push(`${contagemAvisados} posts seguidos feitos pelo robô e avisados como IA.`);
   } else if (pauta.id === "BP-20") {
-    fatos.push("Cada post daqui passa por 4 etapas feitas por um robô: pesquisar, criar, publicar e medir.");
+    // Revisor (07/12): cada fato é de UMA etapa (a pergunta parte dela).
     fatos.push("Pesquisar: o robô abre a página oficial da ferramenta e lê o que está escrito lá no dia.");
     fatos.push("Criar: o robô escreve o texto e confere se cada número está na página oficial. Número que não está lá barra o post.");
     fatos.push("Publicar: só sai o post que passa na conferência.");
@@ -195,15 +344,18 @@ export function promptThreadsPorTras(input: {
     "- corpo com UMA ideia, menos de 180 caracteres, no máximo 2 frases (1 fato + 1 pergunta), terminando em pergunta (ponto de interrogação no fim); não cite a linha 'Feito por IA. Avisado. Com fonte.' no corpo (o sistema já põe no fim);",
     "- primeiro uma frase com um fato acima; a pergunta do fim vem depois e é concreta: dá para responder em uma palavra ou escolhendo uma opção (sim ou não, uma área, uma etapa); nunca 'o que você acha?', 'concorda?' ou 'e você?';",
     input.temContagem
-      ? "- se usar número, só o número dos fatos acima, escrito igual;"
+      ? "- se usar número, só o número dos fatos acima, escrito igual, em algarismo;"
       : "- NÃO use nenhum número além dos que estão nos fatos acima; não diga há quanto tempo, quantos posts nem quantos seguidores;",
+    "- número sempre em algarismo, nunca por extenso (nada de 'quatro', 'dez', 'dezenas', 'centenas');",
     "- nunca prometa o que vem depois: nada de 'vira pauta', 'vira post', 'vira vídeo', 'na semana que vem', 'o próximo post', 'vou fazer', 'faço um', 'o robô faz um sobre';",
     PERGUNTA_DA_PAUTA[p.id] ? `- nesta pauta, ${PERGUNTA_DA_PAUTA[p.id].regra};` : "",
     "- não cite nenhuma ferramenta de IA pelo nome, nenhum site e nenhum link;",
     "- nunca 'testei', 'usei', 'na minha experiência', 'segredo', promessa de dinheiro, caixa alta de manchete;",
     "- nunca travessão; use ponto ou vírgula;",
     "- nunca peça para comentar uma palavra nem prometa mandar nada por direct;",
-    "- o fecho responde 'o que isso muda para o seu conteúdo' em uma frase concreta, sem número e sem exagero: nunca 'garante', 'assegura', 'com certeza', 'nunca mais', 'sem limite'; diga o que dá para fazer ('dá para', 'ajuda a').",
+    "- o fecho responde 'o que isso muda para o seu conteúdo' em uma frase concreta, sem número e sem exagero: nunca 'garante', 'assegura', 'com certeza', 'nunca mais', 'sem limite'; diga o que dá para fazer ('dá para', 'ajuda a');",
+    "- o fecho parte do MESMO fato do corpo (repete uma palavra dele: o aviso, a última linha, a etapa, a área) e não é frase que serviria para qualquer post; não repita o fecho de um texto que já saiu;",
+    "- não repita no corpo o que a pergunta já lista: cada palavra trabalha uma vez.",
     p.fecho ? `Referência de fecho (não copie): ${p.fecho}` : "",
     input.motivoReescrita ? `A versão anterior foi recusada por: ${input.motivoReescrita}. Corrija isso.` : "",
     'Responda SÓ com JSON: {"corpo": "...", "fecho": "..."}',
@@ -254,9 +406,18 @@ export function conferirThreadsPorTras(input: {
   const p = input.principal;
   const blocos = p.split("\n\n");
   const exigida = input.pautaId ? PERGUNTA_DA_PAUTA[input.pautaId] : undefined;
-  if (exigida && !exigida.re.test(input.corpo.trim())) r.remonta.push(`RB45: pergunta pouco concreta; ${exigida.regra}`);
+  const motivoPergunta = exigida?.conferir(input.corpo);
+  if (motivoPergunta) r.remonta.push(motivoPergunta);
   const fechoLinha = blocos.find((l) => l.startsWith(FECHO_PREFIXO)) ?? "";
   const textoIA = [input.corpo, input.resposta ?? "", fechoLinha].join("\n");
+  // RB47 por extenso: "quatro", "dezenas" também é número (Revisor de 07/12).
+  const extenso = porExtensoForaDosFatos(textoIA, input.fatos);
+  if (extenso.length) r.bloqueia.push(`RB47: número por extenso fora dos fatos do robô (${extenso.join(", ")})`);
+  // anti-IA no fecho: ligado ao fato e diferente dos que já saíram.
+  const fecho = input.respostaPropria
+    ? (input.resposta ?? "").slice(RESPOSTA_PREFIXO.length)
+    : fechoLinha.slice(FECHO_PREFIXO.length);
+  for (const m of problemasDoFecho(fecho, input.corpo, input.anteriores)) r.remonta.push(m);
 
   // a) aviso comercial (RB32): esta linha nunca é comercial.
   if (input.commercial && input.commercial !== "nenhum" && !p.startsWith(PUBLI_1A_LINHA)) {

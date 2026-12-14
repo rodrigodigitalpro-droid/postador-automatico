@@ -12,7 +12,7 @@
       "fontes": [],
       "ferramenta": null,
       "textoThreads": "[INSERIR] posts seguidos feitos por um robô e avisados como IA. Se um robô fizesse os seus posts, você avisaria?",
-      "fecho": "avisar que é IA deixa claro para quem lê o que foi feito por máquina.",
+      "fecho": "uma linha no fim do post já basta para quem lê saber que foi a máquina que escreveu.",
       "status": "ativa"
     },
     {
@@ -39,8 +39,8 @@
       "sementeUrl": null,
       "fontes": [],
       "ferramenta": null,
-      "textoThreads": "Cada post daqui passa por 4 etapas feitas por um robô: pesquisar, criar, publicar e medir. Qual você quer ver por dentro primeiro?",
-      "fecho": "ver as etapas ajuda a montar a sua própria rotina de conteúdo.",
+      "textoThreads": "Antes de publicar, o robô confere cada número na página oficial. Quer ver essa etapa por dentro ou outra: pesquisar, criar ou medir?",
+      "fecho": "conferir o número na fonte antes de postar dá para fazer à mão, sem robô.",
       "status": "ativa"
     }
   ]

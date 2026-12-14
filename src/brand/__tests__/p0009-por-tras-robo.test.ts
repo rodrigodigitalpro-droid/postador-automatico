@@ -14,6 +14,9 @@ import {
   montarLegendaPorTras,
   montarThreadsPorTras,
   PROMESSA_DE_PAUTA,
+  numerosPorExtenso,
+  porExtensoForaDosFatos,
+  problemasDoFecho,
   promptThreadsPorTras,
 } from "../produtor-por-tras.js";
 import { PAUTAS_ETAPA_1 } from "../pautas.js";
@@ -91,7 +94,7 @@ describe("conferirThreadsPorTras", () => {
   };
 
   it("texto certo passa e termina na linha da marca", () => {
-    const r = conf("Cada post daqui passa por 4 etapas feitas por um robô. Qual delas você quer ver por dentro: pesquisar, criar, publicar ou medir?", "ver as etapas ajuda a montar a sua rotina.");
+    const r = conf("O robô guarda os números de cada post depois de 24 horas e de 7 dias. Quer ver o medir por dentro ou outra etapa: pesquisar, criar ou publicar?", "guardar os números de 7 dias mostra qual post ainda roda depois da estreia.");
     expect(r).toEqual({ bloqueia: [], remonta: [], marca: [] });
     expect(montarLegendaPorTras({ corpo: "x?", fecho: "y" }).principal.endsWith(FINAL)).toBe(true);
   });
@@ -112,14 +115,48 @@ describe("conferirThreadsPorTras", () => {
     expect(conf("Todo post daqui é feito por um robô. Qual é a sua área?", "eu faço um post sobre ela.").remonta.join()).toMatch(/promessa/);
   });
 
-  it("BP-20 sem as 4 opções na pergunta ⇒ remonta; com elas, passa", () => {
+  it("BP-20: o fato é de UMA etapa e a pergunta parte dela (Revisor de 07/12)", () => {
     const fatos = fatosDaPauta(PAUTAS_POR_TRAS_ROBO[2], null);
     const c = (corpo: string) => {
-      const leg = montarLegendaPorTras({ corpo, fecho: "ajuda a montar a rotina." });
+      const leg = montarLegendaPorTras({ corpo, fecho: "guardar os números de cada post ajuda a ver o que roda." });
       return conferirThreadsPorTras({ principal: leg.principal, resposta: null, corpo, fatos, pautaId: "BP-20", respostaPropria: false });
     };
-    expect(c("O robô guarda os números de cada post depois de 24 horas e de 7 dias. Qual etapa você quer ver por dentro?").remonta.join()).toMatch(/4 opções/);
-    expect(c("O robô guarda os números de cada post depois de 7 dias. Qual etapa você quer ver por dentro: pesquisar, criar, publicar ou medir?").remonta).toEqual([]);
+    // a lista solta das 4, sem ligar ao fato (o texto 6 do ensaio de 07/12)
+    expect(c("Para medir, o robô guarda os números de cada post depois de 7 dias. Qual você quer ver por dentro: pesquisar, criar ou publicar?").remonta.join()).toMatch(/não parte do fato/);
+    // o fato repete a lista (o texto 3 do ensaio de 07/12)
+    expect(c("O robô faz pesquisar, criar, publicar e medir. Qual você quer ver por dentro?").remonta.join()).toMatch(/4 etapas/);
+    expect(c("O robô guarda os números de cada post. Qual etapa você quer ver?").remonta.join()).toMatch(/nenhuma etapa/);
+    // certo: fato de 1 etapa, pergunta cita a mesma ou "essa etapa"
+    expect(c("Para medir, o robô guarda os números de cada post depois de 7 dias. Quer ver essa etapa por dentro ou pesquisar, criar ou publicar?").remonta).toEqual([]);
+    expect(c("Para medir, o robô guarda os números de cada post depois de 7 dias. Prefere ver o medir por dentro ou o criar?").remonta).toEqual([]);
+  });
+
+  it("número por extenso fora dos fatos ⇒ bloqueia (RB47, Revisor de 07/12); o dos fatos passa", () => {
+    expect(numerosPorExtenso("vinte e cinco posts, quatro etapas e dezenas de testes; um aviso")).toEqual([
+      { texto: "vinte e cinco", valor: 25 },
+      { texto: "quatro", valor: 4 },
+      { texto: "dezenas", valor: null },
+    ]);
+    expect(numerosPorExtenso("dois mil e trezentos")).toEqual([{ texto: "dois mil e trezentos", valor: 2300 }]);
+    expect(conf("O robô já fez trezentos posts com aviso. Você avisaria?", "avisar ajuda.").bloqueia.join()).toMatch(/por extenso.*trezentos/);
+    expect(conf("O robô já fez dezenas de posts com aviso. Você avisaria?", "avisar ajuda.").bloqueia.join()).toMatch(/dezenas/);
+    // "7 dias" está nos fatos do BP-20: "sete dias" também passa
+    expect(porExtensoForaDosFatos("depois de sete dias", fatosDaPauta(PAUTAS_POR_TRAS_ROBO[2], null))).toEqual([]);
+    expect(promptThreadsPorTras({ pauta: PAUTAS_POR_TRAS_ROBO[0], fatos: "x", temContagem: false })).toMatch(/algarismo, nunca por extenso/);
+  });
+
+  it("anti-IA no fecho: genérico ou repetido de um texto que já saiu ⇒ remonta", () => {
+    const corpo = "Antes de publicar, o robô confere se o aviso está na última linha. Se um robô postasse por você, avisaria?";
+    expect(problemasDoFecho("isso faz toda a diferença para a sua marca.", corpo).join()).toMatch(/genérico/);
+    expect(problemasDoFecho("o aviso na última linha dá para copiar no seu post.", corpo)).toEqual([]);
+    const velho = montarLegendaPorTras({ corpo: "x. y?", fecho: "o aviso na última linha dá para copiar no seu post." }).principal;
+    expect(problemasDoFecho("o aviso na última linha dá para copiar no seu post.", corpo, [velho]).join()).toMatch(/repetido/);
+    expect(problemasDoFecho("a conferência do aviso antes de publicar dá para fazer à mão.", corpo, [velho])).toEqual([]);
+  });
+
+  it("os fatos do BP-18 não dizem 'todo post' nem 'igual em todo post' (falso antes de 04/12)", () => {
+    expect(fatosDaPauta(PAUTAS_POR_TRAS_ROBO[0], null)).not.toMatch(/todo post/i);
+    expect(fatosDaPauta(PAUTAS_POR_TRAS_ROBO[2], null)).not.toMatch(/4 etapas/);
   });
 
   it("pergunta vaga ou só pergunta ⇒ remonta", () => {
@@ -154,14 +191,14 @@ describe("montarThreadsPorTras", () => {
   it("promessa na 1ª escrita ⇒ reescreve 1 vez com o motivo", async () => {
     const prompts: string[] = [];
     const saidas = [
-      resp("Este perfil fala de IA para quem cria conteúdo. Qual é a sua área?", "a mais comentada vira pauta na semana que vem."),
-      resp("Este perfil fala de IA para quem cria conteúdo. Qual é a sua área?", "ver as áreas ajuda a achar gente do seu nicho."),
+      resp("Quem cria conteúdo trabalha em áreas diferentes: vídeo, design, texto. Qual é a sua área?", "a área mais comentada vira pauta na semana que vem."),
+      resp("Quem cria conteúdo trabalha em áreas diferentes: vídeo, design, texto. Qual é a sua área?", "ver as áreas de quem comenta ajuda a achar gente do seu nicho."),
     ];
     const peca = await montarThreadsPorTras({ ...base, dia: "sex", contagemAvisados: null, gerar: async (p) => { prompts.push(p); return saidas.shift()!; } });
     expect(peca.pauta?.id).toBe("BP-19");
     expect(peca.bloqueado).toBe(false);
     expect(peca.geminiChamadas).toBe(2);
-    expect(prompts[1]).toMatch(/recusada por: promessa/);
+    expect(prompts[1].split("\n").find((l) => l.includes("recusada por"))).toMatch(/promessa/);
   });
 
   it("quase-clone de post anterior: reescreve 1 vez; ainda clone ⇒ bloqueia (RB49), o clone nunca sai", async () => {
