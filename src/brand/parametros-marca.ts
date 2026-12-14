@@ -44,16 +44,67 @@ const gradeRede = z.object({
 const modo = z.enum(["off", "ensaio", "publica"]);
 const porLinha = z.record(z.string(), modo);
 
+/**
+ * P-0009/T-25 (grade v1.3): a vaga do dia é um rótulo ("demo") ou uma LISTA de
+ * rótulos com hora ("demo@08:00"). O Threads tem 2 vagas por dia.
+ */
+const vagasDaRede = z.record(z.string(), z.union([z.string(), z.array(z.string()).min(1)]));
+/** horários: o de antes (dia → HH:MM) ou a lista do dia (["08:00", "10:30"]), igual para todo dia. */
+const horariosDaRede = z.union([z.record(z.string(), hora), z.array(hora)]);
+
+/** A trava de pauta da grade v1.3 (substitui "a ferramenta não volta em 7 dias"). */
+const travaPautaSchema = z.object({
+  mesma_pauta_mesma_rede_dias: z.number().int().min(0),
+  mesma_ferramenta_max_por_rede_7d: z.number().int().min(1),
+  mesma_ferramenta_intervalo_min_h: z.number().min(0),
+  escopo: z.enum(["rede", "conta"]).default("rede"),
+});
+
 const schema = z.object({
   noticia_ligada: z.boolean(),
-  grade: z.object({ instagram: gradeRede, shorts: gradeRede, threads: gradeRede }),
+  /** transicao: o teto de 50% (R9) não recusa a grade e vale o preenchimento; alvo (padrão): como antes */
+  fase_grade: z.enum(["transicao", "alvo"]).optional(),
+  teto_linha_pct: z.number().min(1).max(100).optional(),
+  frequencia: z
+    .record(z.string(), z.object({ por_dia: z.number().int().min(0), por_semana: z.number().int().min(0) }).passthrough())
+    .optional(),
+  grade: z.object({
+    instagram: gradeRede,
+    shorts: gradeRede,
+    threads: gradeRede,
+    stories: z.unknown().optional(),
+  }),
+  grade_b: z.unknown().optional(),
+  vagas_semana_b_troca: z.unknown().optional(),
+  short_acompanha_reel: z.boolean().optional(),
+  /** o 2º horário do feed e do Short (Playbook v1.3 §8.10): o produtor ainda não lê; desligado */
+  segundo_horario_feed: z.unknown().optional(),
+  preenchimento: z
+    .object({
+      recuo_formato: z.record(z.string(), z.string()).optional(),
+      ordem: z.array(z.enum(LINHAS)).min(1),
+      sem_pauta: z.string().optional(),
+      troca_quando_linha_entra: z.string().optional(),
+    })
+    .optional(),
+  trava_pauta: travaPautaSchema.optional(),
+  /**
+   * A pauta de cada vaga da semana, como o Playbook aprovou (§3.0.4 v1.3):
+   * data → rede → hora → pauta. É PREFERÊNCIA: só vale se a pauta estiver
+   * ativa, tiver o formato e passar na trava; senão, a escolha de sempre.
+   */
+  agenda_pautas: z.record(z.string(), z.record(z.string(), z.record(z.string(), z.string()))).optional(),
+  /** domínios que SOMAM à `fontes_oficiais` (Playbook v1.3); o leitor junta */
+  fontes_oficiais_acrescimo: z.array(z.string().min(3)).optional(),
+  reposicao: z.unknown().optional(),
   formatos_instagram: z.record(z.string(), z.number().int().min(0)).optional(),
   threads_video: z.boolean().optional(),
   threads_carrossel: z.boolean().optional(),
   horarios: z.object({
-    instagram: z.record(z.string(), hora),
-    shorts: z.record(z.string(), hora),
-    threads: z.record(z.string(), hora),
+    instagram: horariosDaRede,
+    shorts: horariosDaRede,
+    threads: horariosDaRede,
+    stories: horariosDaRede.optional(),
   }),
   janelas: z.unknown().optional(),
   moldes_ativos: z.record(z.string(), z.record(z.string(), z.number().min(0))),
@@ -68,14 +119,17 @@ const schema = z.object({
   gatilho_volta_avatar: z.unknown().optional(),
   // ── o bloco do produtor (§8.18.3) ──
   vagas_semana: z.object({
-    instagram: z.record(z.string(), z.string()),
-    shorts: z.record(z.string(), z.string()),
-    threads: z.record(z.string(), z.string()),
+    instagram: vagasDaRede,
+    shorts: vagasDaRede,
+    threads: vagasDaRede,
+    /** os Stories não consomem pauta (a prova do post do feed): o produtor ainda não lê */
+    stories: vagasDaRede.optional(),
   }),
   produtor: z.object({
     threads_texto: porLinha,
     carrossel: porLinha,
     reel_short: porLinha,
+    stories: porLinha.optional(),
     ensaio_por_rodada: z.record(z.string(), z.number().int().min(0)).optional(),
   }),
   ponte_tweet_reel: z.object({ ligada: z.boolean(), redes: z.array(z.string()) }),
@@ -84,6 +138,49 @@ const schema = z.object({
 });
 
 export type ParametrosMarca = z.infer<typeof schema>;
+export type TravaPauta = z.infer<typeof travaPautaSchema>;
+
+/** Uma vaga de `vagas_semana` já aberta: o rótulo, a hora (se veio com @) e a chave única do dia. */
+export interface VagaDeclarada {
+  rotulo: string;
+  hora: string | null;
+  /** única no dia e na rede (é a chave de `produtor_vagas.vaga`): "demo" no formato antigo, "demo@08:00" na lista */
+  chave: string;
+}
+
+/** As vagas de um dia de uma rede, no formato antigo (string) ou na lista. PURO. */
+export function vagasDeclaradas(valor: string | readonly string[] | undefined): VagaDeclarada[] {
+  if (valor === undefined) return [];
+  if (typeof valor === "string") return [{ rotulo: valor.trim(), hora: null, chave: valor.trim() }];
+  return valor.map((item) => {
+    const [rotulo, h] = item.split("@").map((x) => x.trim());
+    return { rotulo, hora: h && /^\d{2}:\d{2}$/.test(h) ? h : null, chave: h ? `${rotulo}@${h}` : rotulo };
+  });
+}
+
+/** A hora de uma vaga: a do "@", senão a de `horarios` (por dia, ou a da posição na lista). PURO. */
+export function horaDaVaga(
+  horarios: Record<string, string> | readonly string[] | undefined,
+  dia: Dia,
+  vaga: VagaDeclarada,
+  posicao: number
+): string | null {
+  if (vaga.hora) return vaga.hora;
+  if (!horarios) return null;
+  if (Array.isArray(horarios)) return horarios[posicao] ?? null;
+  return (horarios as Record<string, string>)[dia] ?? null;
+}
+
+/** A trava em vigor: a da grade v1.3, ou a de antes (ferramenta 1 vez em 7 dias, na conta inteira). */
+export const TRAVA_LEGADA: TravaPauta = {
+  mesma_pauta_mesma_rede_dias: 0,
+  mesma_ferramenta_max_por_rede_7d: 1,
+  mesma_ferramenta_intervalo_min_h: 0,
+  escopo: "conta",
+};
+export function travaEmVigor(params: ParametrosMarca): TravaPauta {
+  return params.trava_pauta ?? TRAVA_LEGADA;
+}
 
 const CONHECIDAS = new Set([...Object.keys(schema.shape), "v1_1"]);
 
@@ -142,27 +239,50 @@ export function lerParametrosMarca(raw: unknown): LeituraParametros {
     return { params: null, motivo: `inválido em ${p.path.join(".") || "(raiz)"}: ${p.message}`, avisos };
   }
   const params = r.data;
+  if (params.fontes_oficiais_acrescimo?.length) {
+    params.fontes_oficiais = [...new Set([...params.fontes_oficiais, ...params.fontes_oficiais_acrescimo])];
+  }
 
-  // R9 — nenhuma linha passa de 50% da grade de uma rede.
+  const transicao = params.fase_grade === "transicao";
+  const teto = params.teto_linha_pct ?? 50;
+  // R9 — nenhuma linha passa do teto (50%) da grade de uma rede. Em `transicao`
+  // (grade v1.3, só o Demo no ar), o teto não recusa: vale o preenchimento.
   for (const rede of REDES) {
     const g = params.grade[rede] as Record<string, number | undefined>;
     const total = Object.values(g).reduce<number>((a, b) => a + (b ?? 0), 0);
     for (const [linha, n] of Object.entries(g)) {
-      if (total > 0 && (n ?? 0) * 2 > total) {
-        return { params: null, motivo: `grade.${rede}.${linha} passa de 50% da rede (${n} de ${total}, teto da R9)`, avisos };
+      if (total > 0 && (n ?? 0) * 100 > total * teto) {
+        if (transicao) {
+          avisos.push(`grade.${rede}.${linha} passa de ${teto}% da rede (${n} de ${total}): aceito em fase_grade = transicao`);
+          continue;
+        }
+        return { params: null, motivo: `grade.${rede}.${linha} passa de ${teto}% da rede (${n} de ${total}, teto da R9)`, avisos };
       }
     }
   }
   // vagas_semana tem de bater com a grade, rede a rede e linha a linha.
   for (const rede of REDES) {
     const contagem: Record<string, number> = {};
-    for (const [dia, vaga] of Object.entries(params.vagas_semana[rede])) {
+    let total = 0;
+    for (const [dia, valor] of Object.entries(params.vagas_semana[rede])) {
       if (!(DIAS as readonly string[]).includes(dia)) {
         return { params: null, motivo: `vagas_semana.${rede}.${dia}: dia inválido`, avisos };
       }
-      const linha = linhaDaVaga(vaga);
-      if (!linha) return { params: null, motivo: `vagas_semana.${rede}.${dia}: linha desconhecida em "${vaga}"`, avisos };
-      contagem[linha] = (contagem[linha] ?? 0) + 1;
+      const chaves = new Set<string>();
+      const declaradas = vagasDeclaradas(valor);
+      for (const [i, v] of declaradas.entries()) {
+        const linha = linhaDaVaga(v.rotulo);
+        if (!linha) return { params: null, motivo: `vagas_semana.${rede}.${dia}: linha desconhecida em "${v.rotulo}"`, avisos };
+        if (Array.isArray(valor) && !horaDaVaga(params.horarios[rede], dia as Dia, v, i)) {
+          return { params: null, motivo: `vagas_semana.${rede}.${dia}: "${v.chave}" sem hora (use rotulo@HH:MM)`, avisos };
+        }
+        if (chaves.has(v.chave)) {
+          return { params: null, motivo: `vagas_semana.${rede}.${dia}: a vaga "${v.chave}" aparece 2 vezes no dia`, avisos };
+        }
+        chaves.add(v.chave);
+        contagem[linha] = (contagem[linha] ?? 0) + 1;
+        total++;
+      }
     }
     const g = params.grade[rede] as Record<string, number | undefined>;
     for (const linha of LINHAS) {
@@ -173,6 +293,13 @@ export function lerParametrosMarca(raw: unknown): LeituraParametros {
           avisos,
         };
       }
+    }
+    // a frequência do dono: em `alvo`, o total de vagas da rede é o da semana.
+    const freq = params.frequencia?.[rede];
+    if (freq && total !== freq.por_semana) {
+      const msg = `vagas_semana.${rede} tem ${total} vagas e frequencia.${rede}.por_semana pede ${freq.por_semana}`;
+      if (!transicao) return { params: null, motivo: msg, avisos };
+      avisos.push(msg);
     }
   }
   return { params, motivo: null, avisos };
@@ -269,6 +396,10 @@ export const PARAMETROS_MARCA_INICIAIS = {
     "submagic.co",
     "about.fb.com",
     "creators.instagram.com",
+    // P-0009/T-24, Arquiteto em 14/12: as páginas oficiais da Higgsfield, do Claude e do Google (BP-34, 36, 37, 39)
+    "higgsfield.ai",
+    "claude.com",
+    "blog.google",
   ],
   ferramentas_saida_fotorrealista: ["runway", "higgsfield", "nano_banana", "google_flow", "seedance"],
 } as const;

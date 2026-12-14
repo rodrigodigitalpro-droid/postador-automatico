@@ -54,6 +54,10 @@ export const DOMINIOS_PAGINA_OFICIAL = [
   "submagic.co",
   "about.fb.com",
   "creators.instagram.com",
+  // P-0009/T-25: os domínios liberados pelo Arquiteto em 14/12 (BP-34, 36, 37, 39)
+  "higgsfield.ai",
+  "claude.com",
+  "blog.google",
 ] as const;
 
 const OFFICIAL_PAGE_LINE_RE = new RegExp(

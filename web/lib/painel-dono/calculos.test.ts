@@ -247,6 +247,10 @@ describe('A1 próxima vaga da grade', () => {
     const v = proximaVaga({ seg: 'carrossel_do_zero', ter: 'reel_demo' }, new Date('2026-12-05T15:00:00Z'));
     expect(v).toEqual({ dia: 'seg', vaga: 'carrossel_do_zero', emDias: 2 });
   });
+  it('grade v1.3 (P-0009/T-25): o dia com lista mostra as vagas juntas', () => {
+    const v = proximaVaga({ seg: ['do_zero@08:00', 'demo@10:30'] }, new Date('2026-12-05T15:00:00Z'));
+    expect(v).toEqual({ dia: 'seg', vaga: 'do_zero@08:00 + demo@10:30', emDias: 2 });
+  });
   it('grade vazia ou ausente: null', () => {
     expect(proximaVaga({}, new Date())).toBeNull();
     expect(proximaVaga(null, new Date())).toBeNull();

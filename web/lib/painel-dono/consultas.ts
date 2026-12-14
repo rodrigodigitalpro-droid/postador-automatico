@@ -467,7 +467,7 @@ export async function lerPainelDono(userId: string, agora: Date = new Date()): P
           if (!proximo) {
             for (const c of contasRaw) {
               const chave = chaveDaGrade(c.platform);
-              const grade = (c.parametros as { vagas_semana?: Record<string, Record<string, string>> } | null)
+              const grade = (c.parametros as { vagas_semana?: Record<string, Record<string, string | string[]>> } | null)
                 ?.vagas_semana;
               const vaga = chave ? proximaVaga(grade?.[chave], agora) : null;
               if (vaga) proximasVagas.push({ rede: nomeDaRede(c.platform), dia: vaga.dia, vaga: vaga.vaga });
