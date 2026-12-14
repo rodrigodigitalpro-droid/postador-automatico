@@ -79,7 +79,8 @@ export interface ProdutorStore {
 /** As marcas do post (§8.11) a partir da peça. PURO. */
 export function marcasDaPeca(peca: PecaThreads): Record<string, unknown> {
   return {
-    brand_line: "demo",
+    // T-21: a linha vem da pauta (demo ou por_tras_robo); sem pauta, demo.
+    brand_line: peca.pauta?.linha ?? "demo",
     molde_texto: peca.pauta?.molde ?? null,
     seed_type: peca.pauta?.sementeTipo ?? null,
     seed_url: peca.pauta?.sementeUrl ?? null,
@@ -116,7 +117,7 @@ export async function gravarPecaThreads(input: {
       etapa: 1,
       rede: "threads",
       formato: "threads_texto",
-      linha: "demo",
+      linha: input.vaga.linha,
       molde: peca.pauta?.molde ?? null,
       pautaId: peca.pauta?.id ?? null,
       vagaData: input.dataBrt,

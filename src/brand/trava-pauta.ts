@@ -9,7 +9,7 @@
  * (text → threads, carousel → instagram) quando a lista falta.
  */
 import type { ParametrosMarca, TravaPauta } from "./parametros-marca.js";
-import type { TravaDaVaga, UsoNaRede } from "./pautas.js";
+import type { Pauta, TravaDaVaga, UsoNaRede } from "./pautas.js";
 
 export interface LinhaDoHistorico {
   pautaId: string | null;
@@ -90,4 +90,34 @@ export function pautasReservadas(params: ParametrosMarca, rede: string, dataBrt:
     }
   }
   return out;
+}
+
+/**
+ * Por trás do robô na grade v1.3 (§3.0.5, regra 1): a vaga vai à linha só com
+ * pauta LIVRE: uma do dia que não foi ao Threads nos últimos 7 dias. Devolve
+ * as pautas sem as repetidas (para o montador) e a pauta que sairia, ou null
+ * (a vaga vai ao Demo). Não usa a trava de ferramenta (a linha não tem
+ * ferramenta). `escolher` é o escolherPautaPorTras (dias da pauta). PURO.
+ */
+export function porTrasLivre<D>(
+  pautas: readonly Pauta[],
+  linhas: readonly LinhaDoHistorico[],
+  instante: Date,
+  dia: D,
+  escolher: (pautas: readonly Pauta[], dia: D) => Pauta | null,
+  dias = 7
+): { pautas: Pauta[]; pauta: Pauta | null } {
+  const lim = instante.getTime() - dias * 24 * 60 * 60 * 1000;
+  const repetidas = new Set(
+    linhas
+      .filter((l) => postContaNaTrava(l) && redeDoPost(l) === "threads")
+      .filter((l) => {
+        const q = l.scheduledFor ?? l.createdAt;
+        return q && q.getTime() > lim && q.getTime() <= instante.getTime();
+      })
+      .map((l) => l.pautaId)
+      .filter((x): x is string => Boolean(x))
+  );
+  const livres = pautas.filter((p) => !repetidas.has(p.id));
+  return { pautas: livres, pauta: escolher(livres, dia) };
 }

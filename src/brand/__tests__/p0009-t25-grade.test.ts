@@ -8,7 +8,8 @@ import { dirname, join } from "node:path";
 import { lerParametrosMarca, PARAMETROS_MARCA_INICIAIS, type ParametrosMarca } from "../parametros-marca.js";
 import { planoDoDia, vagasDoDia } from "../vagas.js";
 import { escolherPauta, motivoDaTrava, PAUTAS_ETAPA_1, type Pauta, type TravaDaVaga } from "../pautas.js";
-import { historicoDaRede, redeDoPost } from "../trava-pauta.js";
+import { historicoDaRede, porTrasLivre, redeDoPost } from "../trava-pauta.js";
+import { escolherPautaPorTras, PAUTAS_POR_TRAS_ROBO } from "../produtor-por-tras.js";
 import {
   AGENDA_15_A_21,
   ajustarPautas,
@@ -341,5 +342,35 @@ describe("gancho do Threads na grade v1.3", () => {
     });
     expect(r.disparos).toBe(2);
     expect(chaves).toEqual(["produtor:c1:threads:2026-12-15:demo@08:00", "produtor:c1:threads:2026-12-15:por_tras_robo@10:30"]);
+  });
+});
+
+describe("Por trás do robô na grade v1.3 (junção com a T-21)", () => {
+  afterEach(() => vi.unstubAllEnvs());
+  it("ligada, a linha toma ter 10h30, qui 10h30, sex 8h e dom 8h, e preenche as vagas Do zero; o resto é Demo", async () => {
+    vi.stubEnv("PRODUTOR_ENSAIO", "0");
+    const p = aplicarGradeV13(producaoHoje()) as Record<string, any>;
+    p.produtor.threads_texto.por_tras_robo = "publica";
+    const params = lerParametrosMarca(p).params!;
+    const porDia = (d: string) => planoDoDia(params, d).vagas.filter((v) => v.rede === "threads").map((v) => `${v.hora} ${v.linha}`);
+    expect(porDia("2026-12-15")).toEqual(["08:00 demo", "10:30 por_tras_robo"]); // ter
+    expect(porDia("2026-12-17")).toEqual(["08:00 demo", "10:30 por_tras_robo"]); // qui
+    expect(porDia("2026-12-18")).toEqual(["08:00 por_tras_robo", "10:30 demo"]); // sex
+    expect(porDia("2026-12-20")).toEqual(["08:00 por_tras_robo", "10:30 por_tras_robo"]); // dom (10h30 é Do zero preenchida)
+  });
+
+  it("pauta livre: BP-18 na terça, BP-20 na quinta, BP-19 na sexta; domingo e as vagas Do zero vão ao Demo", async () => {
+    const hist: any[] = [];
+    const usar = (id: string, quando: string) =>
+      hist.push({ pautaId: id, ferramenta: null, scheduledFor: new Date(quando), createdAt: null, targetPlatforms: '["threads"]', format: "text", status: "pending", revisao: "aguardando" });
+    const vaga = (dia: any, quando: string) => porTrasLivre(PAUTAS_POR_TRAS_ROBO, hist, new Date(quando), dia, escolherPautaPorTras).pauta?.id ?? null;
+    const ter = vaga("ter", "2026-12-15T10:30:00-03:00"); expect(ter).toBe("BP-18"); usar(ter!, "2026-12-15T10:30:00-03:00");
+    expect(vaga("qua", "2026-12-16T10:30:00-03:00")).toBeNull(); // quarta 10h30 (Do zero preenchida) fica com o Demo
+    const qui = vaga("qui", "2026-12-17T10:30:00-03:00"); expect(qui).toBe("BP-20"); usar(qui!, "2026-12-17T10:30:00-03:00");
+    const sex = vaga("sex", "2026-12-18T08:00:00-03:00"); expect(sex).toBe("BP-19"); usar(sex!, "2026-12-18T08:00:00-03:00");
+    expect(vaga("sab", "2026-12-19T08:00:00-03:00")).toBeNull();
+    expect(vaga("dom", "2026-12-20T08:00:00-03:00")).toBeNull();
+    expect(vaga("seg", "2026-12-21T08:00:00-03:00")).toBeNull();
+    expect(vaga("ter", "2026-12-22T10:30:00-03:00")).toBe("BP-18"); // 7 dias depois, volta
   });
 });
