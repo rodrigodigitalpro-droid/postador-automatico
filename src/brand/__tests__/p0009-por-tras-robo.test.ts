@@ -17,6 +17,7 @@ import {
   numerosPorExtenso,
   porExtensoForaDosFatos,
   problemasDoFecho,
+  ROBO_NO_FECHO,
   promptThreadsPorTras,
 } from "../produtor-por-tras.js";
 import { PAUTAS_ETAPA_1 } from "../pautas.js";
@@ -35,7 +36,7 @@ const comPorTras = (modo: "off" | "ensaio" | "publica", demo: "off" | "ensaio" |
   p.produtor.threads_texto.por_tras_robo = modo;
   return { raw: p, params: lerParametrosMarca(p).params! };
 };
-const resp = (corpo: string, fecho = "dá para avisar o que é IA sem perder a conversa.") => JSON.stringify({ corpo, fecho });
+const resp = (corpo: string, fecho = "pôr uma linha de aviso no fim do seu texto.") => JSON.stringify({ corpo, fecho });
 
 describe("vagas e escolha da pauta", () => {
   it("quarta e sexta têm a vaga de Threads Por trás do robô às 8 h; off ⇒ nenhuma", () => {
@@ -94,7 +95,7 @@ describe("conferirThreadsPorTras", () => {
   };
 
   it("texto certo passa e termina na linha da marca", () => {
-    const r = conf("O robô guarda os números de cada post depois de 24 horas e de 7 dias. Quer ver o medir por dentro ou outra etapa: pesquisar, criar ou publicar?", "guardar os números de 7 dias mostra qual post ainda roda depois da estreia.");
+    const r = conf("O robô guarda os números de cada post depois de 24 horas e de 7 dias. Quer ver o medir por dentro ou outra etapa: pesquisar, criar ou publicar?", "anotar os números do seu post uma semana depois mostra o que ainda roda.");
     expect(r).toEqual({ bloqueia: [], remonta: [], marca: [] });
     expect(montarLegendaPorTras({ corpo: "x?", fecho: "y" }).principal.endsWith(FINAL)).toBe(true);
   });
@@ -150,12 +151,38 @@ describe("conferirThreadsPorTras", () => {
   it("anti-IA no fecho: genérico ou repetido de um texto que já saiu ⇒ remonta", () => {
     const corpo = "Antes de publicar, o robô confere se o aviso está na última linha. Se um robô postasse por você, avisaria?";
     expect(problemasDoFecho("isso faz toda a diferença para a sua marca.", corpo).join()).toMatch(/genérico/);
-    expect(problemasDoFecho("o aviso na última linha dá para copiar no seu post.", corpo)).toEqual([]);
-    const velho = montarLegendaPorTras({ corpo: "x. y?", fecho: "o aviso na última linha dá para copiar no seu post." }).principal;
-    expect(problemasDoFecho("o aviso na última linha dá para copiar no seu post.", corpo, [velho]).join()).toMatch(/repetido/);
-    expect(problemasDoFecho("a conferência do aviso antes de publicar dá para fazer à mão.", corpo, [velho])).toEqual([]);
+    expect(problemasDoFecho("pôr uma linha de aviso no fim do seu post.", corpo)).toEqual([]);
+    const velho = montarLegendaPorTras({ corpo: "x. y?", fecho: "pôr uma linha de aviso no fim do seu post." }).principal;
+    expect(problemasDoFecho("pôr uma linha de aviso no fim do seu post.", corpo, [velho]).join()).toMatch(/repetido/);
+    expect(problemasDoFecho("conferir o aviso à mão antes de postar o seu texto.", corpo, [velho])).toEqual([]);
     // palavra curta do fato também liga (ensaio de 14/12: "área")
     expect(problemasDoFecho("saber a sua área ajuda a achar gente do mesmo nicho.", "Quem cria conteúdo trabalha em áreas diferentes, como vídeo e design. Qual é a sua área?")).toEqual([]);
+  });
+
+  it("volta 3 do Revisor (14/12): eco, robô e benefício fora dos fatos no fecho ⇒ remonta", () => {
+    const bp18 = PAUTAS_POR_TRAS_ROBO[0];
+    const fatos18 = fatosDaPauta(bp18, null);
+    const corpo18 = "Antes de publicar, o robô confere se o aviso está na última linha. Quando o texto vem de IA, você conta para quem lê, sim ou não?";
+    const real18 = "com o aviso na última linha antes de publicar, dá para deixar claro o que é IA no seu conteúdo sem cortar o ritmo do texto.";
+    const m18 = problemasDoFecho(real18, corpo18, [], fatos18).join(" | ");
+    expect(m18).toMatch(/eco/);
+    expect(m18).toMatch(/benefício fora dos fatos \("sem cortar o ritmo"\)/);
+    const fatos19 = fatosDaPauta(PAUTAS_POR_TRAS_ROBO[1], null);
+    const corpo19 = "Aqui os posts são feitos por um robô e falam de ferramentas de IA para quem cria. Você trabalha com vídeo, design, texto, áudio ou edição?";
+    const real19 = "enquanto o robô publica os posts sobre ferramentas de IA, mostrar a sua área por aqui ajuda a encontrar gente que produz o mesmo tipo de conteúdo que você.";
+    expect(problemasDoFecho(real19, corpo19, [], fatos19).join()).toMatch(/fala do robô/);
+    // a ação concreta passa
+    expect(problemasDoFecho("pôr uma linha de aviso no fim do seu post quando a IA escreveu.", corpo18, [], fatos18)).toEqual([]);
+    expect(problemasDoFecho("escrever a sua área na bio, para quem cria no mesmo nicho achar você.", "Quem cria trabalha em áreas diferentes: vídeo, design, foto. Qual é a sua área?", [], fatos19)).toEqual([]);
+    // e a conferência inteira barra o caso real
+    const leg = montarLegendaPorTras({ corpo: corpo18, fecho: real18 });
+    expect(conferirThreadsPorTras({ principal: leg.principal, resposta: null, corpo: corpo18, fatos: fatos18, pautaId: "BP-18", respostaPropria: false }).remonta.join()).toMatch(/eco/);
+  });
+
+  it("referências da carga: o BP-20 cita a etapa; o BP-19 sem 'edição' junto de 'vídeo'", () => {
+    expect(PAUTAS_POR_TRAS_ROBO[2].textoThreads).toMatch(/^Para (pesquisar|criar|publicar|medir), o robô/);
+    expect(fatosDaPauta(PAUTAS_POR_TRAS_ROBO[1], null)).not.toMatch(/edição/);
+    for (const p of PAUTAS_POR_TRAS_ROBO) expect(p.fecho ?? "").not.toMatch(ROBO_NO_FECHO);
   });
 
   it("os fatos do BP-18 não dizem 'todo post' nem 'igual em todo post' (falso antes de 04/12)", () => {

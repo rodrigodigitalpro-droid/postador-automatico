@@ -52,7 +52,7 @@ export const PAUTAS_POR_TRAS_ROBO: Pauta[] = [
     ferramenta: null,
     textoThreads:
       "[INSERIR] posts seguidos feitos por um robô e avisados como IA. Se um robô fizesse os seus posts, você avisaria?",
-    fecho: "uma linha no fim do post já basta para quem lê saber que foi a máquina que escreveu.",
+    fecho: "pôr uma linha de aviso no fim do post quando a IA escreveu o texto.",
     status: "ativa",
     usadaEm: null,
   },
@@ -67,7 +67,7 @@ export const PAUTAS_POR_TRAS_ROBO: Pauta[] = [
     fontes: [],
     ferramenta: null,
     textoThreads: "Este perfil fala de IA para quem cria conteúdo. Qual é a sua área?",
-    fecho: "ver a área de quem comenta ajuda a achar gente que cria no mesmo nicho que você.",
+    fecho: "ler a área de quem comenta e seguir quem cria no mesmo nicho que você.",
     status: "ativa",
     usadaEm: null,
   },
@@ -82,8 +82,8 @@ export const PAUTAS_POR_TRAS_ROBO: Pauta[] = [
     fontes: [],
     ferramenta: null,
     textoThreads:
-      "Antes de publicar, o robô confere cada número na página oficial. Quer ver essa etapa por dentro ou outra: pesquisar, criar ou medir?",
-    fecho: "conferir o número na fonte antes de postar dá para fazer à mão, sem robô.",
+      "Para criar, o robô confere cada número na página oficial. Quer ver essa etapa por dentro ou prefere pesquisar, publicar ou medir?",
+    fecho: "abrir a página oficial e conferir o número antes de postar o seu.",
     status: "ativa",
     usadaEm: null,
   },
@@ -230,6 +230,13 @@ function raizes(trecho: string): Set<string> {
   return new Set(ws.filter((w) => !PALAVRAS_VAZIAS.has(w)).map((w) => w.slice(0, 4)));
 }
 
+/** O fecho que fala do robô (reescreve o fato em vez de dar a ação do leitor). */
+export const ROBO_NO_FECHO = /(?<![\p{L}])rob[oô]s?(?![\p{L}])/iu;
+
+/** Benefício que o fecho promete sem estar nos fatos (Revisor de 14/12: "sem cortar o ritmo"). */
+export const BENEFICIO_SEM_FATO =
+  /(?<![\p{L}])(?:sem (?:cortar|perder|tirar|atrapalhar|quebrar|prejudicar|comprometer|afastar)(?: [\p{L}]+){0,2}|mais (?:alcance|engajamento|seguidores|views|visualiza[\p{L}]*|confian[\p{L}]*|credibilidade|resultado[\p{L}]*)|aument[\p{L}]*|melhor[ae][\p{L}]*|multiplic[\p{L}]*|turbin[\p{L}]*|impulsion[\p{L}]*|confian[çc]a|credibilidade|autoridade)(?![\p{L}])/iu;
+
 /** O fecho de um texto já montado (sem o prefixo), ou "". PURO. */
 export function fechoDoTexto(texto: string): string {
   const l = texto.split("\n\n").find((b) => b.startsWith(FECHO_PREFIXO)) ?? "";
@@ -241,12 +248,31 @@ export function fechoDoTexto(texto: string): string {
  * frase genérica que serve a qualquer post) e não repete o fecho de um texto
  * que já saiu. Devolve os motivos. PURO.
  */
-export function problemasDoFecho(fecho: string, corpo: string, anteriores: readonly string[] = []): string[] {
+export function problemasDoFecho(
+  fecho: string,
+  corpo: string,
+  anteriores: readonly string[] = [],
+  fatos = ""
+): string[] {
   const motivos: string[] = [];
   const rf = raizes(fecho);
   const rc = raizes(fatoEPergunta(corpo).fato || corpo);
-  if (rf.size && ![...rf].some((r) => rc.has(r))) {
+  const doFato = [...rf].filter((r) => rc.has(r)).length;
+  if (rf.size && doFato === 0) {
     motivos.push("anti-IA: fecho genérico; retome no fecho uma palavra do fato do corpo");
+  }
+  // volta 3 do Revisor (14/12): o fecho é uma ação do leitor, não o fato de novo
+  if (rc.size >= 2 && doFato / rc.size > 0.5) {
+    motivos.push("anti-IA: eco; o fecho reescreve o fato. Diga uma ação concreta que o leitor faz no conteúdo dele");
+  }
+  if (ROBO_NO_FECHO.test(fecho)) {
+    motivos.push("anti-IA: o fecho fala do robô; diga uma ação concreta que o leitor faz no conteúdo dele");
+  }
+  const f = semAcento(fatos.toLowerCase());
+  for (const m of fecho.match(new RegExp(BENEFICIO_SEM_FATO.source, "giu")) ?? []) {
+    if (!f.includes(semAcento(m.toLowerCase()))) {
+      motivos.push(`anti-IA: benefício fora dos fatos ("${m}"); tire a promessa de resultado`);
+    }
   }
   for (const ant of anteriores) {
     const fa = raizes(fechoDoTexto(ant));
@@ -280,7 +306,7 @@ export function fatosDaPauta(pauta: Pauta, contagemAvisados: number | null): str
     fatos.push("Para medir, o robô guarda os números de cada post depois de 24 horas e de 7 dias.");
   } else if (pauta.id === "BP-19") {
     fatos.push("Este perfil fala de ferramentas de IA para quem cria conteúdo, e os posts são feitos por um robô.");
-    fatos.push("Quem cria conteúdo trabalha em áreas diferentes: vídeo, design, texto, áudio, edição.");
+    fatos.push("Quem cria conteúdo trabalha em áreas diferentes: vídeo, design, foto, texto, áudio.");
     fatos.push("Cada post daqui fala de uma ferramenta de IA e do que a página oficial dela mostra.");
   } else if (pauta.textoThreads) {
     fatos.push(pauta.textoThreads.replace(/\[INSERIR[^\]]*\]/g, ""));
@@ -355,8 +381,9 @@ export function promptThreadsPorTras(input: {
     "- nunca 'testei', 'usei', 'na minha experiência', 'segredo', promessa de dinheiro, caixa alta de manchete;",
     "- nunca travessão; use ponto ou vírgula;",
     "- nunca peça para comentar uma palavra nem prometa mandar nada por direct;",
-    "- o fecho responde 'o que isso muda para o seu conteúdo' em uma frase concreta, sem número e sem exagero: nunca 'garante', 'assegura', 'com certeza', 'nunca mais', 'sem limite'; diga o que dá para fazer ('dá para', 'ajuda a');",
-    "- o fecho parte do MESMO fato do corpo (repete uma palavra dele: o aviso, a última linha, a etapa, a área) e não é frase que serviria para qualquer post; não repita o fecho de um texto que já saiu;",
+    "- o fecho responde 'o que isso muda para o seu conteúdo' com UMA AÇÃO CONCRETA que o leitor faz no conteúdo dele, começando pelo verbo ('pôr uma linha de aviso no fim do seu post', 'abrir a página oficial antes de postar'); sem número e sem exagero: nunca 'garante', 'assegura', 'com certeza', 'nunca mais', 'sem limite';",
+    "- o fecho NÃO reescreve o fato: não fala do robô nem do que ele faz, e retoma no máximo 1 ou 2 palavras do fato (o aviso, a etapa, a área), só para ligar a ação a ele;",
+    "- o fecho não promete benefício que não está nos fatos (nada de 'sem cortar o ritmo', 'sem perder', 'mais alcance', 'mais engajamento', 'confiança', 'credibilidade'); não repita o fecho de um texto que já saiu;",
     "- não repita no corpo o que a pergunta já lista: cada palavra trabalha uma vez.",
     p.fecho ? `Referência de fecho (não copie): ${p.fecho}` : "",
     input.motivoReescrita ? `A versão anterior foi recusada por: ${input.motivoReescrita}. Corrija isso.` : "",
@@ -419,7 +446,7 @@ export function conferirThreadsPorTras(input: {
   const fecho = input.respostaPropria
     ? (input.resposta ?? "").slice(RESPOSTA_PREFIXO.length)
     : fechoLinha.slice(FECHO_PREFIXO.length);
-  for (const m of problemasDoFecho(fecho, input.corpo, input.anteriores)) r.remonta.push(m);
+  for (const m of problemasDoFecho(fecho, input.corpo, input.anteriores, input.fatos)) r.remonta.push(m);
 
   // a) aviso comercial (RB32): esta linha nunca é comercial.
   if (input.commercial && input.commercial !== "nenhum" && !p.startsWith(PUBLI_1A_LINHA)) {

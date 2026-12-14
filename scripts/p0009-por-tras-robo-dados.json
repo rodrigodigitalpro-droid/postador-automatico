@@ -12,7 +12,7 @@
       "fontes": [],
       "ferramenta": null,
       "textoThreads": "[INSERIR] posts seguidos feitos por um robô e avisados como IA. Se um robô fizesse os seus posts, você avisaria?",
-      "fecho": "uma linha no fim do post já basta para quem lê saber que foi a máquina que escreveu.",
+      "fecho": "pôr uma linha de aviso no fim do post quando a IA escreveu o texto.",
       "status": "ativa"
     },
     {
@@ -26,7 +26,7 @@
       "fontes": [],
       "ferramenta": null,
       "textoThreads": "Este perfil fala de IA para quem cria conteúdo. Qual é a sua área?",
-      "fecho": "ver a área de quem comenta ajuda a achar gente que cria no mesmo nicho que você.",
+      "fecho": "ler a área de quem comenta e seguir quem cria no mesmo nicho que você.",
       "status": "ativa"
     },
     {
@@ -39,8 +39,8 @@
       "sementeUrl": null,
       "fontes": [],
       "ferramenta": null,
-      "textoThreads": "Antes de publicar, o robô confere cada número na página oficial. Quer ver essa etapa por dentro ou outra: pesquisar, criar ou medir?",
-      "fecho": "conferir o número na fonte antes de postar dá para fazer à mão, sem robô.",
+      "textoThreads": "Para criar, o robô confere cada número na página oficial. Quer ver essa etapa por dentro ou prefere pesquisar, publicar ou medir?",
+      "fecho": "abrir a página oficial e conferir o número antes de postar o seu.",
       "status": "ativa"
     }
   ]
