@@ -39,7 +39,7 @@
       "sementeUrl": null,
       "fontes": [],
       "ferramenta": null,
-      "textoThreads": "Para criar, o robô confere cada número na página oficial. Quer ver essa etapa por dentro ou prefere pesquisar, publicar ou medir?",
+      "textoThreads": "Para medir, o robô guarda os números de cada post depois de 24 horas e de 7 dias. Quer ver essa etapa por dentro ou prefere pesquisar, criar ou publicar?",
       "fecho": "abrir a página oficial e conferir o número antes de postar o seu.",
       "status": "ativa"
     }

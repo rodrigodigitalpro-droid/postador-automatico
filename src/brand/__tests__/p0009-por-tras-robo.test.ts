@@ -232,6 +232,14 @@ describe("conferirThreadsPorTras", () => {
     expect(num.motivo).toMatch(/RB47/);
   });
 
+  it("Revisor (14/12): o fecho ganha ponto final quando falta; a referência do BP-20 pergunta pelas etapas", () => {
+    const leg = montarLegendaPorTras({ corpo: "x. y?", fecho: "colocar a linha de aviso no fim da publicação" });
+    expect(leg.principal).toContain("colocar a linha de aviso no fim da publicação.\n\n");
+    expect(montarLegendaPorTras({ corpo: "x. y?", fecho: "anotar os dados." }).principal).not.toContain("..");
+    expect(montarLegendaPorTras({ corpo: "x. y?", fecho: "responder o nome da área", respostaPropria: true }).resposta).toMatch(/área\.$/);
+    expect(PAUTAS_POR_TRAS_ROBO[2].textoThreads).toMatch(/Quer ver essa etapa por dentro ou prefere pesquisar, criar ou publicar\?$/);
+  });
+
   it("referências da carga: o BP-20 cita a etapa; o BP-19 sem 'edição' junto de 'vídeo'", () => {
     expect(PAUTAS_POR_TRAS_ROBO[2].textoThreads).toMatch(/^Para (pesquisar|criar|publicar|medir), o robô/);
     expect(fatosDaPauta(PAUTAS_POR_TRAS_ROBO[1], null)).not.toMatch(/edição/);

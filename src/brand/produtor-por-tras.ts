@@ -85,7 +85,7 @@ export const PAUTAS_POR_TRAS_ROBO: Pauta[] = [
     fontes: [],
     ferramenta: null,
     textoThreads:
-      "Para criar, o robô confere cada número na página oficial. Quer ver essa etapa por dentro ou prefere pesquisar, publicar ou medir?",
+      "Para medir, o robô guarda os números de cada post depois de 24 horas e de 7 dias. Quer ver essa etapa por dentro ou prefere pesquisar, criar ou publicar?",
     fecho: "abrir a página oficial e conferir o número antes de postar o seu.",
     status: "ativa",
     usadaEm: null,
@@ -461,9 +461,11 @@ export function montarLegendaPorTras(t: {
   respostaPropria?: boolean;
 }): { principal: string; resposta: string | null } {
   const semPrefixo = t.fecho.trim().replace(/^o que (isso )?muda para o seu conteúdo:\s*/i, "");
-  const fecho = /^[A-ZÁÉÍÓÚÂÊÔÃÕÇ][a-záéíóúâêôãõç]/.test(semPrefixo)
+  const minuscula = /^[A-ZÁÉÍÓÚÂÊÔÃÕÇ][a-záéíóúâêôãõç]/.test(semPrefixo)
     ? semPrefixo.charAt(0).toLowerCase() + semPrefixo.slice(1)
     : semPrefixo;
+  // Revisor (14/12): o fecho termina com ponto final quando faltar
+  const fecho = minuscula && !/[.!?…]$/.test(minuscula) ? `${minuscula}.` : minuscula;
   const linhas = [t.corpo.trim()];
   if (!t.respostaPropria) linhas.push(`${FECHO_PREFIXO} ${fecho}`);
   linhas.push(LINHA_FINAL_DA_MARCA);
