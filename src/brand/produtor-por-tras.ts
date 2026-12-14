@@ -11,7 +11,7 @@
  * ainda não faz isso, Banco v0.3, [A VALIDAR] 9). Sem link no texto.
  *
  * Fluxo: pauta do dia → fatos → redação (1 chamada) → legenda → conferência.
- * No máximo 1 reescrita, com o motivo. Dependências injetadas (Gemini), para
+ * No máximo 2 reescritas, com o motivo (decisão de 14/12: constância, sem vaga vazia). Dependências injetadas (Gemini), para
  * rodar igual na task e no ensaio fora da produção.
  */
 import type { Dia, ParametrosMarca } from "./parametros-marca.js";
@@ -32,6 +32,9 @@ import { detectHardSlopInText } from "../generation/anti-slop-guard.js";
 import type { PecaThreads } from "./produtor-threads.js";
 
 export const LINHA_POR_TRAS = "por_tras_robo";
+
+/** Reescritas por texto nesta linha (decisão de 14/12: constância, sem vaga vazia). */
+export const REESCRITAS = 2;
 
 /**
  * As pautas da carga (Banco de Pautas v0.3). `textoThreads` é o texto do
@@ -244,6 +247,25 @@ export const ROBO_NO_FECHO = /(?<![\p{L}])rob[oô]s?(?![\p{L}])/iu;
 export const BENEFICIO_SEM_FATO =
   /(?<![\p{L}])(?:sem (?:cortar|perder|tirar|atrapalhar|quebrar|prejudicar|comprometer|afastar)(?: [\p{L}]+){0,2}|mais (?:alcance|engajamento|seguidores|views|visualiza[\p{L}]*|confian[\p{L}]*|credibilidade|resultado[\p{L}]*)|aument[\p{L}]*|melhor[ae][\p{L}]*|multiplic[\p{L}]*|turbin[\p{L}]*|impulsion[\p{L}]*|confian[çc]a|credibilidade|autoridade)(?![\p{L}])/iu;
 
+const FIM_DO_OBJETO = new Set(
+  ["na", "no", "nas", "nos", "em", "de", "do", "da", "dos", "das", "antes", "depois", "quando", "para", "com", "por",
+   "ao", "aos", "a", "sem", "e", "que", "se", "ate", "entre", "sobre"]
+);
+const ARTIGOS = new Set(["o", "a", "os", "as", "um", "uma", "seu", "sua", "seus", "suas", "esse", "essa", "este", "esta"]);
+
+/**
+ * O objeto da ação do fecho: as palavras logo depois do verbo (e do artigo),
+ * até a 1ª preposição. "digitar o aviso na última linha" ⇒ "aviso". PURO.
+ */
+export function objetoDaAcao(fecho: string): string {
+  const ws = semAcento(fecho.toLowerCase()).match(/[a-z]+/g) ?? [];
+  const obj: string[] = [];
+  let i = 1;
+  while (i < ws.length && ARTIGOS.has(ws[i])) i++;
+  for (; i < ws.length && !FIM_DO_OBJETO.has(ws[i]); i++) obj.push(ws[i]);
+  return obj.join(" ");
+}
+
 /** Os exemplos de fecho do próprio pedido ao Gemini (não podem sair como fecho). */
 export const EXEMPLOS_DE_FECHO: readonly string[] = [
   "pôr uma linha de aviso no fim do seu post",
@@ -297,7 +319,11 @@ export function problemasDoFecho(
     motivos.push("anti-IA: fecho genérico; retome no fecho uma palavra do fato do corpo");
   }
   // volta 3 do Revisor (14/12): o fecho é uma ação do leitor, não o fato de novo
-  if (rc.size >= 2 && doFato / rc.size > 0.5) {
+  // decisão de 14/12: o objeto da ação ("digitar O AVISO na última linha")
+  // não conta no eco; a ação do leitor pode ter o mesmo objeto do fato
+  const objeto = raizes(objetoDaAcao(fecho));
+  const eco = [...rf].filter((r) => rc.has(r) && !objeto.has(r)).length;
+  if (rc.size >= 2 && eco / rc.size > 0.5) {
     motivos.push("anti-IA: eco; o fecho reescreve o fato. Diga uma ação concreta que o leitor faz no conteúdo dele");
   }
   if (ROBO_NO_FECHO.test(fecho)) {
@@ -571,7 +597,7 @@ export async function montarThreadsPorTras(input: {
   const fatos = fatosDaPauta(pauta, contagem);
 
   let motivoReescrita: string | null = null;
-  for (let escrita = 0; escrita < 2; escrita++) {
+  for (let escrita = 0; escrita < 1 + REESCRITAS; escrita++) {
     peca.geminiChamadas++;
     let red;
     try {
@@ -613,7 +639,7 @@ export async function montarThreadsPorTras(input: {
     // escrita pede 1 reescrita com outro fato; na 2ª, ainda clone, bloqueia.
     // O texto clonado nunca sai.
     const soClone = conf.bloqueia.length > 0 && conf.bloqueia.every((b) => b.startsWith("RB49"));
-    if (soClone && escrita === 0) {
+    if (soClone && escrita < REESCRITAS) {
       motivoReescrita = "quase-clone de um texto que já saiu; use outro fato da lista e outra pergunta";
       peca.motivo = `${pauta.id}: RB49: quase-clone de post anterior`;
       continue;

@@ -21,6 +21,8 @@ import {
   EXEMPLOS_DE_FECHO,
   fechoCopiado,
   perguntaDaEtapa,
+  objetoDaAcao,
+  REESCRITAS,
   promptThreadsPorTras,
 } from "../produtor-por-tras.js";
 import { PAUTAS_ETAPA_1 } from "../pautas.js";
@@ -204,6 +206,32 @@ describe("conferirThreadsPorTras", () => {
     expect(perguntaDaEtapa("Para medir, o robô guarda os números de cada post depois de 7 dias. Quer ver o medir ou o pesquisar por dentro?")).toBeNull();
   });
 
+  it("decisão de 14/12: o objeto da ação não conta no eco (BP-18 'digitar o aviso na última linha')", () => {
+    const fatos18 = fatosDaPauta(PAUTAS_POR_TRAS_ROBO[0], null);
+    const corpo18 = "Antes de publicar, o robô confere se o aviso está na última linha. Você colocaria esse aviso no seu texto?";
+    expect(objetoDaAcao("digitar o aviso na última linha do post.")).toBe("aviso");
+    expect(problemasDoFecho("digitar o aviso na última linha do post.", corpo18, [], fatos18)).toEqual([]);
+    // o eco de verdade continua barrado
+    expect(problemasDoFecho("com o aviso na última linha antes de publicar, dá para deixar claro o que é IA.", corpo18, [], fatos18).join()).toMatch(/eco/);
+  });
+
+  it("decisão de 14/12: até 2 reescritas nesta linha; número fora dos fatos segue bloqueando sem reescrita", async () => {
+    expect(REESCRITAS).toBe(2);
+    const corpo = "Antes de publicar, o robô confere se o aviso está na última linha. Você colocaria esse aviso no seu texto?";
+    const saidas = [
+      resp(corpo, "a mais comentada vira pauta na semana que vem."),
+      resp(corpo, "isso faz toda a diferença."),
+      resp(corpo, "digitar o aviso na última linha do seu post."),
+    ];
+    const ok = await montarThreadsPorTras({ params: comPorTras("ensaio").params, pautas: PAUTAS_POR_TRAS_ROBO, dia: "qua", contagemAvisados: null, respostaPropria: false, gerar: async () => saidas.shift()! });
+    expect(ok.bloqueado).toBe(false);
+    expect(ok.geminiChamadas).toBe(3);
+    const num = await montarThreadsPorTras({ params: comPorTras("ensaio").params, pautas: PAUTAS_POR_TRAS_ROBO, dia: "qua", contagemAvisados: null, respostaPropria: false, gerar: async () => resp(corpo, "anotar o aviso depois de 1 semana.") });
+    expect(num.bloqueado).toBe(true);
+    expect(num.geminiChamadas).toBe(1);
+    expect(num.motivo).toMatch(/RB47/);
+  });
+
   it("referências da carga: o BP-20 cita a etapa; o BP-19 sem 'edição' junto de 'vídeo'", () => {
     expect(PAUTAS_POR_TRAS_ROBO[2].textoThreads).toMatch(/^Para (pesquisar|criar|publicar|medir), o robô/);
     expect(fatosDaPauta(PAUTAS_POR_TRAS_ROBO[1], null)).not.toMatch(/edição/);
@@ -257,15 +285,16 @@ describe("montarThreadsPorTras", () => {
     expect(prompts[1].split("\n").find((l) => l.includes("recusada por"))).toMatch(/promessa/);
   });
 
-  it("quase-clone de post anterior: reescreve 1 vez; ainda clone ⇒ bloqueia (RB49), o clone nunca sai", async () => {
+  it("quase-clone de post anterior: reescreve até 2 vezes; ainda clone ⇒ bloqueia (RB49), o clone nunca sai", async () => {
     const corpo = "Todo post daqui é feito por um robô e avisado como IA. Se um robô fizesse os seus posts, você avisaria?";
     const prompts: string[] = [];
     const peca = await montarThreadsPorTras({ ...base, dia: "qua", contagemAvisados: null, gerar: async (p) => { prompts.push(p); return resp(corpo); }, anteriores: [corpo], quaseClone: (t, a) => (a.includes(t) ? t : null) });
     expect(peca.bloqueado).toBe(true);
-    expect(peca.geminiChamadas).toBe(2);
+    expect(peca.geminiChamadas).toBe(3);
     expect(peca.motivo).toMatch(/RB49/);
     expect(prompts[0]).toMatch(/já saíram nesta linha/);
     expect(prompts[1]).toMatch(/recusada por: quase-clone/);
+    expect(prompts[2]).toMatch(/recusada por: quase-clone/);
   });
 
   it("quase-clone na 1ª escrita e texto novo na 2ª ⇒ sai o texto novo", async () => {
