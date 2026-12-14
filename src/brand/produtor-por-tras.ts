@@ -141,7 +141,7 @@ export function perguntaDaEtapa(corpo: string): string | null {
 export const PERGUNTA_DA_PAUTA: Record<string, { regra: string; conferir: (corpo: string) => string | null }> = {
   "BP-20": {
     regra:
-      "a frase de fato fala de UMA etapa só (pesquisar, criar, publicar ou medir) e diz o que o robô faz nela; a pergunta parte dessa etapa: cita a mesma etapa ou diz 'essa etapa', e dá a escolha entre ela e as outras",
+      "a frase de fato fala de UMA etapa só e diz o nome dela, como nos fatos ('Para pesquisar, o robô...'); a pergunta parte dessa etapa: cita o nome da mesma etapa (ou 'essa etapa') e dá a escolha entre ela e as outras",
     conferir: perguntaDaEtapa,
   },
 };
@@ -219,12 +219,14 @@ export function porExtensoForaDosFatos(texto: string, fatos: string): string[] {
 const PALAVRAS_VAZIAS = new Set(
   ["sobre", "quando", "porque", "quem", "para", "isso", "este", "esta", "esse", "essa", "voce", "seus", "suas",
    "conteudo", "mais", "muito", "cada", "daqui", "robo", "perfil", "ajuda", "fazer", "antes", "depois", "outro",
-   "outra", "todos", "todas", "nosso", "nossa", "assim", "ainda", "pode", "podem", "sempre"]
+   "outra", "todos", "todas", "nosso", "nossa", "assim", "ainda", "pode", "podem", "sempre", "como", "qual",
+   "quer", "fala", "saber", "achar", "sem", "seu", "sua", "isto", "aqui", "dela", "dele", "nela", "nele", "tudo",
+   "post", "posts", "texto", "quando", "onde", "entre", "mesmo", "mesma", "voce", "faz", "fazem", "deixa"]
 );
 
 /** As raízes (4 letras) das palavras de conteúdo de um trecho. PURO. */
 function raizes(trecho: string): Set<string> {
-  const ws = semAcento(trecho.toLowerCase()).match(/[a-z]{5,}/g) ?? [];
+  const ws = semAcento(trecho.toLowerCase()).match(/[a-z]{4,}/g) ?? [];
   return new Set(ws.filter((w) => !PALAVRAS_VAZIAS.has(w)).map((w) => w.slice(0, 4)));
 }
 
@@ -272,10 +274,10 @@ export function fatosDaPauta(pauta: Pauta, contagemAvisados: number | null): str
     if (contagemAvisados !== null) fatos.push(`${contagemAvisados} posts seguidos feitos pelo robô e avisados como IA.`);
   } else if (pauta.id === "BP-20") {
     // Revisor (07/12): cada fato é de UMA etapa (a pergunta parte dela).
-    fatos.push("Pesquisar: o robô abre a página oficial da ferramenta e lê o que está escrito lá no dia.");
-    fatos.push("Criar: o robô escreve o texto e confere se cada número está na página oficial. Número que não está lá barra o post.");
-    fatos.push("Publicar: só sai o post que passa na conferência.");
-    fatos.push("Medir: o robô guarda os números de cada post depois de 24 horas e de 7 dias.");
+    fatos.push("Para pesquisar, o robô abre a página oficial da ferramenta e lê o que está escrito lá no dia.");
+    fatos.push("Para criar, o robô escreve o texto e confere se cada número está na página oficial. Número que não está lá barra o post.");
+    fatos.push("Para publicar, o robô só solta o post que passa na conferência.");
+    fatos.push("Para medir, o robô guarda os números de cada post depois de 24 horas e de 7 dias.");
   } else if (pauta.id === "BP-19") {
     fatos.push("Este perfil fala de ferramentas de IA para quem cria conteúdo, e os posts são feitos por um robô.");
     fatos.push("Quem cria conteúdo trabalha em áreas diferentes: vídeo, design, texto, áudio, edição.");

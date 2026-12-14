@@ -126,6 +126,8 @@ describe("conferirThreadsPorTras", () => {
     // o fato repete a lista (o texto 3 do ensaio de 07/12)
     expect(c("O robô faz pesquisar, criar, publicar e medir. Qual você quer ver por dentro?").remonta.join()).toMatch(/4 etapas/);
     expect(c("O robô guarda os números de cada post. Qual etapa você quer ver?").remonta.join()).toMatch(/nenhuma etapa/);
+    // ensaio de 14/12: fato sem o nome da etapa e "essa etapa" ⇒ quem lê não sabe qual é
+    expect(c("O robô abre a página oficial e lê o que está lá no dia. Quer ver essa etapa por dentro ou prefere pesquisar, criar ou medir?").remonta.join()).toMatch(/nenhuma etapa/);
     // certo: fato de 1 etapa, pergunta cita a mesma ou "essa etapa"
     expect(c("Para medir, o robô guarda os números de cada post depois de 7 dias. Quer ver essa etapa por dentro ou pesquisar, criar ou publicar?").remonta).toEqual([]);
     expect(c("Para medir, o robô guarda os números de cada post depois de 7 dias. Prefere ver o medir por dentro ou o criar?").remonta).toEqual([]);
@@ -152,6 +154,8 @@ describe("conferirThreadsPorTras", () => {
     const velho = montarLegendaPorTras({ corpo: "x. y?", fecho: "o aviso na última linha dá para copiar no seu post." }).principal;
     expect(problemasDoFecho("o aviso na última linha dá para copiar no seu post.", corpo, [velho]).join()).toMatch(/repetido/);
     expect(problemasDoFecho("a conferência do aviso antes de publicar dá para fazer à mão.", corpo, [velho])).toEqual([]);
+    // palavra curta do fato também liga (ensaio de 14/12: "área")
+    expect(problemasDoFecho("saber a sua área ajuda a achar gente do mesmo nicho.", "Quem cria conteúdo trabalha em áreas diferentes, como vídeo e design. Qual é a sua área?")).toEqual([]);
   });
 
   it("os fatos do BP-18 não dizem 'todo post' nem 'igual em todo post' (falso antes de 04/12)", () => {
