@@ -158,7 +158,6 @@ export const AGENDA_15_A_21: Record<string, Record<string, Record<string, string
 export const AJUSTES_DE_PAUTAS = {
   formatos: {
     "BP-01": ["carrossel"],
-    "BP-06": ["carrossel"],
     "BP-29": ["threads_texto", "carrossel"],
     "BP-30": ["threads_texto"],
     "BP-33": ["threads_texto", "carrossel"],
