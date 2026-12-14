@@ -24,27 +24,124 @@ export interface Pauta {
   usadaEm: Date | null;
 }
 
+/** Um post do produtor que já ocupou a rede (para a trava de pauta). */
+export interface UsoNaRede {
+  pautaId: string | null;
+  ferramenta: string | null;
+  /** o instante da vaga (scheduled_for), ou a criação se não houver */
+  quando: Date;
+}
+
+/**
+ * A trava da grade v1.3 (P-0009/T-25, proposta §4): na REDE da vaga,
+ *   - a mesma pauta não volta em `mesmaPautaDias` dias;
+ *   - a mesma ferramenta vai no máximo `maxFerramenta` vezes em 7 dias;
+ *   - e com pelo menos `intervaloMinH` horas entre 2 usos.
+ * `historico` já vem SÓ da rede da vaga (escopo rede) ou da conta (escopo conta).
+ */
+export interface TravaDaVaga {
+  historico: readonly UsoNaRede[];
+  /** o instante da vaga */
+  instante: Date;
+  mesmaPautaDias: number;
+  maxFerramenta: number;
+  intervaloMinH: number;
+}
+
+const DIA_MS = 24 * 60 * 60 * 1000;
+const chaveFerramenta = (f: string | null | undefined) => (f ?? "").trim().toLowerCase();
+
+/** A pauta passa na trava da vaga? Devolve null (passa) ou o motivo. PURO. */
+export function motivoDaTrava(p: Pauta, t: TravaDaVaga): string | null {
+  const agora = t.instante.getTime();
+  if (t.mesmaPautaDias > 0) {
+    const lim = t.mesmaPautaDias * DIA_MS;
+    if (t.historico.some((u) => u.pautaId === p.id && Math.abs(agora - u.quando.getTime()) < lim)) {
+      return `${p.id} já foi a esta rede há menos de ${t.mesmaPautaDias} dias`;
+    }
+  }
+  const f = chaveFerramenta(p.ferramenta);
+  if (!f) return null;
+  const usos = t.historico.filter((u) => chaveFerramenta(u.ferramenta) === f);
+  // até `maxFerramenta` usos nos 7 dias que terminam na vaga
+  const passados = usos.filter((u) => u.quando.getTime() <= agora && u.quando.getTime() > agora - 7 * DIA_MS).length;
+  if (passados >= t.maxFerramenta) return `${p.ferramenta} já foi ${passados} vez(es) a esta rede em 7 dias`;
+  if (t.intervaloMinH > 0) {
+    const lim = t.intervaloMinH * 60 * 60 * 1000;
+    if (usos.some((u) => Math.abs(agora - u.quando.getTime()) < lim)) {
+      return `${p.ferramenta} foi a esta rede há menos de ${t.intervaloMinH} h`;
+    }
+  }
+  return null;
+}
+
 export function escolherPauta(
   pautas: readonly Pauta[],
   filtro: {
     linha: string;
     formato: string;
-    /** ferramentas usadas nos últimos 7 dias (minúsculas) */
+    /** ferramentas usadas nos últimos 7 dias (minúsculas) — a trava de antes, sem `trava` */
     ferramentasRecentes?: readonly string[];
     excluir?: readonly string[];
+    /** a trava da grade v1.3; com ela, `ferramentasRecentes` não vale */
+    trava?: TravaDaVaga;
+    /** a pauta que a agenda da semana pôs nesta vaga: vai primeiro, se passar em tudo */
+    preferida?: string | null;
+    /** as pautas que a agenda guarda para as PRÓXIMAS vagas da rede: só entram se não houver outra */
+    reservadas?: readonly string[];
   }
 ): Pauta | null {
   const recentes = new Set((filtro.ferramentasRecentes ?? []).map((f) => f.toLowerCase()));
   const excluir = new Set(filtro.excluir ?? []);
+  const t = filtro.trava;
   const candidatas = pautas.filter(
     (p) =>
       p.status === "ativa" &&
       p.linha === filtro.linha &&
       p.formatos.includes(filtro.formato) &&
       !excluir.has(p.id) &&
-      !(p.ferramenta && recentes.has(p.ferramenta.toLowerCase()))
+      (t ? motivoDaTrava(p, t) === null : !(p.ferramenta && recentes.has(p.ferramenta.toLowerCase())))
   );
+  // a última vez NESTA rede (com a trava) conta antes do `usada_em` geral
+  const ultimaNaRede = (p: Pauta): number => {
+    if (!t) return -1;
+    const usos = t.historico.filter((u) => u.pautaId === p.id).map((u) => u.quando.getTime());
+    return usos.length ? Math.max(...usos) : -1;
+  };
+  // com a trava: entre as que nunca foram à rede, a ferramenta MENOS usada na rede vai antes
+  // (espalha as ferramentas e deixa as de mais pautas para depois)
+  const usosDaFerramenta = (p: Pauta): number =>
+    t
+      ? t.historico.filter(
+          (u) =>
+            chaveFerramenta(u.ferramenta) === chaveFerramenta(p.ferramenta) &&
+            u.quando.getTime() > t.instante.getTime() - 7 * DIA_MS
+        ).length
+      : 0;
+  if (filtro.preferida) {
+    const p = candidatas.find((c) => c.id === filtro.preferida);
+    if (p) return p;
+  }
+  const reservadas = new Set(filtro.reservadas ?? []);
+  // a preferida caiu (trava ou captura): outra pauta da MESMA ferramenta vai antes (Playbook §3.0.4: BP-04 → BP-33)
+  const ferrPreferida = filtro.preferida
+    ? chaveFerramenta(pautas.find((p) => p.id === filtro.preferida)?.ferramenta)
+    : "";
   candidatas.sort((a, b) => {
+    const xa = reservadas.has(a.id) ? 1 : 0;
+    const xb = reservadas.has(b.id) ? 1 : 0;
+    if (xa !== xb) return xa - xb;
+    if (ferrPreferida) {
+      const sa = chaveFerramenta(a.ferramenta) === ferrPreferida ? 0 : 1;
+      const sb = chaveFerramenta(b.ferramenta) === ferrPreferida ? 0 : 1;
+      if (sa !== sb) return sa - sb;
+    }
+    const ra = ultimaNaRede(a);
+    const rb = ultimaNaRede(b);
+    if (ra !== rb) return ra - rb;
+    const fa = usosDaFerramenta(a);
+    const fb = usosDaFerramenta(b);
+    if (fa !== fb) return fa - fb;
     const ta = a.usadaEm ? a.usadaEm.getTime() : -1;
     const tb = b.usadaEm ? b.usadaEm.getTime() : -1;
     if (ta !== tb) return ta - tb;
@@ -68,6 +165,11 @@ export const FONTES_DA_FERRAMENTA: Record<string, readonly string[]> = {
   submagic: ["submagic.co"],
   "nano banana pro": ["support.google.com/gemini", "gemini.google"],
   edits: ["about.fb.com", "creators.instagram.com"],
+  // grade v1.3 (P-0009/T-25): as pautas BP-29 a BP-40 da P-0011
+  gemini: ["support.google.com/gemini", "gemini.google"],
+  higgsfield: ["higgsfield.ai"],
+  claude: ["claude.com"],
+  "google fotos": ["blog.google/products-and-platforms/products/photos", "blog.google/products/photos"],
 };
 
 function semEsquema(url: string): string {

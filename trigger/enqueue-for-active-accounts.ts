@@ -762,6 +762,13 @@ export const enqueueForActiveAccountsRunTask = task({
               async disparar({ idempotencyKey, ...payload }) {
                 await produtorPlaybook.trigger(payload, { idempotencyKey });
               },
+              // grade v1.3 (P-0009/T-25): a vaga vazia do dia fica gravada com o motivo
+              async marcarVazia(v) {
+                await db
+                  .insert(produtorVagas)
+                  .values({ id: randomUUID(), ...v, status: "vazia" })
+                  .onConflictDoNothing();
+              },
               log: (linha) => logger.warn(linha),
             });
             reservasDoProdutor = g.reservas;

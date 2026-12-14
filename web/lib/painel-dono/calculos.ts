@@ -362,14 +362,16 @@ export function diaDaSemanaBrt(agora: Date): number {
  * mora na grade). Devolve o dia e a vaga, ou null se a grade estiver vazia.
  */
 export function proximaVaga(
-  vagas: Record<string, string> | null | undefined,
+  vagas: Record<string, string | string[]> | null | undefined,
   agora: Date,
 ): { dia: string; vaga: string; emDias: number } | null {
   if (!vagas) return null;
   const hoje = diaDaSemanaBrt(agora);
   for (let i = 1; i <= 7; i++) {
     const dia = DIAS[(hoje + i) % 7];
-    const vaga = vagas[dia];
+    const valor = vagas[dia];
+    // grade v1.3 (P-0009/T-25): o dia pode ter uma lista ("demo@08:00", "demo@10:30")
+    const vaga = Array.isArray(valor) ? valor.join(' + ') : valor;
     if (vaga) return { dia, vaga, emDias: i };
   }
   return null;

@@ -18,7 +18,7 @@
  * slots segue como hoje. Dependências injetadas para teste.
  */
 import { playbookRegimeFor } from "../orchestration/owner-regime.js";
-import { agoraBrt, minutos, vagasDoDia, type VagaDoDia } from "./vagas.js";
+import { agoraBrt, minutos, planoDoDia, type VagaDoDia } from "./vagas.js";
 import type { ContaDono } from "./gancho-threads.js";
 
 export interface DepsGanchoCarrossel {
@@ -27,6 +27,11 @@ export interface DepsGanchoCarrossel {
   /** grava a vaga como `reservada`; false = já existia (outra execução) */
   reservar(v: { socialAccountId: string; rede: string; dataBrt: string; vaga: string }): Promise<boolean>;
   disparar(payload: { socialAccountId: string; vaga: VagaDoDia; dataBrt: string; idempotencyKey: string }): Promise<void>;
+  /**
+   * grade v1.3 (P-0009/T-25): grava a vaga do dia que fica VAZIA (ex.: Short
+   * sem vídeo no ar) com o motivo, status `vazia`. Opcional; nunca lança.
+   */
+  marcarVazia?(v: { socialAccountId: string; rede: string; dataBrt: string; vaga: string; motivo: string }): Promise<void>;
   log(linha: string): void;
   env?: Record<string, string | undefined>;
 }
@@ -45,7 +50,17 @@ export async function ganchoProdutorCarrossel(
     const { data, hora } = agoraBrt(deps.agora);
     const params = playbookRegimeFor(deps.conta.userId, deps.conta.parametrosMarca, deps.env);
     if (!params) return { disparos, reservas };
-    const vagas = vagasDoDia(params, data).filter(
+    const plano = planoDoDia(params, data);
+    if (deps.marcarVazia) {
+      for (const z of plano.vazias) {
+        try {
+          await deps.marcarVazia({ socialAccountId: deps.conta.id, rede: z.rede, dataBrt: data, vaga: z.vaga, motivo: z.motivo });
+        } catch (err) {
+          deps.log(`[produtor] vaga vazia não gravada (${z.rede} ${z.vaga}): ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+    }
+    const vagas = plano.vagas.filter(
       (v) => v.rede === "instagram" && v.formato === "carrossel" && v.linha === "demo"
     );
     for (const vaga of vagas) {

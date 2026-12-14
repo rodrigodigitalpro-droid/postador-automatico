@@ -14,6 +14,8 @@
 import { task, logger } from "@trigger.dev/sdk";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, gte, inArray, isNotNull } from "drizzle-orm";
+import { travaEmVigor } from "../src/brand/parametros-marca.js";
+import { historicoDaRede, pautaDaAgenda, pautasReservadas, type LinhaDoHistorico } from "../src/brand/trava-pauta.js";
 import { db } from "../src/db/client.js";
 import {
   brandPautas,
@@ -173,6 +175,36 @@ export const produtorPlaybook = task({
       .orderBy(desc(publications.createdAt))
       .limit(30);
 
+    // grade v1.3 (P-0009/T-25): a trava de pauta por rede. Sem `trava_pauta`
+    // no parametros_marca, vale a de antes (ferramenta 1 vez em 7 dias, conta inteira).
+    const regra = travaEmVigor(params);
+    const instante = instanteDaVaga(payload.dataBrt, payload.vaga.hora);
+    let trava: ReturnType<typeof historicoDaRede> | undefined;
+    if (params.trava_pauta) {
+      const linhasHist: LinhaDoHistorico[] = await db
+        .select({
+          pautaId: publications.pautaId,
+          ferramenta: publications.ferramenta,
+          scheduledFor: publications.scheduledFor,
+          createdAt: publications.createdAt,
+          targetPlatforms: publications.targetPlatforms,
+          format: publications.format,
+          status: publications.status,
+          revisao: publications.revisao,
+        })
+        .from(publications)
+        .where(
+          and(
+            eq(publications.socialAccountId, conta.id),
+            eq(publications.origem, "produtor"),
+            gte(publications.createdAt, new Date(instante.getTime() - 30 * 24 * 60 * 60 * 1000))
+          )
+        );
+      trava = historicoDaRede(linhasHist, payload.vaga.rede, regra, instante);
+    }
+    const preferida = pautaDaAgenda(params, payload.dataBrt, payload.vaga.rede, payload.vaga.hora);
+    const reservadas = pautasReservadas(params, payload.vaga.rede, payload.dataBrt, payload.vaga.hora);
+
     const prefixo = modo === "ensaio" ? `ensaio/${payload.dataBrt}` : `produtor/${payload.dataBrt}`;
 
     // ── etapa 2 (§8.18.8): o carrossel Demo do Instagram ──────────────────
@@ -183,6 +215,9 @@ export const produtorPlaybook = task({
         params,
         pautas,
         ferramentasRecentes: recentes.map((r) => r.f ?? "").filter(Boolean),
+        trava,
+        preferida,
+        reservadas,
         deps: {
           capturar: (url, pauta) =>
             capturarPagina(url, {
@@ -241,6 +276,9 @@ export const produtorPlaybook = task({
       params,
       pautas,
       ferramentasRecentes: recentes.map((r) => r.f ?? "").filter(Boolean),
+      trava,
+      preferida,
+      reservadas,
       respostaPropria: envFlag("PRODUTOR_THREADS_RESPOSTA", false),
       capturar: (url, pauta) =>
         capturarPagina(url, {

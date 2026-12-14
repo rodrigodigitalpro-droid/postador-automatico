@@ -15,7 +15,7 @@
  *     da reescrita ⇒ não sai; falha só [HIPÓTESE] ⇒ sai marcado.
  */
 import type { ParametrosMarca } from "./parametros-marca.js";
-import { escolherPauta, fontesDaPauta, type Pauta } from "./pautas.js";
+import { escolherPauta, fontesDaPauta, type Pauta, type TravaDaVaga } from "./pautas.js";
 import type { Gerador } from "./redacao.js";
 import {
   CTA_CARROSSEL,
@@ -127,6 +127,12 @@ export async function montarCarrosselDemo(input: {
   params: ParametrosMarca;
   pautas: readonly Pauta[];
   ferramentasRecentes?: readonly string[];
+  /** grade v1.3: a trava de pauta por rede (com ela, `ferramentasRecentes` não vale) */
+  trava?: TravaDaVaga;
+  /** a pauta da agenda para esta vaga (preferência) */
+  preferida?: string | null;
+  /** as pautas da agenda para as próximas vagas da rede */
+  reservadas?: readonly string[];
   excluir?: readonly string[];
   deps: DepsCarrossel;
 }): Promise<PecaCarrossel> {
@@ -158,6 +164,9 @@ export async function montarCarrosselDemo(input: {
       linha: "demo",
       formato: "carrossel",
       ferramentasRecentes: input.ferramentasRecentes,
+      trava: input.trava,
+      preferida: input.preferida,
+      reservadas: input.reservadas,
       excluir,
     });
     if (!pauta) {

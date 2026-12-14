@@ -9,7 +9,7 @@
  * 1 vez; sem outra, a vaga fica vazia com o motivo.
  */
 import type { ParametrosMarca } from "./parametros-marca.js";
-import { escolherPauta, fontesDaPauta, type Pauta } from "./pautas.js";
+import { escolherPauta, fontesDaPauta, type Pauta, type TravaDaVaga } from "./pautas.js";
 import { lerRedacao, promptThreadsDemo, type Gerador } from "./redacao.js";
 import { montarLegendaThreads } from "./legenda.js";
 import { conferirThreadsDemo, semTravessao, type ResultadoConferencia } from "./conferencia.js";
@@ -33,6 +33,12 @@ export async function montarThreadsDemo(input: {
   params: ParametrosMarca;
   pautas: readonly Pauta[];
   ferramentasRecentes?: readonly string[];
+  /** grade v1.3: a trava de pauta por rede (com ela, `ferramentasRecentes` não vale) */
+  trava?: TravaDaVaga;
+  /** a pauta da agenda para esta vaga (preferência) */
+  preferida?: string | null;
+  /** as pautas da agenda para as próximas vagas da rede */
+  reservadas?: readonly string[];
   respostaPropria: boolean;
   capturar: (url: string, pauta: Pauta) => Promise<ResultadoCaptura>;
   gerar: Gerador;
@@ -61,6 +67,9 @@ export async function montarThreadsDemo(input: {
       linha: "demo",
       formato: "threads_texto",
       ferramentasRecentes: input.ferramentasRecentes,
+      trava: input.trava,
+      preferida: input.preferida,
+      reservadas: input.reservadas,
       excluir,
     });
     if (!pauta) {
