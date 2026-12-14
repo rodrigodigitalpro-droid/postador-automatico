@@ -18,6 +18,9 @@ import {
   porExtensoForaDosFatos,
   problemasDoFecho,
   ROBO_NO_FECHO,
+  EXEMPLOS_DE_FECHO,
+  fechoCopiado,
+  perguntaDaEtapa,
   promptThreadsPorTras,
 } from "../produtor-por-tras.js";
 import { PAUTAS_ETAPA_1 } from "../pautas.js";
@@ -36,7 +39,7 @@ const comPorTras = (modo: "off" | "ensaio" | "publica", demo: "off" | "ensaio" |
   p.produtor.threads_texto.por_tras_robo = modo;
   return { raw: p, params: lerParametrosMarca(p).params! };
 };
-const resp = (corpo: string, fecho = "pôr uma linha de aviso no fim do seu texto.") => JSON.stringify({ corpo, fecho });
+const resp = (corpo: string, fecho = "escrever feito com IA na legenda quando a máquina ajudou.") => JSON.stringify({ corpo, fecho });
 
 describe("vagas e escolha da pauta", () => {
   it("quarta e sexta têm a vaga de Threads Por trás do robô às 8 h; off ⇒ nenhuma", () => {
@@ -179,6 +182,28 @@ describe("conferirThreadsPorTras", () => {
     expect(conferirThreadsPorTras({ principal: leg.principal, resposta: null, corpo: corpo18, fatos: fatos18, pautaId: "BP-18", respostaPropria: false }).remonta.join()).toMatch(/eco/);
   });
 
+  it("ensaio de 14/12 (tentativa 3): fecho copiado da referência ou do exemplo ⇒ remonta", () => {
+    const bp18 = PAUTAS_POR_TRAS_ROBO[0];
+    const refs = [bp18.fecho, ...EXEMPLOS_DE_FECHO];
+    // BP-18: a referência da carga, palavra por palavra
+    expect(fechoCopiado("pôr uma linha de aviso no fim do post quando a IA escreveu o texto.", refs)).toBe(bp18.fecho);
+    // BP-19: o exemplo do pedido, sem ponto
+    expect(fechoCopiado("abrir a página oficial antes de postar", [PAUTAS_POR_TRAS_ROBO[1].fecho, ...EXEMPLOS_DE_FECHO])).toBe("abrir a página oficial antes de postar");
+    // quase igual também
+    expect(fechoCopiado("pôr uma linha de aviso no fim do seu post.", refs)).not.toBeNull();
+    // ação própria passa
+    expect(fechoCopiado("escrever feito com IA na legenda quando a máquina ajudou.", refs)).toBeNull();
+    const corpo = "Antes de publicar, o robô confere se o aviso está na última linha. Você colocaria esse aviso no seu texto?";
+    const leg = montarLegendaPorTras({ corpo, fecho: "pôr uma linha de aviso no fim do post quando a IA escreveu o texto." });
+    expect(conferirThreadsPorTras({ principal: leg.principal, resposta: null, corpo, fatos: fatosDaPauta(bp18, null), pautaId: "BP-18", referencias: refs, respostaPropria: false }).remonta.join()).toMatch(/copiado/);
+  });
+
+  it("ensaio de 14/12 (tentativa 3): a pergunta do BP-20 escolhe entre etapas, não entre prazos", () => {
+    expect(perguntaDaEtapa("Para medir, o robô guarda os números de cada post depois de 24 horas e de 7 dias. Você prefere medir os números depois de 24 horas ou depois de 7 dias?")).toMatch(/entre etapas/);
+    expect(perguntaDaEtapa("Para medir, o robô guarda os números de cada post depois de 7 dias. Quer ver essa etapa por dentro ou prefere criar?")).toBeNull();
+    expect(perguntaDaEtapa("Para medir, o robô guarda os números de cada post depois de 7 dias. Quer ver o medir ou o pesquisar por dentro?")).toBeNull();
+  });
+
   it("referências da carga: o BP-20 cita a etapa; o BP-19 sem 'edição' junto de 'vídeo'", () => {
     expect(PAUTAS_POR_TRAS_ROBO[2].textoThreads).toMatch(/^Para (pesquisar|criar|publicar|medir), o robô/);
     expect(fatosDaPauta(PAUTAS_POR_TRAS_ROBO[1], null)).not.toMatch(/edição/);
@@ -246,7 +271,7 @@ describe("montarThreadsPorTras", () => {
   it("quase-clone na 1ª escrita e texto novo na 2ª ⇒ sai o texto novo", async () => {
     const velho = "Todo post daqui é feito por um robô e avisado como IA. Se um robô fizesse os seus posts, você avisaria?";
     const novo = "Antes de publicar, o robô confere se o aviso está na última linha. Se um robô postasse por você, avisaria que é IA?";
-    const saidas = [resp(velho), resp(novo)];
+    const saidas = [resp(velho), resp(novo, "deixar a linha de aviso na legenda quando a máquina ajudou.")];
     const peca = await montarThreadsPorTras({ ...base, dia: "qua", contagemAvisados: null, gerar: async () => saidas.shift()!, anteriores: [velho], quaseClone: (t, a) => (a.includes(t) ? t : null) });
     expect(peca.motivo).toBeNull();
     expect(peca.bloqueado).toBe(false);

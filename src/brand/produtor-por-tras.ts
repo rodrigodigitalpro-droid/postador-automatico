@@ -132,8 +132,15 @@ export function perguntaDaEtapa(corpo: string): string | null {
     const quais = doFato.length === 0 ? "nenhuma etapa" : `${doFato.length} etapas (${doFato.join(", ")})`;
     return `RB45: o fato do BP-20 fala de ${quais}; fale de UMA etapa (pesquisar, criar, publicar ou medir)`;
   }
-  const liga = etapasCitadas(pergunta).includes(doFato[0]) || /(?:ess|est)[ae]\s+etapa/i.test(pergunta);
+  const naPergunta = etapasCitadas(pergunta);
+  const essa = /(?:ess|est)[ae]\s+etapa/i.test(pergunta);
+  const liga = naPergunta.includes(doFato[0]) || essa;
   if (!liga) return `RB45: a pergunta não parte do fato; cite a etapa do fato (${doFato[0]}) ou "essa etapa" na pergunta`;
+  // ensaio de 14/12: "medir depois de 24 horas ou de 7 dias?" escolhe prazo, não etapa
+  const opcoes = new Set([...naPergunta, ...(essa ? [doFato[0]] : [])]);
+  if (opcoes.size < 2) {
+    return `RB45: a pergunta do BP-20 escolhe entre etapas (pesquisar, criar, publicar ou medir), não entre prazos ou detalhes de uma etapa; dê a etapa do fato e pelo menos mais uma`;
+  }
   return null;
 }
 
@@ -236,6 +243,34 @@ export const ROBO_NO_FECHO = /(?<![\p{L}])rob[oô]s?(?![\p{L}])/iu;
 /** Benefício que o fecho promete sem estar nos fatos (Revisor de 14/12: "sem cortar o ritmo"). */
 export const BENEFICIO_SEM_FATO =
   /(?<![\p{L}])(?:sem (?:cortar|perder|tirar|atrapalhar|quebrar|prejudicar|comprometer|afastar)(?: [\p{L}]+){0,2}|mais (?:alcance|engajamento|seguidores|views|visualiza[\p{L}]*|confian[\p{L}]*|credibilidade|resultado[\p{L}]*)|aument[\p{L}]*|melhor[ae][\p{L}]*|multiplic[\p{L}]*|turbin[\p{L}]*|impulsion[\p{L}]*|confian[çc]a|credibilidade|autoridade)(?![\p{L}])/iu;
+
+/** Os exemplos de fecho do próprio pedido ao Gemini (não podem sair como fecho). */
+export const EXEMPLOS_DE_FECHO: readonly string[] = [
+  "pôr uma linha de aviso no fim do seu post",
+  "abrir a página oficial antes de postar",
+];
+
+/**
+ * Fecho igual ou quase igual a uma referência (o fecho da carga ou um exemplo
+ * do pedido): ensaio de 14/12. Devolve a referência copiada, ou null. PURO.
+ */
+export function fechoCopiado(fecho: string, referencias: readonly (string | null | undefined)[]): string | null {
+  const norm = (t: string) => semAcento(t.toLowerCase()).replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
+  const nf = norm(fecho);
+  const rf = raizes(fecho);
+  for (const ref of referencias) {
+    if (!ref) continue;
+    const nr = norm(ref);
+    if (!nr) continue;
+    if (nf === nr || nf.includes(nr) || nr.includes(nf)) return ref;
+    const rr = raizes(ref);
+    if (rf.size && rr.size) {
+      const comum = [...rf].filter((r) => rr.has(r)).length;
+      if (comum / new Set([...rf, ...rr]).size >= 0.6) return ref;
+    }
+  }
+  return null;
+}
 
 /** O fecho de um texto já montado (sem o prefixo), ou "". PURO. */
 export function fechoDoTexto(texto: string): string {
@@ -381,7 +416,7 @@ export function promptThreadsPorTras(input: {
     "- nunca 'testei', 'usei', 'na minha experiência', 'segredo', promessa de dinheiro, caixa alta de manchete;",
     "- nunca travessão; use ponto ou vírgula;",
     "- nunca peça para comentar uma palavra nem prometa mandar nada por direct;",
-    "- o fecho responde 'o que isso muda para o seu conteúdo' com UMA AÇÃO CONCRETA que o leitor faz no conteúdo dele, começando pelo verbo ('pôr uma linha de aviso no fim do seu post', 'abrir a página oficial antes de postar'); sem número e sem exagero: nunca 'garante', 'assegura', 'com certeza', 'nunca mais', 'sem limite';",
+    `- o fecho responde 'o que isso muda para o seu conteúdo' com UMA AÇÃO CONCRETA que o leitor faz no conteúdo dele, começando pelo verbo (o jeito, não as palavras: ${EXEMPLOS_DE_FECHO.map((e) => `'${e}'`).join(", ")}); escreva a SUA ação, ligada ao fato que escolheu, nunca o exemplo nem a referência; sem número e sem exagero: nunca 'garante', 'assegura', 'com certeza', 'nunca mais', 'sem limite';`,
     "- o fecho NÃO reescreve o fato: não fala do robô nem do que ele faz, e retoma no máximo 1 ou 2 palavras do fato (o aviso, a etapa, a área), só para ligar a ação a ele;",
     "- o fecho não promete benefício que não está nos fatos (nada de 'sem cortar o ritmo', 'sem perder', 'mais alcance', 'mais engajamento', 'confiança', 'credibilidade'); não repita o fecho de um texto que já saiu;",
     "- não repita no corpo o que a pergunta já lista: cada palavra trabalha uma vez.",
@@ -430,6 +465,8 @@ export function conferirThreadsPorTras(input: {
   respostaPropria: boolean;
   /** a pauta (para a pergunta exigida, PERGUNTA_DA_PAUTA) */
   pautaId?: string | null;
+  /** o fecho de referência da carga e os exemplos do pedido: o fecho não pode copiar */
+  referencias?: readonly (string | null | undefined)[];
 }): ResultadoConferencia {
   const r: ResultadoConferencia = { bloqueia: [], remonta: [], marca: [] };
   const p = input.principal;
@@ -447,6 +484,8 @@ export function conferirThreadsPorTras(input: {
     ? (input.resposta ?? "").slice(RESPOSTA_PREFIXO.length)
     : fechoLinha.slice(FECHO_PREFIXO.length);
   for (const m of problemasDoFecho(fecho, input.corpo, input.anteriores, input.fatos)) r.remonta.push(m);
+  const copiado = fechoCopiado(fecho, input.referencias ?? []);
+  if (copiado) r.remonta.push(`anti-IA: fecho copiado da referência ou do exemplo ("${copiado}"); escreva a sua ação, ligada ao fato`);
 
   // a) aviso comercial (RB32): esta linha nunca é comercial.
   if (input.commercial && input.commercial !== "nenhum" && !p.startsWith(PUBLI_1A_LINHA)) {
@@ -558,6 +597,7 @@ export async function montarThreadsPorTras(input: {
       corpo,
       fatos,
       pautaId: pauta.id,
+      referencias: [pauta.fecho, ...EXEMPLOS_DE_FECHO],
       commercial: "nenhum",
       anteriores: input.anteriores,
       quaseClone: input.quaseClone,
