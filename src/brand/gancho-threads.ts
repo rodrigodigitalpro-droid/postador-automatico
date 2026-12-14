@@ -40,6 +40,9 @@ export interface DepsGancho {
  */
 export const INICIO_DA_MADRUGADA_MIN = 60;
 
+/** As linhas do Threads em texto que o produtor monta (etapa 1 e T-21). */
+export const LINHAS_DO_GANCHO: readonly string[] = ["demo", "por_tras_robo"];
+
 export async function ganchoProdutorThreads(deps: DepsGancho): Promise<{ disparos: number }> {
   let disparos = 0;
   try {
@@ -49,8 +52,10 @@ export async function ganchoProdutorThreads(deps: DepsGancho): Promise<{ disparo
     for (const conta of contas) {
       const params = playbookRegimeFor(conta.userId, conta.parametrosMarca, deps.env);
       if (!params) continue;
+      // T-21: além da Demo, a linha Por trás do robô (quarta e sexta), quando
+      // `produtor.threads_texto.por_tras_robo ≠ off` (vagasDoDia já tira o off).
       const vagas = vagasDoDia(params, data).filter(
-        (v) => v.rede === "threads" && v.formato === "threads_texto" && v.linha === "demo"
+        (v) => v.rede === "threads" && v.formato === "threads_texto" && LINHAS_DO_GANCHO.includes(v.linha)
       );
       for (const vaga of vagas) {
         const delta = minutos(vaga.hora) - agoraMin;

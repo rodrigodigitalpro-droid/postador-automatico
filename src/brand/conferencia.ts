@@ -43,7 +43,7 @@ export interface ResultadoConferencia {
 }
 
 /** RB48 — sensacionalismo e promessa (ID §2 e §13; GA4). */
-const SENSACIONALISMO: Array<[string, RegExp]> = [
+export const SENSACIONALISMO: Array<[string, RegExp]> = [
   ["acabar-com-tudo", /vai acabar com tudo|mudar tudo para sempre|ningu[eé]m (te )?conta|segredo/i],
   ["dinheiro-facil", /dinheiro f[aá]cil|ganhe dinheiro|renda extra|fique rico/i],
   // volta 1 do Revisor, item 3: o fecho sem exagero ("garante", "assegura"...)

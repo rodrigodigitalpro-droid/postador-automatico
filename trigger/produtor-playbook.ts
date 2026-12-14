@@ -31,6 +31,12 @@ import { AVATAR_DO_CHIP, renderizarCarrossel } from "../src/media/brand-carousel
 import { capturarRecortes, LARGURA_DO_RECORTE } from "../src/media/page-capture.js";
 import { rotuloPorFerramenta } from "../src/publish/ai-label.js";
 import { readFile } from "node:fs/promises";
+import {
+  LINHA_POR_TRAS,
+  contarAvisadosSeguidos,
+  montarThreadsPorTras,
+} from "../src/brand/produtor-por-tras.js";
+import { diaDaSemana } from "../src/brand/vagas.js";
 import type { VagaDoDia } from "../src/brand/vagas.js";
 import type { Pauta } from "../src/brand/pautas.js";
 import { capturarPagina } from "../src/media/page-capture.js";
@@ -77,6 +83,7 @@ export const storeProdutor: ProdutorStore = {
   async gravarPublicacao(p) {
     const id = randomUUID();
     const seedType = typeof p.marcas.seed_type === "string" ? p.marcas.seed_type : null;
+    const brandLine = p.marcas.brand_line === LINHA_POR_TRAS ? LINHA_POR_TRAS : "demo";
     await db.insert(publications).values({
       id,
       userId: p.userId,
@@ -94,7 +101,7 @@ export const storeProdutor: ProdutorStore = {
       aiLabelRequired: p.aiLabelRequired ?? false,
       origem: "produtor",
       pautaId: p.pautaId,
-      brandLine: "demo",
+      brandLine,
       seedType,
       seedUrl: p.seedUrl,
       sourceUrl: p.sourceUrl,
@@ -105,7 +112,11 @@ export const storeProdutor: ProdutorStore = {
       vozLigada: false,
       capturas: p.capturas,
       conferenciaMarca: p.conferencia,
-      qualityNotes: p.qualityNotes ?? "[produtor] P-0009 · aguardando o Revisor",
+      qualityNotes:
+        p.qualityNotes ??
+        (brandLine === LINHA_POR_TRAS
+          ? "[produtor] Threads Por trás do robô (P-0009/T-21) · aguardando o Revisor"
+          : "[produtor] P-0009 · aguardando o Revisor"),
     });
     return id;
   },
@@ -116,6 +127,46 @@ export const storeProdutor: ProdutorStore = {
     await db.update(brandPautas).set({ usadaEm: new Date() }).where(eq(brandPautas.id, pautaId));
   },
 };
+
+/**
+ * T-21 (BP-18): posts seguidos com o aviso de IA, do mais novo para trás, nas
+ * publicações JÁ publicadas do dono (todas as contas dele). Só leitura. Falha
+ * na leitura ⇒ null (o BP-18 sai sem número, nunca com número inventado).
+ */
+export async function contarAvisadosDoDono(userId: string): Promise<number | null> {
+  try {
+    const rows = await db
+      .select({ c: publications.caption })
+      .from(publications)
+      .where(and(eq(publications.userId, userId), eq(publications.status, "published"), isNotNull(publications.publishedAt)))
+      .orderBy(desc(publications.publishedAt))
+      .limit(500);
+    return contarAvisadosSeguidos(rows.map((r) => r.c));
+  } catch (err) {
+    logger.warn("[produtor] contagem de avisados falhou; BP-18 sai sem número", { erro: String(err) });
+    return null;
+  }
+}
+
+/** T-21: as legendas do produtor na linha Por trás do robô nos últimos 30 dias (RB49). */
+async function legendasPorTras(socialAccountId: string): Promise<string[]> {
+  const mes = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+  const rows = await db
+    .select({ c: publications.caption })
+    .from(publications)
+    .where(
+      and(
+        eq(publications.socialAccountId, socialAccountId),
+        eq(publications.origem, "produtor"),
+        eq(publications.brandLine, LINHA_POR_TRAS),
+        gte(publications.createdAt, mes),
+        isNotNull(publications.caption)
+      )
+    )
+    .orderBy(desc(publications.createdAt))
+    .limit(30);
+  return rows.map((r) => r.c ?? "");
+}
 
 /** A hora da vaga (HH:MM em Brasília) no dia dataBrt → instante UTC. */
 export function instanteDaVaga(dataBrt: string, hora: string): Date {
@@ -138,8 +189,10 @@ export const produtorPlaybook = task({
     const params = playbookRegimeFor(conta.userId, conta.parametrosMarca);
     if (!params) return { ok: false, motivo: "fora do regime playbook ou parametros_marca inválido" };
     const formato = payload.vaga.formato === "carrossel" ? "carrossel" : "threads_texto";
-    const modo = modoEfetivo(params, formato, "demo");
-    if (modo === "off") return { ok: false, motivo: `produtor.${formato}.demo = off` };
+    // T-21: no Threads, a linha Por trás do robô tem a trava dela; o carrossel é só Demo
+    const linha = formato === "threads_texto" && payload.vaga.linha === LINHA_POR_TRAS ? LINHA_POR_TRAS : "demo";
+    const modo = modoEfetivo(params, formato, linha);
+    if (modo === "off") return { ok: false, motivo: `produtor.${formato}.${linha} = off` };
 
     const pautasDb = await db.select().from(brandPautas).where(eq(brandPautas.status, "ativa"));
     const pautas: Pauta[] = pautasDb.map((p) => ({
@@ -237,21 +290,33 @@ export const produtorPlaybook = task({
       return { ok: !pecaC.bloqueado, modo, gravado: rc.gravado, pauta: pecaC.pauta?.id ?? null, motivo: pecaC.motivo };
     }
 
-    const peca = await montarThreadsDemo({
-      params,
-      pautas,
-      ferramentasRecentes: recentes.map((r) => r.f ?? "").filter(Boolean),
-      respostaPropria: envFlag("PRODUTOR_THREADS_RESPOSTA", false),
-      capturar: (url, pauta) =>
-        capturarPagina(url, {
-          fontesOficiais: params.fontes_oficiais,
-          destino: { tipo: "r2", enviar: (chave, png) => uploadToR2(`${prefixo}/${chave}`, png, "image/png") },
-          nomeArquivo: `${pauta.id}-${Date.now()}.png`,
-        }),
-      gerar: geradorGemini(),
-      anteriores: recentes.map((r) => r.c ?? ""),
-      quaseClone: (t, ant) => findNearClonedWinner(t, [...ant]),
-    });
+    const peca = linha === LINHA_POR_TRAS
+      ? await montarThreadsPorTras({
+          params,
+          pautas,
+          dia: diaDaSemana(payload.dataBrt),
+          contagemAvisados: await contarAvisadosDoDono(conta.userId),
+          respostaPropria: envFlag("PRODUTOR_THREADS_RESPOSTA", false),
+          gerar: geradorGemini(),
+          // a linha repete a cada 1 ou 2 semanas: o quase-clone olha 30 dias
+          anteriores: await legendasPorTras(conta.id),
+          quaseClone: (t, ant) => findNearClonedWinner(t, [...ant]),
+        })
+      : await montarThreadsDemo({
+          params,
+          pautas,
+          ferramentasRecentes: recentes.map((r) => r.f ?? "").filter(Boolean),
+          respostaPropria: envFlag("PRODUTOR_THREADS_RESPOSTA", false),
+          capturar: (url, pauta) =>
+            capturarPagina(url, {
+              fontesOficiais: params.fontes_oficiais,
+              destino: { tipo: "r2", enviar: (chave, png) => uploadToR2(`${prefixo}/${chave}`, png, "image/png") },
+              nomeArquivo: `${pauta.id}-${Date.now()}.png`,
+            }),
+          gerar: geradorGemini(),
+          anteriores: recentes.map((r) => r.c ?? ""),
+          quaseClone: (t, ant) => findNearClonedWinner(t, [...ant]),
+        });
 
     const r = await gravarPecaThreads({
       peca,
@@ -263,7 +328,7 @@ export const produtorPlaybook = task({
       scheduledFor: instanteDaVaga(payload.dataBrt, payload.vaga.hora),
       duracaoMs: Date.now() - inicio,
     });
-    logger.info("[produtor] Threads Demo", {
+    logger.info(`[produtor] Threads ${linha}`, {
       socialAccountId: conta.id,
       modo,
       gravado: r.gravado,

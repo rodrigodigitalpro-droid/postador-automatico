@@ -1,0 +1,47 @@
+{
+  "modo_por_tras_robo": "publica",
+  "brand_pautas": [
+    {
+      "id": "BP-18",
+      "linha": "por_tras_robo",
+      "formatos": ["threads_texto"],
+      "molde": "G-Robô",
+      "gancho": "Você avisaria que um post é feito por IA?",
+      "sementeTipo": "bastidor",
+      "sementeUrl": null,
+      "fontes": [],
+      "ferramenta": null,
+      "textoThreads": "[INSERIR] posts seguidos feitos por um robô e avisados como IA. Se um robô fizesse os seus posts, você avisaria?",
+      "fecho": "avisar que é IA deixa claro para quem lê o que foi feito por máquina.",
+      "status": "ativa"
+    },
+    {
+      "id": "BP-19",
+      "linha": "por_tras_robo",
+      "formatos": ["threads_texto"],
+      "molde": "G-Pergunta",
+      "gancho": "Comenta a sua área",
+      "sementeTipo": "bastidor",
+      "sementeUrl": null,
+      "fontes": [],
+      "ferramenta": null,
+      "textoThreads": "Este perfil fala de IA para quem cria conteúdo. Qual é a sua área?",
+      "fecho": "ver a área de quem comenta ajuda a achar gente que cria no mesmo nicho que você.",
+      "status": "ativa"
+    },
+    {
+      "id": "BP-20",
+      "linha": "por_tras_robo",
+      "formatos": ["threads_texto"],
+      "molde": "G-Robô",
+      "gancho": "Pesquisar, criar, publicar ou medir: o que você quer ver por dentro?",
+      "sementeTipo": "bastidor",
+      "sementeUrl": null,
+      "fontes": [],
+      "ferramenta": null,
+      "textoThreads": "Cada post daqui passa por 4 etapas feitas por um robô: pesquisar, criar, publicar e medir. Qual você quer ver por dentro primeiro?",
+      "fecho": "ver as etapas ajuda a montar a sua própria rotina de conteúdo.",
+      "status": "ativa"
+    }
+  ]
+}
